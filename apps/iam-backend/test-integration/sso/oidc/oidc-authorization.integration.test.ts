@@ -162,6 +162,51 @@ test("OIDC form_post omits state from both success and parameter error when it w
   }
 });
 
+test("OIDC native form_post uses the registered scheme in the callback CSP", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    const redirectUri = "com.example.app:/callback";
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return { ...value, ssoConfig: { ...value.ssoConfig, redirectUris: [redirectUri] } };
+    });
+    await f.login();
+    const response = await f.authorize({ redirect_uri: redirectUri, response_mode: "form_post" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Security-Policy")).toContain("form-action com.example.app:;");
+    const form = await response.text();
+    expect(form).toContain(`action="${redirectUri}"`);
+    expect(form).toMatch(/name="code" value="[^"]+"/u);
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC Confidential optional PKCE rejects partial and non-S256 authorization proofs", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return {
+        ...value,
+        ssoConfig: { ...value.ssoConfig, clientType: OidcClientType.Confidential, pkceRequired: false },
+      };
+    });
+    for (const removed of ["code_challenge", "code_challenge_method", null]) {
+      const parameters = f.parameters();
+      if (removed === null) parameters.set("code_challenge_method", "plain");
+      else parameters.delete(removed);
+      const response = await f.request(`/oidc/auth?${parameters}`);
+      expect(response.status).toBe(303);
+      const callback = new URL(response.headers.get("Location")!);
+      expect(callback.searchParams.get("error")).toBe("invalid_request");
+    }
+    expect(await f.oidcState.snapshot()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 const freshParameters: Array<Record<string, string>> = [{ prompt: "login" }, { max_age: "0" }];
 for (const parameters of freshParameters) {
   test(`OIDC first login proof completes ${JSON.stringify(parameters)}; existing roots cannot reauthenticate`, async () => {

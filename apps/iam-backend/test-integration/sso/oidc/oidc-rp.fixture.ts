@@ -11,7 +11,7 @@ import { clients } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
-import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
+import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { createEntryEnvironment } from "../support/api-env.fixture";
@@ -19,6 +19,13 @@ import { createTestUserSession, type useSsoRedis } from "../support/sso-testkit"
 
 const entries = ["internal", "external"] as const;
 type Entry = (typeof entries)[number];
+type IdentityOptions = {
+  publicClientAdmissionFilter?: Record<string, unknown>;
+  confidentialSettings?: Pick<
+    Extract<ClientSsoConfig, { protocol: ClientSsoProtocol.Oidc }>,
+    "tokenEndpointAuthMethod" | "pkceRequired"
+  >;
+};
 
 export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof useSsoRedis>>, redirectUri: string) {
   const redisUrl = apiRedis.url;
@@ -41,7 +48,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
     const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: pg.db, redis }));
     const fixtureIdentities = new Map<string, string>();
     let nextMobileSuffix = 1;
-    async function seedIdentity() {
+    async function seedIdentity(confidentialSettings: IdentityOptions["confidentialSettings"]) {
       const subjectIdentifier = randomUUID();
       const username = `oidc-${randomUUID()}`;
       const clientId = `oidc-${randomUUID()}`;
@@ -60,6 +67,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
           redirectUris: [redirectUri],
           postLogoutRedirectUris: [redirectUri],
           allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.Phone],
+          ...(code === publicClientId ? {} : confidentialSettings),
         };
         await sql`INSERT INTO client (client_code, client_name, client_secret, status, is_delete, ext_attributes, sso_enabled, sso_config, sso_secret, sso_credential_id, sso_secret_updated_at) VALUES (${code}, 'Conformance synthetic client', ${`internal-${code}`}, 1, FALSE, '{}'::jsonb, TRUE, ${JSON.stringify(config)}::jsonb, ${code === publicClientId ? null : secret}, ${code === publicClientId ? null : randomUUID()}, ${code === publicClientId ? null : new Date().toISOString()})`;
       }
@@ -116,8 +124,8 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
     apiRedis.registerStopExecutor(resources.close);
     return {
       origins,
-      async createIdentity(publicClientAdmissionFilter?: Record<string, unknown>) {
-        const identity = await seedIdentity();
+      async createIdentity({ publicClientAdmissionFilter, confidentialSettings }: IdentityOptions = {}) {
+        const identity = await seedIdentity(confidentialSettings);
         if (publicClientAdmissionFilter) {
           await pg.db
             .update(clients)

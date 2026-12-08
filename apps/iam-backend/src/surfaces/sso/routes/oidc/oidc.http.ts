@@ -25,7 +25,7 @@ import {
   OidcProtocolError,
   OidcTokenResponseSchema,
 } from "@backend/protocols/oidc/sso";
-import { appendNavigationParameters } from "@iam/contracts-core";
+import { appendNavigationParameters, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -51,6 +51,10 @@ function escapeHtml(value: string) {
     .replaceAll("'", "&#39;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+}
+
+function formActionSource(target: URL) {
+  return target.origin === "null" ? target.protocol : target.origin;
 }
 
 function setCorsPreflightHeaders(c: Context, methods: string) {
@@ -157,7 +161,7 @@ export function createOidcHttpRouter(options: {
         .join("");
       c.header(
         "Content-Security-Policy",
-        `default-src 'none'; script-src 'unsafe-inline'; form-action ${target.origin}; base-uri 'none'; frame-ancestors 'none'`,
+        `default-src 'none'; script-src 'unsafe-inline'; form-action ${formActionSource(target)}; base-uri 'none'; frame-ancestors 'none'`,
       );
       return c.html(
         `<!doctype html><html><head><meta charset="utf-8"><title>Continue</title></head><body><form method="post" action="${escapeHtml(result.redirectUri)}">${fields}<noscript><button type="submit">Continue</button></noscript></form><script>document.forms[0].submit()</script></body></html>`,
@@ -224,7 +228,11 @@ export function createOidcHttpRouter(options: {
       if (error.status === 503) c.header("Retry-After", String(retryAfterSeconds));
       if (new URL(c.req.url).pathname.endsWith("/me")) {
         c.header("WWW-Authenticate", `Bearer realm="${issuer}", error="${error.errorCode}"`);
-      } else if (error.status === 401) {
+      } else if (
+        error.status === 401 &&
+        c.req.path.endsWith("/token") &&
+        /^Basic /iu.test(c.req.header("Authorization") ?? "")
+      ) {
         c.header("WWW-Authenticate", 'Basic realm="oidc"');
       }
       return c.json(
@@ -287,10 +295,10 @@ export function createOidcHttpRouter(options: {
       }
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
-      const formActionOrigin = value.redirectUri === null ? issuerUrl.origin : new URL(value.redirectUri).origin;
+      const formAction = value.redirectUri === null ? issuerUrl.origin : formActionSource(new URL(value.redirectUri));
       c.header(
         "Content-Security-Policy",
-        `default-src 'none'; form-action 'self' ${formActionOrigin}; base-uri 'none'; frame-ancestors 'none'`,
+        `default-src 'none'; form-action 'self' ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
       );
       const prompt =
         value.clientName === null
@@ -380,8 +388,13 @@ export function createOidcHttpRouter(options: {
       const parameters = new URLSearchParams(await c.req.text());
       let clientId = parameters.get("client_id") ?? "";
       let clientSecret: string | undefined;
-      let authentication: "none" | "client_secret_basic" = "none";
+      let authentication = OidcTokenEndpointAuthMethod.None;
       const authorization = c.req.header("Authorization");
+      const formSecrets = parameters.getAll("client_secret");
+      if (authorization !== undefined && formSecrets.length > 0) {
+        throw new OidcProtocolError("invalid_request", "Multiple client authentication methods are not allowed");
+      }
+      if (formSecrets.length > 1) throw new OidcProtocolError("invalid_request", "Duplicate parameter: client_secret");
       if (authorization !== undefined) {
         const basic = parseHttpBasicAuthHeader(authorization, { formDecodeUsername: true, formDecodePassword: true });
         if (!basic || (clientId && clientId !== basic.username)) {
@@ -389,16 +402,22 @@ export function createOidcHttpRouter(options: {
         }
         clientId = basic.username;
         clientSecret = basic.password;
-        authentication = "client_secret_basic";
+        authentication = OidcTokenEndpointAuthMethod.ClientSecretBasic;
+      } else if (formSecrets.length === 1) {
+        clientSecret = formSecrets[0];
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters in credentials.
+        if (!clientSecret || /[\x00-\x1F\x7F]/u.test(clientSecret)) {
+          throw new OidcProtocolError("invalid_request", "Invalid client authentication");
+        }
+        authentication = OidcTokenEndpointAuthMethod.ClientSecretPost;
       }
       if (!clientId) throw new OidcProtocolError("invalid_request", "client_id is required");
       const known = ["client_id", "code", "grant_type", "redirect_uri", "code_verifier"];
-      const invalidParameters =
-        known.some((key) => parameters.getAll(key).length > 1) || parameters.has("client_secret");
+      const invalidParameters = known.some((key) => parameters.getAll(key).length > 1);
       const origin = c.req.header("Origin");
       c.header("Vary", "Origin");
       const clientAuthIp =
-        authentication === "client_secret_basic" && options.clientAuthRateLimiter
+        authentication !== OidcTokenEndpointAuthMethod.None && options.clientAuthRateLimiter
           ? requireClientIp(c, options.trustProxy ?? true)
           : null;
       if (clientAuthIp !== null && (await options.clientAuthRateLimiter?.isBlocked(clientId, clientAuthIp))) {

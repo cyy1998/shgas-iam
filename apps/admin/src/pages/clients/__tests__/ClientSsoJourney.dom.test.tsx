@@ -1,6 +1,6 @@
 import ClientSsoPage from "@admin/pages/clients/ClientSsoPage";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
-import { ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
+import { ClientSsoProtocol, OidcClientType, OidcScope, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { HttpResponse, http } from "msw";
 import { expect, it } from "vitest";
@@ -181,6 +181,64 @@ it("configures OIDC, enables it, and switches directly to Custom SSO without unr
       },
     ],
   ]);
+});
+
+it("saves and reloads Confidential OIDC settings, then omits them when switching to Public", async () => {
+  const legacyConfig = {
+    protocol: ClientSsoProtocol.Oidc,
+    clientType: OidcClientType.Confidential,
+    redirectUris: ["https://rp.example/cb"],
+    postLogoutRedirectUris: [],
+    allowedScopes: [OidcScope.OpenId],
+  } satisfies NonNullable<ClientSsoDetail["ssoConfig"]>;
+  let current: ClientSsoDetail = { ...initial, ssoConfig: legacyConfig };
+  const rpc = mockAdminRpc({
+    "admin.clientSso.detail": () => current,
+    "admin.clientSso.selectProtocol": ({ data }) => {
+      current = { ...current, ssoConfig: data.config };
+      return { changed: true, result: current };
+    },
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const app = openSso();
+  const authMethodLabel = "令牌端点认证方式";
+  const pkceLabel = "强制 PKCE（S256）";
+  const warn = "关闭 PKCE 会降低授权码拦截防护能力，仅建议用于暂不支持 PKCE 的存量机密客户端。";
+  const basic = "client_secret_basic（HTTP Basic，推荐）";
+  const post = "client_secret_post（表单凭据）";
+  expect(await screen.findByTitle(basic, { exact: true })).toBeVisible();
+  expect(screen.getByRole("switch", { name: pkceLabel })).toBeChecked();
+  await app.user.click(screen.getByLabelText(authMethodLabel));
+  await app.user.click(await screen.findByTitle(post, { exact: true }));
+  await app.user.click(screen.getByRole("switch", { name: pkceLabel }));
+  expect(await screen.findByText(warn)).toBeVisible();
+  await app.user.click(saveButton());
+  const compatibleConfig = {
+    ...legacyConfig,
+    tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
+    pkceRequired: false,
+  };
+  await waitFor(() => expect(current.ssoConfig).toEqual(compatibleConfig));
+
+  app.unmount();
+  const { user } = openSso();
+  expect(await screen.findByTitle(post, { exact: true })).toBeVisible();
+  expect(screen.getByRole("switch", { name: pkceLabel })).not.toBeChecked();
+  expect(screen.getByText(warn)).toBeVisible();
+  await user.click(screen.getByLabelText("OIDC 客户端类型"));
+  await user.click(await screen.findByTitle("Public（none + S256）", { exact: true }));
+  expect(screen.queryByLabelText(authMethodLabel)).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: pkceLabel })).not.toBeInTheDocument();
+  expect(screen.queryByText(warn)).not.toBeInTheDocument();
+  await user.click(saveButton());
+  const publicConfig = { ...legacyConfig, clientType: OidcClientType.Public };
+  await waitFor(() => expect(current.ssoConfig).toEqual(publicConfig));
+  expect(rpc.collectMutationRequests().map(({ procedure, input }) => [procedure, input])).toEqual(
+    [compatibleConfig, publicConfig].map((config) => [
+      "admin.clientSso.selectProtocol",
+      { clientCode, data: { config } },
+    ]),
+  );
 });
 
 it("refreshes committed protocol facts and honors withdrawn actions without replay", async () => {

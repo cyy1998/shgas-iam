@@ -30,7 +30,7 @@ async function issueTokens(f: Awaited<ReturnType<typeof fixture>>) {
   return tokens;
 }
 
-async function setup() {
+async function setup(redirectUri = postLogoutRedirectUri) {
   const f = await fixture(redisHarness(), {
     withTokens: true,
     subjectFacts: {
@@ -48,7 +48,7 @@ async function setup() {
     ...value,
     ssoConfig:
       value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
-        ? { ...value.ssoConfig, postLogoutRedirectUris: [postLogoutRedirectUri] }
+        ? { ...value.ssoConfig, postLogoutRedirectUris: [redirectUri] }
         : value.ssoConfig,
   }));
   await f.login();
@@ -58,7 +58,7 @@ async function setup() {
     new URLSearchParams({
       id_token_hint: tokens.id_token,
       client_id: f.clientId,
-      post_logout_redirect_uri: postLogoutRedirectUri,
+      post_logout_redirect_uri: redirectUri,
       state: logoutState,
       ...extra,
     });
@@ -90,6 +90,20 @@ async function use(f: Fixture, accessToken = f.tokens.access_token) {
 }
 
 describe("OIDC candidate logout HTTP and real Redis", () => {
+  it("returns to the registered Public native URI on logout confirmation", async () => {
+    const redirectUri = "com.example.app:/signed-out";
+    const f = await setup(redirectUri);
+    const start = await begin(f);
+    expect(start.response.status).toBe(200);
+    expect(start.response.headers.get("Content-Security-Policy")).toContain("form-action 'self' com.example.app:;");
+    const response = await confirm(f, start.xsrf);
+    expect(response.status).toBe(303);
+    const target = new URL(redirectUri);
+    target.searchParams.set("state", logoutState);
+    expect(response.headers.get("Location")).toBe(target.href);
+    expect((await use(f)).status).toBe(401);
+  });
+
   it.each([false, true])("keeps default logout navigation relative when confirmed=%s", async (yes) => {
     const f = await setup();
     const start = await begin(f, new URLSearchParams());

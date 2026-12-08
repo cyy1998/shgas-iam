@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import * as rp from "openid-client";
 import { createOidcRpFixture } from "./oidc-rp.fixture";
@@ -36,12 +37,23 @@ const scenarios = [
   ["external public with logout state", "external", "public", "state-only"],
   ["external confidential with a logout hint", "external", "confidential", "hint-only"],
   ["external public with client_id and logout state", "external", "public", "client-id"],
+  ["external Confidential Post without PKCE", "external", "confidential-post", "normal"],
 ] as const;
 
 test.each(scenarios)(
   "independent openid-client validates %s",
   async (_name, entry, clientType, logoutMode) => {
-    const identity = await candidate.createIdentity();
+    const post = clientType === "confidential-post";
+    const identity = await candidate.createIdentity(
+      post
+        ? {
+            confidentialSettings: {
+              tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
+              pkceRequired: false,
+            },
+          }
+        : {},
+    );
     let sharedJwks: unknown;
     for (const origin of new Set(Object.values(candidate.origins))) {
       const discoveryUrl = `${origin}/oidc/.well-known/openid-configuration`;
@@ -108,9 +120,14 @@ test.each(scenarios)(
       new URL(`${origin}/oidc`),
       clientId,
       {
-        token_endpoint_auth_method: clientType === "public" ? "none" : "client_secret_basic",
+        token_endpoint_auth_method:
+          clientType === "public" ? "none" : post ? "client_secret_post" : "client_secret_basic",
       },
-      clientType === "public" ? rp.None() : rp.ClientSecretBasic(identity.secret),
+      clientType === "public"
+        ? rp.None()
+        : post
+          ? rp.ClientSecretPost(identity.secret)
+          : rp.ClientSecretBasic(identity.secret),
       { execute: [rp.allowInsecureRequests, rp.enableNonRepudiationChecks] },
     );
     const verifier = rp.randomPKCECodeVerifier();
@@ -121,8 +138,7 @@ test.each(scenarios)(
       scope: "openid profile phone email offline_access",
       ...(state === undefined ? {} : { state }),
       nonce,
-      code_challenge: await rp.calculatePKCECodeChallenge(verifier),
-      code_challenge_method: "S256",
+      ...(post ? {} : { code_challenge: await rp.calculatePKCECodeChallenge(verifier), code_challenge_method: "S256" }),
     });
     const loginRedirect = await browserRequest(authorize);
     expect(loginRedirect.status).toBe(302);
@@ -144,7 +160,7 @@ test.each(scenarios)(
     expect(callback.searchParams.get("iss")).toBe(`${origin}/oidc`);
     expect(callback.searchParams.get("state")).toBe(state ?? null);
     const tokens = await rp.authorizationCodeGrant(config, callback, {
-      pkceCodeVerifier: verifier,
+      ...(post ? {} : { pkceCodeVerifier: verifier }),
       expectedNonce: nonce,
       ...(state === undefined ? {} : { expectedState: state }),
       idTokenExpected: true,
@@ -221,7 +237,9 @@ test.each(scenarios)(
 test.each(["internal", "external"] as const)(
   "independent openid-client validates interactive and silent admission errors at the %s issuer",
   async (entry) => {
-    const identity = await candidate.createIdentity({ field: "username", op: "eq", value: "another-user" });
+    const identity = await candidate.createIdentity({
+      publicClientAdmissionFilter: { field: "username", op: "eq", value: "another-user" },
+    });
     const origin = candidate.origins[entry];
     const config = await rp.discovery(
       new URL(`${origin}/oidc`),

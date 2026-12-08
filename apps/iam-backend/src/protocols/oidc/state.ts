@@ -27,27 +27,29 @@ export const acceptedAuthorizationSchema = z
     scope: z.string().min(1),
     state: z.string().min(1).optional(),
     responseMode: OidcResponseModeSchema,
-    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN),
-    codeChallengeMethod: z.literal("S256"),
+    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN).optional(),
+    codeChallengeMethod: z.literal("S256").optional(),
     nonce: z.string().optional(),
     prompt: z.string(),
     maxAge: z.number().int().nonnegative().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ codeChallenge, codeChallengeMethod }) => (codeChallenge === undefined) === (codeChallengeMethod === undefined),
+    "PKCE challenge and method must be provided together",
+  );
 export type AcceptedAuthorization = z.infer<typeof acceptedAuthorizationSchema>;
-export const codeRecordSchema = acceptedAuthorizationSchema
-  .extend({
-    version: z.literal(1),
-    protocol: z.literal("oidc"),
-    codeId: OidcReturnHandleSchema,
-    userSessionId: z.uuid(),
-    clientSessionId: z.uuid(),
-    userSessionInstance: z.uuid(),
-    clientSessionInstance: z.uuid(),
-    issuedAt: z.number().int().nonnegative(),
-    expiresAt: z.number().int().positive(),
-  })
-  .strict();
+export const codeRecordSchema = acceptedAuthorizationSchema.safeExtend({
+  version: z.literal(1),
+  protocol: z.literal("oidc"),
+  codeId: OidcReturnHandleSchema,
+  userSessionId: z.uuid(),
+  clientSessionId: z.uuid(),
+  userSessionInstance: z.uuid(),
+  clientSessionInstance: z.uuid(),
+  issuedAt: z.number().int().nonnegative(),
+  expiresAt: z.number().int().positive(),
+});
 export type OidcCodeRecord = z.infer<typeof codeRecordSchema>;
 const codeTombstoneSchema = z
   .object({

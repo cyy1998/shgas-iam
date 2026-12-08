@@ -38,7 +38,7 @@ test("strict single protocol configuration derives authentication and rejects mi
     }),
   ).toBe(OidcTokenEndpointAuthMethod.ClientSecretBasic);
   for (const value of [
-    { ...oidc, tokenEndpointAuthMethod: "none" },
+    { ...oidc, tokenEndpointAuthMethod: "client_secret_post" },
     { ...oidc, callbackEndpoints: custom.callbackEndpoints },
     { ...oidc, allowedScopes: [OidcScope.Profile] },
     { ...oidc, redirectUris: ["https://rp.example/*"] },

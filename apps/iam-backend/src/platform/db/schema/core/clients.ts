@@ -56,8 +56,15 @@ export const clients = snakeCase.table(
       sql`(${table.ssoConfig} IS NULL OR (
     jsonb_typeof(${table.ssoConfig}) = 'object' AND (
       (${table.ssoConfig}->>'protocol' = 'oidc'
-        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes']) = '{}'::jsonb
+        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes','tokenEndpointAuthMethod','pkceRequired']) = '{}'::jsonb
         AND ${table.ssoConfig}->>'clientType' IN ('public','confidential')
+        AND (NOT (${table.ssoConfig} ? 'tokenEndpointAuthMethod')
+          OR (${table.ssoConfig}->>'clientType' = 'public' AND ${table.ssoConfig}->>'tokenEndpointAuthMethod' = 'none')
+          OR (${table.ssoConfig}->>'clientType' = 'confidential'
+            AND ${table.ssoConfig}->>'tokenEndpointAuthMethod' IN ('client_secret_basic','client_secret_post')))
+        AND (NOT (${table.ssoConfig} ? 'pkceRequired')
+          OR (jsonb_typeof(${table.ssoConfig}->'pkceRequired') = 'boolean'
+            AND (${table.ssoConfig}->>'clientType' = 'confidential' OR ${table.ssoConfig}->'pkceRequired' = 'true'::jsonb)))
         AND jsonb_typeof(${table.ssoConfig}->'redirectUris') = 'array'
         AND jsonb_array_length(${table.ssoConfig}->'redirectUris') > 0
         AND jsonb_typeof(${table.ssoConfig}->'postLogoutRedirectUris') = 'array'

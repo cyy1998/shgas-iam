@@ -18,6 +18,53 @@ afterEach(async () => {
   await harness?.close();
 });
 
+test("OIDC compatibility migration preserves existing rows and checks optional settings", async () => {
+  const { sql } = harness;
+  const migration = "20261208084217_oidc_client_compatibility";
+  await migrateThrough(sql, "20261207141842_configurable_organization_responsibility_types");
+  const oidc = {
+    protocol: "oidc",
+    redirectUris: ["https://rp.example/callback"],
+    postLogoutRedirectUris: [],
+    allowedScopes: ["openid"],
+  };
+  for (const type of ["public", "confidential"]) {
+    await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
+      VALUES (${type}, ${type}, 'internal-fixture', '{}', true, ${JSON.stringify({ ...oidc, clientType: type })}::jsonb)`;
+  }
+  await sql`UPDATE client SET sso_secret = 'sso-fixture', sso_credential_id = gen_random_uuid(), sso_secret_updated_at = now()
+    WHERE client_code = 'confidential'`;
+  const readClients = async () => [...(await sql`SELECT * FROM client ORDER BY client_code`)];
+  const before = await readClients();
+  const journal = await migrationJournal(sql);
+  await migrateThrough(sql, migration);
+  expect(await readClients()).toEqual(before);
+  expect((await migrationJournal(sql)).slice(journal.length).map(({ name }) => name)).toEqual([migration]);
+
+  function saveSettings(clientType: string, patch: Record<string, unknown>) {
+    return sql`UPDATE client SET sso_config = ${JSON.stringify({ ...oidc, clientType, ...patch })}::jsonb
+      WHERE client_code = ${clientType} RETURNING sso_config`;
+  }
+  const publicSettings = { tokenEndpointAuthMethod: "none", pkceRequired: true, redirectUris: ["com.example.app:/cb"] };
+  const confidentialSettings = { tokenEndpointAuthMethod: "client_secret_post", pkceRequired: false };
+  expect(await saveSettings("public", publicSettings)).toMatchObject([{ sso_config: publicSettings }]);
+  expect(await saveSettings("confidential", confidentialSettings)).toMatchObject([
+    { sso_config: confidentialSettings },
+  ]);
+  for (const [clientType, patch] of [
+    ["public", { tokenEndpointAuthMethod: "client_secret_basic" }],
+    ["public", { tokenEndpointAuthMethod: "client_secret_post" }],
+    ["public", { pkceRequired: false }],
+    ["confidential", { tokenEndpointAuthMethod: "none" }],
+    ["confidential", { tokenEndpointAuthMethod: null }],
+    ["confidential", { pkceRequired: "false" }],
+    ["confidential", { pkceRequired: null }],
+  ] as const) {
+    const failure = await captureRejection(saveSettings(clientType, patch));
+    expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: "client_sso_config_check" });
+  }
+});
+
 function registeredValues() {
   return harness.sql`
     SELECT username, mobile_phone AS mobile, "wxId", is_delete FROM "user" ORDER BY id

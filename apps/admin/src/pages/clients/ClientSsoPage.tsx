@@ -9,11 +9,14 @@ import { copyTextToClipboard } from "@admin/utils/clipboard";
 import {
   ClientSsoConfigSchema,
   ClientSsoProtocol,
+  getClientSsoTokenEndpointAuthMethod,
+  isClientSsoPkceRequired,
   OidcClientType,
   OidcScope,
+  OidcTokenEndpointAuthMethod,
   SUBJECT_CLAIMS,
 } from "@iam/contracts-core";
-import { Alert, Button, Card, Form, Modal, message, Select, Space, Spin, Tooltip, Typography } from "antd";
+import { Alert, Button, Card, Form, Modal, message, Select, Space, Spin, Switch, Tooltip, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
@@ -25,6 +28,8 @@ type FormValues = {
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   allowedScopes: OidcScope[];
+  tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod;
+  pkceRequired: boolean;
   callbackEndpoints: string[];
   validRedirectUrls: string[];
   subjectClaims: string[];
@@ -57,6 +62,8 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   const mounted = useRef(false);
   const [form] = Form.useForm<FormValues>();
   const protocol = Form.useWatch("protocol", form);
+  const clientType = Form.useWatch("clientType", form);
+  const pkceRequired = Form.useWatch("pkceRequired", form);
 
   const refresh = useCallback(
     async (savedFields: (keyof FormValues)[] = []) => {
@@ -79,6 +86,11 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
           redirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.redirectUris : [],
           postLogoutRedirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.postLogoutRedirectUris : [],
           allowedScopes: config?.protocol === ClientSsoProtocol.Oidc ? config.allowedScopes : [OidcScope.OpenId],
+          tokenEndpointAuthMethod:
+            config?.protocol === ClientSsoProtocol.Oidc && config.clientType === OidcClientType.Confidential
+              ? getClientSsoTokenEndpointAuthMethod(config)
+              : OidcTokenEndpointAuthMethod.ClientSecretBasic,
+          pkceRequired: config?.protocol === ClientSsoProtocol.Oidc ? isClientSsoPkceRequired(config) : true,
           callbackEndpoints: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackEndpoints : [],
           validRedirectUrls: config?.protocol === ClientSsoProtocol.CustomSso ? config.validRedirectUrls : [],
           subjectClaims:
@@ -166,6 +178,9 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
             redirectUris: values.redirectUris,
             postLogoutRedirectUris: values.postLogoutRedirectUris,
             allowedScopes: values.allowedScopes,
+            ...(values.clientType === OidcClientType.Confidential
+              ? { tokenEndpointAuthMethod: values.tokenEndpointAuthMethod, pkceRequired: values.pkceRequired }
+              : {}),
           }
         : {
             protocol: values.protocol,
@@ -186,6 +201,8 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         "redirectUris",
         "postLogoutRedirectUris",
         "allowedScopes",
+        "tokenEndpointAuthMethod",
+        "pkceRequired",
         "callbackEndpoints",
         "validRedirectUrls",
         "subjectClaims",
@@ -267,11 +284,39 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
                         },
                         {
                           value: OidcClientType.Confidential,
-                          label: "Confidential（client_secret_basic + S256）",
+                          label: "Confidential（使用客户端 Secret）",
                         },
                       ]}
                     />
                   </Form.Item>
+                  {clientType === OidcClientType.Confidential && (
+                    <>
+                      <Form.Item name="tokenEndpointAuthMethod" label="令牌端点认证方式">
+                        <Select
+                          options={[
+                            {
+                              value: OidcTokenEndpointAuthMethod.ClientSecretBasic,
+                              label: "client_secret_basic（HTTP Basic，推荐）",
+                            },
+                            {
+                              value: OidcTokenEndpointAuthMethod.ClientSecretPost,
+                              label: "client_secret_post（表单凭据）",
+                            },
+                          ]}
+                        />
+                      </Form.Item>
+                      <Form.Item name="pkceRequired" label="强制 PKCE（S256）" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                      {pkceRequired === false && (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          title="关闭 PKCE 会降低授权码拦截防护能力，仅建议用于暂不支持 PKCE 的存量机密客户端。"
+                        />
+                      )}
+                    </>
+                  )}
                   <Form.Item name="redirectUris" label="登录Redirect URIs">
                     <Select mode="tags" open={false} suffixIcon={null} />
                   </Form.Item>

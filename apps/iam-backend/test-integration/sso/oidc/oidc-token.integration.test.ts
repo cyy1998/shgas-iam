@@ -4,7 +4,7 @@ import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "no
 import { createMaintenanceInventory, createMaintenanceVerifier } from "@backend/identity/session-kernel/maintenance";
 import type { OidcTokenResponse } from "@backend/protocols/oidc/sso";
 import { createOidcClientAuthRateLimiter, OidcExchangeFailure } from "@backend/protocols/oidc/sso";
-import { ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { expireRedisKey, oidcFixture as fixture, type OidcFixtureOptions, useSsoRedis } from "../support/sso-testkit";
 
@@ -158,7 +158,7 @@ for (const confidential of [false, true]) {
       expect(discovery).toMatchObject({
         token_endpoint: "https://iam.example/oidc/token",
         jwks_uri: "https://iam.example/oidc/jwks",
-        token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
+        token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
         id_token_signing_alg_values_supported: ["RS256"],
       });
     } finally {
@@ -502,7 +502,7 @@ test("OIDC client authentication and status precede token parameters and preserv
       [ClientStatus.Disable, 400, "unauthorized_client"],
     ] as const) {
       await f.setClient((value) => ({ ...value, status }));
-      const incomplete = await f.exchange("", { grant_type: "refresh_token", client_secret: "unsupported" });
+      const incomplete = await f.exchange("", { grant_type: "refresh_token" });
       expect(incomplete.status).toBe(httpStatus);
       expect(await incomplete.json()).toMatchObject({ error });
       const valid = await f.exchange(issued.code);
@@ -527,12 +527,23 @@ test("OIDC validates token parameters and grant type before parsing Code or loca
     const restore = await f.scope.corruptRecord(issued.target);
     try {
       for (const code of ["", "malformed", issued.code]) {
+        const duplicate = await f.request("/oidc/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams([
+            ["client_id", f.clientId],
+            ["code", code],
+            ["grant_type", "refresh_token"],
+            ["code_verifier", "v".repeat(43)],
+            ["code_verifier", "v".repeat(43)],
+          ]),
+        });
+        expect(duplicate.status).toBe(400);
+        expect(await duplicate.json()).toMatchObject({
+          error: "invalid_request",
+          error_description: "Invalid token parameters",
+        });
         for (const [parameters, error, description] of [
-          [
-            { grant_type: "refresh_token", client_secret: "unsupported" },
-            "invalid_request",
-            "Invalid token parameters",
-          ],
           [{ grant_type: "" }, "invalid_request", "grant_type is required"],
           [{ grant_type: "refresh_token" }, "unsupported_grant_type", "Only authorization_code is supported"],
         ] as const) {
@@ -563,6 +574,186 @@ test("OIDC required token parameters retain standard errors and Code consumption
       const remains = await f.oidcState.readCode(f.clientId, next.code);
       expect(remains !== null).toBe(parameter === "code" || parameter === "grant_type");
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC client_secret_post requires its configured method and rejects ambiguous or malformed credentials", async () => {
+  const f = await setup();
+  try {
+    const publicCode = await f.authorizeCode();
+    const secret = "current secret:+";
+    expect((await f.exchange(publicCode.code, { client_secret: secret })).status).toBe(401);
+    expect((await f.exchange(publicCode.code)).status).toBe(200);
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return {
+        ...value,
+        ssoConfig: {
+          ...value.ssoConfig,
+          clientType: OidcClientType.Confidential,
+          tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
+        },
+      };
+    });
+    const issued = await f.authorizeCode();
+    const basic = await f.exchange(issued.code, {}, { Authorization: f.basic() });
+    expect(basic.status).toBe(401);
+    expect(basic.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+    const none = await f.exchange(issued.code);
+    expect(none.status).toBe(401);
+    expect(none.headers.has("WWW-Authenticate")).toBe(false);
+    const wrongSecret = await f.exchange(issued.code, { client_secret: "wrong" });
+    expect(wrongSecret.status).toBe(401);
+    expect(wrongSecret.headers.has("WWW-Authenticate")).toBe(false);
+
+    const both = await f.exchange(issued.code, { client_secret: secret }, { Authorization: f.basic() });
+    expect(both.status).toBe(400);
+    expect(await both.json()).toEqual({
+      error: "invalid_request",
+      error_description: "Multiple client authentication methods are not allowed",
+    });
+    const duplicate = await f.request("/oidc/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams([
+        ["client_id", f.clientId],
+        ["client_secret", secret],
+        ["client_secret", secret],
+      ]),
+    });
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.json()).toMatchObject({ error: "invalid_request" });
+    for (const client_secret of ["", "secret\u0000"]) {
+      const malformed = await f.exchange(issued.code, { client_secret });
+      expect(malformed.status).toBe(400);
+      expect(await malformed.json()).toMatchObject({ error: "invalid_request" });
+    }
+    const accepted = await f.exchange(issued.code, { client_secret: secret });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ token_type: "Bearer" });
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC Basic and Post failures share a client and IP rate limit", async () => {
+  const f = await setup({ clientAuthWindowSeconds: 60 });
+  try {
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return {
+        ...value,
+        ssoConfig: {
+          ...value.ssoConfig,
+          clientType: OidcClientType.Confidential,
+          tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
+        },
+      };
+    });
+    const issued = await f.authorizeCode();
+    const ip = { "X-Forwarded-For": "192.0.2.10" };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const denied =
+        attempt % 2 === 0
+          ? await f.exchange(issued.code, { client_secret: "wrong" }, ip)
+          : await f.exchange(issued.code, {}, { ...ip, Authorization: f.basic() });
+      expect(denied.status).toBe(401);
+    }
+    const secret = "current secret:+";
+    const both = await f.exchange(issued.code, { client_secret: secret }, { ...ip, Authorization: f.basic() });
+    expect(both.status).toBe(400);
+    const blocked = await f.exchange(issued.code, { client_secret: secret }, ip);
+    expect(blocked.status).toBe(401);
+    expect(blocked.headers.has("WWW-Authenticate")).toBe(false);
+    expect(f.protocolReports.at(-1)).toMatchObject({ reason: "client_auth_rate_limited" });
+    const accepted = await f.exchange(issued.code, { client_secret: secret }, { "X-Forwarded-For": "192.0.2.11" });
+    expect(accepted.status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC optional PKCE enforces the proof attached to each authorization code", async () => {
+  const f = await setup({ confidential: true });
+  try {
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return { ...value, ssoConfig: { ...value.ssoConfig, pkceRequired: false } };
+    });
+    const parameters = f.parameters();
+    parameters.delete("code_challenge");
+    parameters.delete("code_challenge_method");
+    async function authorizeWithoutPkce() {
+      const response = await f.request(`/oidc/auth?${parameters}`);
+      expect(response.status).toBe(303);
+      return new URL(response.headers.get("Location")!).searchParams.get("code")!;
+    }
+    function exchangeWithoutVerifier(code: string) {
+      return f.request("/oidc/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: f.basic() },
+        body: new URLSearchParams({
+          client_id: f.clientId,
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://rp.example/callback",
+        }),
+      });
+    }
+    const withoutChallenge = await authorizeWithoutPkce();
+    expect((await exchangeWithoutVerifier(withoutChallenge)).status).toBe(200);
+    const unexpected = await f.exchange(await authorizeWithoutPkce());
+    expect(unexpected.status).toBe(400);
+    expect(await unexpected.json()).toMatchObject({ error: "invalid_grant" });
+
+    const missing = await exchangeWithoutVerifier((await f.authorizeCode()).code);
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ error: "invalid_request" });
+    const mismatch = await f.exchange((await f.authorizeCode()).code, { code_verifier: "x".repeat(43) });
+    expect(mismatch.status).toBe(400);
+    expect(await mismatch.json()).toMatchObject({ error: "invalid_grant" });
+    expect((await f.exchange((await f.authorizeCode()).code)).status).toBe(200);
+    const issuedBeforePolicyChange = await authorizeWithoutPkce();
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return { ...value, ssoConfig: { ...value.ssoConfig, pkceRequired: true } };
+    });
+    const policyChange = await exchangeWithoutVerifier(issuedBeforePolicyChange);
+    expect(policyChange.status).toBe(400);
+    expect(await policyChange.json()).toMatchObject({ error: "invalid_grant" });
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  ["http://127.0.0.1/callback", "http://127.0.0.1:49213/callback"],
+  ["http://[::1]/callback?flow=native", "http://[::1]:49213/callback?flow=native"],
+  ["com.example.app:/callback", "com.example.app:/callback"],
+])("OIDC Public native registration %s binds the Code to the requested URI", async (registered, redirectUri) => {
+  const f = await setup();
+  try {
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return { ...value, ssoConfig: { ...value.ssoConfig, redirectUris: [registered] } };
+    });
+    const issued = await f.authorizeCode({ redirect_uri: redirectUri });
+    const wrongRedirect = registered === redirectUri ? `${redirectUri}/other` : redirectUri.replace(":49213", ":49214");
+    const rejected = await f.exchange(issued.code, { redirect_uri: wrongRedirect });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({ error: "invalid_grant" });
+    const next = await f.authorizeCode({ redirect_uri: redirectUri });
+    const accepted = await f.exchange(next.code, { redirect_uri: redirectUri }, { Origin: "null" });
+    expect(accepted.status).toBe(200);
+    expect(accepted.headers.has("Access-Control-Allow-Origin")).toBe(false);
+    const tokens: OidcTokenResponse = await accepted.json();
+    const userInfo = await f.request("/oidc/me", {
+      headers: { Authorization: `Bearer ${tokens.access_token}`, Origin: "null" },
+    });
+    expect(userInfo.status).toBe(200);
+    expect(userInfo.headers.has("Access-Control-Allow-Origin")).toBe(false);
   } finally {
     await f.close();
   }

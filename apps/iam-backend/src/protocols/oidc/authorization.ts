@@ -7,6 +7,8 @@ import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam
 import {
   ClientCodeSchema,
   getClientSsoTokenEndpointAuthMethod,
+  isClientSsoPkceRequired,
+  matchesRegisteredOidcRedirectUri,
   OIDC_FIXED_PROTOCOL_CAPABILITIES,
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
@@ -99,8 +101,8 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         const observedClient = await client(clientId);
         const config = observedClient.ssoConfig;
         const redirectUri = parameters.get("redirect_uri");
-        if (!redirectUri || !config.redirectUris.includes(redirectUri))
-          invalid("redirect_uri must exactly match a registered URI");
+        if (!redirectUri || !matchesRegisteredOidcRedirectUri(config, redirectUri))
+          invalid("redirect_uri must match a registered URI");
         const responseMode = OidcResponseModeSchema.safeParse(parameters.get("response_mode") ?? "query");
         const rawState = parameters.get("state");
         const stateValue =
@@ -130,9 +132,12 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         const allowedScopes = new Set<string>(config.allowedScopes);
         const scopes = requestedScopes.filter((scope) => allowedScopes.has(scope));
         if (!scopes.includes("openid")) reject("invalid_scope", "Requested scope is not allowed");
-        const challenge = parameters.get("code_challenge") ?? "";
-        if (parameters.get("code_challenge_method") !== "S256" || !isValidPkceChallenge(challenge))
+        const challenge = parameters.get("code_challenge");
+        const challengeMethod = parameters.get("code_challenge_method");
+        const usePkce = isClientSsoPkceRequired(config) || challenge !== null || challengeMethod !== null;
+        if (usePkce && (challenge === null || challengeMethod !== "S256" || !isValidPkceChallenge(challenge))) {
           reject("invalid_request", "S256 PKCE is required");
+        }
         const prompts = [...new Set((parameters.get("prompt") ?? "").split(" ").filter(Boolean))];
         if (
           prompts.some((prompt) => prompt !== "none" && prompt !== "login") ||
@@ -151,8 +156,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           scope: scopes.join(" "),
           ...(stateValue === undefined ? {} : { state: stateValue }),
           responseMode: responseMode.data,
-          codeChallenge: challenge,
-          codeChallengeMethod: "S256",
+          ...(challenge === null ? {} : { codeChallenge: challenge, codeChallengeMethod: "S256" }),
           prompt: prompts.join(" "),
           ...(parameters.has("nonce") ? { nonce: parameters.get("nonce")! } : {}),
           ...(maxAge === undefined ? {} : { maxAge }),

@@ -8,7 +8,17 @@ import type { ClientSessionObservation, RevocationResult, SessionKernel } from "
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessDisabledError } from "@backend/identity/subject-access";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
-import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, OidcClientType, SubjectClaim } from "@iam/contracts-core";
+import {
+  ClientCodeSchema,
+  ClientSsoProtocol,
+  ClientStatus,
+  getClientSsoTokenEndpointAuthMethod,
+  isClientSsoPkceRequired,
+  matchesRegisteredOidcOrigin,
+  OidcClientType,
+  OidcTokenEndpointAuthMethod,
+  SubjectClaim,
+} from "@iam/contracts-core";
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
@@ -34,7 +44,7 @@ export interface OidcTokenOptions {
 }
 export interface OidcTokenInput {
   clientId: string;
-  authentication: "none" | "client_secret_basic";
+  authentication: `${OidcTokenEndpointAuthMethod}`;
   clientSecret?: string;
   code: string;
   grantType: string;
@@ -104,7 +114,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
     discovery: (issuer: string) => ({
       token_endpoint: `${issuer}/token`,
       jwks_uri: `${issuer}/jwks`,
-      token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
+      token_endpoint_auth_methods_supported: Object.values(OidcTokenEndpointAuthMethod),
       id_token_signing_alg_values_supported: ["RS256"],
     }),
     forOperation(operation: SubjectAccessOperation, issuer: string) {
@@ -139,24 +149,23 @@ export function createOidcTokens(options: OidcTokenOptions) {
           const snapshotConfig = snapshot.value.ssoConfig;
           const publicClient =
             snapshotConfig?.protocol === ClientSsoProtocol.Oidc && snapshotConfig.clientType === OidcClientType.Public;
-          if (
-            publicClient &&
-            input.origin &&
-            input.origin !== "null" &&
-            snapshotConfig.redirectUris.some((uri) => new URL(uri).origin === input.origin)
-          ) {
+          if (publicClient && matchesRegisteredOidcOrigin(snapshotConfig.redirectUris, input.origin)) {
             input.allowOrigin?.();
           }
+          const requiredMethod =
+            snapshotConfig?.protocol === ClientSsoProtocol.Oidc
+              ? getClientSsoTokenEndpointAuthMethod(snapshotConfig)
+              : OidcTokenEndpointAuthMethod.ClientSecretBasic;
+          if (input.authentication !== requiredMethod) {
+            throw new OidcProtocolError("invalid_client", "Client authentication method is not allowed", 401);
+          }
           if (!publicClient) {
-            if (input.authentication !== "client_secret_basic" || !input.clientSecret)
-              throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
+            if (!input.clientSecret) throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
             const authenticated = await options.credentials.authenticate(input.clientId, input.clientSecret);
             if (!authenticated || authenticated.clientCode !== input.clientId)
               throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
-          } else if (input.authentication !== "none") {
-            throw new OidcProtocolError("invalid_client", "Client authentication method is not allowed", 401);
           }
-          accept(snapshot.value);
+          const config = accept(snapshot.value);
           if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
           if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
           if (input.grantType !== "authorization_code")
@@ -215,11 +224,14 @@ export function createOidcTokens(options: OidcTokenOptions) {
             }
             originalCodeConfirmed = true;
             if (code.issuer !== issuer) throw invalidGrant();
-            if (!input.redirectUri || !input.codeVerifier)
-              throw new OidcProtocolError("invalid_request", "redirect_uri and code_verifier are required");
-            if (input.redirectUri !== code.redirectUri || !verifyPkceS256(input.codeVerifier, code.codeChallenge)) {
+            if (!input.redirectUri) throw new OidcProtocolError("invalid_request", "redirect_uri is required");
+            if (code.codeChallenge !== undefined) {
+              if (!input.codeVerifier) throw new OidcProtocolError("invalid_request", "code_verifier is required");
+              if (!verifyPkceS256(input.codeVerifier, code.codeChallenge)) throw invalidGrant();
+            } else if (input.codeVerifier !== undefined || isClientSsoPkceRequired(config)) {
               throw invalidGrant();
             }
+            if (input.redirectUri !== code.redirectUri) throw invalidGrant();
             const observed = await permitted(target);
             if (
               !matches(code, observed) ||

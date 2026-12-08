@@ -1,6 +1,6 @@
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
-import { OidcScope, OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts-core";
+import { matchesRegisteredOidcOrigin, OidcScope, OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts-core";
 import type {
   EmploymentProfileBase,
   OptionalSubjectClaim,
@@ -41,7 +41,7 @@ export function createOidcUserInfo(options: {
             throw error;
           }
           const { config, token, observation } = resolved;
-          if (origin && origin !== "null" && config.redirectUris.some((uri) => new URL(uri).origin === origin)) {
+          if (matchesRegisteredOidcOrigin(config.redirectUris, origin)) {
             allowOrigin?.();
           }
           const claims: OptionalSubjectClaim[] = [];
