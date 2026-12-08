@@ -77,6 +77,17 @@ export function parseAuditActionMaintenanceCommandEnv(
   const raw = parse(z.object(postgres), source, stderr);
   return { databaseUrl: raw.IAM_OPS_DATABASE_URL };
 }
+export function parseInitializationCommandEnv(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  const raw = parse(
+    RawOpsEnvSchema.extend({ IAM_OPS_PASSWORD_HASH_ROUNDS: intString({ default: 12, min: 4, max: 31 }) }),
+    source,
+    stderr,
+  );
+  return { ...toPostgresCommandEnv(raw), passwordHashRounds: raw.IAM_OPS_PASSWORD_HASH_ROUNDS };
+}
 export function parseUserDocumentPostgresReadinessCommandEnv(
   source: NodeJS.ProcessEnv,
   stderr: CommandContext["stderr"] = process.stderr,

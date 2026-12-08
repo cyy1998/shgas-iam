@@ -296,7 +296,10 @@ function createAuthApiRoutes(options: {
     namespace: env.sessionKernel.namespace,
   });
   const principalSessions = createUserSessionAuthenticationAdapter(kernel, operations);
-  const config = { userSessionTtlSeconds: env.sessionKernel.userSessionTtlSeconds };
+  const config = {
+    userSessionTtlSeconds: env.sessionKernel.userSessionTtlSeconds,
+    cookieSecure: env.sso.cookieSecure,
+  };
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
     resolve: (token) =>
       operations.run(async (operation) => {
@@ -426,6 +429,7 @@ function createAuthApiRoutes(options: {
           });
         }),
       runWithCapability: async (_context, _capability, next) => await next(),
+      cookieSecure: env.sso.cookieSecure,
       retryAfterSeconds,
     }),
   );
@@ -531,6 +535,7 @@ function createAuthApiRoutes(options: {
         binding,
         publicSourceIp,
         ssoOrigin: env.sso.origin,
+        cookieSecure: env.sso.cookieSecure,
       }),
       mobile,
     };

@@ -95,6 +95,7 @@ export function createDatabaseResource(
 function createIntegrationSubjectAccess(
   { kernel, operations }: Pick<ReturnType<typeof createSubjectAccessSessionStack>, "kernel" | "operations">,
   clients: ClientSnapshotReader,
+  retryAfterSeconds: number,
 ) {
   const iamRoots = createIamRootSessionService({ kernel, clients });
 
@@ -119,7 +120,7 @@ function createIntegrationSubjectAccess(
     mapRetryableError: mapRetryableUnavailableError,
     shouldPreserveSessionCookie: (error, clientCode) =>
       clientCode !== "iam" || error instanceof IamRootClientUnauthorizedError,
-    retryAfterSeconds: 3,
+    retryAfterSeconds,
   });
   return { authenticate };
 }
@@ -214,7 +215,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       logger,
       sessionKernel: env.sessionKernel,
     });
-    const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client);
+    const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client, env.http.retryAfterSeconds);
     const delegation = createDelegationService({
       db: primary.db,
       recordAudit: async (tx, event) =>

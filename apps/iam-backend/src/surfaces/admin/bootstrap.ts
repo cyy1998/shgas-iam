@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import process from "node:process";
 import {
   type AdminAuditService,
@@ -171,6 +172,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
     const hrAdministrationScopeResolver = createHrAdministrationScopeResolver({
       db: compositionDb,
       roleAssignmentResolver,
+      adminClientCodes: compositionEnv.auth.adminClientCodes,
     });
     const repositories = createAdminApiRepositories(compositionDb);
     const auditService = createAdminAuditService({ auditRepository: repositories.audit });
@@ -255,13 +257,16 @@ export async function startAdminApi() {
   process.exit(0);
 }
 
-function generateRandomPassword(length = 8) {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  let result = "";
-  for (let i = 0; i < length; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return result;
+function generateRandomPassword(length: number) {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  const digits = "0123456789";
+  const chars = letters + digits;
+  const password = Array.from({ length }, () => chars.charAt(randomInt(chars.length)));
+  const letterIndex = randomInt(length);
+  const digitIndex = (letterIndex + randomInt(1, length)) % length;
+  password[letterIndex] = letters.charAt(randomInt(letters.length));
+  password[digitIndex] = digits.charAt(randomInt(digits.length));
+  return password.join("");
 }
 
 function createAdminApiRuntime(options: {
@@ -274,7 +279,10 @@ function createAdminApiRuntime(options: {
     logger: runtimeLogger,
     redis: runtimeRedis,
     passwordHasher: createPasswordHasher(runtimeEnv.passwordHashRounds),
-    random: { ...createRuntimeRandom(), password: generateRandomPassword },
+    random: {
+      ...createRuntimeRandom(),
+      password: () => generateRandomPassword(runtimeEnv.auth.generatedPasswordLength),
+    },
     clock: createRuntimeClock(),
     config: runtimeEnv,
     clientCache: createClientCacheInvalidationRuntime({ redis: runtimeRedis, logger: runtimeLogger }),

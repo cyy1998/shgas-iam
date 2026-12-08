@@ -100,6 +100,24 @@ test.each([undefined, "", "https://iam.example/oidc"])("SSO API requires an HTTP
   expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_SSO_ORIGIN: value })).toThrow("IAM_SSO_API_SSO_ORIGIN");
 });
 
+test.each([
+  [undefined, undefined, true, false],
+  ["false", undefined, false, false],
+  ["true", undefined, true, true],
+  [undefined, "false", false, false],
+  ["true", "false", true, false],
+  ["false", "true", false, true],
+])("SSO and OIDC resolve their own cookie flag first (%j, %j)", (ssoOverride, oidcOverride, sso, oidc) => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    NODE_ENV: "test",
+    IAM_SSO_API_COOKIE_SECURE: ssoOverride,
+    IAM_SSO_API_OIDC_COOKIE_SECURE: oidcOverride,
+  });
+  expect(env.sso.cookieSecure).toBe(sso);
+  expect(env.oidc.cookieSecure).toBe(oidc);
+});
+
 test.each([undefined, "", " \t "])("SSO API requires a nonblank current JWK value (%j)", (value) => {
   expect(() => parseSsoApiEnv({ ...minimum, IAM_SSO_API_OIDC_CURRENT_JWK_JSON: value })).toThrow(
     "IAM_SSO_API_OIDC_CURRENT_JWK_JSON",

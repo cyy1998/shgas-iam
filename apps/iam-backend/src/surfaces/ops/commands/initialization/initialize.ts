@@ -13,13 +13,13 @@ import {
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
 import {
+  parseInitializationCommandEnv,
   parseOrganizationDocumentBackfillCommandEnv,
   parseUserDocumentCommandEnv,
-  parseUserDocumentPostgresReadinessCommandEnv,
 } from "@backend/surfaces/ops/env";
 import { parseCommandDeadline } from "../deadline-option";
 
-type CreateComposition = (options: { databaseUrl: string; deadlineMs: number }) => {
+type CreateComposition = (options: { databaseUrl: string; deadlineMs: number; passwordHashRounds: number }) => {
   initializeSource: (
     input: InitializationInput,
     secrets: InitializationSecrets,
@@ -36,7 +36,7 @@ async function main(args: string[], createComposition: CreateComposition, contex
   const input = InitializationInputSchema.parse(await Bun.file(values.input).json());
   const secrets = resolveInitializationSecrets(context.env);
   const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
-  const env = parseUserDocumentPostgresReadinessCommandEnv(context.env, context.stderr);
+  const env = parseInitializationCommandEnv(context.env, context.stderr);
   const logger = createCommandLogger(context, env);
   const shutdowns: Array<(reason: string) => void | Promise<void>> = [];
   const result = await runMaintenanceCommandWithLifecycle({
@@ -45,7 +45,11 @@ async function main(args: string[], createComposition: CreateComposition, contex
     shutdown: (reason) =>
       closeMaintenanceResources(shutdowns.map((shutdown) => Promise.resolve().then(() => shutdown(reason)))),
     async run(signal) {
-      const initialization = createComposition({ databaseUrl: env.databaseUrl, deadlineMs });
+      const initialization = createComposition({
+        databaseUrl: env.databaseUrl,
+        deadlineMs,
+        passwordHashRounds: env.passwordHashRounds,
+      });
       shutdowns.push(initialization.close);
       const userEnv = parseUserDocumentCommandEnv(context.env, context.stderr);
       const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);

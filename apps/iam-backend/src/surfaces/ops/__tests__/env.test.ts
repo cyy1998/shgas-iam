@@ -3,12 +3,27 @@ import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-re
 import {
   parseAuditActionMaintenanceCommandEnv,
   parseEmploymentCommandEnv,
+  parseInitializationCommandEnv,
   parseOfflineMaintenanceEnv,
   parseOrganizationDocumentBackfillCommandEnv,
   parseOrganizationDocumentVerifyCommandEnv,
   parseUserDocumentCommandEnv,
   parseUserDocumentPostgresReadinessCommandEnv,
 } from "../env";
+
+test("initialization configures bcrypt cost independently of document maintenance", () => {
+  const source = { IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam" };
+  expect(parseInitializationCommandEnv(source).passwordHashRounds).toBe(12);
+  expect(parseInitializationCommandEnv({ ...source, IAM_OPS_PASSWORD_HASH_ROUNDS: "4" }).passwordHashRounds).toBe(4);
+  for (const rounds of ["3", "32"]) {
+    expect(() =>
+      parseInitializationCommandEnv({ ...source, IAM_OPS_PASSWORD_HASH_ROUNDS: rounds }, { write() {} }),
+    ).toThrow("Invalid Ops configuration");
+  }
+  expect(
+    parseUserDocumentPostgresReadinessCommandEnv({ ...source, IAM_OPS_PASSWORD_HASH_ROUNDS: "invalid" }).databaseUrl,
+  ).toBe(source.IAM_OPS_DATABASE_URL);
+});
 
 test("audit maintenance validates only its PostgreSQL URL and never changes global database configuration", () => {
   const previous = process.env.DATABASE_URL;

@@ -9,7 +9,7 @@ const subjectAccessHttp = createSubjectAccessHttpAdapter();
 
 export interface CreateRootSsoHandlersDeps {
   authentication: { loginWithOa: LoginWithOaUseCase; loginWithWechat: LoginWithWechatUseCase };
-  config: { userSessionTtlSeconds: number };
+  config: { userSessionTtlSeconds: number; cookieSecure: boolean };
 }
 
 export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
@@ -38,7 +38,10 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
         c,
         GLOBAL_SESSION_COOKIE_NAME,
         data.token,
-        buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+        buildGlobalSessionCookieOptions(
+          data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
+          deps.config.cookieSecure,
+        ),
       );
     }
     return c.redirect(
@@ -61,7 +64,10 @@ export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
       c,
       GLOBAL_SESSION_COOKIE_NAME,
       data.token,
-      buildGlobalSessionCookieOptions(data.remainingSeconds ?? deps.config.userSessionTtlSeconds),
+      buildGlobalSessionCookieOptions(
+        data.remainingSeconds ?? deps.config.userSessionTtlSeconds,
+        deps.config.cookieSecure,
+      ),
     );
     return c.redirect(
       buildAuthorizeResumeUrl({

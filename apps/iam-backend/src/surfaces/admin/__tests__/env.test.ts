@@ -43,6 +43,7 @@ describe("admin API environment", () => {
       ...validEnv(),
       IAM_ADMIN_API_PORT: "",
       IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: "",
+      IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH: "",
       IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: "",
       IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: "",
     });
@@ -50,6 +51,7 @@ describe("admin API environment", () => {
     expect(env).toMatchObject({
       port: 30001,
       passwordHashRounds: 10,
+      auth: { generatedPasswordLength: 8 },
       sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
     });
   });
@@ -60,8 +62,16 @@ describe("admin API environment", () => {
     ["IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS", "60s"],
     ["IAM_ADMIN_API_PASSWORD_HASH_ROUNDS", "3"],
     ["IAM_ADMIN_API_PASSWORD_HASH_ROUNDS", "32"],
+    ["IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH", "7"],
+    ["IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH", "65"],
   ])("rejects %s=%s", (key, value) => {
     expect(() => parseAdminApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
+  });
+
+  test("accepts a configured generated password length", () => {
+    expect(
+      parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH: "64" }).auth.generatedPasswordLength,
+    ).toBe(64);
   });
 
   test.each([4, 31])("accepts a bcrypt cost of %i", (cost) => {

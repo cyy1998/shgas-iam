@@ -225,6 +225,46 @@ describe("Auth API environment", () => {
     expect(env.cap).toMatchObject({ siteKey: "iam-sso", secret: "dev-cap-secret-change-me" });
   });
 
+  test.each([undefined, " \t ", "dev-cap-secret-change-me"])(
+    "rejects an unset or development CAP secret in production (%j)",
+    (secret) => {
+      expect(() =>
+        parseAuthApiEnv({
+          ...validEnv(),
+          NODE_ENV: "production",
+          IAM_AUTH_API_CAP_ENABLED: "true",
+          IAM_AUTH_API_CAP_SECRET: secret,
+        }),
+      ).toThrow(
+        "IAM_AUTH_API_CAP_SECRET is required and must not use the development default when CAP is enabled in production",
+      );
+    },
+  );
+
+  test("accepts an explicitly configured CAP secret in production", () => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      NODE_ENV: "production",
+      IAM_AUTH_API_CAP_ENABLED: "true",
+      IAM_AUTH_API_CAP_SECRET: " production-cap-fixture ",
+    });
+    expect(env.cap).toMatchObject({ enabled: true, secret: "production-cap-fixture" });
+  });
+
+  test.each([
+    ["https://iam.example.com", undefined, true],
+    ["http://iam.example.com", undefined, false],
+    ["https://iam.example.com", "false", false],
+    ["http://iam.example.com", "true", true],
+  ])("resolves cookie security for %s with override %j", (origin, override, secure) => {
+    const env = parseAuthApiEnv({
+      ...validEnv(),
+      IAM_AUTH_API_SSO_ORIGIN: origin,
+      IAM_AUTH_API_COOKIE_SECURE: override,
+    });
+    expect(env.sso.cookieSecure).toBe(secure);
+  });
+
   test.each([
     "IAM_AUTH_API_SMS_SIGNATURE_KEY",
     "IAM_AUTH_API_WECHAT_CORP_ID",

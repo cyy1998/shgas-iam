@@ -1,5 +1,6 @@
 import {
   backendEnvFields,
+  intString,
   optionalHostnameString,
   optionalHttpUrlString,
   optionalNonEmptyString,
@@ -15,6 +16,7 @@ const RawEnvSchema = z
     NODE_ENV: backendEnvFields.nodeEnv,
     IAM_INTEGRATION_API_PORT: portString(30005),
     IAM_INTEGRATION_API_HOSTNAME: optionalHostnameString(),
+    IAM_INTEGRATION_API_RETRY_AFTER_SECONDS: intString({ default: 3, min: 1 }),
     IAM_INTEGRATION_API_DATABASE_URL: backendEnvFields.databaseUrl,
     IAM_INTEGRATION_API_REDIS_URL: backendEnvFields.redisUrl,
     IAM_INTEGRATION_API_LOG_LEVEL: backendEnvFields.logLevel,
@@ -44,6 +46,7 @@ export function parseIntegrationApiEnv(source: NodeJS.ProcessEnv = process.env) 
     nodeEnv: raw.NODE_ENV,
     port: raw.IAM_INTEGRATION_API_PORT,
     hostname: raw.IAM_INTEGRATION_API_HOSTNAME,
+    http: { retryAfterSeconds: raw.IAM_INTEGRATION_API_RETRY_AFTER_SECONDS },
     databaseUrl: raw.IAM_INTEGRATION_API_DATABASE_URL,
     redis: raw.IAM_INTEGRATION_API_REDIS_URL,
     log: { level: raw.IAM_INTEGRATION_API_LOG_LEVEL, format: raw.IAM_INTEGRATION_API_LOG_FORMAT },

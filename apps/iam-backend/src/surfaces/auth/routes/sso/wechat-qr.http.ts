@@ -55,6 +55,7 @@ export function createWechatQrDesktopRouter(options: {
   qr: WechatQrDesktopStartUseCase;
   state: Pick<WechatQrState, "readDesktop">;
   ssoOrigin: string;
+  cookieSecure: boolean;
   complete?: WechatQrCompletionUseCase;
   binding?: WechatQrBindingUseCase;
   publicSourceIp: ReturnType<typeof createPublicSourceResolver>;
@@ -63,7 +64,6 @@ export function createWechatQrDesktopRouter(options: {
   const router = createRouter<OpenBindings>();
   registerWechatQrDesktopPaths(router);
   const subjectAccess = createSubjectAccessHttpAdapter();
-  const secure = options.ssoOrigin.startsWith("https:");
   router.use("*", async (c, next) => {
     privateHeaders(c);
     if (c.req.method === "POST") {
@@ -112,7 +112,7 @@ export function createWechatQrDesktopRouter(options: {
           c,
           GLOBAL_SESSION_COOKIE_NAME,
           result.token,
-          buildGlobalSessionCookieOptions(result.remainingSeconds, secure || new URL(c.req.url).protocol === "https:"),
+          buildGlobalSessionCookieOptions(result.remainingSeconds, options.cookieSecure),
         );
       }
       return c.json(resp.ok({ decision: "continue" }));

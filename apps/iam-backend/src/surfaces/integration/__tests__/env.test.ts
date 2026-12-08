@@ -11,14 +11,25 @@ describe("Integration API environment", () => {
     const env = parseIntegrationApiEnv({
       ...baseEnv,
       IAM_INTEGRATION_API_PORT: "",
+      IAM_INTEGRATION_API_RETRY_AFTER_SECONDS: "",
       IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: "",
       IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: "",
     });
 
     expect(env).toMatchObject({
       port: 30005,
+      http: { retryAfterSeconds: 3 },
       sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
     });
+  });
+
+  test("configures a positive retry interval for HTTP dependency failures", () => {
+    expect(
+      parseIntegrationApiEnv({ ...baseEnv, IAM_INTEGRATION_API_RETRY_AFTER_SECONDS: "7" }).http.retryAfterSeconds,
+    ).toBe(7);
+    expect(() => parseIntegrationApiEnv({ ...baseEnv, IAM_INTEGRATION_API_RETRY_AFTER_SECONDS: "0" })).toThrow(
+      "IAM_INTEGRATION_API_RETRY_AFTER_SECONDS",
+    );
   });
 
   test.each([

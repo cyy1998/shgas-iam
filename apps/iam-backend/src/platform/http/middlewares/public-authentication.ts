@@ -26,6 +26,7 @@ export interface PublicAuthenticationDeps<TCapability> {
   shouldPreserveSessionCookie: (error: AuthzUnauthorizedError, clientCode: string) => boolean;
   mapRetryableError?: (error: unknown, options: MapRetryableUnavailableErrorOptions) => unknown;
   retryAfterSeconds: number;
+  cookieSecure?: boolean;
 }
 
 export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthenticationDeps<TCapability>) {
@@ -48,7 +49,11 @@ export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthe
     try {
       await subjectAccessHttp.run(
         c,
-        { clearCookiesOnInvalidSession: sourceCookies, retryAfterSeconds: deps.retryAfterSeconds },
+        {
+          clearCookiesOnInvalidSession: sourceCookies,
+          retryAfterSeconds: deps.retryAfterSeconds,
+          cookieSecure: deps.cookieSecure,
+        },
         () =>
           deps.runWithAuthentication(token, clientCode, async (resolved) => {
             c.set("subjectIdentifier", resolved.authenticationContext.subjectIdentifier);
@@ -65,7 +70,7 @@ export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthe
         sourceCookies.length > 0 &&
         !deps.shouldPreserveSessionCookie(error, clientCode)
       ) {
-        expireSessionCookies(c, sourceCookies);
+        expireSessionCookies(c, sourceCookies, { secure: deps.cookieSecure });
       }
       throw mapRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
     }

@@ -8,6 +8,7 @@ import {
   namespaceString,
   nonEmptyString,
   nonEmptyStringWithDefault,
+  optionalBooleanString,
   optionalHostnameString,
   optionalNonEmptyString,
   parseEnvSchema,
@@ -29,6 +30,9 @@ const smsPepperFormatRule = "must be a non-empty JSON object of key versions map
 const smsActiveKeyRule = "must exist in IAM_AUTH_API_SMS_OTP_PEPPERS_JSON";
 const smsPepperIndependenceRule = "peppers must be distinct from each other, the SMS signature key and the Cap secret";
 const smsQuotaRule = "must be at least IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT";
+const developmentCapSecret = "dev-cap-secret-change-me";
+const productionCapSecretRule =
+  "is required and must not use the development default when CAP is enabled in production";
 const smsKeyVersion = z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/u);
 const smsPepperRecord = z.record(smsKeyVersion, z.string().regex(/^[a-fA-F0-9]{64}$/u));
 
@@ -107,13 +111,14 @@ const RawEnvSchema = z
     NODE_ENV: backendEnvFields.nodeEnv,
     IAM_AUTH_API_REDIS_URL: backendEnvFields.redisUrl,
     IAM_AUTH_API_SSO_ORIGIN: httpOriginString(),
+    IAM_AUTH_API_COOKIE_SECURE: optionalBooleanString(),
     IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: intString({ default: 3, min: 1 }),
     IAM_AUTH_API_LOG_LEVEL: backendEnvFields.logLevel,
     IAM_AUTH_API_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_AUTH_API_CAP_ENABLED: booleanString(false),
     IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED: booleanString(true),
     IAM_AUTH_API_CAP_SITE_KEY: nonEmptyStringWithDefault("iam-sso"),
-    IAM_AUTH_API_CAP_SECRET: nonEmptyStringWithDefault("dev-cap-secret-change-me"),
+    IAM_AUTH_API_CAP_SECRET: optionalNonEmptyString(),
     IAM_AUTH_API_CAP_CHALLENGE_TTL_MS: intString({ default: 10 * 60 * 1000, min: 1 }),
     IAM_AUTH_API_CAP_TOKEN_TTL_SECONDS: intString({ default: 10 * 60, min: 1 }),
     IAM_AUTH_API_HUMAN_VERIFICATION_WINDOW_SECONDS: intString({ default: 10 * 60, min: 1 }),
@@ -129,6 +134,10 @@ const RawEnvSchema = z
     IAM_AUTH_API_OIDC_NAMESPACE: namespaceString("iam:oidc"),
   })
   .superRefine((raw, ctx) => {
+    const capSecret = raw.IAM_AUTH_API_CAP_SECRET ?? developmentCapSecret;
+    if (raw.NODE_ENV === "production" && raw.IAM_AUTH_API_CAP_ENABLED && capSecret === developmentCapSecret) {
+      ctx.addIssue({ code: "custom", path: ["IAM_AUTH_API_CAP_SECRET"], message: productionCapSecretRule });
+    }
     const peppers = raw.IAM_AUTH_API_SMS_OTP_PEPPERS_JSON;
     if (!peppers.has(raw.IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION)) {
       ctx.addIssue({
@@ -138,7 +147,7 @@ const RawEnvSchema = z
       });
     }
     const encodedPeppers = Array.from(peppers.values(), (pepper) => pepper.toString("hex"));
-    const otherSecrets = [raw.IAM_AUTH_API_SMS_SIGNATURE_KEY, raw.IAM_AUTH_API_CAP_SECRET];
+    const otherSecrets = [raw.IAM_AUTH_API_SMS_SIGNATURE_KEY, capSecret];
     if (
       new Set(encodedPeppers).size !== peppers.size ||
       otherSecrets.some(
@@ -263,6 +272,7 @@ export interface Env extends Record<string, unknown> {
   };
   sso: {
     origin: string;
+    cookieSecure: boolean;
     projectionRetryAfterSeconds: number;
   };
 }
@@ -288,7 +298,7 @@ function toApiEnv(raw: RawEnv): Env {
     cap: {
       enabled: raw.IAM_AUTH_API_CAP_ENABLED,
       siteKey: raw.IAM_AUTH_API_CAP_SITE_KEY,
-      secret: raw.IAM_AUTH_API_CAP_SECRET,
+      secret: raw.IAM_AUTH_API_CAP_SECRET ?? developmentCapSecret,
       challengeTtlMs: raw.IAM_AUTH_API_CAP_CHALLENGE_TTL_MS,
       tokenTtlSeconds: raw.IAM_AUTH_API_CAP_TOKEN_TTL_SECONDS,
     },
@@ -338,6 +348,7 @@ function toApiEnv(raw: RawEnv): Env {
     },
     sso: {
       origin: raw.IAM_AUTH_API_SSO_ORIGIN,
+      cookieSecure: raw.IAM_AUTH_API_COOKIE_SECURE ?? raw.IAM_AUTH_API_SSO_ORIGIN.startsWith("https:"),
       projectionRetryAfterSeconds: raw.IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS,
     },
   };
@@ -353,6 +364,7 @@ export function parseAuthApiEnv(source: NodeJS.ProcessEnv = process.env): Env {
         smsActiveKeyRule,
         smsPepperIndependenceRule,
         smsQuotaRule,
+        productionCapSecretRule,
         activeLoginCredentialKeyRule,
         loginCredentialNonceTtlRule,
         wechatQrMobileOriginRule,

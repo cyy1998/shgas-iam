@@ -1,5 +1,6 @@
 import {
   backendEnvFields,
+  intString,
   optionalHostnameString,
   parseEnvSchema,
   portString,
@@ -22,6 +23,7 @@ function listString(defaultValue: string) {
 const RawEnvSchema = z.object({
   IAM_ADMIN_API_DATABASE_URL: backendEnvFields.databaseUrl,
   IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: backendEnvFields.passwordHashRounds,
+  IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH: intString({ default: 8, min: 8, max: 64 }),
   IAM_ADMIN_API_HOSTNAME: optionalHostnameString(),
   IAM_ADMIN_API_PORT: portString(30001),
   NODE_ENV: backendEnvFields.nodeEnv,
@@ -49,6 +51,7 @@ export interface Env extends Record<string, unknown> {
   };
   auth: {
     adminClientCodes: string[];
+    generatedPasswordLength: number;
   };
   sessionKernel: {
     namespace: string;
@@ -71,6 +74,7 @@ function toAdminApiEnv(raw: RawEnv): Env {
     },
     auth: {
       adminClientCodes: raw.IAM_ADMIN_API_ADMIN_CLIENT_CODES,
+      generatedPasswordLength: raw.IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH,
     },
     sessionKernel: {
       namespace: raw.IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE,

@@ -25,6 +25,7 @@ const RawEnvSchema = z.object({
   IAM_SSO_API_REDIS_URL: backendEnvFields.redisUrl,
   IAM_SSO_API_LOGIN_ENDPOINT: rootRelativePathString("/portal/login"),
   IAM_SSO_API_SSO_ORIGIN: httpOriginString(),
+  IAM_SSO_API_COOKIE_SECURE: optionalBooleanString(),
   IAM_SSO_API_AUTHORIZATION_ENDPOINT: rootRelativePathString("/sso/authorize"),
   IAM_SSO_API_LOGOUT_ENDPOINT: rootRelativePathString("/sso/logout"),
   IAM_SSO_API_THIRDPARTY_OA_ENDPOINT: rootRelativePathString("/sso/thirdparty/oa"),
@@ -76,11 +77,16 @@ export function parseSsoApiEnv(source: NodeJS.ProcessEnv = process.env) {
       continuationTtlSeconds: raw.IAM_SSO_API_OIDC_CONTINUATION_TTL_SECONDS,
       tokenTtlSeconds: raw.IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS,
       logoutConfirmationTtlSeconds: raw.IAM_SSO_API_OIDC_LOGOUT_CONFIRMATION_TTL_SECONDS,
-      cookieSecure: raw.IAM_SSO_API_OIDC_COOKIE_SECURE ?? raw.NODE_ENV === "production",
+      cookieSecure:
+        raw.IAM_SSO_API_OIDC_COOKIE_SECURE ?? raw.IAM_SSO_API_COOKIE_SECURE ?? raw.NODE_ENV === "production",
     },
     sso: {
       loginEndpoint: raw.IAM_SSO_API_LOGIN_ENDPOINT,
       origin: raw.IAM_SSO_API_SSO_ORIGIN,
+      cookieSecure:
+        raw.IAM_SSO_API_COOKIE_SECURE ??
+        raw.IAM_SSO_API_OIDC_COOKIE_SECURE ??
+        raw.IAM_SSO_API_SSO_ORIGIN.startsWith("https:"),
       authorizationEndpoint: raw.IAM_SSO_API_AUTHORIZATION_ENDPOINT,
       logoutEndpoint: raw.IAM_SSO_API_LOGOUT_ENDPOINT,
       thirdPartyOAEndpoint: raw.IAM_SSO_API_THIRDPARTY_OA_ENDPOINT,

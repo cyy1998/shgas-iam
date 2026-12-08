@@ -17,6 +17,7 @@ import type { DeliveryRouteHandler } from "./sso.type";
 const subjectAccessHttp = createSubjectAccessHttpAdapter();
 export function createLocalSessionAuthzHandler(deps: {
   authorizeLocalSession: (token: string, clientCode: string) => Promise<string>;
+  cookieSecure: boolean;
   retryAfterSeconds: number;
 }) {
   const authz: DeliveryRouteHandler<"authz"> = async (c) => {
@@ -40,6 +41,7 @@ export function createLocalSessionAuthzHandler(deps: {
         c,
         {
           clearCookiesOnInvalidSession: localSessionCookie === undefined ? [] : [localSessionCookieName],
+          cookieSecure: deps.cookieSecure,
         },
         async () => {
           try {
@@ -57,7 +59,7 @@ export function createLocalSessionAuthzHandler(deps: {
         !(error instanceof CustomSsoRequestMismatchError) &&
         localSessionCookie !== undefined
       ) {
-        expireSessionCookies(c, [localSessionCookieName]);
+        expireSessionCookies(c, [localSessionCookieName], { secure: deps.cookieSecure });
       }
       throw error;
     }

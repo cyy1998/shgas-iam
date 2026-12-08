@@ -182,7 +182,11 @@ export function createEmploymentVerifyCommandComposition(databaseUrl: string) {
   };
 }
 
-export function createInitializationCommandComposition(options: { databaseUrl: string; deadlineMs: number }) {
+export function createInitializationCommandComposition(options: {
+  databaseUrl: string;
+  deadlineMs: number;
+  passwordHashRounds: number;
+}) {
   const postgres = createMaintenancePostgresResources({
     databaseUrl: options.databaseUrl,
     deadlineMs: options.deadlineMs,
@@ -190,7 +194,7 @@ export function createInitializationCommandComposition(options: { databaseUrl: s
   });
   return {
     initializeSource: (input: InitializationInput, secrets: InitializationSecrets) =>
-      initializeSourceFacts(postgres.db, input, secrets),
+      initializeSourceFacts(postgres.db, input, secrets, { passwordHashRounds: options.passwordHashRounds }),
     close: postgres.close,
   };
 }

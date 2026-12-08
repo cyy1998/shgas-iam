@@ -1,6 +1,6 @@
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import type { DbClient } from "@backend/platform/db";
-import { employments, organizationClosures, organizations } from "@backend/platform/db/schema/public";
+import { clients, employments, organizationClosures, organizations } from "@backend/platform/db/schema/public";
 import { EmploymentStatus, OrganizationLevel } from "@iam/contracts-core";
 import { and, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -17,27 +17,27 @@ export interface HrAdministrationScopeResolver {
 export interface CreateHrAdministrationScopeResolverDeps {
   db: DbClient;
   roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoles">;
+  adminClientCodes?: readonly string[];
 }
 
-const HR_ADMIN_CLIENT_CODE = "iam-admin";
 const HR_ADMIN_ROLE_CODE = "iam:hr-admin";
 const scopedOrganization = alias(organizations, "hr_scope_organization");
 
-export function createHrAdministrationScopeResolver(
-  deps: CreateHrAdministrationScopeResolverDeps,
-): HrAdministrationScopeResolver {
+export function createHrAdministrationScopeResolver({
+  db,
+  roleAssignmentResolver,
+  adminClientCodes = ["iam-admin"],
+}: CreateHrAdministrationScopeResolverDeps): HrAdministrationScopeResolver {
   return {
     async resolveForActor(userId) {
-      const client = await deps.db.query.clients.findFirst({
-        columns: { id: true },
-        where: {
-          clientCode: HR_ADMIN_CLIENT_CODE,
-          isDelete: false,
-        },
-      });
-      if (!client) return null;
+      if (adminClientCodes.length === 0) return null;
+      const adminClients = await db
+        .select({ id: clients.id })
+        .from(clients)
+        .where(and(inArray(clients.clientCode, adminClientCodes), eq(clients.isDelete, false)));
+      if (adminClients.length === 0) return null;
 
-      const employmentRows = await deps.db
+      const employmentRows = await db
         .select({ id: employments.id, organizationId: employments.orgId })
         .from(employments)
         .where(
@@ -49,20 +49,22 @@ export function createHrAdministrationScopeResolver(
         );
       if (employmentRows.length === 0) return null;
 
-      const rolesByEmployment = await deps.roleAssignmentResolver.resolveEffectiveRoles({
-        employmentIds: employmentRows.map((employment) => employment.id),
-        clientId: client.id,
-      });
+      const employmentIds = employmentRows.map((employment) => employment.id);
+      const rolesByAdminClient = await Promise.all(
+        adminClients.map(({ id }) => roleAssignmentResolver.resolveEffectiveRoles({ employmentIds, clientId: id })),
+      );
       const carrierOrganizationIds = uniqueSorted(
         employmentRows
           .filter((employment) =>
-            rolesByEmployment.get(employment.id)?.some((role) => role.roleCode === HR_ADMIN_ROLE_CODE),
+            rolesByAdminClient.some((roles) =>
+              roles.get(employment.id)?.some((role) => role.roleCode === HR_ADMIN_ROLE_CODE),
+            ),
           )
           .map((employment) => employment.organizationId),
       );
       if (carrierOrganizationIds.length === 0) return null;
 
-      const rootRows = await deps.db
+      const rootRows = await db
         .select({
           carrierOrganizationId: organizationClosures.descendantId,
           rootOrganizationId: organizations.id,
@@ -88,7 +90,7 @@ export function createHrAdministrationScopeResolver(
       const rootOrganizationIds = uniqueSorted(
         carrierOrganizationIds.flatMap((id) => [...(rootsByCarrier.get(id) ?? [])]),
       );
-      const scopeRows = await deps.db
+      const scopeRows = await db
         .select({ organizationId: scopedOrganization.id })
         .from(organizationClosures)
         .innerJoin(scopedOrganization, eq(organizationClosures.descendantId, scopedOrganization.id))

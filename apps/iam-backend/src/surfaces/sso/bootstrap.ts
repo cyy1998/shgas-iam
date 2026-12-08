@@ -162,6 +162,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
         ssoOrigin: env.sso.origin,
       },
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
+      cookieSecure: env.sso.cookieSecure,
       clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({ redis, namespace: env.sessionKernel.namespace }),
       trustProxy: env.oidc.trustProxy,
     });
@@ -175,6 +176,8 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       },
       issuer: `${env.sso.origin}/oidc`,
       secureCookies: env.oidc.cookieSecure,
+      rootSessionCookieSecure: env.sso.cookieSecure,
+      retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
       trustProxy: env.oidc.trustProxy,
       clientAuthRateLimiter: createOidcClientAuthRateLimiter({ redis, namespace: env.oidc.namespace }),
       tokens: { credentials, signing, tokenTtlSeconds: env.oidc.tokenTtlSeconds },
@@ -220,6 +223,8 @@ export interface OidcCompositionOptions {
   trustProxy: boolean;
   issuer: string;
   secureCookies: boolean;
+  rootSessionCookieSecure?: boolean;
+  retryAfterSeconds?: number;
   loginEndpoint: string;
   logger: {
     warn: (context: object, message: string) => void;
@@ -245,6 +250,8 @@ export function createOidcComposition(options: OidcCompositionOptions) {
       clientAuthRateLimiter: options.clientAuthRateLimiter,
       issuer: options.issuer,
       secureCookies: options.secureCookies,
+      rootSessionCookieSecure: options.rootSessionCookieSecure,
+      retryAfterSeconds: options.retryAfterSeconds,
       loginEndpoint: options.loginEndpoint,
       reportProtocolFailure: (failure) =>
         logger[failure.outcome === "unavailable" ? "error" : "warn"](
@@ -296,6 +303,7 @@ export interface CustomSsoCompositionOptions {
   logger: Pick<CustomSsoLoggerPort, "warn">;
   loginEndpoint: string;
   retryAfterSeconds: number;
+  cookieSecure?: boolean;
   clientAuthRateLimiter: CustomSsoClientAuthRateLimiter;
   trustProxy: boolean;
   listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
@@ -304,7 +312,7 @@ export interface CustomSsoCompositionOptions {
 
 export function createCustomSsoComposition(options: CustomSsoCompositionOptions) {
   const { kernel, clients, redis, namespace } = options.authorization;
-  const { operations, retryAfterSeconds } = options;
+  const { operations, retryAfterSeconds, cookieSecure = false } = options;
   const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
     subjectFacts: options.subjectFacts,
     assertPermission: (operation, subjectIdentifier) =>
@@ -346,6 +354,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     operations,
     logger: options.logger,
     loginEndpoint: options.loginEndpoint,
+    cookieSecure,
     retryAfterSeconds,
   });
   router.openapi(routes.authorize, handlers.authorize);
@@ -358,6 +367,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
         loginEndpoint: options.loginEndpoint,
         projectionRetryAfterSeconds: retryAfterSeconds,
         managedOrigins: options.endpoints ? [options.endpoints.ssoOrigin] : [],
+        cookieSecure,
       },
       clients,
       redirectUrls,
@@ -382,6 +392,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   deliveryRouter.openapi(
     routes.authz,
     createLocalSessionAuthzHandler({
+      cookieSecure,
       retryAfterSeconds,
       authorizeLocalSession: (token, client) =>
         operations.run((operation) => customAccess.forOperation(operation).authorizeLocalSession(token, client)),
@@ -400,6 +411,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
           await deliver(resolved);
         }),
       runWithCapability: delivery.runWithCapability,
+      cookieSecure,
       retryAfterSeconds,
     }),
   );

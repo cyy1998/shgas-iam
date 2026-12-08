@@ -37,6 +37,7 @@ function desktopFixture() {
     qr: { startDesktop },
     state: { readDesktop: unreachable },
     ssoOrigin,
+    cookieSecure: true,
     complete: { execute: unreachable },
     binding: {
       authorize,
