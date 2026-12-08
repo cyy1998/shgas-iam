@@ -5,6 +5,7 @@ import {
   resolveOptionalPermittedRootSession,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
+import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
 import { createOidcState, digest, type OidcStateRedis } from "./state";
@@ -59,11 +60,11 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
             return outcome.observation;
           case "absent":
           case "disabled":
+          case "unauthorized":
             return null;
           case "corrupt":
             throw new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
           case "storage_error":
-          case "unauthorized":
             throw outcome.error;
           case "denied":
             if (failOnIdentityMismatch && outcome.error.reason === "identity_mismatch") {
@@ -84,11 +85,15 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
         continuation,
         async inspectLoginContinuation(handle: string, browser: OidcBrowserInput) {
           const { saved, observedClient } = await continuation(handle, browser);
+          const parent = await root(browser.globalSessionToken, true);
+          const reauth =
+            parent !== null && needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent);
           return {
             clientCode: saved.authorization.clientId,
             clientName: observedClient.clientName,
             expiresAt: saved.expiresAt,
-            root: await root(browser.globalSessionToken, true),
+            root: reauth ? null : parent,
+            ...(reauth ? { existingSessionToken: browser.globalSessionToken } : {}),
           };
         },
         async prepareWechatQrCompletion(

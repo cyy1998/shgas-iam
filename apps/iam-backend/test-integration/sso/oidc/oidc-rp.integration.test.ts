@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import * as rp from "openid-client";
 import { createOidcRpFixture } from "./oidc-rp.fixture";
@@ -35,20 +36,50 @@ const scenarios = [
   ["internal confidential without logout parameters", "internal", "confidential", "none"],
   ["external public with logout state", "external", "public", "state-only"],
   ["external confidential with a logout hint", "external", "confidential", "hint-only"],
+  ["external public with client_id and logout state", "external", "public", "client-id"],
+  ["external Confidential Post without PKCE", "external", "confidential-post", "normal"],
 ] as const;
 
 test.each(scenarios)(
   "independent openid-client validates %s",
   async (_name, entry, clientType, logoutMode) => {
-    const identity = await candidate.createIdentity();
+    const post = clientType === "confidential-post";
+    const identity = await candidate.createIdentity(
+      post
+        ? {
+            confidentialSettings: {
+              tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
+              pkceRequired: false,
+            },
+          }
+        : {},
+    );
     let sharedJwks: unknown;
     for (const origin of new Set(Object.values(candidate.origins))) {
-      const discoveryResponse = await fetch(`${origin}/oidc/.well-known/openid-configuration`);
+      const discoveryUrl = `${origin}/oidc/.well-known/openid-configuration`;
+      const discoveryResponse = await fetch(discoveryUrl);
       expect(discoveryResponse.status).toBe(200);
       const metadata = await discoveryResponse.json();
       expect(metadata).toMatchObject({
         issuer: `${origin}/oidc`,
         authorization_response_iss_parameter_supported: true,
+        grant_types_supported: ["authorization_code"],
+        claims_supported: [
+          "sub",
+          "iss",
+          "aud",
+          "exp",
+          "iat",
+          "auth_time",
+          "nonce",
+          "amr",
+          "preferred_username",
+          "name",
+          "phone_number",
+          "iam:custom_attributes",
+          "iam:employments",
+          "iam:authorization",
+        ],
       });
       for (const endpoint of [
         "authorization_endpoint",
@@ -60,6 +91,21 @@ test.each(scenarios)(
         expect(new URL(metadata[endpoint]).origin).toBe(origin);
       const jwksResponse = await fetch(metadata.jwks_uri);
       expect(jwksResponse.status).toBe(200);
+      for (const response of [discoveryResponse, jwksResponse]) {
+        expect(response.headers.get("Cache-Control")).toBe("public, max-age=300");
+        expect(response.headers.has("Pragma")).toBe(false);
+      }
+      for (const url of [discoveryUrl, metadata.jwks_uri]) {
+        const preflight = await fetch(url, {
+          method: "OPTIONS",
+          headers: { Origin: "https://rp.example", "Access-Control-Request-Method": "GET" },
+        });
+        expect(preflight.status).toBe(204);
+        expect(preflight.headers.get("Cache-Control")).toBe("public, max-age=300");
+        expect(preflight.headers.has("Pragma")).toBe(false);
+        expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
+        expect(preflight.headers.get("Vary")).toBe("Origin");
+      }
       const jwks = await jwksResponse.json();
       expect(jwks.keys.length).toBeGreaterThan(0);
       if (sharedJwks) expect(jwks).toEqual(sharedJwks);
@@ -74,21 +120,25 @@ test.each(scenarios)(
       new URL(`${origin}/oidc`),
       clientId,
       {
-        token_endpoint_auth_method: clientType === "public" ? "none" : "client_secret_basic",
+        token_endpoint_auth_method:
+          clientType === "public" ? "none" : post ? "client_secret_post" : "client_secret_basic",
       },
-      clientType === "public" ? rp.None() : rp.ClientSecretBasic(identity.secret),
+      clientType === "public"
+        ? rp.None()
+        : post
+          ? rp.ClientSecretPost(identity.secret)
+          : rp.ClientSecretBasic(identity.secret),
       { execute: [rp.allowInsecureRequests, rp.enableNonRepudiationChecks] },
     );
     const verifier = rp.randomPKCECodeVerifier();
     const nonce = rp.randomNonce();
-    const state = rp.randomState();
+    const state = clientType === "public" ? undefined : rp.randomState();
     const authorize = rp.buildAuthorizationUrl(config, {
       redirect_uri: redirectUri,
-      scope: "openid profile phone",
-      state,
+      scope: "openid profile phone email offline_access",
+      ...(state === undefined ? {} : { state }),
       nonce,
-      code_challenge: await rp.calculatePKCECodeChallenge(verifier),
-      code_challenge_method: "S256",
+      ...(post ? {} : { code_challenge: await rp.calculatePKCECodeChallenge(verifier), code_challenge_method: "S256" }),
     });
     const loginRedirect = await browserRequest(authorize);
     expect(loginRedirect.status).toBe(302);
@@ -108,18 +158,21 @@ test.each(scenarios)(
     expect(resume.status).toBe(303);
     const callback = new URL(resume.headers.get("location")!);
     expect(callback.searchParams.get("iss")).toBe(`${origin}/oidc`);
+    expect(callback.searchParams.get("state")).toBe(state ?? null);
     const tokens = await rp.authorizationCodeGrant(config, callback, {
-      pkceCodeVerifier: verifier,
+      ...(post ? {} : { pkceCodeVerifier: verifier }),
       expectedNonce: nonce,
-      expectedState: state,
+      ...(state === undefined ? {} : { expectedState: state }),
       idTokenExpected: true,
     });
+    expect(tokens.scope).toBe("openid profile phone");
     const claims = tokens.claims();
     expect(claims).toMatchObject({
       sub: identity.subjectIdentifier,
       iss: `${origin}/oidc`,
       aud: clientId,
       nonce,
+      amr: ["pwd"],
       name: "Conformance User",
       preferred_username: identity.username,
     });
@@ -141,9 +194,11 @@ test.each(scenarios)(
     });
     const logoutState = rp.randomState();
     const logoutParameters: Record<string, string> = {};
+    const redirectsToRp = logoutMode === "normal" || logoutMode === "client-id";
     if (logoutMode === "normal" || logoutMode === "hint-only") logoutParameters.id_token_hint = tokens.id_token!;
-    if (logoutMode === "normal") logoutParameters.post_logout_redirect_uri = redirectUri;
-    if (logoutMode === "normal" || logoutMode === "state-only") logoutParameters.state = logoutState;
+    if (logoutMode === "client-id") logoutParameters.client_id = clientId;
+    if (redirectsToRp) logoutParameters.post_logout_redirect_uri = redirectUri;
+    if (redirectsToRp || logoutMode === "state-only") logoutParameters.state = logoutState;
     const logoutUrl = rp.buildEndSessionUrl(config, logoutParameters);
     const confirmation = await browserRequest(logoutUrl);
     expect(confirmation.status).toBe(200);
@@ -156,12 +211,19 @@ test.each(scenarios)(
       body: new URLSearchParams({ xsrf: xsrf!, logout: "yes" }),
     });
     expect(logout.status).toBe(303);
-    if (logoutMode !== "normal") expect(logout.headers.get("location")).toBe("/oidc/session/end/success");
+    if (!redirectsToRp) expect(logout.headers.get("location")).toBe("/oidc/session/end/success");
     const postLogout = new URL(logout.headers.get("location")!, origin);
     expect(`${postLogout.origin}${postLogout.pathname}`).toBe(
-      logoutMode === "normal" ? redirectUri : `${origin}/oidc/session/end/success`,
+      redirectsToRp ? redirectUri : `${origin}/oidc/session/end/success`,
     );
-    expect(postLogout.searchParams.get("state")).toBe(logoutMode === "normal" ? logoutState : null);
+    expect(postLogout.searchParams.get("state")).toBe(redirectsToRp ? logoutState : null);
+    if (redirectsToRp) {
+      const repeat = await browserRequest(logoutUrl);
+      expect(repeat.status).toBe(303);
+      expect(repeat.headers.get("location")).toBe(postLogout.href);
+      expect(repeat.headers.getSetCookie()).toEqual([]);
+      expect(await repeat.text()).toBe("");
+    }
     let rejected: unknown;
     try {
       await rp.fetchUserInfo(config, tokens.access_token, identity.subjectIdentifier);
@@ -173,10 +235,81 @@ test.each(scenarios)(
   45000,
 );
 
+test("an independent RP observes fresh ID Tokens without losing sibling tokens until the browser changes accounts", async () => {
+  const firstAccount = await candidate.createIdentity();
+  const secondAccount = await candidate.createIdentity();
+  const origin = candidate.origins.external;
+  const { cookies, request } = createBrowserRequest();
+  const login = async (fixtureLoginKey: string) => {
+    const response = await request(`${origin}/__fixture/login`, {
+      method: "POST",
+      headers: { "X-Fixture-Login-Key": fixtureLoginKey },
+    });
+    expect(response.status).toBe(200);
+  };
+  async function authorize(clientId: string, fixtureLoginKey: string, prompt: "none" | "login") {
+    const config = await rp.discovery(new URL(`${origin}/oidc`), clientId, undefined, rp.None(), {
+      execute: [rp.allowInsecureRequests, rp.enableNonRepudiationChecks],
+    });
+    const verifier = rp.randomPKCECodeVerifier();
+    const nonce = rp.randomNonce();
+    const response = await request(
+      rp.buildAuthorizationUrl(config, {
+        redirect_uri: redirectUri,
+        scope: "openid profile",
+        nonce,
+        prompt,
+        code_challenge: await rp.calculatePKCECodeChallenge(verifier),
+        code_challenge_method: "S256",
+      }),
+    );
+    const location = response.headers.get("Location");
+    if (!location) throw new Error("Expected an authorization redirect");
+    let callback = new URL(location, origin);
+    if (prompt === "login") {
+      expect(response.status).toBe(302);
+      expect(callback.pathname).toBe("/login");
+      const guard = await request(`${origin}/oidc/login-guard${callback.search}`);
+      expect(await guard.json()).toMatchObject({ decision: "login", reauth: true });
+      await login(fixtureLoginKey);
+      const resume = await request(`${origin}/oidc/resume${callback.search}`);
+      const resumedLocation = resume.headers.get("Location");
+      if (!resumedLocation) throw new Error("Expected a callback after reauthentication");
+      callback = new URL(resumedLocation);
+    }
+    expect(callback.searchParams.get("code")).toBeTruthy();
+    return await rp.authorizationCodeGrant(config, callback, {
+      pkceCodeVerifier: verifier,
+      expectedNonce: nonce,
+      idTokenExpected: true,
+    });
+  }
+  const readUserInfo = (token: string) => fetch(`${origin}/oidc/me`, { headers: { Authorization: `Bearer ${token}` } });
+
+  await login(firstAccount.fixtureLoginKey);
+  const root = cookies.get("global_session");
+  const sibling = await authorize(firstAccount.publicClientId, firstAccount.fixtureLoginKey, "none");
+  await Bun.sleep(1100);
+  const fresh = await authorize(secondAccount.publicClientId, firstAccount.fixtureLoginKey, "login");
+  expect(cookies.get("global_session")).toBe(root);
+  expect(fresh.claims()).toMatchObject({ sub: firstAccount.subjectIdentifier, amr: ["pwd"] });
+  expect(Number(fresh.claims()?.auth_time)).toBeGreaterThan(Number(sibling.claims()?.auth_time));
+  expect((await readUserInfo(sibling.access_token)).status).toBe(200);
+
+  const switched = await authorize(secondAccount.publicClientId, secondAccount.fixtureLoginKey, "login");
+  expect(cookies.get("global_session")).not.toBe(root);
+  expect(switched.claims()).toMatchObject({ sub: secondAccount.subjectIdentifier, amr: ["pwd"] });
+  expect((await readUserInfo(sibling.access_token)).status).toBe(401);
+  expect((await readUserInfo(fresh.access_token)).status).toBe(401);
+  expect((await readUserInfo(switched.access_token)).status).toBe(200);
+}, 45000);
+
 test.each(["internal", "external"] as const)(
   "independent openid-client validates interactive and silent admission errors at the %s issuer",
   async (entry) => {
-    const identity = await candidate.createIdentity({ field: "username", op: "eq", value: "another-user" });
+    const identity = await candidate.createIdentity({
+      publicClientAdmissionFilter: { field: "username", op: "eq", value: "another-user" },
+    });
     const origin = candidate.origins[entry];
     const config = await rp.discovery(
       new URL(`${origin}/oidc`),

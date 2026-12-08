@@ -23,7 +23,7 @@ const redisHarness = useSsoRedis();
 test("UserInfo real GET/POST and form Bearer transport retain standard errors and registered Client CORS", async () => {
   const f = await userInfoFixture(redisHarness());
   try {
-    const issued = await f.issue();
+    const issued = await f.issue("openid profile phone iam:employments iam:authorization");
     for (const method of ["GET", "POST"]) {
       const result = await f.me(issued.access_token, method, { Origin: "https://rp.example" });
       expect(result.status).toBe(200);
@@ -38,6 +38,7 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
       expect(result.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
       expect(result.headers.get("Access-Control-Allow-Credentials")).toBeNull();
       expect(result.headers.get("Cache-Control")).toBe("no-store");
+      expect(result.headers.get("Pragma")).toBe("no-cache");
     }
     const form = await f.request("/oidc/me", {
       method: "POST",
@@ -45,6 +46,9 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
       body: new URLSearchParams({ access_token: issued.access_token }),
     });
     expect(form.status).toBe(200);
+    const publicUnregistered = await f.me(issued.access_token, "GET", { Origin: "https://unregistered.example" });
+    expect(publicUnregistered.status).toBe(200);
+    expect(publicUnregistered.headers.get("Access-Control-Allow-Origin")).toBeNull();
     await f.setClient((value) => ({
       ...value,
       ssoConfig:
@@ -55,10 +59,13 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
     const confidential = await f.me(issued.access_token, "GET", { Origin: "https://rp.example" });
     expect(confidential.status).toBe(200);
     expect(confidential.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
-    const denied = await f.me(issued.access_token, "GET", { Origin: "https://evil.example" });
-    expect(denied.status).toBe(400);
-    expect(await denied.json()).toMatchObject({ error: "invalid_request" });
-    expect(denied.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    for (const origin of ["https://unregistered.example", "null"]) {
+      const response = await f.me(issued.access_token, "GET", { Origin: origin });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ sub: f.subjectIdentifier });
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(response.headers.get("Vary")).toBe("Origin");
+    }
     const preflight = await f.request("/oidc/me", {
       method: "OPTIONS",
       headers: {
@@ -116,16 +123,18 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
   }
 });
 
-test("UserInfo current added and removed scopes affect old Tokens, preserve ID Token and no lifecycle renewal", async () => {
+test("UserInfo intersects granted and current scopes without renewing the Token or session", async () => {
   const f = await userInfoFixture(redisHarness());
   try {
-    await f.scopes([OidcScope.OpenId]);
-    const issued = await f.issue();
+    const subjectOnly = await f.issue();
+    const first = await f.me(subjectOnly.access_token);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ sub: f.subjectIdentifier });
+    expect(f.state.factReads).toBe(0);
+    await f.scopes([OidcScope.OpenId, OidcScope.Profile]);
+    const issued = await f.issue("openid profile");
     const originalToken = await f.oidcState.readToken(issued.access_token);
     const originalSession = await f.scope.inspect(issued.target);
-    const first = await f.me(issued.access_token);
-    expect(await first.json()).toEqual({ sub: f.subjectIdentifier });
-    expect(f.state.factReads).toBe(1);
     await f.scopes([
       OidcScope.OpenId,
       OidcScope.Profile,
@@ -135,27 +144,23 @@ test("UserInfo current added and removed scopes affect old Tokens, preserve ID T
     ]);
     const before = { reads: f.state.reads, acquisitions: f.state.acquisitions };
     const added = await f.me(issued.access_token);
-    expect(await added.json()).toMatchObject({
+    expect(await added.json()).toEqual({
       sub: f.subjectIdentifier,
+      preferred_username: "test",
       name: "测试",
-      phone_number: "17721462865",
-      "iam:employments": [],
-      "iam:authorization": { roles: [] },
     });
     expect(f.state.reads - before.reads).toBe(1);
     expect(f.state.acquisitions - before.acquisitions).toBe(1);
-    await f.scopes([OidcScope.OpenId]);
+    await f.scopes([OidcScope.OpenId, OidcScope.Phone]);
     f.state.factFailure = true;
-    const unavailable = await f.me(issued.access_token);
-    expect(unavailable.status).toBe(503);
-    expect(await unavailable.json()).toMatchObject({ error: "temporarily_unavailable" });
-    f.state.factFailure = false;
     const removed = await f.me(issued.access_token);
+    expect(removed.status).toBe(200);
     expect(await removed.json()).toEqual({ sub: f.subjectIdentifier });
     expect(await f.oidcState.readToken(issued.access_token)).toEqual(originalToken);
     expect(await f.scope.inspect(issued.target)).toEqual(originalSession);
     const idClaims = JSON.parse(Buffer.from(issued.id_token.split(".")[1]!, "base64url").toString());
-    expect(Object.keys(idClaims).sort()).toEqual(["aud", "auth_time", "exp", "iat", "iss", "sub"]);
+    expect(idClaims).toMatchObject({ name: "测试", preferred_username: "test" });
+    expect(idClaims).not.toHaveProperty("phone_number");
   } finally {
     await f.close();
   }
@@ -256,7 +261,7 @@ for (const failure of ["clientFailure", "factFailure", "permission"] as const) {
   test(`UserInfo ${failure} remains transient and preserves reusable Token`, async () => {
     const f = await userInfoFixture(redisHarness());
     try {
-      const issued = await f.issue();
+      const issued = await f.issue("openid profile");
       if (failure === "permission") f.state.permission = "unknown";
       else f.state[failure] = true;
       const response = await f.me(issued.access_token);
@@ -296,7 +301,7 @@ test("UserInfo preserves an observed in-flight request and rejects next request 
     },
   });
   try {
-    const issued = await f.issue();
+    const issued = await f.issue("openid iam:authorization");
     const response = f.me(issued.access_token);
     await ready;
     f.state.permission = "disabled";
@@ -360,7 +365,7 @@ test("UserInfo maps published employment wire and isolates two Clients authoriza
       [first, "a"],
       [other, "b"],
     ]) {
-      const issued = await f.issue("openid", client);
+      const issued = await f.issue("openid iam:employments iam:authorization", client);
       const value = await (await f.me(issued.access_token)).json();
       expect(value["iam:authorization"]).toEqual({
         employments: [

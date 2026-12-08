@@ -83,7 +83,7 @@ it.each([
     fields: { 请输入手机号: "17721462865", 验证码: "001234" },
   },
 ])(
-  "blocks switching from $label during login and restores it after closing QR",
+  "keeps the reauthentication notice and restores $label after switching to QR",
   async ({ mode, label, endpoint, clientName, clientLabel, fields }) => {
     const pending = Promise.withResolvers<void>();
     const submit = vi.fn(async () => {
@@ -95,7 +95,9 @@ it.each([
       return new HttpResponse(null, { status: 503 });
     });
     server.use(
-      http.get("*/oidc/login-guard", () => HttpResponse.json({ decision: "login", clientCode: "expense", clientName })),
+      http.get("*/oidc/login-guard", () =>
+        HttpResponse.json({ decision: "login", clientCode: "expense", clientName, reauth: true }),
+      ),
       http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: true })),
       http.post(`*/api/iam/auth/login/${endpoint}`, submit),
       http.post("*/api/iam/auth/wechat-qr", startQr),
@@ -103,6 +105,8 @@ it.each([
     renderSsoApp(`/portal/login?oidcReturn=${handle}&loginType=${mode}`);
     const qr = await screen.findByRole("button", { name: "企业微信扫码登录" });
     expect(screen.getByText(clientLabel, { selector: ".client-name" })).toBeVisible();
+    const notice = `「${clientLabel}」要求重新验证身份，请选择一种登录方式继续。`;
+    expect(screen.getByText(notice)).toBeVisible();
     for (const [placeholder, value] of Object.entries(fields)) {
       fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
     }
@@ -121,6 +125,7 @@ it.each([
     fireEvent.click(error.getByRole("button", { name: /确\s*定|知道了/ }));
     fireEvent.click(qr);
     await waitFor(() => expect(startQr).toHaveBeenCalledOnce());
+    expect(screen.getByText(notice)).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: "账号登录" }));
     expect(tab()).toHaveAttribute("aria-selected", "true");
   },

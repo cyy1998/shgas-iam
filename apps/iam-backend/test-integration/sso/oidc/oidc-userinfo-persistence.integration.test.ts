@@ -79,8 +79,6 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     resources.registerCleanup(() => f.close());
     const otherClientCode = "other-app";
     f.addClient(otherClientCode);
-    const issued = await f.issue();
-    const otherIssued = await f.issue("openid", otherClientCode);
     const [user] = await pg.db
       .insert(users)
       .values({
@@ -162,6 +160,8 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
       { entityType: "position", code: "grade", valueType: "number", displayName: "职级" },
     ]);
     await publishUserDocument(pg.db, user.id);
+    const issued = await f.issue("openid profile iam:employments iam:authorization");
+    const otherIssued = await f.issue("openid iam:authorization", otherClientCode);
     const first = await f.me(issued.access_token);
     expect(first.status).toBe(200);
     const firstPayload = await first.json();
@@ -274,12 +274,19 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     expect(refreshedPayload["iam:employments"][0].position).not.toHaveProperty("customAttributes");
     const otherInfo = await f.me(otherIssued.access_token);
     expect(otherInfo.status).toBe(200);
-    expect(await otherInfo.json()).toMatchObject({
+    expect(await otherInfo.json()).toEqual({
+      sub: f.subjectIdentifier,
       "iam:authorization": {
         roles: ["global:reviewer", "global:shared", "other-bridge", "other-role"],
         employments: [
-          { position: { code: "position" }, roles: ["global:reviewer", "global:shared", "other-bridge", "other-role"] },
-          { position: { code: "secondary" }, roles: ["global:shared"] },
+          expect.objectContaining({
+            position: expect.objectContaining({ code: "position" }),
+            roles: ["global:reviewer", "global:shared", "other-bridge", "other-role"],
+          }),
+          expect.objectContaining({
+            position: expect.objectContaining({ code: "secondary" }),
+            roles: ["global:shared"],
+          }),
         ],
       },
     });
@@ -294,14 +301,18 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     expect(claims).not.toHaveProperty("iam:authorization");
     expect(claims).not.toHaveProperty("iam:custom_attributes");
     expect(claims).not.toHaveProperty("roles");
+    const profileToken = await f.issue("openid profile");
+    expect(await (await f.me(profileToken.access_token)).json()).toEqual({
+      sub: f.subjectIdentifier,
+      preferred_username: "published",
+      name: "较新发布资料",
+      "iam:custom_attributes": { worksite: "office" },
+    });
 
     await f.scopes([OidcScope.OpenId]);
     const trimmed = await f.me(issued.access_token);
     expect(trimmed.status).toBe(200);
-    expect(await trimmed.json()).toEqual({
-      sub: f.subjectIdentifier,
-      "iam:custom_attributes": { worksite: "office" },
-    });
+    expect(await trimmed.json()).toEqual({ sub: f.subjectIdentifier });
     await f.scopes([OidcScope.OpenId, OidcScope.Profile, OidcScope.IamAuthorization]);
     const key = [...ownedKeys][0]!;
     await cleanup.set(key, "{broken");
@@ -317,10 +328,9 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
       .where(eq(customAttributeDefinitions.code, "worksite"));
     const withoutUserAttributes = await publishUserDocument(pg.db, user.id, "3");
     await cache.write(createDocumentFactsCacheRecord(withoutUserAttributes));
-    await f.scopes([OidcScope.OpenId]);
-    const onlySub = await f.me(issued.access_token);
-    expect(onlySub.status).toBe(200);
-    expect(await onlySub.json()).toEqual({ sub: f.subjectIdentifier });
+    const withoutAttributes = await f.me(issued.access_token);
+    expect(withoutAttributes.status).toBe(200);
+    expect(await withoutAttributes.json()).not.toHaveProperty("iam:custom_attributes");
 
     await cleanup.del(key);
     await pg.sql`UPDATE user_document SET role_keys = ARRAY['drift'] WHERE user_id = ${user.id}`;

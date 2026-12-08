@@ -1,8 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
+import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import {
+  CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
   parseRedisValueWithTime,
+  SAVE_CODE_TOMBSTONE_LUA,
+  SET_PX_WITH_TIME_NX_LUA,
   SET_PXAT_NX_LUA,
+  TAKE_CODE_LUA,
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
@@ -14,26 +19,52 @@ const acceptedSchema = z
     redirectUrl: z.url(),
     callbackEndpoint: z.url(),
     state: z.string().optional(),
+    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN).optional(),
+    codeChallengeMethod: z.literal("S256").optional(),
+    prompt: z.enum(["none", "login"]).optional(),
+    maxAge: z.number().int().nonnegative().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ codeChallenge, codeChallengeMethod }) => (codeChallenge === undefined) === (codeChallengeMethod === undefined),
+  );
 export type AcceptedAuthorization = z.infer<typeof acceptedSchema>;
-export const codeRecordSchema = acceptedSchema
-  .extend({
+export const codeRecordSchema = acceptedSchema.safeExtend({
+  version: z.literal(1),
+  protocol: z.literal("custom_sso"),
+  codeId: ContinuationHandleSchema,
+  userSessionId: z.uuid(),
+  clientSessionId: z.uuid(),
+  userSessionInstance: z.uuid(),
+  clientSessionInstance: z.uuid(),
+  issuedAt: z.number().int().nonnegative(),
+  expiresAt: z.number().int().positive(),
+});
+export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
+const codeTombstoneSchema = z
+  .object({
     version: z.literal(1),
-    protocol: z.literal("custom_sso"),
-    codeId: ContinuationHandleSchema,
-    userSessionId: z.uuid(),
-    clientSessionId: z.uuid(),
-    userSessionInstance: z.uuid(),
-    clientSessionInstance: z.uuid(),
-    issuedAt: z.number().int().nonnegative(),
+    tokenDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     expiresAt: z.number().int().positive(),
   })
   .strict();
-export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
-export const continuationSchema = acceptedSchema
-  .extend({ browserDigest: z.string().regex(/^[a-f0-9]{64}$/u), expiresAt: z.number().int().positive() })
-  .strict();
+const takeCodeResultSchema = z.tuple([
+  z.enum(["code", "replayed", "missing"]),
+  z.string(),
+  z.number().int().nonnegative(),
+]);
+const pendingAuthorizationSchema = acceptedSchema.safeExtend({
+  reauthFrom: z
+    .object({ userSessionId: z.uuid(), instance: z.uuid(), authTime: z.number().int().nonnegative() })
+    .strict()
+    .optional(),
+});
+type PendingAuthorization = z.infer<typeof pendingAuthorizationSchema>;
+export const continuationSchema = pendingAuthorizationSchema.safeExtend({
+  browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+  expiresAt: z.number().int().positive(),
+});
+
 export const randomHandle = () => randomBytes(32).toString("base64url");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -47,30 +78,48 @@ export function parseAuthorizationCode(code: string) {
   return { codeId, userSessionId, clientSessionId };
 }
 
-/** All state is owned by this protocol. No legacy namespace or consumed record is read. */
+type CodeLocator = NonNullable<ReturnType<typeof parseAuthorizationCode>>;
+
+export function codeDigest(clientCode: string, { codeId, userSessionId, clientSessionId }: CodeLocator) {
+  return digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]));
+}
+
+/** The protocol owns these records. Each Code key includes its Client and both session IDs. */
 export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: string) {
   const { prefix, execute } = createCustomSsoStateRedis(redis, namespace);
-  const codeKey = (clientCode: string, userSessionId: string, clientSessionId: string, codeId: string) =>
-    `${prefix}code:${digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]))}`;
+  const codeKey = (clientCode: string, locator: CodeLocator) => `${prefix}code:${codeDigest(clientCode, locator)}`;
   const continuationKey = (handle: string) => `${prefix}continuation:${digest(handle)}`;
   return {
-    async consumeCode(record: CustomSsoCodeRecord) {
-      const key = codeKey(record.clientCode, record.userSessionId, record.clientSessionId, record.codeId);
-      const result = await execute(
-        `local v=redis.call('GET',KEYS[1]); if not v then return 'missing' end; if v~=ARGV[1] then return 'changed' end; local t=redis.call('TIME'); if tonumber(ARGV[2])<=t[1]*1000+math.floor(t[2]/1000) then return 'missing' end; redis.call('DEL',KEYS[1]); return 'consumed'`,
-        key,
-        JSON.stringify(record),
-        String(record.expiresAt),
-      );
-      if (result !== "consumed" && result !== "missing" && result !== "changed")
+    async takeCode(clientCode: string, locator: CodeLocator) {
+      const keyDigest = codeDigest(clientCode, locator);
+      const result = await execute(TAKE_CODE_LUA, [`${prefix}code:${keyDigest}`, `${prefix}code-used:${keyDigest}`]);
+      try {
+        const [kind, raw, now] = takeCodeResultSchema.parse(result);
+        if (kind === "code") return { kind, raw, now } as const;
+        if (kind === "replayed") {
+          const tombstone = codeTombstoneSchema.parse(JSON.parse(raw));
+          if (tombstone.expiresAt > now) return { kind, tokenDigest: tombstone.tokenDigest } as const;
+        }
+        return { kind: "missing" } as const;
+      } catch {
         throw new CustomSsoStateUnavailableError("corrupt");
-      return result;
+      }
+    },
+    async saveCodeTombstone(record: CustomSsoCodeRecord, tokenDigest: string) {
+      const value = codeTombstoneSchema.parse({ version: 1, tokenDigest, expiresAt: record.expiresAt });
+      const result = await execute(
+        SAVE_CODE_TOMBSTONE_LUA,
+        `${prefix}code-used:${codeDigest(record.clientCode, record)}`,
+        JSON.stringify(value),
+        String(value.expiresAt),
+      );
+      if (result !== "OK" && result !== "expired") throw new CustomSsoStateUnavailableError();
     },
     async saveCode(record: CustomSsoCodeRecord) {
       const value = codeRecordSchema.parse(record);
       const result = await execute(
         SET_PXAT_NX_LUA,
-        codeKey(value.clientCode, value.userSessionId, value.clientSessionId, value.codeId),
+        codeKey(value.clientCode, value),
         JSON.stringify(value),
         String(value.expiresAt),
       );
@@ -80,10 +129,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
       const locator = parseAuthorizationCode(code);
       if (!locator) return null;
       const { codeId, userSessionId, clientSessionId } = locator;
-      const raw = await execute(
-        "return redis.call('GET', KEYS[1])",
-        codeKey(clientCode, userSessionId, clientSessionId, codeId),
-      );
+      const raw = await execute("return redis.call('GET', KEYS[1])", codeKey(clientCode, locator));
       if (raw === null) return null;
       try {
         const record = codeRecordSchema.parse(JSON.parse(String(raw)));
@@ -100,19 +146,13 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
         throw new CustomSsoStateUnavailableError("corrupt");
       }
     },
-    async saveContinuation(accepted: AcceptedAuthorization, browserBinding: string, ttlSeconds: number) {
+    async saveContinuation(pending: PendingAuthorization, browserBinding: string, ttlSeconds: number) {
       const handle = randomHandle();
+      const value = pendingAuthorizationSchema.parse(pending);
       const result = await execute(
-        `
-local t = redis.call('TIME')
-local value = cjson.decode(ARGV[1])
-value.expiresAt = t[1]*1000 + math.floor(t[2]/1000) + tonumber(ARGV[2])
-local saved = redis.call('SET', KEYS[1], cjson.encode(value), 'PX', ARGV[2], 'NX')
-if saved then return 'OK' end
-return nil
-`,
+        SET_PX_WITH_TIME_NX_LUA,
         continuationKey(handle),
-        JSON.stringify({ ...acceptedSchema.parse(accepted), browserDigest: digest(browserBinding) }),
+        JSON.stringify({ ...value, browserDigest: digest(browserBinding) }),
         String(ttlSeconds * 1000),
       );
       if (result !== "OK") throw new CustomSsoStateUnavailableError();
@@ -134,23 +174,7 @@ return nil
     },
     async consumeContinuation(handle: string, browserBinding: string) {
       if (!ContinuationHandleSchema.safeParse(handle).success || !browserBinding) return false;
-      const result = await execute(
-        `
-local raw = redis.call('GET', KEYS[1])
-if not raw then return 0 end
-local ok, value = pcall(cjson.decode, raw)
-if not ok or type(value) ~= 'table' or type(value.expiresAt) ~= 'number' or type(value.browserDigest) ~= 'string' then
-  return -1
-end
-local t = redis.call('TIME')
-if value.browserDigest ~= ARGV[1] or value.expiresAt <= t[1]*1000 + math.floor(t[2]/1000) then
-  return 0
-end
-return redis.call('DEL', KEYS[1])
-`,
-        continuationKey(handle),
-        digest(browserBinding),
-      );
+      const result = await execute(CAS_DEL_WITH_TIME_LUA, continuationKey(handle), digest(browserBinding));
       if (result !== 0 && result !== 1) throw new CustomSsoStateUnavailableError("corrupt");
       return result === 1;
     },

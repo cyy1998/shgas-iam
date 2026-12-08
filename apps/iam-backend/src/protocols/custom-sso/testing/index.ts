@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createMaintenanceInventory, createMaintenanceRemoval } from "@backend/identity/session-kernel/maintenance";
 import Redis from "ioredis";
-import { createCustomSsoState } from "../protocol/state";
+import { codeDigest, createCustomSsoState } from "../protocol/state";
 import { createCustomSsoTokenState, tokenDigest } from "../protocol/token-state";
 
 export * from "../internal/audit";
@@ -39,21 +39,29 @@ export async function createCustomSsoRedisTestScope(url: string, trackStop?: (st
   }
   const namespace = `test:custom:${randomUUID()}`;
   const prefix = `${namespace}:custom-sso:v1:`;
-  type Action = "consume" | "saveToken" | "removeToken";
+  type Action = "consume" | "saveToken" | "saveTombstone" | "removeToken" | "revokeToken";
   let fault: { after: boolean; action?: Action } | undefined;
-  let interception: { action: "consume" | "saveToken"; callback: () => Promise<void> } | undefined;
+  let interception: { action: Action; callback: () => Promise<void>; before?: boolean } | undefined;
+  function actionFor(script: string, key: string | undefined): Action | undefined {
+    if (script.includes("GETDEL")) return "consume";
+    if (script.includes("return 'removed'")) return "removeToken";
+    if (key?.startsWith(`${prefix}code-used:`)) return "saveTombstone";
+    if (key?.startsWith(`${prefix}token:`)) {
+      if (script.includes("'NX'")) return "saveToken";
+      if (script === "return redis.call('DEL',KEYS[1])") return "revokeToken";
+    }
+  }
   const adapter = {
     async eval(script: string, keyCount: number, ...args: string[]) {
-      const action = script.includes("return 'consumed'")
-        ? "consume"
-        : script.includes("return 'removed'")
-          ? "removeToken"
-          : args[0]?.startsWith(`${prefix}token:`) && script.includes("'NX'")
-            ? "saveToken"
-            : undefined;
+      const action = actionFor(script, args[0]);
       const current = fault && (!fault.action || fault.action === action) ? fault : undefined;
       if (current) fault = undefined;
       if (current && !current.after) throw new Error("Injected protocol state transport failure");
+      if (interception?.before && interception.action === action) {
+        const callback = interception.callback;
+        interception = undefined;
+        await callback();
+      }
       const result = await redis.eval(script, keyCount, ...args);
       if (interception && interception.action === action) {
         const callback = interception.callback;
@@ -74,8 +82,11 @@ export async function createCustomSsoRedisTestScope(url: string, trackStop?: (st
     failAction(action: Action, after = false) {
       fault = { after, action };
     },
-    afterAction(action: "consume" | "saveToken", callback: () => Promise<void>) {
+    afterAction(action: Action, callback: () => Promise<void>) {
       interception = { action, callback };
+    },
+    beforeAction(action: Action, callback: () => Promise<void>) {
+      interception = { action, callback, before: true };
     },
     namespace,
     inspectCode: state.readCode,
@@ -126,13 +137,13 @@ export async function createCustomSsoRedisTestScope(url: string, trackStop?: (st
     async corruptCode(clientCode: string, code: string) {
       const record = await state.readCode(clientCode, code);
       if (!record) throw new Error("Code fixture missing");
-      const key = `${namespace}:custom-sso:v1:code:${tokenDigest(JSON.stringify([clientCode, record.userSessionId, record.clientSessionId, record.codeId]))}`;
+      const key = `${prefix}code:${codeDigest(clientCode, record)}`;
       await redis.set(key, "broken", "KEEPTTL");
     },
     async replaceCode(clientCode: string, code: string, patch: object) {
       const record = await state.readCode(clientCode, code);
       if (!record) throw new Error("Code fixture missing");
-      const key = `${namespace}:custom-sso:v1:code:${tokenDigest(JSON.stringify([clientCode, record.userSessionId, record.clientSessionId, record.codeId]))}`;
+      const key = `${prefix}code:${codeDigest(clientCode, record)}`;
       await redis.set(key, JSON.stringify({ ...record, ...patch }), "KEEPTTL");
     },
     close,

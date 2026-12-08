@@ -1,12 +1,22 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
+import { isValidPkceChallenge } from "@backend/platform/runtime/pkce";
+import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
-import { ClientCodeSchema, getClientSsoTokenEndpointAuthMethod, OIDC_SUPPORTED_SCOPES } from "@iam/contracts-core";
+import {
+  ClientCodeSchema,
+  getClientSsoTokenEndpointAuthMethod,
+  isClientSsoPkceRequired,
+  matchesRegisteredOidcRedirectUri,
+  OIDC_FIXED_PROTOCOL_CAPABILITIES,
+  OIDC_SUPPORTED_SCOPES,
+} from "@iam/contracts-core";
 import { z } from "zod";
 import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
 import { OidcProtocolError } from "./errors";
+import type { OidcHintVerificationPort } from "./signing";
 import type { AcceptedAuthorization, OidcStateRedis } from "./state";
 import { digest, randomHandle } from "./state";
 
@@ -22,6 +32,7 @@ export interface OidcAuthorizationOptions {
   namespace: string;
   codeTtlSeconds: number;
   continuationTtlSeconds: number;
+  hintVerification?: OidcHintVerificationPort;
   admission: {
     evaluate(input: ApplicationAdmissionInput): Promise<ApplicationAdmissionResult>;
   };
@@ -35,6 +46,10 @@ type AdmissionPolicy = Pick<ClientSnapshotValue, "admissionEnabled" | "admission
 
 function invalid(description: string): never {
   throw new OidcProtocolError("invalid_request", description);
+}
+
+function callbackParameters(issuer: string, state: string | undefined) {
+  return { iss: issuer, ...(state === undefined ? {} : { state }) };
 }
 
 function hasFirstLoginProof(
@@ -77,6 +92,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           "code_challenge_method",
           "prompt",
           "max_age",
+          "id_token_hint",
           "request",
           "request_uri",
           "registration",
@@ -89,70 +105,86 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         const observedClient = await client(clientId);
         const config = observedClient.ssoConfig;
         const redirectUri = parameters.get("redirect_uri");
-        if (!redirectUri || !config.redirectUris.includes(redirectUri))
-          invalid("redirect_uri must exactly match a registered URI");
+        if (!redirectUri || !matchesRegisteredOidcRedirectUri(config, redirectUri))
+          invalid("redirect_uri must match a registered URI");
         const responseMode = OidcResponseModeSchema.safeParse(parameters.get("response_mode") ?? "query");
-        const stateValue = parameters.get("state") ?? undefined;
+        const rawState = parameters.get("state");
+        const stateValue =
+          // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters from the request.
+          rawState !== null && rawState.trim().length > 0 && !/[\x00-\x1F\x7F]/u.test(rawState) ? rawState : undefined;
         function reject(error: string, description: string): never {
           throw new OidcProtocolError(error, description, 400, {
             redirectUri: redirectUri!,
             responseMode: responseMode.success ? responseMode.data : "query",
             parameters: {
-              iss: issuer,
+              ...callbackParameters(issuer, stateValue),
               error,
               error_description: description,
-              ...(stateValue ? { state: stateValue } : {}),
             },
           });
         }
+        if (rawState !== null && stateValue === undefined)
+          reject("invalid_request", "state must be non-blank and contain no control characters");
         if (!responseMode.success) reject("unsupported_response_mode", "Unsupported response_mode");
         for (const key of ["request", "request_uri", "registration"]) {
           if (parameters.has(key)) reject(`${key}_not_supported`, `${key} is not supported`);
         }
         if (parameters.get("response_type") !== "code")
           reject("unsupported_response_type", "Only response_type=code is supported");
-        if (!stateValue?.trim()) reject("invalid_request", "A non-empty state is required");
-        const scopes = [...new Set((parameters.get("scope") ?? "").split(" ").filter(Boolean))].filter(
-          (scope) => scope !== "offline_access",
-        );
+        const requestedScopes = [...new Set((parameters.get("scope") ?? "").split(" ").filter(Boolean))];
+        if (!requestedScopes.includes("openid")) reject("invalid_scope", "Requested scope must include openid");
         const allowedScopes = new Set<string>(config.allowedScopes);
-        if (!scopes.includes("openid") || scopes.some((scope) => !allowedScopes.has(scope)))
-          reject("invalid_scope", "Requested scope is not allowed");
-        const challenge = parameters.get("code_challenge") ?? "";
-        if (parameters.get("code_challenge_method") !== "S256" || !/^[\w.~-]{43,128}$/u.test(challenge))
+        const scopes = requestedScopes.filter((scope) => allowedScopes.has(scope));
+        if (!scopes.includes("openid")) reject("invalid_scope", "Requested scope is not allowed");
+        const challenge = parameters.get("code_challenge");
+        const challengeMethod = parameters.get("code_challenge_method");
+        const usePkce = isClientSsoPkceRequired(config) || challenge !== null || challengeMethod !== null;
+        if (usePkce && (challenge === null || challengeMethod !== "S256" || !isValidPkceChallenge(challenge))) {
           reject("invalid_request", "S256 PKCE is required");
-        const prompts = [...new Set((parameters.get("prompt") ?? "").split(" ").filter(Boolean))];
-        if (
-          prompts.some((prompt) => prompt !== "none" && prompt !== "login") ||
-          (prompts.includes("none") && prompts.length > 1)
-        ) {
+        }
+        const prompts = [...new Set((parameters.get("prompt") ?? "").split(" "))].filter(
+          (prompt) => prompt === "none" || prompt === "login" || prompt === "consent" || prompt === "select_account",
+        );
+        if (prompts.includes("none") && prompts.length > 1) {
           reject("invalid_request", "Unsupported prompt combination");
         }
+        if (prompts.includes("consent")) reject("consent_required", "Interactive consent is not supported");
+        if (prompts.includes("select_account"))
+          reject("account_selection_required", "Account selection is not supported");
         const rawMaxAge = parameters.get("max_age");
         const maxAge = rawMaxAge === null ? undefined : Number(rawMaxAge);
-        if (maxAge !== undefined && (!Number.isSafeInteger(maxAge) || maxAge < 0))
+        if (rawMaxAge !== null && (!/^(?:0|[1-9]\d*)$/u.test(rawMaxAge) || !Number.isSafeInteger(maxAge)))
           reject("invalid_request", "max_age must be a non-negative integer");
+        const rawHint = parameters.get("id_token_hint");
+        let hintedSubject: string | undefined;
+        if (rawHint !== null) {
+          if (!rawHint || !options.hintVerification) reject("invalid_request", "Invalid id_token_hint");
+          try {
+            const hint = await options.hintVerification.verifyLogoutHint(rawHint, issuer);
+            hintedSubject = hint.subjectIdentifier;
+          } catch {
+            reject("invalid_request", "Invalid id_token_hint");
+          }
+        }
         const accepted: AcceptedAuthorization = {
           issuer,
           clientId,
           redirectUri,
           scope: scopes.join(" "),
-          state: stateValue,
+          ...(stateValue === undefined ? {} : { state: stateValue }),
           responseMode: responseMode.data,
-          codeChallenge: challenge,
-          codeChallengeMethod: "S256",
+          ...(challenge === null ? {} : { codeChallenge: challenge, codeChallengeMethod: "S256" }),
           prompt: prompts.join(" "),
           ...(parameters.has("nonce") ? { nonce: parameters.get("nonce")! } : {}),
           ...(maxAge === undefined ? {} : { maxAge }),
         };
-        return { accepted, observedClient };
+        return { accepted, observedClient, hintedSubject };
       }
       function needsReauthentication(accepted: AcceptedAuthorization, observed: UserSessionObservation) {
         return (
           accepted.prompt.split(" ").includes("login") ||
           accepted.maxAge === 0 ||
-          (accepted.maxAge !== undefined &&
-            observed.observedAt - observed.userSession.authTime > accepted.maxAge * 1000)
+          (accepted.maxAge !== undefined && isAuthenticationTooOld(accepted.maxAge, observed))
         );
       }
       function loginRequired(
@@ -166,10 +198,9 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             redirectUri: accepted.redirectUri,
             responseMode: accepted.responseMode,
             parameters: {
-              iss: accepted.issuer,
+              ...callbackParameters(accepted.issuer, accepted.state),
               error: "login_required",
               error_description: "Fresh authentication is required",
-              state: accepted.state,
             },
           },
         };
@@ -190,7 +221,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           redirectUri: accepted.redirectUri,
           responseMode: accepted.responseMode,
         };
-        const context = { iss: accepted.issuer, state: accepted.state };
+        const context = callbackParameters(accepted.issuer, accepted.state);
         if (outcome === "no-match") {
           return {
             kind: "denied",
@@ -215,6 +246,10 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           parameters: { ...context, error, error_description: description },
         });
       }
+      async function consume(resume?: { handle: string; browserBinding: string }) {
+        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding)))
+          invalid("Login request has already been used");
+      }
       async function completeAuthorization(
         accepted: AcceptedAuthorization,
         parent: UserSessionObservation,
@@ -222,11 +257,10 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         resume?: { handle: string; browserBinding: string },
       ): Promise<OidcAuthorizationResult> {
         const denied = await checkAdmission(accepted, parent, policy);
-        // Keep the continuation available after a transient admission failure.
-        // A definitive outcome must still win the existing one-time consumption.
-        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding)))
-          invalid("Login request has already been used");
-        if (denied) return denied;
+        if (denied) {
+          await consume(resume);
+          return denied;
+        }
 
         const opened = await sessions.openClientSession(parent, {
           clientId: accepted.clientId,
@@ -240,11 +274,16 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           throw new OidcProtocolError(error, description, 503, {
             redirectUri: accepted.redirectUri,
             responseMode: accepted.responseMode,
-            parameters: { iss: accepted.issuer, error, error_description: description, state: accepted.state },
+            parameters: {
+              ...callbackParameters(accepted.issuer, accepted.state),
+              error,
+              error_description: description,
+            },
           });
         }
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
+        await consume(resume);
         const { userSession, clientSession } = opened.value;
         const codeId = randomHandle();
         await state.saveCode({
@@ -265,26 +304,33 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             redirectUri: accepted.redirectUri,
             responseMode: accepted.responseMode,
             parameters: {
-              iss: accepted.issuer,
+              ...callbackParameters(accepted.issuer, accepted.state),
               code: `${codeId}.${userSession.userSessionId}.${clientSession.clientSessionId}`,
-              state: accepted.state,
             },
           },
         };
       }
       return {
         async authorize(parameters: URLSearchParams, browser: OidcBrowserInput): Promise<OidcAuthorizationResult> {
-          const { accepted, observedClient } = await accept(parameters);
+          const { accepted, observedClient, hintedSubject } = await accept(parameters);
           const parent = await root(browser.globalSessionToken);
-          if (parent) {
-            if (needsReauthentication(accepted, parent)) return loginRequired(accepted);
+          if (
+            parent &&
+            !needsReauthentication(accepted, parent) &&
+            (hintedSubject === undefined || hintedSubject === parent.userSession.subjectIdentifier)
+          ) {
             return await completeAuthorization(accepted, parent, observedClient);
           }
-          if (accepted.prompt.split(" ").includes("none"))
-            return loginRequired(accepted, Boolean(browser.globalSessionToken));
+          const clearGlobalSessionCookie = !parent && Boolean(browser.globalSessionToken);
+          if (accepted.prompt === "none") return loginRequired(accepted, clearGlobalSessionCookie);
+          const reauthFrom = parent && {
+            userSessionId: parent.userSession.userSessionId,
+            instance: parent.userSession.instance,
+            authTime: parent.userSession.authTime,
+          };
           const browserBinding = browser.browserBinding || randomHandle();
           const handle = await state.saveContinuation(
-            { authorization: accepted, completionDigest: null },
+            { authorization: accepted, completionDigest: null, ...(reauthFrom ? { reauthFrom } : {}) },
             browserBinding,
             continuationTtl,
           );
@@ -293,7 +339,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             handle,
             browserBinding,
             ttl: continuationTtl,
-            clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
+            clearGlobalSessionCookie,
           };
         },
         inspectLoginContinuation,
@@ -302,7 +348,9 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           const { clientId: clientCode } = saved.authorization;
           const { clientName } = observedClient;
           const parent = await root(browser.globalSessionToken);
-          if (parent) {
+          const reauth =
+            parent !== null && needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent);
+          if (parent && !reauth) {
             return { decision: "continue" as const, clientCode, clientName, clearGlobalSessionCookie: false };
           }
           const completion = randomHandle();
@@ -317,9 +365,10 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             decision: "login" as const,
             clientCode,
             clientName,
-            clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
+            clearGlobalSessionCookie: !parent && Boolean(browser.globalSessionToken),
             completion,
             ttl: continuationTtl,
+            ...(reauth || saved.reauthFrom ? { reauth: true } : {}),
           };
         },
         prepareWechatQrCompletion,
@@ -335,11 +384,15 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
               Boolean(browser.globalSessionToken),
             );
           }
+          const requiresProof = saved.reauthFrom
+            ? saved.completionDigest !== null
+            : needsReauthentication(saved.authorization, parent);
           if (
-            needsReauthentication(saved.authorization, parent) &&
-            !hasFirstLoginProof(saved.completionDigest, browser.completion, parent)
-          )
+            needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent) ||
+            (requiresProof && !hasFirstLoginProof(saved.completionDigest, browser.completion, parent))
+          ) {
             return loginRequired(saved.authorization);
+          }
           return await completeAuthorization(saved.authorization, parent, observedClient, {
             handle,
             browserBinding: browser.browserBinding ?? "",
@@ -363,7 +416,24 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         authorization_endpoint: `${issuer}/auth`,
         response_types_supported: ["code"],
         response_modes_supported: ["query", "fragment", "form_post"],
+        grant_types_supported: [...OIDC_FIXED_PROTOCOL_CAPABILITIES.grantTypes],
         scopes_supported: [...OIDC_SUPPORTED_SCOPES],
+        claims_supported: [
+          "sub",
+          "iss",
+          "aud",
+          "exp",
+          "iat",
+          "auth_time",
+          "nonce",
+          "amr",
+          "preferred_username",
+          "name",
+          "phone_number",
+          "iam:custom_attributes",
+          "iam:employments",
+          "iam:authorization",
+        ],
         code_challenge_methods_supported: ["S256"],
         subject_types_supported: ["public"],
         claims_parameter_supported: false,

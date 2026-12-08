@@ -1,6 +1,6 @@
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
-import { OidcScope, OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts-core";
+import { matchesRegisteredOidcOrigin, OidcScope, OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts-core";
 import type {
   EmploymentProfileBase,
   OptionalSubjectClaim,
@@ -41,14 +41,14 @@ export function createOidcUserInfo(options: {
             throw error;
           }
           const { config, token, observation } = resolved;
-          if (origin) {
-            if (!config.redirectUris.some((uri) => new URL(uri).origin === origin))
-              throw new OidcProtocolError("invalid_request", "Origin is not allowed");
+          if (matchesRegisteredOidcOrigin(config.redirectUris, origin)) {
             allowOrigin?.();
           }
           const claims: OptionalSubjectClaim[] = [];
-          const scopes = new Set(config.allowedScopes);
-          if (scopes.has(OidcScope.Profile)) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
+          const granted = new Set(token.scope.split(" ").filter(Boolean));
+          const scopes = new Set(config.allowedScopes.filter((scope) => granted.has(scope)));
+          const hasProfile = scopes.has(OidcScope.Profile);
+          if (hasProfile) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
           if (scopes.has(OidcScope.Phone)) claims.push(SubjectClaim.ProfilePhone);
           if (scopes.has(OidcScope.IamEmployments)) claims.push(SubjectClaim.ProfileEmployments);
           if (scopes.has(OidcScope.IamAuthorization)) claims.push(SubjectClaim.IamAuthorization);
@@ -57,7 +57,7 @@ export function createOidcUserInfo(options: {
               subjectIdentifier: observation.userSession.subjectIdentifier,
               clientCode: token.clientId,
               selection: { catalogVersion: 3, optionalClaims: claims },
-              includeCustomAttributes: true,
+              includeCustomAttributes: hasProfile,
             },
             operation,
           );

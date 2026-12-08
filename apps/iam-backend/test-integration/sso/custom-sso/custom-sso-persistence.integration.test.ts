@@ -51,7 +51,7 @@ beforeEach(async () => {
   await seedDefaultOrganizationResponsibilityTypes(getDatabase().db);
 });
 
-test("logout checks enabled Custom SSO and OIDC registrations before altering the browser session", async () => {
+test("logout checks Custom SSO and OIDC registrations in Enable and Maintenance before altering the session", async () => {
   const { db } = getDatabase();
   const custom = {
     protocol: ClientSsoProtocol.CustomSso,
@@ -70,6 +70,13 @@ test("logout checks enabled Custom SSO and OIDC registrations before altering th
   for (const client of [
     { ...defaults, clientCode: "business", clientName: "Business", ssoConfig: custom },
     { ...defaults, clientCode: "oidc", clientName: "OIDC", ssoConfig: oidc },
+    {
+      ...defaults,
+      clientCode: "maintenance",
+      clientName: "Maintenance",
+      status: ClientStatus.Maintenance,
+      ssoConfig: { ...custom, validRedirectUrls: ["https://maintenance.example/logout"] },
+    },
     {
       ...defaults,
       clientCode: "disabled",
@@ -129,6 +136,8 @@ test("logout checks enabled Custom SSO and OIDC registrations before altering th
       ["https://business.example/return/done?keep=yes", undefined],
       ["https://rp.example/logout?complete=yes", "oidc"],
       ["https://rp.example/logout?complete=yes", undefined],
+      ["https://maintenance.example/logout", "maintenance"],
+      ["https://maintenance.example/logout", undefined],
     ] as const) {
       const response = await logout({ redirectUrl, ...(client ? { client } : {}) });
       expect(response.status).toBe(302);

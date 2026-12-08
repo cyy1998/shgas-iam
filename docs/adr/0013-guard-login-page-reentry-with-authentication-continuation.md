@@ -6,10 +6,11 @@ status: accepted
 
 ## 登录页认证续接守卫
 
-统一登录页仅承接有效 Authentication Continuation；浏览器已有有效 `UserSession` 时直接续接原授权，不提供 `forceLogin` 类普通查询参数强制换号或重复认证。OIDC 的 `prompt=login` 或不满足的 `max_age` 在已有有效根时返回 `login_required`，无有效根时允许首次登录。
+统一登录页仅承接有效 Authentication Continuation。已有有效 `UserSession` 且满足授权请求时直接续接原授权。`forceLogin` 等普通页面查询参数没有重认证或换号权限。
 
-- **拒绝参数驱动重认证**：普通页面参数不是协议重认证授权；服务端按 Custom SSO/OIDC 各自上下文判断续接（不续期根、不读主体投影），明确无有效会话才展示表单，暂态故障 fail-closed 并保留 Cookie。
-- **短期首次登录完成证明**：OIDC 首次登录签发短期 HttpOnly 完成证明以区分“刚完成认证”与“守卫时已登录”，防止已有根借首次登录路径绕过新鲜认证。
+- **协议驱动重认证**。OIDC 和 Custom SSO 接受 `prompt=login` 或要求更新认证时间的 `max_age`。OIDC 还会在已验证的 `id_token_hint` 与当前主体不一致时要求重新登录。已有有效根会话且需要交互时，服务端在续接中记录 `reauthFrom` 并保留 `global_session`。守卫在重认证尚未满足时返回 `decision: "login"` 和 `reauth: true`。`prompt=none` 需要登录时返回 `login_required`。暂态故障时守卫拒绝续接并保留 Cookie。
+- **同用户刷新与换号轮换**。认证成功且主体与访问上下文相同时，调用 `session-kernel` 的 `reauthenticateObservedUserSession` 原地刷新 `authTime` 和 `amr`，保留原 `global_session`、固定到期时间和其他 `ClientSession`。换号时创建新 `UserSession`，更新 `global_session` 并尽力撤销旧根会话。
+- **短期登录完成证明**。OIDC 守卫允许首次登录或重认证时签发短期 HttpOnly 完成证明。续接在签发 Code 前核对认证是否满足原请求，需完成证明的路径同时校验证明与根会话的绑定。
 - **代价**：这是页面加载守卫而非跨标签页原子仲裁，并发登录仍可能产生多个根；账号恢复与可跳过手机绑定不进入此守卫。前端状态机见[SSO 登录守卫](../engineering/frontend-architecture.md#sso-登录守卫)。
 
 ## 图片验证码绑定触发操作

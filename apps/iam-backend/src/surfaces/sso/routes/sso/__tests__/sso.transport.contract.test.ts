@@ -1,6 +1,10 @@
 import { expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
+import {
+  createSubjectAccessOperations,
+  SubjectAccessDisabledError,
+  SubjectAccessUnavailableError,
+} from "@backend/identity/subject-access";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { encodeCustomSsoClientCode, sensitiveNoStore } from "@backend/platform/http/http";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
@@ -188,6 +192,25 @@ test("authenticated exchange delivers the state from the protocol result", async
   expect((await response.json()).data).toMatchObject({ state: "bound-state" });
 });
 
+test("token accepts form Content-Type with mixed casing, whitespace and a charset", async () => {
+  const f = fixture();
+  const response = await f.app.request(
+    "/token",
+    f.request("client", undefined, "APPLICATION/X-WWW-FORM-URLENCODED ; charset=UTF-8"),
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ data: { sid: "token" } });
+});
+
+test("a disabled subject outside a wrapped exchange returns 401 without clearing cookies", async () => {
+  const f = fixture();
+  f.exchange.mockRejectedValueOnce(new SubjectAccessDisabledError());
+  const response = await f.app.request("/token", f.request());
+  expect(response.status).toBe(401);
+  expect(await response.json()).toMatchObject({ code: CommonErrorCode.SessionInvalid });
+  expect(response.headers.getSetCookie()).toEqual([]);
+});
+
 test("form endpoint rejects GET, query, JSON, duplicate parameters and preflight", async () => {
   const f = fixture();
   for (const [path, init] of [
@@ -227,6 +250,13 @@ test("OpenAPI retains POST Basic and form token contract", async () => {
   expect(document.components.securitySchemes.CustomSsoBasic).toMatchObject({ type: "http", scheme: "basic" });
   expect(document.paths["/token"].post.security).toEqual([{ CustomSsoBasic: [] }]);
   expect(document.paths["/token"].post.requestBody.content).toHaveProperty("application/x-www-form-urlencoded");
+  const tokenForm = document.paths["/token"].post.requestBody.content["application/x-www-form-urlencoded"].schema;
+  expect(tokenForm.properties.code_verifier).toMatchObject({ type: "string" });
+  expect(tokenForm.required).toEqual(["code", "redirect_uri"]);
+  expect(document.components.schemas.LoginPageGuardResult).toMatchObject({
+    properties: { reauth: { type: "boolean" } },
+    required: ["decision", "clientCode", "clientName"],
+  });
   expect(document.components.schemas.SsoTokenResult).toMatchObject({
     properties: { state: { type: "string" }, subject: { $ref: "#/components/schemas/CustomSsoSubjectProjectionV5" } },
   });
@@ -334,26 +364,13 @@ test("post-authentication wrapped invalid-client rejections do not count toward 
   }
 
   f.exchange.mockRejectedValueOnce(
-    new CustomSsoExchangeFailure(
-      new InvalidSsoClientError(),
-      "not_attempted",
-      {
-        status: "terminated",
-        target: {
-          kind: "clientSession",
-          id: randomUUID(),
-          instance: randomUUID(),
-          userSessionId: randomUUID(),
-          subjectIdentifier: randomUUID(),
-          clientId: "client",
-        },
-      },
-      "not_attempted",
-    ),
+    new CustomSsoExchangeFailure(new InvalidSsoClientError(), "not_attempted", { kind: "none" }),
   );
   const failure = await f.app.request("/token", f.tokenRequest());
   expect(failure.status).toBe(400);
-  expect(failure.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+  expect(failure.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
+  expect(failure.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+  expect(failure.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
   expect((await f.app.request("/token", f.tokenRequest())).status).toBe(200);
 });
 

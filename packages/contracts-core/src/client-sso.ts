@@ -28,6 +28,21 @@ const exactHttpUrl = z
     { message: "必须是无 fragment、通配符或凭据的完整 HTTP/HTTPS 地址", abort: true },
   );
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject characters that URL parsing can silently remove.
+const unsafeNativeRedirectCharacters = /[\s\x00-\x1F\x7F*{}#]/u;
+const reverseDnsScheme = /^[a-z][a-z0-9+.-]*\.[a-z0-9+.-]*[a-z0-9]:$/iu;
+const exactPublicNativeRedirectUri = z.string().refine((value) => {
+  if (unsafeNativeRedirectCharacters.test(value)) return false;
+  const url = URL.parse(value);
+  return (
+    url !== null &&
+    reverseDnsScheme.test(url.protocol) &&
+    !/^[^:]+:\/\/[^/?]*@/u.test(value) &&
+    url.username === "" &&
+    url.password === ""
+  );
+}, "必须是无 fragment、通配符或凭据的反向域名 Scheme 地址");
+
 function unique<T>(values: T[]) {
   return new Set(values).size === values.length;
 }
@@ -40,15 +55,42 @@ export const ClientSsoOidcConfigSchema = z
   .object({
     protocol: z.literal(ClientSsoProtocol.Oidc),
     clientType: z.enum(OidcClientType),
-    redirectUris: z.array(exactHttpUrl).min(1).refine(unique, "地址不得重复"),
-    postLogoutRedirectUris: z.array(exactHttpUrl).refine(unique, "地址不得重复"),
+    redirectUris: z.array(z.string()).min(1).refine(unique, "地址不得重复"),
+    postLogoutRedirectUris: z.array(z.string()).refine(unique, "地址不得重复"),
     allowedScopes: z
       .array(z.enum(OidcScope))
       .min(1)
       .refine((scopes) => scopes.includes(OidcScope.OpenId), "必须包含 openid")
       .refine(unique, "scope 不得重复"),
+    tokenEndpointAuthMethod: z.enum(OidcTokenEndpointAuthMethod).optional(),
+    pkceRequired: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((config, ctx) => {
+    const publicClient = config.clientType === OidcClientType.Public;
+    for (const field of ["redirectUris", "postLogoutRedirectUris"] as const) {
+      config[field].forEach((uri, index) => {
+        if (exactHttpUrl.safeParse(uri).success) return;
+        if (publicClient && exactPublicNativeRedirectUri.safeParse(uri).success) return;
+        ctx.addIssue({
+          code: "custom",
+          path: [field, index],
+          message: publicClient
+            ? "必须是无 fragment、通配符或凭据的完整 HTTP/HTTPS 或反向域名 Scheme 地址"
+            : "必须是无 fragment、通配符或凭据的完整 HTTP/HTTPS 地址",
+        });
+      });
+    }
+    if (
+      config.tokenEndpointAuthMethod !== undefined &&
+      (config.tokenEndpointAuthMethod === OidcTokenEndpointAuthMethod.None) !== publicClient
+    ) {
+      ctx.addIssue({ code: "custom", path: ["tokenEndpointAuthMethod"], message: "认证方式与 OIDC 客户端类型不匹配" });
+    }
+    if (publicClient && config.pkceRequired === false) {
+      ctx.addIssue({ code: "custom", path: ["pkceRequired"], message: "Public 客户端必须启用 PKCE" });
+    }
+  });
 
 export const ClientSsoCustomConfigSchema = z
   .object({
@@ -69,8 +111,39 @@ export const ClientSsoConfigSchema = z.discriminatedUnion("protocol", [
 ]);
 export type ClientSsoConfig = z.infer<typeof ClientSsoConfigSchema>;
 
-export function getClientSsoTokenEndpointAuthMethod(config: z.infer<typeof ClientSsoOidcConfigSchema>) {
+type ClientSsoOidcConfig = z.infer<typeof ClientSsoOidcConfigSchema>;
+
+export function getClientSsoTokenEndpointAuthMethod(config: ClientSsoOidcConfig) {
   return config.clientType === OidcClientType.Public
     ? OidcTokenEndpointAuthMethod.None
-    : OidcTokenEndpointAuthMethod.ClientSecretBasic;
+    : (config.tokenEndpointAuthMethod ?? OidcTokenEndpointAuthMethod.ClientSecretBasic);
+}
+
+export function isClientSsoPkceRequired(config: ClientSsoOidcConfig) {
+  return config.clientType === OidcClientType.Public || config.pkceRequired !== false;
+}
+
+export function matchesRegisteredOidcRedirectUri(config: ClientSsoOidcConfig, requestedUri: string) {
+  if (config.redirectUris.includes(requestedUri)) return true;
+  if (config.clientType !== OidcClientType.Public || unsafeNativeRedirectCharacters.test(requestedUri)) return false;
+
+  // Compare the raw URI with only the port removed. URL normalizes the default port and paths.
+  const loopback = /^(http:\/\/(?:127\.0\.0\.1|\[::1\])):([0-9]+)(\/[^\\]*)$/iu.exec(requestedUri);
+  if (!loopback) return false;
+  const [, authority, port, pathAndQuery] = loopback;
+  const portNumber = Number(port);
+  return (
+    portNumber >= 1 &&
+    portNumber <= 65535 &&
+    URL.parse(requestedUri) !== null &&
+    config.redirectUris.includes(`${authority}${pathAndQuery}`)
+  );
+}
+
+export function matchesRegisteredOidcOrigin(redirectUris: readonly string[], origin: string | undefined) {
+  if (!origin || origin === "null") return false;
+  return redirectUris.some((uri) => {
+    const url = URL.parse(uri);
+    return url !== null && (url.protocol === "http:" || url.protocol === "https:") && url.origin === origin;
+  });
 }

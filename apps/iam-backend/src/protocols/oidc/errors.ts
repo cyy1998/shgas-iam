@@ -16,12 +16,18 @@ export class OidcProtocolError extends Error {
 
 export type OidcCodeConsumption = "not_attempted" | "consumed" | "missing" | "unknown";
 
+export type OidcExchangeEffect =
+  | { kind: "none" }
+  | { kind: "token_compensated"; status: "removed" | "missing" | "replaced" }
+  | { kind: "replay_token_revoked"; status: "removed" | "missing" | "unknown" }
+  | { kind: "client_session_revoked"; revocation: RevocationResult };
+
 /** Internal operation evidence; transport keeps the standard OAuth error body. */
 export class OidcExchangeFailure extends Error {
   constructor(
     readonly failure: unknown,
     readonly consumption: OidcCodeConsumption,
-    readonly revocation: RevocationResult,
+    readonly effect: OidcExchangeEffect,
   ) {
     super("OIDC exchange failed", { cause: failure });
     this.name = "OidcExchangeFailure";

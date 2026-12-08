@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createClientSecretAuthenticator, createClientSnapshots } from "@backend/identity/client-snapshot";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
+import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@backend/platform/http/http";
+import { computePkceS256Challenge } from "@backend/platform/runtime/pkce";
+import { CustomSsoStateUnavailableError } from "@backend/protocols/custom-sso/sso";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoProtocol,
@@ -13,6 +15,8 @@ import {
   OidcScope,
   SubjectClaim,
 } from "@iam/contracts-core";
+import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
+import { captureRejection, createDeferredLatch } from "@iam/test-support/assertions";
 import {
   businessFixture,
   createWarmSubjectFixture,
@@ -21,6 +25,155 @@ import {
 } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
+const pkceVerifier = "v".repeat(43);
+const pkceChallenge = computePkceS256Challenge(pkceVerifier);
+
+test("Custom SSO exchanges a Code using an encoded Unicode Basic client", async () => {
+  const client = "应用+client:é";
+  const f = await businessFixture(redisHarness(), { businessClientCode: client, listen: true });
+  try {
+    const transport = encodeCustomSsoClientCode(client);
+    const response = await f.exchange(await f.authorize(), "business-secret", "", undefined, transport);
+    expect(response.status).toBe(200);
+    const {
+      data: { sid },
+    } = await response.json();
+    expect((await f.use(sid, transport)).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  { scenario: "matching verifier", bound: true, verifiers: [pkceVerifier], status: 200 },
+  { scenario: "missing verifier", bound: true, verifiers: [], status: 400 },
+  { scenario: "wrong verifier", bound: true, verifiers: ["w".repeat(43)], status: 400 },
+  { scenario: "repeated verifier", bound: true, verifiers: [pkceVerifier, pkceVerifier], status: 400 },
+  { scenario: "verifier without challenge", bound: false, verifiers: [pkceVerifier], status: 400 },
+])("Custom SSO exchanges a Code with $scenario", async ({ bound, verifiers, status }) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const redirectUrl = "https://app.example/callback";
+    const query = new URLSearchParams({ client: "app", redirectUrl, state: "opaque-state" });
+    if (bound) {
+      query.set("code_challenge", pkceChallenge);
+      query.set("code_challenge_method", "S256");
+    }
+    const authorized = await f.request(`/sso/authorize?${query}`, {
+      headers: { Cookie: `global_session=${f.root}` },
+    });
+    expect(authorized.status).toBe(302);
+    const callback = new URL(authorized.headers.get("Location") ?? "");
+    expect([...callback.searchParams.keys()].sort()).toEqual(["client", "code", "redirectUrl", "state"]);
+    const code = callback.searchParams.get("code") ?? "";
+    const body = new URLSearchParams({ code, redirect_uri: redirectUrl });
+    for (const verifier of verifiers) body.append("code_verifier", verifier);
+    const exchanged = await f.request("/sso/token", {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from("app:business-secret").toString("base64")}` },
+      body,
+    });
+    expect(exchanged.status).toBe(status);
+    if (status === 200) {
+      expect((await exchanged.json()).data).toEqual({
+        sid: expect.any(String),
+        ttl: expect.any(Number),
+        subject: expect.objectContaining({ version: 5, subjectIdentifier: f.subjectIdentifier }),
+        state: "opaque-state",
+      });
+    } else {
+      const consumed = verifiers.length < 2;
+      expect(exchanged.headers.get("X-IAM-Code-Consumption")).toBe(consumed ? "consumed" : "not_attempted");
+      expect(exchanged.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+      expect(Boolean(await f.codes.inspectCode("app", code))).toBe(!consumed);
+      expect((await f.scope.inspect(await f.target(code))).record?.state).toBe("active");
+      expect(await f.codes.tokenInventory()).toEqual([]);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("Custom SSO rejects malformed PKCE and reauthentication parameters before redirecting", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    const invalid: Record<string, string>[] = [
+      { code_challenge: pkceChallenge },
+      { code_challenge_method: "S256" },
+      { code_challenge: pkceChallenge, code_challenge_method: "plain" },
+      { code_challenge: "short", code_challenge_method: "S256" },
+      { prompt: "" },
+      { prompt: "none login" },
+      { prompt: "consent" },
+      ...["", "1e2", "-1", "01", "9007199254740992"].map((max_age) => ({ max_age })),
+    ];
+    for (const parameters of invalid) {
+      const query = new URLSearchParams({ client: "iam", redirectUrl: "https://app.example/callback", ...parameters });
+      const response = await f.app.request(`/sso/authorize?${query}`);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Location")).toBeNull();
+      expect(response.headers.getSetCookie()).toEqual([]);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+const reauthenticationParameters: Record<string, string>[] = [{ prompt: "login" }, { max_age: "0" }, { max_age: "1" }];
+test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed root for %p", async (parameters) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const query = new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback", ...parameters });
+    if (parameters.max_age === "1") await Bun.sleep(1050);
+    const started = await f.request(`/sso/authorize?${query}`, {
+      headers: { Cookie: `global_session=${f.root}` },
+    });
+    expect(started.status).toBe(302);
+    const login = new URL(started.headers.get("Location") ?? "", "https://iam.example");
+    expect(login.pathname).toBe("/portal/login");
+    const [cookie] = started.headers.getSetCookie();
+    const browserBinding = /^custom_sso_continuation=([^;]+)/u.exec(cookie ?? "")?.[1];
+    const continuation = login.searchParams.get("ssoReturn");
+    if (!browserBinding || !continuation) throw new Error("Test continuation unavailable");
+    expect(started.headers.getSetCookie()).toHaveLength(1);
+    const headers = { Cookie: `global_session=${f.root}; custom_sso_continuation=${browserBinding}` };
+    const guard = await f.request(`/sso/login-guard${login.search}`, { headers });
+    expect(guard.status).toBe(200);
+    expect((await guard.json()).data).toMatchObject({ decision: "login", reauth: true });
+    expect(guard.headers.getSetCookie()).toEqual([]);
+
+    const inspected = await f.operations.run((operation) =>
+      f.customSso.forOperation(operation).inspectLoginContinuation({
+        continuation,
+        browserBinding,
+        globalSessionToken: f.root,
+      }),
+    );
+    expect(inspected).toMatchObject({ root: null, existingSessionToken: f.root });
+
+    const resume = () => f.request(`/sso/resume${login.search}`, { headers });
+    const refused = await resume();
+    expect(refused.status).toBe(400);
+    expect(refused.headers.getSetCookie()).toEqual([]);
+
+    const refreshed = await f.operations.run(async (operation) => {
+      const sessions = f.kernel.forOperation(operation);
+      const root = await sessions.resolveUserSession(f.root);
+      if (root.status !== "resolved") throw new Error("Test session unavailable");
+      return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
+    });
+    expect(refreshed.status).toBe("reauthenticated");
+    const refreshedGuard = await f.request(`/sso/login-guard${login.search}`, { headers });
+    expect((await refreshedGuard.json()).data).toEqual({ decision: "continue", clientCode: "app", clientName: "IAM" });
+    const resumed = await resume();
+    expect(resumed.status).toBe(302);
+    const callback = new URL(resumed.headers.get("Location") ?? "");
+    expect(callback.origin + callback.pathname).toBe("https://app.example/callback");
+    expect((await f.exchange(callback.searchParams.get("code") ?? "")).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
 
 test.each(["https://internal.example", "https://public.example"])(
   "Custom login stays on entry %s and returns to its registered callback",
@@ -66,6 +219,9 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
       client: "iam",
       redirectUrl: "https://app.example/callback",
       state: "opaque-state",
+      code_challenge: pkceChallenge,
+      code_challenge_method: "S256",
+      max_age: String(Number.MAX_SAFE_INTEGER),
     });
     const start = await f.app.request(`/sso/authorize?${query}`);
     expect(start.status).toBe(302);
@@ -131,6 +287,9 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
       callbackEndpoint: "https://app.example/callback",
       redirectUrl: "https://app.example/callback",
       state: "opaque-state",
+      codeChallenge: pkceChallenge,
+      codeChallengeMethod: "S256",
+      maxAge: Number.MAX_SAFE_INTEGER,
     });
     const replay = await f.app.request(resume, { headers });
     expect(replay.status).toBe(400);
@@ -148,7 +307,11 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
         Authorization: `Basic ${Buffer.from("iam:business-secret").toString("base64")}`,
         "X-Forwarded-For": "192.0.2.10",
       },
-      body: new URLSearchParams({ code, redirect_uri: "https://app.example/callback" }),
+      body: new URLSearchParams({
+        code,
+        redirect_uri: "https://app.example/callback",
+        code_verifier: pkceVerifier,
+      }),
     });
     expect(exchanged.status).toBe(200);
     expect((await exchanged.json()).data).toMatchObject({ state: "opaque-state" });
@@ -407,8 +570,8 @@ test("invalid Custom SSO Token shapes fail authentication and remain discoverabl
       });
       expect(response.status).toBe(503);
     }
-    expect(await f.codes.maintenance.inventory({ limit: 1000 })).toMatchObject({ matching: 4, unknown: 0 });
-    expect(await f.codes.maintenance.apply({ limit: 1000 })).toMatchObject({ matching: 4, removed: 4, unknown: 0 });
+    expect(await f.codes.maintenance.inventory({ limit: 1000 })).toMatchObject({ matching: 8, unknown: 0 });
+    expect(await f.codes.maintenance.apply({ limit: 1000 })).toMatchObject({ matching: 8, removed: 8, unknown: 0 });
     expect(await f.codes.independentInventory()).toMatchObject({ matching: 0 });
   } finally {
     await f.close();
@@ -609,6 +772,79 @@ test("SSO disablement pauses Token use and re-enablement restores the same Token
   }
 });
 
+test.each(["disabled", "unknown"])("Client Maintenance takes precedence over %s Subject Access", async (permission) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const issued = await f.exchange(await f.authorize());
+    expect(issued.status).toBe(200);
+    const { data } = await issued.json();
+    const cookie = `${customSsoLocalSessionCookieName("app")}=${data.sid}`;
+    const authorize = () =>
+      f.request("/sso/authz", { headers: { Client: "app", "X-Forwarded-Uri": "/home", Cookie: cookie } });
+    const initial = f.getClient();
+    f.setClient({ ...initial, status: ClientStatus.Maintenance });
+    f.state.permission = permission;
+    const response = await authorize();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: CommonErrorCode.Maintenance });
+    expect(response.headers.getSetCookie()).toEqual([]);
+
+    f.setClient(initial);
+    f.state.permission = "enabled";
+    expect((await authorize()).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test("silent authorization distinguishes session loss from storage failure and corruption", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const target = await f.target(await f.authorize());
+    const redirectUrl = "https://app.example/callback";
+    const query = new URLSearchParams({ client: "app", redirectUrl, prompt: "none", state: "opaque" });
+    const authorize = () => f.request(`/sso/authorize?${query}`, { headers: { Cookie: `global_session=${f.root}` } });
+    f.scope.failNext("open");
+    const outage = await authorize();
+    expect(outage.status).toBe(503);
+    expect(outage.headers.get("Retry-After")).toBe("3");
+    expect(outage.headers.getSetCookie()).toEqual([]);
+
+    const restore = await f.scope.corruptRecord(target);
+    const corrupted = await authorize();
+    expect(corrupted.status).toBe(503);
+    expect(corrupted.headers.get("Retry-After")).toBe("3");
+    expect(corrupted.headers.getSetCookie()).toEqual([]);
+    await restore();
+
+    const shortRoot = await f.operations.run(async (operation) => {
+      const existing = await f.kernel.forOperation(operation).resolveUserSession(f.root);
+      if (existing.status !== "resolved") throw new Error("Fixture root missing");
+      const shortKernel = f.scope.createFactory({ userSessionTtlSeconds: 1 });
+      const op = f.scope.createOperation();
+      try {
+        const created = await shortKernel.forOperation(op.operation).createUserSession({
+          subjectIdentifier: existing.value.userSession.subjectIdentifier,
+          subjectContext: existing.value.userSession.subjectContext,
+          amr: ["pwd"],
+        });
+        return created.bearer;
+      } finally {
+        op.close();
+      }
+    });
+    f.scope.afterNext("resolveUser", async () => {
+      await Bun.sleep(1100);
+    });
+    const response = await f.request(`/sso/authorize?${query}`, { headers: { Cookie: `global_session=${shortRoot}` } });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(`${redirectUrl}?error=login_required&state=opaque`);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("application UserInfo reads Facts for attributes while sub-only Gateway authorization skips Facts", async () => {
   const f = await businessFixture(redisHarness());
   try {
@@ -765,11 +1001,49 @@ test("limiter Redis failure during successful delivery compensates the prepared 
     expect(failed.status).toBe(503);
     expect(failed.headers.get("Retry-After")).toBe("3");
     expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
+    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(failed.headers.get("X-IAM-Token-Compensation")).toBe("removed");
     expect(await f.codes.inspectCode("app", code)).toBeNull();
     expect(await f.codes.tokenInventory()).toEqual([]);
-    expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
+    expect((await f.scope.inspect(target)).record?.state).toBe("active");
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  { fault: "save-before", status: 503, compensation: "missing" },
+  { fault: "save-after", status: 503, compensation: "removed" },
+  { fault: "tombstone", status: 503, compensation: "removed" },
+])("business exchange compensates a Token after $fault", async ({ fault, status, compensation }) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const code = await f.authorize();
+    const target = await f.target(code);
+    if (fault.startsWith("save-")) f.codes.failAction("saveToken", fault === "save-after");
+    if (fault === "tombstone") f.codes.failAction("saveTombstone");
+    const response = await f.exchange(code);
+    expect(response.status).toBe(status);
+    expect(response.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+    expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+    expect(response.headers.get("X-IAM-Token-Compensation")).toBe(compensation);
+    expect((await f.scope.inspect(target)).record?.state).toBe("active");
+    expect(await f.codes.inspectCode("app", code)).toBeNull();
+    expect(await f.codes.tokenInventory()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("best-effort independent login audit failure still delivers the issued Token", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const code = await f.authorize();
+    f.state.businessAuditFails = true;
+    const response = await f.exchange(code);
+    expect(response.status).toBe(200);
+    const { data } = await response.json();
+    expect((await f.use(data.sid)).status).toBe(200);
   } finally {
     await f.close();
   }
@@ -781,16 +1055,19 @@ test("business authentication and location rejection leave Code and exact relati
     const code = await f.authorize();
     const target = await f.target(code);
     const original = await f.codes.inspectCode("app", code);
-    for (const [submitted, secret, client] of [
-      [code, "wrong", "app"],
-      [code, "unknown", "app"],
-      ["malformed", "business-secret", "app"],
-      [code, "business-secret", "other"],
-      [`${code.split(".")[0]}.${randomUUID()}.${code.split(".")[2]}`, "business-secret", "app"],
+    const [id, userSessionId, clientSessionId] = code.split(".");
+    for (const { submitted, secret, client, status, located } of [
+      { submitted: code, secret: "wrong", status: 400 },
+      { submitted: code, secret: "unknown", status: 503 },
+      { submitted: code, client: "other", status: 400, located: true },
+      { submitted: "malformed", status: 400, located: true },
+      { submitted: `${id}.${randomUUID()}.${clientSessionId}`, status: 400, located: true },
+      { submitted: `${id}.${userSessionId}.${randomUUID()}`, status: 400, located: true },
     ]) {
-      const response = await f.exchange(submitted!, secret!, "", "https://app.example/callback", client!);
-      expect(response.status).toBe(secret === "unknown" ? 503 : 400);
-      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBeNull();
+      const response = await f.exchange(submitted, secret, "", "https://app.example/callback", client);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("X-IAM-Code-Consumption")).toBe(located ? "not_attempted" : null);
+      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe(located ? "not_attempted" : null);
       expect((await f.scope.inspect(target)).record?.state).toBe("active");
       expect(await f.codes.inspectCode("app", code)).toEqual(original);
     }
@@ -803,38 +1080,131 @@ test.each([
   { fault: "missing", status: 400, consumption: "missing" },
   { fault: "query", status: 400, consumption: "not_attempted" },
   { fault: "maintenance", status: 503, consumption: "not_attempted" },
+  { fault: "redirect-format", status: 400, consumption: "not_attempted" },
+  { fault: "redirect-mismatch", status: 400, consumption: "consumed" },
   { fault: "corrupt", status: 503, consumption: "corrupt" },
-  { fault: "consume", status: 503, consumption: "unknown" },
+  { fault: "consume-before", status: 503, consumption: "unknown" },
+  { fault: "consume-after", status: 503, consumption: "unknown" },
+  { fault: "instance", status: 400, consumption: "consumed" },
+  { fault: "payload-expiry", status: 400, consumption: "consumed" },
+  { fault: "permission", status: 401, consumption: "consumed" },
   { fault: "projection", status: 500, consumption: "consumed" },
-])(
-  "business exchange maps $fault and revokes only the located relationship",
-  async ({ fault, status, consumption }) => {
+])("business exchange maps $fault and preserves existing relationships", async ({ fault, status, consumption }) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const code = await f.authorize();
+    const other = await f.authorize("other");
+    const target = await f.target(code);
+    const otherTarget = await f.target(other, "other");
+    const original = await f.codes.inspectCode("app", code);
+    if (fault === "maintenance") f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
+    if (fault === "corrupt") await f.codes.corruptCode("app", code);
+    if (fault.startsWith("consume-")) f.codes.failAction("consume", fault === "consume-after");
+    if (fault === "instance") await f.codes.replaceCode("app", code, { userSessionInstance: randomUUID() });
+    if (fault === "payload-expiry") await f.codes.replaceCode("app", code, { expiresAt: Date.now() - 1 });
+    if (fault === "permission") f.state.permission = "disabled";
+    if (fault === "projection")
+      f.duringFacts(async () => {
+        throw new Error("projection failed");
+      });
+    const submitted = fault === "missing" ? `${"x".repeat(43)}.${code.split(".").slice(1).join(".")}` : code;
+    const redirect =
+      fault === "redirect-format" ? "broken" : fault === "redirect-mismatch" ? "https://other.example" : undefined;
+    const response = await f.exchange(
+      submitted,
+      "business-secret",
+      fault === "query" ? "?token=invalid" : "",
+      redirect,
+    );
+    expect(response.status).toBe(status);
+    expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+    expect(response.headers.get("X-IAM-Code-Consumption")).toBe(consumption);
+    expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+    if (fault === "permission") {
+      expect(await response.json()).toMatchObject({ code: CommonErrorCode.SessionInvalid });
+      expect(f.warnings).toContainEqual({
+        event: "custom_sso_exchange_failed",
+        requestId: expect.any(String),
+        traceId: null,
+        consumption: "consumed",
+        failure: SUBJECT_ACCESS_DISABLED,
+        effect: { kind: "none" },
+      });
+    }
+    const preserved = consumption === "not_attempted" || fault === "missing" || fault === "consume-before";
+    expect(await f.codes.inspectCode("app", code)).toEqual(preserved ? original : null);
+    expect((await f.scope.inspect(target)).record?.state).toBe("active");
+    expect((await f.scope.inspect(otherTarget)).record?.state).toBe("active");
+    expect(await f.codes.tokenInventory()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each(["disabled", "wrong-protocol"] as const)(
+  "post-authentication %s never consumes a Code or uses up the credential rate limit",
+  async (fault) => {
     const f = await businessFixture(redisHarness());
     try {
       const code = await f.authorize();
-      const other = await f.authorize("other");
       const target = await f.target(code);
-      const otherTarget = await f.target(other, "other");
-      if (fault === "maintenance") f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
-      if (fault === "corrupt") await f.codes.corruptCode("app", code);
-      if (fault === "consume") f.codes.failAction("consume", true);
-      if (fault === "projection")
-        f.duringFacts(async () => {
-          throw new Error("projection failed");
-        });
-      const submitted = fault === "missing" ? `${"x".repeat(43)}.${code.split(".").slice(1).join(".")}` : code;
-      const response = await f.exchange(submitted, "business-secret", fault === "query" ? "?token=invalid" : "");
-      expect(response.status).toBe(status);
-      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
-      expect(response.headers.get("X-IAM-Code-Consumption")).toBe(consumption);
-      expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
-      expect((await f.scope.inspect(otherTarget)).record?.state).toBe("active");
-      expect(await f.codes.tokenInventory()).toEqual([]);
+      const client = f.getClient();
+      const original = await f.codes.inspectCode("app", code);
+      f.setClient(
+        fault === "disabled"
+          ? { ...client, status: ClientStatus.Disable }
+          : {
+              ...client,
+              ssoConfig: {
+                protocol: ClientSsoProtocol.Oidc,
+                clientType: OidcClientType.Public,
+                redirectUris: ["https://app.example/callback"],
+                postLogoutRedirectUris: [],
+                allowedScopes: [OidcScope.OpenId],
+              },
+            },
+      );
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const response = await f.exchange(code);
+        expect(response.status).toBe(400);
+        expect(response.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
+        expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+      }
+      expect(await f.codes.inspectCode("app", code)).toEqual(original);
+      expect((await f.scope.inspect(target)).record?.state).toBe("active");
+      f.setClient(client);
+      expect((await f.exchange(code)).status).toBe(200);
     } finally {
       await f.close();
     }
   },
 );
+
+test("Custom SSO Code replay revokes only its Token and preserves the shared ClientSession", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const first = await f.authorize();
+    const sibling = await f.authorize();
+    const target = await f.target(first);
+    expect(await f.target(sibling)).toEqual(target);
+    const { data: firstToken } = await (await f.exchange(first)).json();
+    const { data: siblingToken } = await (await f.exchange(sibling)).json();
+    expect((await f.use(firstToken.sid)).status).toBe(200);
+    f.codes.failAction("revokeToken");
+    for (const status of ["unknown", "removed", "missing"]) {
+      const replay = await f.exchange(first);
+      expect(replay.status).toBe(400);
+      expect(replay.headers.get("X-IAM-Code-Consumption")).toBe("missing");
+      expect(replay.headers.get("X-IAM-Token-Compensation")).toBe(status);
+      expect(replay.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+      expect((await f.use(firstToken.sid)).status).toBe(status === "unknown" ? 200 : 401);
+      expect((await f.use(siblingToken.sid)).status).toBe(200);
+    }
+    expect((await f.scope.inspect(target)).record?.state).toBe("active");
+  } finally {
+    await f.close();
+  }
+});
 
 test("root termination denies Token even with missing child index; other root and later instance survive", async () => {
   const f = await businessFixture(redisHarness());
@@ -869,9 +1239,8 @@ for (const after of [false, true]) {
         f.scope.failNext("revoke", after);
         f.codes.failAction("removeToken");
       });
-      let failure: unknown;
-      try {
-        await f.operations.run((operation) =>
+      const failure = await captureRejection(
+        f.operations.run((operation) =>
           f.customAccess!.forOperation(operation).exchange(
             {
               clientCode: "app",
@@ -883,21 +1252,18 @@ for (const after of [false, true]) {
               throw new Error("delivery failed");
             },
           ),
-        );
-      } catch (error) {
-        failure = error;
-      }
+        ),
+      );
       expect(failure).toMatchObject({
         consumption: "consumed",
-        revocation: { status: "unknown" },
-        tokenCompensation: "unknown",
+        effect: { kind: "client_session_revoked", revocation: { status: "unknown" } },
       });
       expect(await f.codes.inspectCode("app", code)).toBeNull();
       const inventory = await f.codes.tokenInventory();
       expect(inventory).toHaveLength(1);
       expect((await f.scope.inspect(target)).record?.state).toBe(after ? "terminated" : "active");
       const report = await f.codes.maintenance.apply({ limit: 1000 });
-      expect(report.removed).toBe(1);
+      expect(report.removed).toBe(2);
       expect(report.unknown).toBe(0);
       const verification = await f.codes.independentInventory();
       expect(verification.matching).toBe(0);
@@ -923,7 +1289,7 @@ test("owner maintenance clears Tokens, a legacy index and malformed Code while p
     await f.codes.removeTokenTtl(token.data.sid);
     await f.codes.seedLegacyTokenIndex(other.data.sid);
     const report = await f.codes.maintenance.apply({ limit: 1000 });
-    expect(report).toMatchObject({ matching: 4, removed: 4, unknown: 0 });
+    expect(report).toMatchObject({ matching: 6, removed: 6, unknown: 0 });
     expect((await f.use(token.data.sid)).status).toBe(401);
     expect((await f.use(other.data.sid, "other")).status).toBe(401);
     const verification = await f.codes.independentInventory();
@@ -967,10 +1333,13 @@ test("Custom SSO business HTTP flows reuse warm Redis data without source reads"
   }
 });
 
-test("an unavailable original root still triggers precise post-location revocation", async () => {
+test("a terminated original root rejects a consumed Code without revoking its application session", async () => {
   const f = await businessFixture(redisHarness());
   try {
     const next = await f.authorize();
+    const target = await f.target(next);
+    await f.scope.forgetChildIndex(target.userSessionId);
+    const before = await f.scope.inspect(target);
     await f.operations.run(async (operation) => {
       const sessions = f.kernel.forOperation(operation);
       const root = await sessions.observeUserSessionForRevocation(next.split(".")[1]!);
@@ -978,23 +1347,24 @@ test("an unavailable original root still triggers precise post-location revocati
       await sessions.revokeObservedUserSession(root.value);
     });
     const failed = await f.exchange(next);
-    expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
-    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("terminated");
-    expect(await f.codes.inspectCode("app", next)).not.toBeNull();
+    expect(failed.status).toBe(401);
+    expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+    expect(await f.codes.inspectCode("app", next)).toBeNull();
+    expect(await f.scope.inspect(target)).toEqual(before);
   } finally {
     await f.close();
   }
 });
 
-test("known corrupted revocation reports failed and synchronous Token compensation is separate", async () => {
+test("failed Token compensation reports a known corrupt ClientSession revocation", async () => {
   const f = await businessFixture(redisHarness());
   try {
     const code = await f.authorize();
     const target = await f.target(code);
     let restore: (() => Promise<void>) | undefined;
-    let failure: unknown;
-    try {
-      await f.operations.run((operation) =>
+    const failure = await captureRejection(
+      f.operations.run((operation) =>
         f.customAccess!.forOperation(operation).exchange(
           {
             clientCode: "app",
@@ -1004,19 +1374,17 @@ test("known corrupted revocation reports failed and synchronous Token compensati
           },
           async () => {
             restore = await f.scope.corruptRecord(target);
+            f.codes.failAction("removeToken");
             throw new Error("delivery failed");
           },
         ),
-      );
-    } catch (error) {
-      failure = error;
-    }
+      ),
+    );
     expect(failure).toMatchObject({
       consumption: "consumed",
-      revocation: { status: "failed" },
-      tokenCompensation: "removed",
+      effect: { kind: "client_session_revoked", revocation: { status: "failed" } },
     });
-    expect(await f.codes.tokenInventory()).toEqual([]);
+    expect(await f.codes.tokenInventory()).toHaveLength(1);
     await restore?.();
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
   } finally {
@@ -1065,28 +1433,41 @@ test("new protocol marker does not invalidate old Token, but protocol selection 
   }
 });
 
-test("business failure effect deadline reports unknown without retrying or blocking forever", async () => {
-  const f = await businessFixture(redisHarness(), { failureEffectTimeoutMs: 25 });
-  let release!: () => void;
-  const pause = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  try {
-    const code = await f.authorize();
-    const target = await f.target(code);
-    f.scope.afterNext("revoke", () => pause);
-    const response = await f.exchange(code, "business-secret", "?bad=parameter");
-    expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("unknown");
-    expect(response.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
-    expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
-    release();
-    const fresh = await f.authorize();
-    expect(fresh.split(".")[2]).not.toBe(code.split(".")[2]);
-  } finally {
-    release();
-    await f.close();
-  }
-});
+test.each(["terminated", "unknown"] as const)(
+  "a Custom SSO Token removal timeout falls back to bounded ClientSession revocation (%s)",
+  async (status) => {
+    const f = await businessFixture(redisHarness(), { failureEffectTimeoutMs: 25 });
+    const removal = createDeferredLatch();
+    const revocation = createDeferredLatch();
+    try {
+      const code = await f.authorize();
+      const target = await f.target(code);
+      f.duringFacts(() => f.clientAuthRedis.close());
+      f.codes.beforeAction("removeToken", async () => {
+        await removal.wait();
+        throw new Error("Token removal rejected after deadline");
+      });
+      if (status === "unknown") f.scope.afterNext("revoke", revocation.wait);
+      const response = await f.exchange(code);
+      expect(response.status).toBe(503);
+      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe(status);
+      expect(response.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+      expect(response.headers.get("X-IAM-Token-Compensation")).toBe("unknown");
+      expect(await f.codes.tokenInventory()).toHaveLength(1);
+      expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
+      const fresh = await f.authorize();
+      const replacement = await f.target(fresh);
+      expect(replacement).not.toEqual(target);
+      removal.release();
+      revocation.release();
+      expect((await f.scope.inspect(replacement)).record?.state).toBe("active");
+    } finally {
+      removal.release();
+      revocation.release();
+      await f.close();
+    }
+  },
+);
 
 test("malformed and unavailable Token state fails closed without session revocation", async () => {
   const f = await businessFixture(redisHarness());
@@ -1103,6 +1484,31 @@ test("malformed and unavailable Token state fails closed without session revocat
     await f.close();
   }
 });
+
+test.each(["future issuance", "expiry equal to issuance"])(
+  "Custom SSO rejects token time corruption: %s",
+  async (kind) => {
+    const f = await businessFixture(redisHarness());
+    try {
+      const response = await f.exchange(await f.authorize());
+      expect(response.status).toBe(200);
+      const { data } = await response.json();
+      const stored = await f.codes.inspectToken(data.sid);
+      if (!stored) throw new Error("Token required");
+      const { issuedAt, expiresAt } = stored.record;
+      const patch =
+        kind === "future issuance"
+          ? { issuedAt: expiresAt + 60_000, expiresAt: expiresAt + 120_000 }
+          : { expiresAt: issuedAt };
+      await f.codes.replaceToken(data.sid, patch);
+      const failure = await captureRejection(f.codes.inspectToken(data.sid));
+      expect(failure).toBeInstanceOf(CustomSsoStateUnavailableError);
+      expect(failure).toMatchObject({ outcome: "corrupt" });
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test("maintenance inventory carries SCAN overflow without exceeding the per-page work budget", async () => {
   const f = await businessFixture(redisHarness());
@@ -1123,7 +1529,7 @@ test("maintenance inventory carries SCAN overflow without exceeding the per-page
       pages++;
       expect(pages).toBeLessThan(30);
     } while (cursor !== "0");
-    expect(matching).toBe(3);
+    expect(matching).toBe(4);
   } finally {
     await f.close();
   }

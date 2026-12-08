@@ -21,20 +21,23 @@ describe("login page guard service", () => {
       const { decision, ...application } = loginGuardResult();
       const fetch = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValue(Response.json(wrap({ ...application, decision, wechatQr: true })));
+        .mockResolvedValue(
+          Response.json(wrap({ ...application, decision, wechatQr: true, reauth: protocol === "oidc" || undefined })),
+        );
       const signal = new AbortController().signal;
 
       expect(await checkLoginPageGuard({ protocol, handle }, signal)).toEqual({
         status: "login",
         verified: true,
         application,
+        reauth: protocol === "oidc",
       });
       expect(fetch).toHaveBeenCalledExactlyOnceWith(path, { credentials: "include", signal });
     },
   );
 
   it.each([
-    [401, { status: "login", verified: false, application: null }],
+    [401, { status: "login", verified: false, application: null, reauth: false }],
     [400, { status: "invalid_request" }],
     [403, { status: "invalid_request" }],
     [503, { status: "unavailable" }],

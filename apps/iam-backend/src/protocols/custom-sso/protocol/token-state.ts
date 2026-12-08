@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  CAS_DEL_LUA,
   GET_WITH_TIME_LUA,
   parseRedisValueWithTime,
   SET_PXAT_NX_LUA,
@@ -56,6 +57,7 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
         if (timedValue === null) return null;
         const [value, now] = timedValue;
         const record = readableTokenRecordSchema.parse(JSON.parse(value));
+        if (record.issuedAt > now || record.expiresAt <= record.issuedAt) throw new Error("Token integrity failure");
         if (record.expiresAt <= now) return null;
         return { record, remainingSeconds: Math.max(0, Math.floor((record.expiresAt - now) / 1000)) };
       } catch {
@@ -63,12 +65,15 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
       }
     },
     async remove(bearer: string, record: CustomSsoTokenRecord) {
-      const result = await execute(
-        "local v=redis.call('GET',KEYS[1]); if not v then return 'missing' end; if v~=ARGV[1] then return 'replaced' end; redis.call('DEL',KEYS[1]); return 'removed'",
-        `${prefix}token:${tokenDigest(bearer)}`,
-        JSON.stringify(record),
-      );
+      const result = await execute(CAS_DEL_LUA, `${prefix}token:${tokenDigest(bearer)}`, JSON.stringify(record));
       return z.enum(["removed", "missing", "replaced"]).parse(result);
+    },
+    async revokeByDigest(digestValue: string) {
+      if (!/^[a-f0-9]{64}$/u.test(digestValue)) throw new CustomSsoStateUnavailableError("corrupt");
+      const result = await execute("return redis.call('DEL',KEYS[1])", `${prefix}token:${digestValue}`);
+      if (result === 1) return "removed";
+      if (result === 0) return "missing";
+      throw new CustomSsoStateUnavailableError("corrupt");
     },
   };
 }

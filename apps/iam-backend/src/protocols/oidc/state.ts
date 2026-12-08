@@ -1,8 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
+import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import {
+  CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
   parseRedisValueWithTime,
+  SAVE_CODE_TOMBSTONE_LUA,
+  SET_PX_WITH_TIME_NX_LUA,
   SET_PXAT_NX_LUA,
+  TAKE_CODE_LUA,
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
@@ -13,6 +18,7 @@ export interface OidcStateRedis {
 }
 export const randomHandle = () => randomBytes(32).toString("base64url");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+export const digestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 const completionDigestSchema = z.string().regex(/^(?:[a-f0-9]{64}|qr:[a-f0-9]{64}:(?:[a-f0-9]{64})?)$/u);
 export const acceptedAuthorizationSchema = z
   .object({
@@ -20,36 +26,59 @@ export const acceptedAuthorizationSchema = z
     clientId: z.string().min(1),
     redirectUri: z.url(),
     scope: z.string().min(1),
-    state: z.string().min(1),
+    state: z.string().min(1).optional(),
     responseMode: OidcResponseModeSchema,
-    codeChallenge: z.string().regex(/^[\w.~-]{43,128}$/u),
-    codeChallengeMethod: z.literal("S256"),
+    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN).optional(),
+    codeChallengeMethod: z.literal("S256").optional(),
     nonce: z.string().optional(),
     prompt: z.string(),
     maxAge: z.number().int().nonnegative().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ codeChallenge, codeChallengeMethod }) => (codeChallenge === undefined) === (codeChallengeMethod === undefined),
+    "PKCE challenge and method must be provided together",
+  );
 export type AcceptedAuthorization = z.infer<typeof acceptedAuthorizationSchema>;
-export const codeRecordSchema = acceptedAuthorizationSchema
-  .extend({
+export const codeRecordSchema = acceptedAuthorizationSchema.safeExtend({
+  version: z.literal(1),
+  protocol: z.literal("oidc"),
+  codeId: OidcReturnHandleSchema,
+  userSessionId: z.uuid(),
+  clientSessionId: z.uuid(),
+  userSessionInstance: z.uuid(),
+  clientSessionInstance: z.uuid(),
+  issuedAt: z.number().int().nonnegative(),
+  expiresAt: z.number().int().positive(),
+});
+export type OidcCodeRecord = z.infer<typeof codeRecordSchema>;
+const codeTombstoneSchema = z
+  .object({
     version: z.literal(1),
-    protocol: z.literal("oidc"),
-    codeId: OidcReturnHandleSchema,
-    userSessionId: z.uuid(),
-    clientSessionId: z.uuid(),
-    userSessionInstance: z.uuid(),
-    clientSessionInstance: z.uuid(),
-    issuedAt: z.number().int().nonnegative(),
+    tokenDigest: digestSchema,
     expiresAt: z.number().int().positive(),
   })
   .strict();
-export type OidcCodeRecord = z.infer<typeof codeRecordSchema>;
+const takeCodeResultSchema = z.tuple([
+  z.enum(["code", "replayed", "missing"]),
+  z.string(),
+  z.number().int().nonnegative(),
+]);
+
 export const continuationSchema = z
   .object({
     version: z.literal(1),
     authorization: acceptedAuthorizationSchema,
     browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     completionDigest: completionDigestSchema.nullable(),
+    reauthFrom: z
+      .object({
+        userSessionId: z.uuid(),
+        instance: z.uuid(),
+        authTime: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
     expiresAt: z.number().int().positive(),
   })
   .strict();
@@ -81,16 +110,16 @@ export function codeDigest(clientId: string, code: NonNullable<ReturnType<typeof
 /** The protocol alone owns these records. Every Code key includes the original Client and both session IDs. */
 export function createOidcState(redis: OidcStateRedis, namespace: string) {
   const prefix = statePrefix(namespace);
-  async function execute(script: string, key: string, ...args: string[]) {
+  async function execute(script: string, keys: string[], ...args: string[]) {
     try {
-      return await redis.eval(script, 1, key, ...args);
+      return await redis.eval(script, keys.length, ...keys, ...args);
     } catch {
       throw new OidcStateUnavailableError();
     }
   }
   async function readContinuation(handle: string, browserBinding: string) {
     if (!OidcReturnHandleSchema.safeParse(handle).success || !browserBinding) return null;
-    const raw = await execute(GET_WITH_TIME_LUA, `${prefix}continuation:${digest(handle)}`);
+    const raw = await execute(GET_WITH_TIME_LUA, [`${prefix}continuation:${digest(handle)}`]);
     try {
       const timedValue = parseRedisValueWithTime(raw);
       if (timedValue === null) return null;
@@ -104,20 +133,35 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
   }
   return {
     async takeCode(clientId: string, identity: NonNullable<ReturnType<typeof parseOidcCode>>) {
-      const raw = await execute(
-        "local v=redis.call('GETDEL',KEYS[1]); if not v then return nil end; local t=redis.call('TIME'); return {v,t[1]*1000+math.floor(t[2]/1000)}",
-        `${prefix}code:${codeDigest(clientId, identity)}`,
+      const keyDigest = codeDigest(clientId, identity);
+      const result = await execute(TAKE_CODE_LUA, [`${prefix}code:${keyDigest}`, `${prefix}code-used:${keyDigest}`]);
+      try {
+        const [kind, raw, now] = takeCodeResultSchema.parse(result);
+        if (kind === "code") return { kind, raw, now } as const;
+        if (kind === "replayed") {
+          const tombstone = codeTombstoneSchema.parse(JSON.parse(raw));
+          if (tombstone.expiresAt > now) return { kind, tokenDigest: tombstone.tokenDigest } as const;
+        }
+        return { kind: "missing" } as const;
+      } catch {
+        throw new OidcStateUnavailableError("corrupt");
+      }
+    },
+    async saveCodeTombstone(code: OidcCodeRecord, tokenDigest: string) {
+      const value = codeTombstoneSchema.parse({ version: 1, tokenDigest, expiresAt: code.expiresAt });
+      const result = await execute(
+        SAVE_CODE_TOMBSTONE_LUA,
+        [`${prefix}code-used:${codeDigest(code.clientId, code)}`],
+        JSON.stringify(value),
+        String(value.expiresAt),
       );
-      if (raw === null) return null;
-      const result = z.tuple([z.string(), z.number().int().nonnegative()]).safeParse(raw);
-      if (!result.success) throw new OidcStateUnavailableError();
-      return { raw: result.data[0], now: result.data[1] };
+      if (result !== "OK" && result !== "expired") throw new OidcStateUnavailableError();
     },
     async saveCode(record: OidcCodeRecord) {
       const value = codeRecordSchema.parse(record);
       const result = await execute(
         SET_PXAT_NX_LUA,
-        `${prefix}code:${codeDigest(value.clientId, value)}`,
+        [`${prefix}code:${codeDigest(value.clientId, value)}`],
         JSON.stringify(value),
         String(value.expiresAt),
       );
@@ -126,7 +170,9 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
     async readCode(clientId: string, code: string) {
       const identity = parseOidcCode(code);
       if (!identity) return null;
-      const raw = await execute("return redis.call('GET',KEYS[1])", `${prefix}code:${codeDigest(clientId, identity)}`);
+      const raw = await execute("return redis.call('GET',KEYS[1])", [
+        `${prefix}code:${codeDigest(clientId, identity)}`,
+      ]);
       if (raw === null) return null;
       try {
         const value = codeRecordSchema.parse(JSON.parse(String(raw)));
@@ -145,8 +191,8 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
       const handle = randomHandle();
       const value = { ...input, version: 1, browserDigest: digest(browserBinding) };
       const result = await execute(
-        "local t=redis.call('TIME'); local v=cjson.decode(ARGV[1]); v.expiresAt=t[1]*1000+math.floor(t[2]/1000)+tonumber(ARGV[2]); redis.call('SET',KEYS[1],cjson.encode(v),'PX',ARGV[2],'NX'); return 'OK'",
-        `${prefix}continuation:${digest(handle)}`,
+        SET_PX_WITH_TIME_NX_LUA,
+        [`${prefix}continuation:${digest(handle)}`],
         JSON.stringify(value),
         String(ttl * 1000),
       );
@@ -191,7 +237,7 @@ if ARGV[3] == 'qr' then
   root = ARGV[4]
 elseif ARGV[3] == 'guard' then
   guard = ARGV[4]
-else
+elseif not v.reauthFrom then
   -- Existing-root QR recovery retires an ordinary guard proof and preserves exact QR recovery.
   guard = ''
 end
@@ -202,10 +248,23 @@ elseif guard ~= '' then
 else
   v.completionDigest = cjson.null
 end
-redis.call('SET', KEYS[1], cjson.encode(v), 'KEEPTTL')
+local maxAge = v.authorization.maxAge
+local value
+if type(maxAge) == 'number' and maxAge >= 1e14 then
+  -- cjson rounds large safe integers when it encodes them.
+  local sentinel = '__IAM_MAX_AGE__'
+  while string.find(raw, sentinel, 1, true) do sentinel = sentinel .. 'X' end
+  v.authorization.maxAge = sentinel
+  local encoded = cjson.encode(v)
+  local first, last = string.find(encoded, '"' .. sentinel .. '"', 1, true)
+  value = string.sub(encoded, 1, first - 1) .. string.format('%.0f', maxAge) .. string.sub(encoded, last + 1)
+else
+  value = cjson.encode(v)
+end
+redis.call('SET', KEYS[1], value, 'KEEPTTL')
 return 1
 `,
-        `${prefix}continuation:${digest(handle)}`,
+        [`${prefix}continuation:${digest(handle)}`],
         digest(browserBinding),
         issuer,
         proof.kind,
@@ -216,8 +275,8 @@ return 1
     },
     async consumeContinuation(handle: string, browserBinding: string) {
       const result = await execute(
-        "local raw=redis.call('GET',KEYS[1]); if not raw then return 0 end; local ok,v=pcall(cjson.decode,raw); if not ok then return -1 end; local t=redis.call('TIME'); if v.browserDigest==ARGV[1] and v.expiresAt>t[1]*1000+math.floor(t[2]/1000) then return redis.call('DEL',KEYS[1]) end; return 0",
-        `${prefix}continuation:${digest(handle)}`,
+        CAS_DEL_WITH_TIME_LUA,
+        [`${prefix}continuation:${digest(handle)}`],
         digest(browserBinding),
       );
       if (result !== 0 && result !== 1) throw new OidcStateUnavailableError("corrupt");

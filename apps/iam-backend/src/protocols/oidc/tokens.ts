@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type {
   ClientSnapshotReader,
   ClientSnapshotValue,
@@ -7,14 +7,25 @@ import type {
 import type { ClientSessionObservation, RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessDisabledError } from "@backend/identity/subject-access";
-import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, OidcClientType, SubjectClaim } from "@iam/contracts-core";
+import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
+import {
+  ClientCodeSchema,
+  ClientSsoProtocol,
+  ClientStatus,
+  getClientSsoTokenEndpointAuthMethod,
+  isClientSsoPkceRequired,
+  matchesRegisteredOidcOrigin,
+  OidcClientType,
+  OidcTokenEndpointAuthMethod,
+  SubjectClaim,
+} from "@iam/contracts-core";
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
-import type { OidcCodeConsumption } from "./errors";
+import type { OidcExchangeEffect } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcSigningPort } from "./signing";
-import type { OidcStateRedis } from "./state";
+import type { OidcCodeRecord, OidcStateRedis } from "./state";
 import { codeDigest, codeRecordSchema, createOidcState, digest, parseOidcCode, randomHandle } from "./state";
 import type { OidcTokenRecord } from "./token-state";
 import { createOidcTokenState } from "./token-state";
@@ -33,7 +44,7 @@ export interface OidcTokenOptions {
 }
 export interface OidcTokenInput {
   clientId: string;
-  authentication: "none" | "client_secret_basic";
+  authentication: `${OidcTokenEndpointAuthMethod}`;
   clientSecret?: string;
   code: string;
   grantType: string;
@@ -44,8 +55,8 @@ export interface OidcTokenInput {
   allowOrigin?: () => void;
 }
 
-function invalidGrant(): never {
-  throw new OidcProtocolError("invalid_grant", "Authorization grant is invalid");
+function invalidGrant() {
+  return new OidcProtocolError("invalid_grant", "Authorization grant is invalid");
 }
 function accept(snapshot: ClientSnapshotValue) {
   if (snapshot.status === ClientStatus.Maintenance)
@@ -59,7 +70,7 @@ function accept(snapshot: ClientSnapshotValue) {
   }
   return snapshot.ssoConfig;
 }
-function matches(record: OidcTokenRecord | z.infer<typeof codeRecordSchema>, observation: ClientSessionObservation) {
+function matches(record: OidcTokenRecord | OidcCodeRecord, observation: ClientSessionObservation) {
   return (
     record.userSessionId === observation.userSession.userSessionId &&
     record.clientSessionId === observation.clientSession.clientSessionId &&
@@ -69,7 +80,6 @@ function matches(record: OidcTokenRecord | z.infer<typeof codeRecordSchema>, obs
   );
 }
 
-/** Exchange, preparation and delivery share one bounded failure boundary. No Token compensation or replay. */
 export function createOidcTokens(options: OidcTokenOptions) {
   const ttl = z.number().int().positive().parse(options.tokenTtlSeconds);
   const timeout = z
@@ -78,6 +88,21 @@ export function createOidcTokens(options: OidcTokenOptions) {
     .min(1)
     .max(5000)
     .parse(options.failureEffectTimeoutMs ?? 1000);
+  async function bounded<T>(effect: () => Promise<T>, fallback: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        Promise.resolve()
+          .then(effect)
+          .catch(() => fallback),
+        new Promise<T>((resolve) => {
+          timer = setTimeout(resolve, timeout, fallback);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const codes = createOidcState(options.redis, options.namespace);
   const tokens = createOidcTokenState(options.redis, options.namespace);
   const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
@@ -89,7 +114,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
     discovery: (issuer: string) => ({
       token_endpoint: `${issuer}/token`,
       jwks_uri: `${issuer}/jwks`,
-      token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
+      token_endpoint_auth_methods_supported: Object.values(OidcTokenEndpointAuthMethod),
       id_token_signing_alg_values_supported: ["RS256"],
     }),
     forOperation(operation: SubjectAccessOperation, issuer: string) {
@@ -98,7 +123,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
       async function permitted(target: { userSessionId: string; clientSessionId: string; clientId: string }) {
         const resolved = await sessions.resolveClientSessionForUse(target);
         if (resolved.status === "corrupt") throw new OidcStateUnavailableError("corrupt");
-        if (resolved.status !== "resolved") invalidGrant();
+        if (resolved.status !== "resolved") throw invalidGrant();
         const root = resolved.value.userSession;
         try {
           await operation.acquireForSession({
@@ -107,7 +132,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
             subjectContext: root.subjectContext,
           });
         } catch (error) {
-          if (error instanceof SubjectAccessDisabledError) invalidGrant();
+          if (error instanceof SubjectAccessDisabledError) throw invalidGrant();
           throw error;
         }
         return resolved.value;
@@ -121,29 +146,36 @@ export function createOidcTokens(options: OidcTokenOptions) {
             throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
           // A selected Public OIDC client is the only none exception.
           // Switching away cannot bypass Secret authentication.
+          const snapshotConfig = snapshot.value.ssoConfig;
           const publicClient =
-            snapshot.value.ssoConfig?.protocol === ClientSsoProtocol.Oidc &&
-            snapshot.value.ssoConfig.clientType === OidcClientType.Public;
-          if (
-            publicClient &&
-            snapshot.value.ssoConfig?.protocol === ClientSsoProtocol.Oidc &&
-            input.origin &&
-            snapshot.value.ssoConfig.redirectUris.some((uri) => new URL(uri).origin === input.origin)
-          ) {
+            snapshotConfig?.protocol === ClientSsoProtocol.Oidc && snapshotConfig.clientType === OidcClientType.Public;
+          if (publicClient && matchesRegisteredOidcOrigin(snapshotConfig.redirectUris, input.origin)) {
             input.allowOrigin?.();
           }
+          const requiredMethod =
+            snapshotConfig?.protocol === ClientSsoProtocol.Oidc
+              ? getClientSsoTokenEndpointAuthMethod(snapshotConfig)
+              : OidcTokenEndpointAuthMethod.ClientSecretBasic;
+          if (input.authentication !== requiredMethod) {
+            throw new OidcProtocolError("invalid_client", "Client authentication method is not allowed", 401);
+          }
           if (!publicClient) {
-            if (input.authentication !== "client_secret_basic" || !input.clientSecret)
-              throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
+            if (!input.clientSecret) throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
             const authenticated = await options.credentials.authenticate(input.clientId, input.clientSecret);
             if (!authenticated || authenticated.clientCode !== input.clientId)
               throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
-          } else if (input.authentication !== "none") {
-            throw new OidcProtocolError("invalid_client", "Client authentication method is not allowed", 401);
           }
+          const config = accept(snapshot.value);
+          if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
+          if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
+          if (input.grantType !== "authorization_code")
+            throw new OidcProtocolError("unsupported_grant_type", "Only authorization_code is supported");
           if (!input.code) throw new OidcProtocolError("invalid_request", "code is required");
+          if (!input.redirectUri) throw new OidcProtocolError("invalid_request", "redirect_uri is required");
+          if (!z.url().safeParse(input.redirectUri).success)
+            throw new OidcProtocolError("invalid_request", "redirect_uri is invalid");
           const identity = parseOidcCode(input.code);
-          if (!identity) invalidGrant();
+          if (!identity) throw invalidGrant();
           const target = {
             userSessionId: identity.userSessionId,
             clientSessionId: identity.clientSessionId,
@@ -157,40 +189,32 @@ export function createOidcTokens(options: OidcTokenOptions) {
             located.status !== "resolved" ||
             root.value.target.subjectIdentifier !== located.value.target.subjectIdentifier
           ) {
-            invalidGrant();
+            throw invalidGrant();
           }
-          let consumption: OidcCodeConsumption = "not_attempted";
+          let taken: Awaited<ReturnType<typeof codes.takeCode>>;
           try {
-            const config = accept(snapshot.value);
-            if (
-              input.origin &&
-              (!publicClient || !config.redirectUris.some((uri) => new URL(uri).origin === input.origin))
-            ) {
-              throw new OidcProtocolError("invalid_request", "Origin is not allowed");
-            }
-            if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
-            if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
-            if (input.grantType !== "authorization_code")
-              throw new OidcProtocolError("unsupported_grant_type", "Only authorization_code is supported");
-            consumption = "unknown";
-            const taken = await codes.takeCode(input.clientId, identity);
-            if (!taken) {
-              consumption = "missing";
-              invalidGrant();
-            }
-            consumption = "consumed";
-            let payload: unknown;
+            taken = await codes.takeCode(input.clientId, identity);
+          } catch (failure) {
+            throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });
+          }
+          if (taken.kind === "missing") {
+            throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
+          }
+          if (taken.kind === "replayed") {
+            const status = await bounded(() => tokens.revokeByDigest(taken.tokenDigest), "unknown");
+            throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "replay_token_revoked", status });
+          }
+
+          let pendingToken: { bearer: string; record: OidcTokenRecord } | undefined;
+          try {
+            let code: OidcCodeRecord;
             try {
-              payload = JSON.parse(taken.raw);
+              code = codeRecordSchema.parse(JSON.parse(taken.raw));
             } catch {
               throw new OidcStateUnavailableError("corrupt");
             }
-            const parsed = codeRecordSchema.safeParse(payload);
-            if (!parsed.success) throw new OidcStateUnavailableError("corrupt");
-            const code = parsed.data;
             if (
               codeDigest(code.clientId, code) !== codeDigest(input.clientId, identity) ||
-              code.issuer !== issuer ||
               code.clientId !== input.clientId ||
               code.userSessionInstance !== root.value.target.instance ||
               code.clientSessionInstance !== located.value.target.instance ||
@@ -198,27 +222,26 @@ export function createOidcTokens(options: OidcTokenOptions) {
               code.expiresAt <= taken.now ||
               code.expiresAt <= code.issuedAt
             ) {
-              invalidGrant();
+              throw invalidGrant();
             }
-            if (!input.redirectUri || !input.codeVerifier)
-              throw new OidcProtocolError("invalid_request", "redirect_uri and code_verifier are required");
-            if (
-              input.redirectUri !== code.redirectUri ||
-              !/^[\w.~-]{43,128}$/u.test(input.codeVerifier) ||
-              createHash("sha256").update(input.codeVerifier!).digest("base64url") !== code.codeChallenge
-            ) {
-              invalidGrant();
+            if (code.issuer !== issuer) throw invalidGrant();
+            if (code.codeChallenge !== undefined) {
+              if (!input.codeVerifier) throw new OidcProtocolError("invalid_request", "code_verifier is required");
+              if (!verifyPkceS256(input.codeVerifier, code.codeChallenge)) throw invalidGrant();
+            } else if (input.codeVerifier !== undefined || isClientSsoPkceRequired(config)) {
+              throw invalidGrant();
             }
+            if (input.redirectUri !== code.redirectUri) throw invalidGrant();
             const observed = await permitted(target);
             if (
               !matches(code, observed) ||
               code.expiresAt > observed.userSession.expiresAt ||
               code.expiresAt > observed.clientSession.expiresAt
             ) {
-              invalidGrant();
+              throw invalidGrant();
             }
             const lifetime = await sessions.getIssuanceLifetime(observed, ttl);
-            if (lifetime.remainingSeconds <= 0) invalidGrant();
+            if (lifetime.remainingSeconds <= 0) throw invalidGrant();
             const claims: OptionalSubjectClaim[] = [];
             const scopes = new Set(code.scope.split(" "));
             if (scopes.has("profile")) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
@@ -238,13 +261,14 @@ export function createOidcTokens(options: OidcTokenOptions) {
               iat: Math.floor(lifetime.issuedAt / 1000),
               exp: Math.floor(lifetime.expiresAt / 1000),
               auth_time: Math.floor(observed.userSession.authTime / 1000),
+              ...(observed.userSession.amr.length > 0 ? { amr: [...observed.userSession.amr] } : {}),
               ...(code.nonce === undefined ? {} : { nonce: code.nonce }),
               ...(subject.username === undefined ? {} : { preferred_username: subject.username }),
               ...(subject.name === undefined ? {} : { name: subject.name }),
               ...(subject.phone ? { phone_number: subject.phone } : {}),
             });
             const bearer = `oa_${randomHandle()}`;
-            await tokens.save(bearer, {
+            const record: OidcTokenRecord = {
               issuer: code.issuer,
               version: 1,
               purpose: "oidc_access",
@@ -258,7 +282,10 @@ export function createOidcTokens(options: OidcTokenOptions) {
               scope: code.scope,
               issuedAt: lifetime.issuedAt,
               expiresAt: lifetime.expiresAt,
-            });
+            };
+            pendingToken = { bearer, record };
+            await tokens.save(bearer, record);
+            await codes.saveCodeTombstone(code, record.digest);
             return await deliver({
               access_token: bearer,
               token_type: "Bearer",
@@ -267,33 +294,35 @@ export function createOidcTokens(options: OidcTokenOptions) {
               scope: code.scope,
             });
           } catch (failure) {
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            let revocation: RevocationResult;
-            try {
-              revocation = await Promise.race([
-                sessions.revokeObservedClientSession(located.value),
-                new Promise<RevocationResult>((resolve) => {
-                  timer = setTimeout(resolve, timeout, { target: located.value.target, status: "unknown" });
-                }),
-              ]);
-            } finally {
-              clearTimeout(timer);
+            let effect: OidcExchangeEffect = { kind: "none" };
+            if (pendingToken) {
+              const { bearer, record } = pendingToken;
+              const status = await bounded(() => tokens.remove(bearer, record), "unknown");
+              if (status === "unknown") {
+                const revocation = await bounded<RevocationResult>(
+                  () => sessions.revokeObservedClientSession(located.value),
+                  { target: located.value.target, status: "unknown" },
+                );
+                effect = { kind: "client_session_revoked", revocation };
+              } else {
+                effect = { kind: "token_compensated", status };
+              }
             }
-            throw new OidcExchangeFailure(failure, consumption, revocation);
+            throw new OidcExchangeFailure(failure, "consumed", effect);
           }
         },
         async resolveAccessToken(bearer: string) {
           const record = await tokens.read(bearer);
-          if (!record || record.issuer !== issuer) invalidGrant();
+          if (!record || record.issuer !== issuer) throw invalidGrant();
           const snapshot = await options.clients.acquire(record.clientId);
-          if (snapshot.kind !== "present" || snapshot.value.clientCode !== record.clientId) invalidGrant();
+          if (snapshot.kind !== "present" || snapshot.value.clientCode !== record.clientId) throw invalidGrant();
           const config = accept(snapshot.value);
           const observation = await permitted({
             userSessionId: record.userSessionId,
             clientSessionId: record.clientSessionId,
             clientId: record.clientId,
           });
-          if (!matches(record, observation)) invalidGrant();
+          if (!matches(record, observation)) throw invalidGrant();
           return { token: Object.freeze({ ...record }), observation, config };
         },
       };

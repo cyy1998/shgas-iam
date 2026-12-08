@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import {
   createFixedWindowCounter,
+  hashFixedWindowKeyParts,
   parseFixedWindowCounterConfig,
 } from "@backend/platform/runtime/redis/fixed-window-counter";
 import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
@@ -24,9 +24,7 @@ export function createCustomSsoClientAuthRateLimiter(options: {
   const counter = createFixedWindowCounter(options.redis, { limit, windowSeconds });
 
   function key(clientCode: string, ip: string) {
-    const identity = createHash("sha256")
-      .update(JSON.stringify([clientCode, ip]))
-      .digest("base64url");
+    const identity = hashFixedWindowKeyParts(clientCode, ip);
     return `${namespace}:custom-sso:client-auth-failures:${identity}`;
   }
 

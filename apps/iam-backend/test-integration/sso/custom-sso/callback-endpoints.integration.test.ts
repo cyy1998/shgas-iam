@@ -93,6 +93,55 @@ test("authorization rejects ambiguous, missing and unregistered callback choices
   }
 });
 
+test("prompt=none returns login_required to the application and preserves a valid root", async () => {
+  const f = await fixture();
+  try {
+    const destination = `${redirectUrl}?view=orders#tab`;
+    const query = new URLSearchParams({
+      client: "app",
+      redirectUrl: destination,
+      callbackUrl: gatewayCallback,
+      prompt: "none",
+      max_age: "0",
+    });
+    for (const [token, expectedState] of [
+      [undefined, undefined],
+      [`us_${"z".repeat(43)}`, state],
+      [f.root, state],
+    ]) {
+      if (expectedState !== undefined) query.set("state", expectedState);
+      const response = await f.request(`/sso/authorize?${query}`, {
+        headers: token === undefined ? {} : { Cookie: `global_session=${token}` },
+      });
+      expect(response.status).toBe(302);
+      const expected = new URL(destination);
+      expected.searchParams.set("error", "login_required");
+      if (expectedState !== undefined) expected.searchParams.set("state", expectedState);
+      expect(response.headers.get("Location")).toBe(expected.href);
+      const cookies = response.headers.getSetCookie();
+      if (token !== undefined && token !== f.root) {
+        expect(cookies).toHaveLength(1);
+        expect(cookies[0]).toContain("global_session=;");
+        expect(cookies[0]).toContain("Max-Age=0");
+      } else {
+        expect(cookies).toEqual([]);
+      }
+    }
+
+    query.set("max_age", "60");
+    const silent = await f.request(`/sso/authorize?${query}`, {
+      headers: { Cookie: `global_session=${f.root}` },
+    });
+    expect(silent.status).toBe(302);
+    const callback = new URL(silent.headers.get("Location") ?? "");
+    expect(callback.origin + callback.pathname).toBe(gatewayCallback);
+    expect(callback.searchParams.get("state")).toBe(state);
+    expect(callback.searchParams.get("code")).toBeTruthy();
+  } finally {
+    await f.close();
+  }
+});
+
 test("the old IAM callback is absent and exchange rejects a deregistered callback", async () => {
   const f = await fixture();
   try {
@@ -100,12 +149,16 @@ test("the old IAM callback is absent and exchange rejects a deregistered callbac
     expect(response.status).toBe(302);
     const location = new URL(response.headers.get("Location")!);
     const code = location.searchParams.get("code")!;
+    const target = await f.target(code);
     expect((await f.request(`/sso/callback${location.search}`)).status).toBe(404);
     f.configure([appCallback]);
 
     const exchange = await f.exchange(code, undefined, undefined, redirectUrl);
     expect(exchange.status).toBe(400);
-    expect(exchange.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
+    expect(exchange.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+    expect(exchange.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+    expect(await f.codes.inspectCode("app", code)).toBeNull();
+    expect((await f.scope.inspect(target)).record?.state).toBe("active");
     expect(await f.codes.tokenInventory()).toEqual([]);
   } finally {
     await f.close();

@@ -377,6 +377,7 @@ export function ssoSigningKeyJson() {
 
 let oidcSigning: ReturnType<typeof createOidcSigningKeys> | undefined;
 export interface OidcFixtureOptions {
+  clientId?: string;
   ttl?: { code: number; continuation: number };
   withTokens?: boolean;
   listen?: boolean;
@@ -395,6 +396,7 @@ export interface OidcFixtureOptions {
 export async function oidcFixture(
   apiRedis: RedisHarness,
   {
+    clientId = `oidc-${randomUUID()}`,
     ttl = { code: 30, continuation: 60 },
     withTokens = false,
     listen = false,
@@ -419,7 +421,6 @@ export async function oidcFixture(
       joint ? createCustomSsoRedisTestScope(url, trackRedis) : undefined,
     ]);
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
-    const clientId = `oidc-${randomUUID()}`;
     const credentialId = randomUUID();
     const state = {
       generation: 1,

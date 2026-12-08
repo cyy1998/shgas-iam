@@ -299,6 +299,23 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       resolveUserSession: (bearer: string) =>
         resolveUser({ digest: digest(z.string().min(1).max(4096).parse(bearer)) }),
       resolveUserSessionById: (userSessionId: string) => resolveUser({ id: z.uuid().parse(userSessionId) }),
+      async reauthenticateObservedUserSession(observation: UserSessionObservation, amr: readonly string[]) {
+        const observed = requireObservation(observation);
+        if (!observed.userSession || observed.clientSession || observed.target)
+          throw new SessionObservationRequiredError();
+        const result = await storage.execute({
+          action: "reauthenticate",
+          target: captureIdentity(observed.userSession),
+          amr: authenticationSchema.shape.amr.parse([...amr]),
+        });
+        active();
+        if (result.status === "replaced") return { status: "replaced" as const };
+        if (result.status !== "reauthenticated") return failure(result.status);
+        const parsed = userSessionSchema.safeParse(result.value);
+        return parsed.success
+          ? { status: "reauthenticated" as const, value: observeUser(parsed.data, result.observedAt) }
+          : { status: "corrupt" as const };
+      },
       async openClientSession(parent: UserSessionObservation, input: z.infer<typeof openSchema>) {
         const observed = requireObservation(parent);
         if (!observed.userSession || observed.clientSession || observed.target)

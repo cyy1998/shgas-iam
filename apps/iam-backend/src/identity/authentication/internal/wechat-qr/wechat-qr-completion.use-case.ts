@@ -29,6 +29,7 @@ export interface WechatQrDesktopContinuation {
   clientName: string;
   expiresAt: number;
   root: UserSessionObservation | null;
+  existingSessionToken?: string;
 }
 
 export type PrepareWechatQrContinuation = (root: {
@@ -67,7 +68,11 @@ export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps)
       const profile = await users.getLoginProfileById(member.userId);
       const session = await principalSessions.createClaimedPrincipalSession(
         member.subjectIdentifier,
-        { amr: ["wechat"], origin: toSessionOrigin(requestContext) },
+        {
+          amr: ["wechat"],
+          origin: toSessionOrigin(requestContext),
+          ...(continuation.existingSessionToken ? { existingSessionToken: continuation.existingSessionToken } : {}),
+        },
         () => state.claimDesktop(continuation.browser, requestId, member, continuation.expiresAt),
         async (observation) => {
           await prepareContinuation?.({ kind: "created", observation });

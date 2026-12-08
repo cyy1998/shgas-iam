@@ -54,7 +54,8 @@ for (const entry of ["internal", "external"] as const) {
       end_session_endpoint: `${entryOrigin}/oidc/session/end`,
       authorization_response_iss_parameter_supported: true,
     });
-    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(response.headers()["cache-control"]).toBe("public, max-age=300");
+    expect(response.headers().pragma).toBeUndefined();
   });
 
   for (const logoutMode of ["cancel", "confirm"] as const) {
@@ -157,7 +158,9 @@ for (const entry of ["internal", "external"] as const) {
         .getByRole("button", { name: logoutMode === "cancel" ? "No, stay signed in" : "Yes, sign me out" })
         .click();
       expect([302, 303]).toContain((await confirmation).status());
-      await expect(page).toHaveURL(`${entryOrigin}/oidc/session/end/success`);
+      await expect(page).toHaveURL(
+        `${entryOrigin}/oidc/session/end/${logoutMode === "cancel" ? "cancelled" : "success"}`,
+      );
       const after = await userInfo();
       expect(after.status()).toBe(logoutMode === "cancel" ? 200 : 401);
       const retainedRoot = (await page.context().cookies(entryOrigin)).find(

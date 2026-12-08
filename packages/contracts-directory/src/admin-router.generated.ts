@@ -6,6 +6,7 @@ import type {
   EmploymentStatus,
   OidcClientType,
   OidcScope,
+  OidcTokenEndpointAuthMethod,
   OrganizationLevel,
   OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
@@ -1368,6 +1369,12 @@ type Shape212 = {
   allowedScopes: Array<
     OidcScope.OpenId | OidcScope.Profile | OidcScope.Phone | OidcScope.IamEmployments | OidcScope.IamAuthorization
   >;
+  tokenEndpointAuthMethod?:
+    | undefined
+    | OidcTokenEndpointAuthMethod.None
+    | OidcTokenEndpointAuthMethod.ClientSecretBasic
+    | OidcTokenEndpointAuthMethod.ClientSecretPost;
+  pkceRequired?: undefined | false | true;
 };
 
 type Shape213 = {
@@ -2069,6 +2076,12 @@ type Shape312 = {
   allowedScopes: Array<
     OidcScope.OpenId | OidcScope.Profile | OidcScope.Phone | OidcScope.IamEmployments | OidcScope.IamAuthorization
   >;
+  tokenEndpointAuthMethod?:
+    | undefined
+    | OidcTokenEndpointAuthMethod.None
+    | OidcTokenEndpointAuthMethod.ClientSecretBasic
+    | OidcTokenEndpointAuthMethod.ClientSecretPost;
+  pkceRequired?: undefined | false | true;
 };
 
 type Shape313 = {

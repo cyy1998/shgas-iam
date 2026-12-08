@@ -1,4 +1,9 @@
-import { GET_WITH_TIME_LUA, parseRedisValueWithTime } from "@backend/platform/runtime/redis/atomic-state-scripts";
+import {
+  CAS_DEL_EXACT_LUA,
+  GET_WITH_TIME_LUA,
+  parseRedisValueWithTime,
+  SET_PX_WITH_TIME_NX_LUA,
+} from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
@@ -41,12 +46,7 @@ export function createOidcLogoutState(redis: OidcStateRedis, namespace: string) 
       const handle = randomHandle();
       const xsrf = randomHandle();
       const value = { ...input, version: 1, browserDigest: digest(binding), csrfDigest: digest(xsrf) };
-      const result = await execute(
-        "local t=redis.call('TIME'); local v=cjson.decode(ARGV[1]); v.expiresAt=t[1]*1000+math.floor(t[2]/1000)+tonumber(ARGV[2]); return redis.call('SET',KEYS[1],cjson.encode(v),'PX',ARGV[2],'NX')",
-        handle,
-        JSON.stringify(value),
-        String(ttl * 1000),
-      );
+      const result = await execute(SET_PX_WITH_TIME_NX_LUA, handle, JSON.stringify(value), String(ttl * 1000));
       if (result !== "OK") throw new OidcStateUnavailableError();
       return { handle, xsrf };
     },
@@ -73,11 +73,7 @@ export function createOidcLogoutState(redis: OidcStateRedis, namespace: string) 
       }
     },
     async consume(handle: string, raw: string) {
-      const result = await execute(
-        "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end; return redis.call('DEL',KEYS[1])",
-        handle,
-        raw,
-      );
+      const result = await execute(CAS_DEL_EXACT_LUA, handle, raw);
       if (result !== 0 && result !== 1) throw new OidcStateUnavailableError();
       return result === 1;
     },

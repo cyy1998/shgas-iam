@@ -14,6 +14,7 @@ export enum OidcScope {
 export enum OidcTokenEndpointAuthMethod {
   None = "none",
   ClientSecretBasic = "client_secret_basic",
+  ClientSecretPost = "client_secret_post",
 }
 
 export const OIDC_SUPPORTED_SCOPES = [

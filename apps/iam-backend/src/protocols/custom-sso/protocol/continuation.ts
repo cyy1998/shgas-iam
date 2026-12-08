@@ -7,6 +7,7 @@ import {
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
 import { BadRequestError } from "@backend/platform/runtime/errors";
+import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { createCustomSsoState } from "./state";
 import type { CustomSsoStateRedis } from "./state-redis";
@@ -37,14 +38,14 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
       async function continuation(handle: string, browserBinding?: string) {
         const saved = await state.readContinuation(handle, browserBinding ?? "");
         if (!saved) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
-        const { expiresAt, ...accepted } = saved;
+        const { expiresAt, reauthFrom, ...accepted } = saved;
         const snapshot = await client(accepted.clientCode);
         if (
           !snapshot.ssoConfig.callbackEndpoints.some((endpoint) => new URL(endpoint).href === accepted.callbackEndpoint)
         ) {
           throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
         }
-        return { accepted, client: snapshot, expiresAt };
+        return { accepted, client: snapshot, expiresAt, reauthFrom };
       }
       async function root(token?: string, failOnIdentityMismatch = false) {
         const outcome = await resolveOptionalPermittedRootSession(sessions, operation, token);
@@ -74,12 +75,16 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
             accepted,
             client: snapshot,
             expiresAt,
+            reauthFrom,
           } = await continuation(input.continuation, input.browserBinding);
+          const parent = await root(input.globalSessionToken, true);
+          const reauth = parent !== null && needsContinuationReauthentication(accepted.maxAge, reauthFrom, parent);
           return {
             clientCode: accepted.clientCode,
             clientName: snapshot.clientName,
             expiresAt,
-            root: await root(input.globalSessionToken, true),
+            root: reauth ? null : parent,
+            ...(reauth ? { existingSessionToken: input.globalSessionToken } : {}),
           };
         },
       };

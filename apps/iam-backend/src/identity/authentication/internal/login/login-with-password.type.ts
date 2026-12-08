@@ -9,6 +9,7 @@ export interface LoginWithPasswordInput {
 
 export interface LoginWithPasswordOptions {
   requestContext?: AuditRequestContext;
+  existingSessionToken?: string;
 }
 
 export interface LoginWithPasswordResult {

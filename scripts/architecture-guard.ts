@@ -195,6 +195,8 @@ const namedInterfacesByOwner = {
     "runtime/observability/index.ts",
     "runtime/password-hasher.ts",
     "runtime/process/owned-process-tree.ts",
+    "runtime/pkce.ts",
+    "runtime/reauth.ts",
     "runtime/redis/atomic-state-scripts.ts",
     "runtime/redis/config.ts",
     "runtime/redis/connection.ts",

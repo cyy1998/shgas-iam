@@ -12,4 +12,5 @@ export interface LoginPageGuardResult {
   decision: LoginPageGuardDecision;
   clientCode: string;
   clientName: string;
+  reauth?: boolean;
 }

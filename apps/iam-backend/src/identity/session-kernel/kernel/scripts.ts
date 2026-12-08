@@ -82,6 +82,22 @@ if request.action == 'resolveUser' then
   return reply('resolved', record)
 end
 
+if request.action == 'reauthenticate' then
+  local target = request.target
+  local record, digest = root(target.id)
+  if record == false then return reply('corrupt') end
+  if not record then return reply('missing') end
+  if record.kind ~= 'userSession' or record.userSessionId ~= target.id
+    or record.instance ~= target.instance or record.subjectIdentifier ~= target.subjectIdentifier
+    then return reply('replaced') end
+  local failure = unavailable(record)
+  if failure then return reply(failure) end
+  record.authTime = math.max(now, record.authTime + 1)
+  record.amr = request.amr
+  write(key('user', digest), record)
+  return reply('reauthenticated', record)
+end
+
 if request.action == 'open' then
   local parent, candidate = request.parent, request.record
   if parent.expiresAt <= now then return reply('expired') end

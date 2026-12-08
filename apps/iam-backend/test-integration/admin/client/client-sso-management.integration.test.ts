@@ -17,7 +17,13 @@ import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/cli
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, requestAdminMutation, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import type { ClientSsoConfig } from "@iam/contracts-core";
-import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
+import {
+  ClientSsoProtocol,
+  ClientStatus,
+  OidcClientType,
+  OidcScope,
+  OidcTokenEndpointAuthMethod,
+} from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
@@ -257,6 +263,31 @@ test("denies HR protocol changes before writing", async () => {
   expect((await request(http(candidate, ["iam:hr"]), "selectProtocol", { config: oidc })).status).toBe(403);
   expect(await facts()).toEqual(before);
   expect(candidate.invalidateClient).not.toHaveBeenCalled();
+});
+
+test("Admin persists Confidential OIDC overrides and repeated saves leave the configuration unchanged", async () => {
+  await seed();
+  const candidate = system();
+  await candidate.service.selectProtocol("portal", oidc);
+  const defaults = await candidate.service.selectProtocol("portal", {
+    ...oidc,
+    tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretBasic,
+    pkceRequired: true,
+  });
+  expect(defaults.changed).toBe(false);
+  const config = {
+    ...oidc,
+    tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
+    pkceRequired: false,
+  };
+  const app = http(candidate);
+  const selected = await request(app, "selectProtocol", { config });
+  expect(selected.status).toBe(200);
+  expect(await candidate.service.detail("portal")).toMatchObject({ ssoConfig: config });
+  const before = await facts();
+  const repeated = await candidate.service.selectProtocol("portal", config);
+  expect(repeated.changed).toBe(false);
+  expect((await facts()).clients).toEqual(before.clients);
 });
 
 test("no-op normalizes config, audits intent, preserves timestamps; cache invalidation failure still returns success", async () => {

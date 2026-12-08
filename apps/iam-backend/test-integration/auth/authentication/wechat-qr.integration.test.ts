@@ -69,6 +69,23 @@ function required(value: string | null) {
   return value;
 }
 
+function passwordLogin(auth: Pick<Awaited<ReturnType<typeof createAuthApiApp>>, "app">, username = "test-qr-user") {
+  return auth.app.request("/auth/login/password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      credential: createLoginCredential({
+        username,
+        password,
+        kid: "fixture",
+        publicKey: keys.publicKey,
+        now: Date.now(),
+        nonce: randomUUID(),
+      }),
+    }),
+  });
+}
+
 const wechatFetch: typeof fetch = Object.assign(
   async (input: Parameters<typeof fetch>[0]) => {
     const url = new URL(String(input));
@@ -115,9 +132,16 @@ async function setup(
     suspendWake?: () => Promise<void>;
     continuationTtlSeconds?: number;
     environment?: NodeJS.ProcessEnv;
+    reauthAccount?: "same" | "different";
   } = {},
 ) {
-  const { continuationOrigin = ssoOrigin, suspendWake, continuationTtlSeconds = 90, environment } = fixture;
+  const {
+    continuationOrigin = ssoOrigin,
+    suspendWake,
+    continuationTtlSeconds = 90,
+    environment,
+    reauthAccount,
+  } = fixture;
   const pg = getDatabase();
   const env = authTestEnv(pg.databaseUrl, {
     IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: qrMobileOrigin,
@@ -208,8 +232,27 @@ async function setup(
       state,
       prompt: "login",
     });
-    const initial = await operations.run((operation) => oidc.forOperation(operation, issuer).authorize(parameters, {}));
+    let existingSessionToken: string | undefined;
+    if (reauthAccount) {
+      const username = reauthAccount === "same" ? "test-qr-user" : "other-qr-user";
+      if (reauthAccount === "different") await seedAuthUser(pg.db, redis, { username, password });
+      const login = await passwordLogin(auth, username);
+      expect(login.status).toBe(200);
+      existingSessionToken = cookie(login, "global_session").slice("global_session=".length);
+    }
+    const initial = await operations.run((operation) =>
+      oidc.forOperation(operation, issuer).authorize(parameters, { globalSessionToken: existingSessionToken }),
+    );
     if (initial.kind !== "login") throw new Error("Expected an OIDC continuation");
+    if (existingSessionToken) {
+      const guard = await operations.run((operation) =>
+        oidc.forOperation(operation, issuer).checkLoginContinuation(initial.handle, {
+          browserBinding: initial.browserBinding,
+          globalSessionToken: existingSessionToken,
+        }),
+      );
+      expect(guard).toMatchObject({ decision: "login", reauth: true });
+    }
     return {
       auth,
       userId: user.id,
@@ -217,7 +260,12 @@ async function setup(
       protocol,
       messages,
       redis,
-      browserCookie: `oidc_interaction_binding=${initial.browserBinding}`,
+      browserCookie:
+        `oidc_interaction_binding=${initial.browserBinding}` +
+        (existingSessionToken ? `; global_session=${existingSessionToken}` : ""),
+      existingSessionToken,
+      resolveRoot: (token: string) =>
+        operations.run((operation) => kernel.forOperation(operation).resolveUserSession(token)),
       query: new URLSearchParams({ protocol, oidcReturn: initial.handle }),
       resume: (token: string) =>
         operations.run((operation) =>
@@ -665,20 +713,7 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
       expect(await replayed.json()).toMatchObject({ data: { decision: "restart" } });
       expect(replayed.headers.getSetCookie()).toEqual([]);
       if (protocol === "oidc" && method === "linked") {
-        const passwordResponse = await f.auth.app.request("/auth/login/password", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            credential: createLoginCredential({
-              username: "test-qr-user",
-              password,
-              kid: "fixture",
-              publicKey: f.keys.publicKey,
-              now: Date.now(),
-              nonce: randomUUID(),
-            }),
-          }),
-        });
+        const passwordResponse = await passwordLogin(f.auth);
         expect(passwordResponse.status).toBe(200);
         const otherRoot = cookie(passwordResponse, "global_session").slice("global_session=".length);
         expect(otherRoot).not.toBe(root);
@@ -706,6 +741,34 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
     });
   }
 }
+
+test.each(["same", "different"] as const)("OIDC reauthenticates the %s account via WeCom QR", async (reauthAccount) => {
+  const f = await setup("oidc", false, { reauthAccount });
+  if (!("existingSessionToken" in f) || !f.existingSessionToken) throw new Error("Expected a previous session");
+  const before = await f.resolveRoot(f.existingSessionToken);
+  if (before.status !== "resolved") throw new Error("Expected the previous session to be active");
+  const qr = await startQr(f);
+  const pending = await desktop(f, `/${qr.requestId}/complete`, { method: "POST" });
+  expect(await pending.json()).toMatchObject({ data: { decision: "pending" } });
+  await confirmOnPhone(f, qr.mobileUrl);
+  const completed = await desktop(f, `/${qr.requestId}/complete`, { method: "POST" });
+  expect(await completed.json()).toMatchObject({ data: { decision: "continue" } });
+  const root = cookie(completed, "global_session").slice("global_session=".length);
+  const after = await f.resolveRoot(root);
+  if (after.status !== "resolved") throw new Error("Expected the QR session to be active");
+  expect(after.value.userSession.amr).toEqual(["wechat"]);
+  if (reauthAccount === "same") {
+    expect(root).toBe(f.existingSessionToken);
+    expect(after.value.userSession.authTime).toBeGreaterThan(before.value.userSession.authTime);
+  } else {
+    expect(root).not.toBe(f.existingSessionToken);
+    expect(await f.resolveRoot(f.existingSessionToken)).toEqual({ status: "terminated" });
+  }
+  expect(await f.resume(root)).toMatchObject({
+    kind: "response",
+    response: { parameters: { code: expect.any(String) } },
+  });
+});
 
 test("only one account can bind the same external WeCom identity across concurrent QR requests", async () => {
   const first = await setup("custom_sso", true);
