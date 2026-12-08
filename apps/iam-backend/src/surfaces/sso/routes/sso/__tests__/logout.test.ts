@@ -158,7 +158,21 @@ test.each([
   expect(f.logout).not.toHaveBeenCalled();
 });
 
-test.each([{ status: ClientStatus.Disable }, { status: ClientStatus.Maintenance }, { ssoEnabled: false }])(
+test("logout accepts a registered Maintenance target with or without client", async () => {
+  const value = { ...customClient, status: ClientStatus.Maintenance };
+  const f = fixture({
+    acquire: async () => ({ kind: "present", value }),
+    listEnabledSsoRedirectTargets: async () => [value],
+  });
+  const redirectUrl = "https://business.example/return/done";
+  for (const query of [{ client: value.clientCode, redirectUrl }, { redirectUrl }]) {
+    const response = await f.request(query);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(redirectUrl);
+  }
+});
+
+test.each([{ status: ClientStatus.Disable }, { ssoEnabled: false }])(
   "logout rejects an ineligible Client snapshot with %j",
   async (patch) => {
     const f = fixture({ acquire: async () => ({ kind: "present", value: { ...customClient, ...patch } }) });

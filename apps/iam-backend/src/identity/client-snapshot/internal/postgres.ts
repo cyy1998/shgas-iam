@@ -1,7 +1,7 @@
 import type { DbClient } from "@backend/platform/db";
 import { clients } from "@backend/platform/db/schema/public";
 import { ClientSsoConfigSchema, ClientStatus } from "@iam/contracts-core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 const selectGenericClientColumns = () => ({
   id: clients.id,
@@ -55,7 +55,13 @@ export function createClientSnapshotRepository(db: DbClient) {
       const rows = await db
         .select({ clientCode: clients.clientCode, ssoConfig: clients.ssoConfig })
         .from(clients)
-        .where(and(eq(clients.isDelete, false), eq(clients.status, ClientStatus.Enable), eq(clients.ssoEnabled, true)));
+        .where(
+          and(
+            eq(clients.isDelete, false),
+            inArray(clients.status, [ClientStatus.Enable, ClientStatus.Maintenance]),
+            eq(clients.ssoEnabled, true),
+          ),
+        );
       return rows.flatMap(({ clientCode, ssoConfig }) => {
         const config = ClientSsoConfigSchema.safeParse(ssoConfig);
         return config.success ? [{ clientCode, ssoConfig: config.data }] : [];

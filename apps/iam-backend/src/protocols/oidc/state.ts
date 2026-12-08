@@ -248,7 +248,20 @@ elseif guard ~= '' then
 else
   v.completionDigest = cjson.null
 end
-redis.call('SET', KEYS[1], cjson.encode(v), 'KEEPTTL')
+local maxAge = v.authorization.maxAge
+local value
+if type(maxAge) == 'number' and maxAge >= 1e14 then
+  -- cjson rounds large safe integers when it encodes them.
+  local sentinel = '__IAM_MAX_AGE__'
+  while string.find(raw, sentinel, 1, true) do sentinel = sentinel .. 'X' end
+  v.authorization.maxAge = sentinel
+  local encoded = cjson.encode(v)
+  local first, last = string.find(encoded, '"' .. sentinel .. '"', 1, true)
+  value = string.sub(encoded, 1, first - 1) .. string.format('%.0f', maxAge) .. string.sub(encoded, last + 1)
+else
+  value = cjson.encode(v)
+end
+redis.call('SET', KEYS[1], value, 'KEEPTTL')
 return 1
 `,
         [`${prefix}continuation:${digest(handle)}`],

@@ -1,6 +1,10 @@
 import { expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
+import {
+  createSubjectAccessOperations,
+  SubjectAccessDisabledError,
+  SubjectAccessUnavailableError,
+} from "@backend/identity/subject-access";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { encodeCustomSsoClientCode, sensitiveNoStore } from "@backend/platform/http/http";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
@@ -186,6 +190,25 @@ test("authenticated exchange delivers the state from the protocol result", async
   const response = await f.app.request("/token", f.request());
   expect(response.status).toBe(200);
   expect((await response.json()).data).toMatchObject({ state: "bound-state" });
+});
+
+test("token accepts form Content-Type with mixed casing, whitespace and a charset", async () => {
+  const f = fixture();
+  const response = await f.app.request(
+    "/token",
+    f.request("client", undefined, "APPLICATION/X-WWW-FORM-URLENCODED ; charset=UTF-8"),
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ data: { sid: "token" } });
+});
+
+test("a disabled subject outside a wrapped exchange returns 401 without clearing cookies", async () => {
+  const f = fixture();
+  f.exchange.mockRejectedValueOnce(new SubjectAccessDisabledError());
+  const response = await f.app.request("/token", f.request());
+  expect(response.status).toBe(401);
+  expect(await response.json()).toMatchObject({ code: CommonErrorCode.SessionInvalid });
+  expect(response.headers.getSetCookie()).toEqual([]);
 });
 
 test("form endpoint rejects GET, query, JSON, duplicate parameters and preflight", async () => {

@@ -3,17 +3,13 @@ import { type SessionKernel, SessionStorageError, type UserSessionObservation } 
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { isValidPkceChallenge } from "@backend/platform/runtime/pkce";
+import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import { z } from "zod";
 import { CustomSsoAdmissionUnavailableError, InvalidRedirectUriError } from "../authorization.error";
 import type { createSsoRedirectUrlValidator } from "../redirect-url.validator";
-import {
-  createCustomSsoAuthorizationContext,
-  isAuthenticationTooOld,
-  type LoginContinuationInput,
-  needsContinuationReauthentication,
-} from "./continuation";
+import { createCustomSsoAuthorizationContext, type LoginContinuationInput } from "./continuation";
 import type { AcceptedAuthorization } from "./state";
 import { randomHandle } from "./state";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
@@ -72,6 +68,25 @@ function selectCallbackEndpoint(
 
 function needsReauthentication({ prompt, maxAge }: AcceptedAuthorization, observation: UserSessionObservation) {
   return prompt === "login" || maxAge === 0 || (maxAge !== undefined && isAuthenticationTooOld(maxAge, observation));
+}
+
+function silentLoginRequired(accepted: AcceptedAuthorization, clearGlobalSessionCookie = false) {
+  return {
+    kind: "silent_login_required" as const,
+    redirectUrl: accepted.redirectUrl,
+    ...(accepted.state === undefined ? {} : { state: accepted.state }),
+    clearGlobalSessionCookie,
+  };
+}
+
+function sessionLost(accepted: AcceptedAuthorization) {
+  if (accepted.prompt === "none") return silentLoginRequired(accepted);
+  throw new AuthzUnauthorizedError("会话已失效");
+}
+
+function mapSessionStorageError(error: unknown): never {
+  if (error instanceof SessionStorageError) throw new CustomSsoStateUnavailableError();
+  throw error;
 }
 
 export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOptions) {
@@ -134,18 +149,26 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
             filter: policy.admissionFilter,
           });
           if (result === "no-match") {
+            if (accepted.prompt === "none") {
+              return {
+                kind: "silent_denied" as const,
+                clientCode: accepted.clientCode,
+                redirectUrl: accepted.redirectUrl,
+                ...(accepted.state === undefined ? {} : { state: accepted.state }),
+              };
+            }
             await consume(resume);
             return { kind: "denied" as const, clientCode: accepted.clientCode };
           }
           if (result !== "match") throw new CustomSsoAdmissionUnavailableError();
         }
-        const opened = await sessions.openClientSession(observation, {
-          clientId: accepted.clientCode,
-          protocol: "custom_sso",
-        });
-        if (opened.status !== "created" && opened.status !== "reused") throw new AuthzUnauthorizedError("会话已失效");
-        const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
-        if (lifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError("会话已失效");
+        const opened = await sessions
+          .openClientSession(observation, { clientId: accepted.clientCode, protocol: "custom_sso" })
+          .catch(mapSessionStorageError);
+        if (opened.status === "corrupt") throw new CustomSsoStateUnavailableError("corrupt");
+        if (opened.status !== "created" && opened.status !== "reused") return sessionLost(accepted);
+        const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl).catch(mapSessionStorageError);
+        if (lifetime.remainingSeconds <= 0) return sessionLost(accepted);
         const { userSession, clientSession } = sessions.useObservation(opened.value);
         if (!clientSession) throw new AuthzUnauthorizedError();
         await consume(resume);
@@ -177,7 +200,8 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
             reauthFrom,
           } = await continuation(input.continuation, input.browserBinding);
           const observation = await root(input.globalSessionToken);
-          const reauth = observation !== null && needsContinuationReauthentication(accepted, reauthFrom, observation);
+          const reauth =
+            observation !== null && needsContinuationReauthentication(accepted.maxAge, reauthFrom, observation);
           return {
             decision: observation && !reauth ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login,
             ...(reauth ? { reauth: true } : {}),
@@ -194,12 +218,7 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
           }
           const clearGlobalSessionCookie = Boolean(input.globalSessionToken && !observation);
           if (accepted.prompt === "none") {
-            return {
-              kind: "silent_login_required" as const,
-              redirectUrl: accepted.redirectUrl,
-              ...(accepted.state === undefined ? {} : { state: accepted.state }),
-              clearGlobalSessionCookie,
-            };
+            return silentLoginRequired(accepted, clearGlobalSessionCookie);
           }
           const reauthFrom = observation && {
             userSessionId: observation.userSession.userSessionId,
@@ -233,15 +252,10 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
               clearGlobalSessionCookie: input.globalSessionToken !== undefined,
             };
           }
-          if (needsContinuationReauthentication(accepted, reauthFrom, observation)) {
+          if (needsContinuationReauthentication(accepted.maxAge, reauthFrom, observation)) {
             return { kind: "login_required" as const, clearGlobalSessionCookie: false };
           }
-          try {
-            return await completeAuthorization(accepted, observation, snapshot, input);
-          } catch (error) {
-            if (error instanceof SessionStorageError) throw new CustomSsoStateUnavailableError();
-            throw error;
-          }
+          return await completeAuthorization(accepted, observation, snapshot, input);
         },
       };
     },

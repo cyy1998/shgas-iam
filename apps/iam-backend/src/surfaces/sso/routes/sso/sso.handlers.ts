@@ -90,7 +90,11 @@ async function acquireLogoutRedirectTargets(deps: LogoutHandlerOptions, client: 
   if (client === undefined) return await deps.listEnabledSsoRedirectTargets();
 
   const snapshot = await deps.clients.acquire(client);
-  if (snapshot.kind === "absent" || snapshot.value.status !== ClientStatus.Enable || !snapshot.value.ssoEnabled) {
+  if (
+    snapshot.kind === "absent" ||
+    !snapshot.value.ssoEnabled ||
+    (snapshot.value.status !== ClientStatus.Enable && snapshot.value.status !== ClientStatus.Maintenance)
+  ) {
     return [];
   }
   return [snapshot.value];

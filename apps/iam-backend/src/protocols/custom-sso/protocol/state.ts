@@ -60,19 +60,11 @@ const pendingAuthorizationSchema = acceptedSchema.safeExtend({
     .optional(),
 });
 type PendingAuthorization = z.infer<typeof pendingAuthorizationSchema>;
-export type ReauthFrom = NonNullable<PendingAuthorization["reauthFrom"]>;
 export const continuationSchema = pendingAuthorizationSchema.safeExtend({
   browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
   expiresAt: z.number().int().positive(),
 });
 
-// Redis cjson rounds large safe integers. Append the expiry to the serialized object to preserve maxAge.
-const SET_CONTINUATION_WITH_MAX_AGE_LUA = `
-local t = redis.call('TIME')
-local expiresAt = t[1]*1000 + math.floor(t[2]/1000) + tonumber(ARGV[2])
-local value = string.sub(ARGV[1], 1, -2) .. string.format(',"expiresAt":%.0f}', expiresAt)
-return redis.call('SET', KEYS[1], value, 'PX', ARGV[2], 'NX')
-`;
 export const randomHandle = () => randomBytes(32).toString("base64url");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -158,7 +150,7 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
       const handle = randomHandle();
       const value = pendingAuthorizationSchema.parse(pending);
       const result = await execute(
-        value.maxAge === undefined ? SET_PX_WITH_TIME_NX_LUA : SET_CONTINUATION_WITH_MAX_AGE_LUA,
+        SET_PX_WITH_TIME_NX_LUA,
         continuationKey(handle),
         JSON.stringify({ ...value, browserDigest: digest(browserBinding) }),
         String(ttlSeconds * 1000),

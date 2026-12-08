@@ -5,6 +5,7 @@ import { createClientSecretAuthenticator, createClientSnapshots } from "@backend
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@backend/platform/http/http";
 import { computePkceS256Challenge } from "@backend/platform/runtime/pkce";
+import { CustomSsoStateUnavailableError } from "@backend/protocols/custom-sso/sso";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoProtocol,
@@ -14,6 +15,7 @@ import {
   OidcScope,
   SubjectClaim,
 } from "@iam/contracts-core";
+import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
 import { captureRejection, createDeferredLatch } from "@iam/test-support/assertions";
 import {
   businessFixture,
@@ -770,6 +772,79 @@ test("SSO disablement pauses Token use and re-enablement restores the same Token
   }
 });
 
+test.each(["disabled", "unknown"])("Client Maintenance takes precedence over %s Subject Access", async (permission) => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const issued = await f.exchange(await f.authorize());
+    expect(issued.status).toBe(200);
+    const { data } = await issued.json();
+    const cookie = `${customSsoLocalSessionCookieName("app")}=${data.sid}`;
+    const authorize = () =>
+      f.request("/sso/authz", { headers: { Client: "app", "X-Forwarded-Uri": "/home", Cookie: cookie } });
+    const initial = f.getClient();
+    f.setClient({ ...initial, status: ClientStatus.Maintenance });
+    f.state.permission = permission;
+    const response = await authorize();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: CommonErrorCode.Maintenance });
+    expect(response.headers.getSetCookie()).toEqual([]);
+
+    f.setClient(initial);
+    f.state.permission = "enabled";
+    expect((await authorize()).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test("silent authorization distinguishes session loss from storage failure and corruption", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const target = await f.target(await f.authorize());
+    const redirectUrl = "https://app.example/callback";
+    const query = new URLSearchParams({ client: "app", redirectUrl, prompt: "none", state: "opaque" });
+    const authorize = () => f.request(`/sso/authorize?${query}`, { headers: { Cookie: `global_session=${f.root}` } });
+    f.scope.failNext("open");
+    const outage = await authorize();
+    expect(outage.status).toBe(503);
+    expect(outage.headers.get("Retry-After")).toBe("3");
+    expect(outage.headers.getSetCookie()).toEqual([]);
+
+    const restore = await f.scope.corruptRecord(target);
+    const corrupted = await authorize();
+    expect(corrupted.status).toBe(503);
+    expect(corrupted.headers.get("Retry-After")).toBe("3");
+    expect(corrupted.headers.getSetCookie()).toEqual([]);
+    await restore();
+
+    const shortRoot = await f.operations.run(async (operation) => {
+      const existing = await f.kernel.forOperation(operation).resolveUserSession(f.root);
+      if (existing.status !== "resolved") throw new Error("Fixture root missing");
+      const shortKernel = f.scope.createFactory({ userSessionTtlSeconds: 1 });
+      const op = f.scope.createOperation();
+      try {
+        const created = await shortKernel.forOperation(op.operation).createUserSession({
+          subjectIdentifier: existing.value.userSession.subjectIdentifier,
+          subjectContext: existing.value.userSession.subjectContext,
+          amr: ["pwd"],
+        });
+        return created.bearer;
+      } finally {
+        op.close();
+      }
+    });
+    f.scope.afterNext("resolveUser", async () => {
+      await Bun.sleep(1100);
+    });
+    const response = await f.request(`/sso/authorize?${query}`, { headers: { Cookie: `global_session=${shortRoot}` } });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(`${redirectUrl}?error=login_required&state=opaque`);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("application UserInfo reads Facts for attributes while sub-only Gateway authorization skips Facts", async () => {
   const f = await businessFixture(redisHarness());
   try {
@@ -1012,7 +1087,7 @@ test.each([
   { fault: "consume-after", status: 503, consumption: "unknown" },
   { fault: "instance", status: 400, consumption: "consumed" },
   { fault: "payload-expiry", status: 400, consumption: "consumed" },
-  { fault: "permission", status: 500, consumption: "consumed" },
+  { fault: "permission", status: 401, consumption: "consumed" },
   { fault: "projection", status: 500, consumption: "consumed" },
 ])("business exchange maps $fault and preserves existing relationships", async ({ fault, status, consumption }) => {
   const f = await businessFixture(redisHarness());
@@ -1045,6 +1120,17 @@ test.each([
     expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(response.headers.get("X-IAM-Code-Consumption")).toBe(consumption);
     expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+    if (fault === "permission") {
+      expect(await response.json()).toMatchObject({ code: CommonErrorCode.SessionInvalid });
+      expect(f.warnings).toContainEqual({
+        event: "custom_sso_exchange_failed",
+        requestId: expect.any(String),
+        traceId: null,
+        consumption: "consumed",
+        failure: SUBJECT_ACCESS_DISABLED,
+        effect: { kind: "none" },
+      });
+    }
     const preserved = consumption === "not_attempted" || fault === "missing" || fault === "consume-before";
     expect(await f.codes.inspectCode("app", code)).toEqual(preserved ? original : null);
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
@@ -1398,6 +1484,31 @@ test("malformed and unavailable Token state fails closed without session revocat
     await f.close();
   }
 });
+
+test.each(["future issuance", "expiry equal to issuance"])(
+  "Custom SSO rejects token time corruption: %s",
+  async (kind) => {
+    const f = await businessFixture(redisHarness());
+    try {
+      const response = await f.exchange(await f.authorize());
+      expect(response.status).toBe(200);
+      const { data } = await response.json();
+      const stored = await f.codes.inspectToken(data.sid);
+      if (!stored) throw new Error("Token required");
+      const { issuedAt, expiresAt } = stored.record;
+      const patch =
+        kind === "future issuance"
+          ? { issuedAt: expiresAt + 60_000, expiresAt: expiresAt + 120_000 }
+          : { expiresAt: issuedAt };
+      await f.codes.replaceToken(data.sid, patch);
+      const failure = await captureRejection(f.codes.inspectToken(data.sid));
+      expect(failure).toBeInstanceOf(CustomSsoStateUnavailableError);
+      expect(failure).toMatchObject({ outcome: "corrupt" });
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test("maintenance inventory carries SCAN overflow without exceeding the per-page work budget", async () => {
   const f = await businessFixture(redisHarness());

@@ -74,13 +74,13 @@ export async function authenticateCustomSsoToken({
   if (record.clientCode !== clientCode) {
     throw new CustomSsoRequestMismatchError();
   }
+  const { ssoConfig: config } = await acquireCustomSsoClient(clients, clientCode);
   const access = await resolvePermittedClientSession(sessions, operation, {
     userSessionId: record.userSessionId,
     clientSessionId: record.clientSessionId,
     clientId: clientCode,
   });
   if (!matchesSessionInstances(record, access.observation)) throw new AuthzUnauthorizedError();
-  const { ssoConfig: config } = await acquireCustomSsoClient(clients, clientCode);
   return { access, config };
 }
 

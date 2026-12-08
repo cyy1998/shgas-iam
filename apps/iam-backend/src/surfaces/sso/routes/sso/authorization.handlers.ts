@@ -32,8 +32,14 @@ export function createAuthorizationHandlers(deps: {
 }) {
   const boundary = createSubjectAccessHttpAdapter();
   const cookieOptions = { secure: deps.cookieSecure };
+  function redirectError(c: Context, redirectUrl: string, error: "access_denied" | "login_required", state?: string) {
+    const target = new URL(redirectUrl);
+    target.searchParams.set("error", error);
+    if (state !== undefined) target.searchParams.set("state", state);
+    return c.redirect(target.href);
+  }
   function redirectAuthorization(c: Context, data: CompletedAuthorization) {
-    if (data.kind === "denied") {
+    if (data.kind === "denied" || data.kind === "silent_denied") {
       deps.logger.warn(
         {
           event: "application.admission.denied",
@@ -45,8 +51,11 @@ export function createAuthorizationHandlers(deps: {
         },
         "Application admission denied",
       );
-      return c.redirect(buildApplicationAccessDeniedPath(data.clientCode));
+      return data.kind === "silent_denied"
+        ? redirectError(c, data.redirectUrl, "access_denied", data.state)
+        : c.redirect(buildApplicationAccessDeniedPath(data.clientCode));
     }
+    if (data.kind === "silent_login_required") return redirectError(c, data.redirectUrl, "login_required", data.state);
     const callback = new URL(data.callbackEndpoint);
     callback.searchParams.set("client", data.clientCode);
     callback.searchParams.set("redirectUrl", data.redirectUrl);
@@ -92,16 +101,10 @@ export function createAuthorizationHandlers(deps: {
         globalSessionToken: cookie ?? c.req.header("Authorization") ?? token,
       }),
     );
-    if (data.kind === "granted" || data.kind === "denied") return redirectAuthorization(c, data);
-    if (data.clearGlobalSessionCookie && cookie !== undefined) {
+    if ("clearGlobalSessionCookie" in data && data.clearGlobalSessionCookie && cookie !== undefined) {
       expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], cookieOptions);
     }
-    if (data.kind === "silent_login_required") {
-      const target = new URL(data.redirectUrl);
-      target.searchParams.set("error", "login_required");
-      if (data.state !== undefined) target.searchParams.set("state", data.state);
-      return c.redirect(target.href);
-    }
+    if (data.kind !== "login") return redirectAuthorization(c, data);
     setCookie(c, "custom_sso_continuation", data.browserBinding, {
       httpOnly: true,
       sameSite: "Lax",

@@ -31,11 +31,12 @@ if tonumber(ARGV[2]) <= t[1]*1000 + math.floor(t[2]/1000) then return 'expired' 
 ${SET_PXAT_NX_LUA}
 `;
 
+// Callers pass a nonempty JSON object without expiresAt. Appending preserves large safe integers.
 export const SET_PX_WITH_TIME_NX_LUA = `
 local t = redis.call('TIME')
-local value = cjson.decode(ARGV[1])
-value.expiresAt = t[1]*1000 + math.floor(t[2]/1000) + tonumber(ARGV[2])
-return redis.call('SET', KEYS[1], cjson.encode(value), 'PX', ARGV[2], 'NX')
+local expiresAt = t[1]*1000 + math.floor(t[2]/1000) + tonumber(ARGV[2])
+local value = string.sub(ARGV[1], 1, -2) .. string.format(',"expiresAt":%.0f}', expiresAt)
+return redis.call('SET', KEYS[1], value, 'PX', ARGV[2], 'NX')
 `;
 
 export const CAS_DEL_LUA = `

@@ -48,10 +48,10 @@
 
 `client` 和 `redirectUrl` 必填。`state` 和 `callbackUrl` 可选。提供 `callbackUrl` 时，IAM 按规范化后的完整地址匹配登记项。省略时，IAM 使用唯一登记项。登记多项时，IAM 选择与 `redirectUrl` 同 origin 的唯一地址。匹配失败或有多个候选时返回 `400`。origin 由协议、主机和端口组成。
 
-有效 `global_session` 满足请求的认证要求时直接授权。若目标应用开启准入策略，不匹配时直接跳往当前入口「无权限访问应用」页，暂态无法判断时返回 `503` 与 `Retry-After` 并保留既有会话。
+有效 `global_session` 满足请求的认证要求时直接授权。若目标应用开启准入策略，交互请求不匹配时跳往当前入口「无权限访问应用」页。暂态无法判断时返回 `503` 与 `Retry-After` 并保留既有会话。
 
 - `prompt=login` 要求重新验证身份。`max_age` 指定允许距上次认证的秒数，使用无前导零的十进制非负安全整数。`0` 要求重新认证。超过 `max_age` 时进入统一登录页。同用户且访问上下文相同时刷新原根会话的 `authTime` 与 `amr`，保留 `global_session`、到期时间及其他应用会话。换号会新建根会话并尽力撤销旧根。
-- `prompt=none` 下，如果没有有效根会话或 `max_age` 要求重新认证，IAM 返回 `302` 到校验后的 `redirectUrl`，附加 `error=login_required` 并回传请求中的 `state`（如有）。`callbackEndpoint` 继续接收带 Code 的成功回调，既有 `iam-sso-callback` 插件可处理该格式。
+- `prompt=none` 下，IAM 将明确的失败结果通过 `302` 送达已校验的 `redirectUrl`，并回传请求中的 `state`（如有）。会话无效或 `max_age` 要求重新认证时返回 `error=login_required`，准入不匹配时返回 `error=access_denied`。`callbackEndpoint` 继续接收带 Code 的成功回调，既有 `iam-sso-callback` 插件可处理该格式。
 - 业务后端可为单次授权启用 PKCE。生成并保留 `code_verifier`，同时在授权请求中传 `code_challenge=Base64URL(SHA-256(verifier))`（无填充）及 `code_challenge_method=S256`。缺少其中一个参数、challenge 格式无效或使用其他方法时返回 `400`。使用 APISIX 回调插件时省略这组参数。
 
 需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
@@ -138,7 +138,7 @@ X-Forwarded-Uri: /business/path
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `400`：Header/编码非法，或应用未启用 SSO / 协议不匹配      | 修正请求或应用配置，勿当作 Token 过期；不清理 Cookie 或撤销应用会话。            |
 | `401`：Token、IAM 登录、应用会话或账号明确失效             | 清理业务本地会话并重新发起授权；来自 Cookie 且明确失效时由 IAM 清理对应 Cookie。 |
-| `503`（`AUTH.MAINTENANCE`）及 `Retry-After`：应用维护中    | 在线 UserInfo / `authz` 保留有效 Cookie，稍后重试原请求。                        |
+| `503`（`AUTH.MAINTENANCE`）及 `Retry-After`：应用维护中    | 在线 UserInfo / `authz` 保留 Cookie，稍后重试原请求。                            |
 | `503` 及 `Retry-After`：配置缓存、账号状态或资料暂不可确认 | 保留当前有效凭据稍后重试；若发生在 Code 兑换阶段，仍须弃用旧 Code 重新授权。     |
 
 ## 第三方可信登录：OA 与微信
@@ -170,6 +170,6 @@ return redirect(url.toString());
 
 ## 退出与接入方责任
 
-浏览器跳转 `/sso/logout?redirectUrl={encoded_after_logout_url}`（优先 `global_session`，兼容 `token` 参数）终止当前 IAM 根登录（无后台退出通知）。省略或留空 `redirectUrl` 时跳转统一登录页。IAM 接受根相对路径和当前入口受管 IAM origin 下的地址。外部地址须匹配已启用且开启 SSO 的应用登记项。Custom SSO 匹配已登记的 `validRedirectUrls`，OIDC 精确匹配 `postLogoutRedirectUris`。提供非空 `client` 时仅核对该应用，省略或留空时核对符合条件的全部应用。目标非法或未登记时，IAM 返回 `400` 并保留当前会话。
+浏览器跳转 `/sso/logout?redirectUrl={encoded_after_logout_url}`（优先 `global_session`，兼容 `token` 参数）终止当前 IAM 根登录（无后台退出通知）。省略或留空 `redirectUrl` 时跳转统一登录页。IAM 接受根相对路径和当前入口受管 IAM origin 下的地址。外部地址须匹配开启 SSO、未删除且处于启用或维护状态的应用登记项。Custom SSO 匹配已登记的 `validRedirectUrls`，OIDC 精确匹配 `postLogoutRedirectUris`。提供非空 `client` 时仅核对该应用，省略或留空时核对符合条件的全部应用。目标非法或未登记时，IAM 返回 `400` 并保留当前会话。
 
 自行建立会话的业务后端应先清本地会话与 Cookie，再跳转到 IAM 退出。将 `sid` 保存在服务端。状态维护与代理核验见[登录与会话运维](../releases/authentication-and-session.md)与[网关管理](../releases/apisix-gateway-release.md)。

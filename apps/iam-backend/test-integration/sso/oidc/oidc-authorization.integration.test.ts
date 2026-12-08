@@ -93,10 +93,16 @@ test.each([
   }
 });
 
-test("OIDC continuation keeps accepted redirect/scope/nonce through configuration edits and consumes once", async () => {
+test("OIDC continuation keeps accepted parameters, including large max_age, and consumes once", async () => {
   const f = await fixture(redisHarness());
   try {
-    const first = await f.authorize({ nonce: "bound", response_mode: "fragment" });
+    const state = "__IAM_MAX_AGE__";
+    const first = await f.authorize({
+      nonce: "bound",
+      response_mode: "fragment",
+      max_age: "9007199254740991",
+      state,
+    });
     expect(first.status).toBe(302);
     expect(first.headers.get("set-cookie")).toContain("HttpOnly");
     const bindingCookies = first.headers
@@ -127,7 +133,13 @@ test("OIDC continuation keeps accepted redirect/scope/nonce through configuratio
     expect(resume.status).toBe(303);
     expect(new URL(resume.headers.get("Location")!).origin).toBe("https://rp.example");
     const record = await f.oidcState.readCode(f.clientId, responseCode(resume)!);
-    expect(record).toMatchObject({ nonce: "bound", scope: "openid profile", responseMode: "fragment" });
+    expect(record).toMatchObject({
+      nonce: "bound",
+      scope: "openid profile",
+      responseMode: "fragment",
+      maxAge: Number.MAX_SAFE_INTEGER,
+      state,
+    });
     const replay = await f.request(`/oidc/resume?oidcReturn=${handle}`);
     expect(replay.status).toBe(400);
     const fresh = await f.authorize();
@@ -284,6 +296,51 @@ test.each(reauthenticationParameters)(
       f.cookies.set("oidc_login_completion", proof);
       expect(responseCode(await resume())).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
       expect(f.cookies.get("global_session")).toBe(token);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.each(["a refreshed root", "a root from another tab"])(
+  "OIDC login guard, WeChat QR and resume require fresh authentication after max_age passes for %s",
+  async (scenario) => {
+    const f = await fixture(redisHarness());
+    try {
+      const refreshedRoot = scenario === "a refreshed root";
+      if (refreshedRoot) await f.login();
+      const first = await f.authorize({ max_age: "1", ...(refreshedRoot ? { prompt: "login" } : {}) });
+      expect(first.status).toBe(302);
+      const login = redirectLocation(first, f.issuer);
+      const handle = login.searchParams.get("oidcReturn");
+      const browserBinding = f.cookies.get("oidc_interaction_binding");
+      if (!handle || !browserBinding) throw new Error("Continuation required");
+      const token = f.cookies.get("global_session") ?? (await f.login());
+      const refresh = () =>
+        f.operations.run(async (operation) => {
+          const sessions = f.kernel.forOperation(operation);
+          const root = await sessions.resolveUserSession(token);
+          if (root.status !== "resolved") throw new Error("Test session unavailable");
+          return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
+        });
+      if (refreshedRoot) expect((await refresh()).status).toBe("reauthenticated");
+      const guard = () => f.request(`/oidc/login-guard${login.search}`);
+      expect(await (await guard()).json()).toMatchObject({ decision: "continue" });
+
+      await Bun.sleep(1100);
+      const stale = await guard();
+      expect(await stale.json()).toMatchObject({ decision: "login", reauth: true });
+      expect(f.cookies.get("global_session")).toBe(token);
+      const inspected = await f.operations.run((operation) =>
+        f.oidc
+          .forOperation(operation, f.issuer)
+          .inspectLoginContinuation(handle, { browserBinding, globalSessionToken: token }),
+      );
+      expect(inspected).toMatchObject({ root: null, existingSessionToken: token });
+      const resume = () => f.request(`/oidc/resume${login.search}`);
+      expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
+      expect((await refresh()).status).toBe("reauthenticated");
+      expect(responseCode(await resume())).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
     } finally {
       await f.close();
     }
@@ -532,6 +589,27 @@ test("OIDC observed authorization finishes in flight; later requests reject term
   }
 });
 
+test.each([false, true])("OIDC resume survives a lost session open response (committed=%s)", async (after) => {
+  const f = await fixture(redisHarness());
+  try {
+    const login = redirectLocation(await f.authorize(), f.issuer);
+    const token = await f.login();
+    const resume = () => f.request(`/oidc/resume${login.search}`);
+    f.scope.failNext("open", after);
+    const transient = await resume();
+    expect(transient.status).toBe(503);
+    expect(await transient.json()).toMatchObject({ error: "temporarily_unavailable" });
+    expect(transient.headers.getSetCookie()).toEqual([]);
+    expect(f.cookies.get("global_session")).toBe(token);
+    const recovered = await resume();
+    expect(responseCode(recovered)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+    expect(await f.scope.countRecords()).toBe(2);
+    expect((await resume()).status).toBe(400);
+  } finally {
+    await f.close();
+  }
+});
+
 test("OIDC authorization reuses a valid relationship last authorized by Custom SSO", async () => {
   const f = await fixture(redisHarness());
   try {
@@ -618,7 +696,7 @@ for (const corruption of ["record", "index"] as const) {
         const recordsAfter = await f.scope.countRecords();
         expect(recordsAfter).toBe(originalRecords);
         const artifactsAfter = await f.oidcState.snapshot();
-        expect(artifactsAfter).toHaveLength(originalArtifacts.length - (entry === "resume" ? 1 : 0));
+        expect(artifactsAfter).toEqual(originalArtifacts);
         const codeAfter = await f.oidcState.readCode(f.clientId, originalCode);
         expect(codeAfter).toEqual(original);
         await restore?.();

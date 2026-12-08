@@ -19,6 +19,7 @@ export {
   type CustomSsoOperationsOptions,
   createCustomSsoOperations,
 } from "./protocol/operations";
+export { CustomSsoStateUnavailableError } from "./protocol/state-redis";
 export { CustomSsoRequestMismatchError, shouldPreserveCustomSsoSessionCookie } from "./protocol-validation.error";
 export { createSsoRedirectUrlValidator } from "./redirect-url.validator";
 export { createRootSessionService } from "./root-session";

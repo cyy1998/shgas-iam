@@ -187,6 +187,42 @@ test("closed admission skips document lookup; missing and corrupt documents retu
   }
 });
 
+test.each(["opaque", undefined])("silent admission denial returns access_denied with state %p", async (state) => {
+  const f = await admissionFixture();
+  try {
+    await publishUserDocument(f.db, 1);
+    const root = await f.login();
+    const query = new URLSearchParams({ client, redirectUrl, prompt: "none" });
+    if (state !== undefined) query.set("state", state);
+    const response = await f.app.request(`/sso/authorize?${query}`, {
+      headers: {
+        Cookie: `global_session=${root}`,
+        "X-Request-Id": "req-silent-denial",
+        "X-Trace-Id": "trace-silent-denial",
+      },
+    });
+    expect(response.status).toBe(302);
+    const location = new URL(response.headers.get("location") ?? "");
+    expect(location.origin + location.pathname).toBe(redirectUrl);
+    expect(location.searchParams.get("error")).toBe("access_denied");
+    expect(location.searchParams.get("state")).toBe(state ?? null);
+    expect(location.searchParams.has("code")).toBe(false);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(await f.scope.countRecords()).toBe(1);
+    expect((await f.codes.independentInventory()).matching).toBe(0);
+    expect(f.warnings).toContainEqual({
+      event: "application.admission.denied",
+      outcome: "no-match",
+      protocol: "custom_sso",
+      clientCode: client,
+      requestId: "req-silent-denial",
+      traceId: "trace-silent-denial",
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test("matching admission never substitutes for Subject Access", async () => {
   const f = await admissionFixture();
   try {

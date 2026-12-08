@@ -57,6 +57,7 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
         if (timedValue === null) return null;
         const [value, now] = timedValue;
         const record = readableTokenRecordSchema.parse(JSON.parse(value));
+        if (record.issuedAt > now || record.expiresAt <= record.issuedAt) throw new Error("Token integrity failure");
         if (record.expiresAt <= now) return null;
         return { record, remainingSeconds: Math.max(0, Math.floor((record.expiresAt - now) / 1000)) };
       } catch {

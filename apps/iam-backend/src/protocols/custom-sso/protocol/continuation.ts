@@ -1,5 +1,5 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
+import type { SessionKernel } from "@backend/identity/session-kernel";
 import {
   requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
@@ -7,8 +7,9 @@ import {
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
 import { BadRequestError } from "@backend/platform/runtime/errors";
+import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
-import { type AcceptedAuthorization, createCustomSsoState, type ReauthFrom } from "./state";
+import { createCustomSsoState } from "./state";
 import type { CustomSsoStateRedis } from "./state-redis";
 
 interface CustomSsoContinuationOptions {
@@ -22,29 +23,6 @@ export interface LoginContinuationInput {
   continuation: string;
   globalSessionToken?: string;
   browserBinding?: string;
-}
-
-export function isAuthenticationTooOld(maxAge: number, { observedAt, userSession }: UserSessionObservation) {
-  return observedAt - userSession.authTime > maxAge * 1000;
-}
-
-function isReauthSatisfied(reauthFrom: ReauthFrom, { userSession }: UserSessionObservation) {
-  return (
-    userSession.userSessionId !== reauthFrom.userSessionId ||
-    userSession.instance !== reauthFrom.instance ||
-    userSession.authTime > reauthFrom.authTime
-  );
-}
-
-export function needsContinuationReauthentication(
-  { maxAge }: AcceptedAuthorization,
-  reauthFrom: ReauthFrom | undefined,
-  observation: UserSessionObservation,
-) {
-  return (
-    (reauthFrom !== undefined && !isReauthSatisfied(reauthFrom, observation)) ||
-    (maxAge !== undefined && maxAge > 0 && isAuthenticationTooOld(maxAge, observation))
-  );
 }
 
 export function createCustomSsoAuthorizationContext(options: CustomSsoContinuationOptions) {
@@ -100,7 +78,7 @@ export function createCustomSsoAuthorizationContext(options: CustomSsoContinuati
             reauthFrom,
           } = await continuation(input.continuation, input.browserBinding);
           const parent = await root(input.globalSessionToken, true);
-          const reauth = parent !== null && needsContinuationReauthentication(accepted, reauthFrom, parent);
+          const reauth = parent !== null && needsContinuationReauthentication(accepted.maxAge, reauthFrom, parent);
           return {
             clientCode: accepted.clientCode,
             clientName: snapshot.clientName,

@@ -5,8 +5,10 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
+import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createOidcAuthorization } from "../authorization";
+import type { OidcBrowserInput } from "../continuation";
 import { OidcProtocolError } from "../errors";
 import { authorizationParameters, issuer, oidcClients, redirectUri } from "../testing/authorization";
 
@@ -14,7 +16,7 @@ function unexpected(): never {
   throw new Error("Unexpected session, admission or subject lookup");
 }
 
-function fixture() {
+function fixture({ unauthorizedRoot = false } = {}) {
   const operations = createSubjectAccessOperations({
     store: { read: unexpected },
   });
@@ -26,7 +28,18 @@ function fixture() {
   });
   const writes: unknown[] = [];
   const authorization = createOidcAuthorization({
-    kernel,
+    kernel: unauthorizedRoot
+      ? {
+          forOperation(operation) {
+            return {
+              ...kernel.forOperation(operation),
+              async resolveUserSession() {
+                throw new AuthzUnauthorizedError();
+              },
+            };
+          },
+        }
+      : kernel,
     clients: oidcClients(),
     redis: {
       async eval(_script: string, _keys: number, _key: string, payload?: string) {
@@ -42,10 +55,16 @@ function fixture() {
   });
   return {
     writes,
-    authorize: (parameters: URLSearchParams) =>
-      operations.run((operation) => authorization.forOperation(operation, issuer).authorize(parameters, {})),
+    authorize: (parameters: URLSearchParams, browser: OidcBrowserInput = {}) =>
+      operations.run((operation) => authorization.forOperation(operation, issuer).authorize(parameters, browser)),
   };
 }
+
+test("an unauthorized root enters interactive login and clears the stale Cookie", async () => {
+  const f = fixture({ unauthorizedRoot: true });
+  const result = await f.authorize(authorizationParameters("rp"), { globalSessionToken: "unauthorized" });
+  expect(result).toMatchObject({ kind: "login", clearGlobalSessionCookie: true });
+});
 
 test.each([
   ["response_type", "token", "unsupported_response_type"],

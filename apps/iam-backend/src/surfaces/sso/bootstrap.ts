@@ -10,7 +10,9 @@ import {
   type createSubjectAccessOperations,
   createSubjectAccessSessionStack,
   requireSubjectAccessOperation,
+  SubjectAccessDisabledError,
   type SubjectAccessOperation,
+  SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
 import { createDatabasePool, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
@@ -25,6 +27,7 @@ import {
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
+import { CustomError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import type {
@@ -35,6 +38,7 @@ import type {
   CustomSsoSubjectDeliveryCapability,
 } from "@backend/protocols/custom-sso/sso";
 import {
+  CustomSsoStateUnavailableError,
   createCustomSsoAuthorization,
   createCustomSsoClientAuthRateLimiter,
   createCustomSsoOperations,
@@ -406,6 +410,24 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
       retryAfterSeconds,
       clientAuthRateLimiter: options.clientAuthRateLimiter,
       trustProxy: options.trustProxy,
+      reportExchangeFailure: ({ consumption, failure, effect }, request) =>
+        options.logger.warn(
+          {
+            ...request,
+            event: "custom_sso_exchange_failed",
+            consumption,
+            failure:
+              failure instanceof CustomError ||
+              failure instanceof SubjectAccessDisabledError ||
+              failure instanceof SubjectAccessUnavailableError
+                ? failure.code
+                : failure instanceof CustomSsoStateUnavailableError
+                  ? `state_${failure.outcome}`
+                  : "unavailable",
+            effect,
+          },
+          "Custom SSO exchange failure effect",
+        ),
     }),
   );
   deliveryRouter.openapi(

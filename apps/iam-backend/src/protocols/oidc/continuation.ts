@@ -5,9 +5,10 @@ import {
   resolveOptionalPermittedRootSession,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
+import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
-import { createOidcState, digest, type OidcContinuation, type OidcStateRedis } from "./state";
+import { createOidcState, digest, type OidcStateRedis } from "./state";
 
 interface OidcContinuationOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -27,17 +28,6 @@ function invalid(description: string): never {
 
 export function qrRootDigest({ userSession }: UserSessionObservation) {
   return digest(JSON.stringify([userSession.userSessionId, userSession.instance]));
-}
-
-export function isReauthSatisfied(
-  reauthFrom: NonNullable<OidcContinuation["reauthFrom"]>,
-  { userSession }: UserSessionObservation,
-) {
-  return (
-    userSession.userSessionId !== reauthFrom.userSessionId ||
-    userSession.instance !== reauthFrom.instance ||
-    userSession.authTime > reauthFrom.authTime
-  );
 }
 
 export function createOidcAuthorizationContext(options: OidcContinuationOptions) {
@@ -70,11 +60,11 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
             return outcome.observation;
           case "absent":
           case "disabled":
+          case "unauthorized":
             return null;
           case "corrupt":
             throw new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
           case "storage_error":
-          case "unauthorized":
             throw outcome.error;
           case "denied":
             if (failOnIdentityMismatch && outcome.error.reason === "identity_mismatch") {
@@ -96,7 +86,8 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
         async inspectLoginContinuation(handle: string, browser: OidcBrowserInput) {
           const { saved, observedClient } = await continuation(handle, browser);
           const parent = await root(browser.globalSessionToken, true);
-          const reauth = parent && saved.reauthFrom && !isReauthSatisfied(saved.reauthFrom, parent);
+          const reauth =
+            parent !== null && needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent);
           return {
             clientCode: saved.authorization.clientId,
             clientName: observedClient.clientName,

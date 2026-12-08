@@ -2,6 +2,7 @@ import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identit
 import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { isValidPkceChallenge } from "@backend/platform/runtime/pkce";
+import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import {
@@ -13,7 +14,7 @@ import {
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
 import { z } from "zod";
-import { createOidcAuthorizationContext, isReauthSatisfied, type OidcBrowserInput, qrRootDigest } from "./continuation";
+import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
 import { OidcProtocolError } from "./errors";
 import type { OidcHintVerificationPort } from "./signing";
 import type { AcceptedAuthorization, OidcStateRedis } from "./state";
@@ -183,8 +184,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         return (
           accepted.prompt.split(" ").includes("login") ||
           accepted.maxAge === 0 ||
-          (accepted.maxAge !== undefined &&
-            observed.observedAt - observed.userSession.authTime > accepted.maxAge * 1000)
+          (accepted.maxAge !== undefined && isAuthenticationTooOld(accepted.maxAge, observed))
         );
       }
       function loginRequired(
@@ -246,6 +246,10 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           parameters: { ...context, error, error_description: description },
         });
       }
+      async function consume(resume?: { handle: string; browserBinding: string }) {
+        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding)))
+          invalid("Login request has already been used");
+      }
       async function completeAuthorization(
         accepted: AcceptedAuthorization,
         parent: UserSessionObservation,
@@ -253,11 +257,10 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         resume?: { handle: string; browserBinding: string },
       ): Promise<OidcAuthorizationResult> {
         const denied = await checkAdmission(accepted, parent, policy);
-        // Keep the continuation available after a transient admission failure.
-        // A definitive outcome must still win the existing one-time consumption.
-        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding)))
-          invalid("Login request has already been used");
-        if (denied) return denied;
+        if (denied) {
+          await consume(resume);
+          return denied;
+        }
 
         const opened = await sessions.openClientSession(parent, {
           clientId: accepted.clientId,
@@ -280,6 +283,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         }
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
+        await consume(resume);
         const { userSession, clientSession } = opened.value;
         const codeId = randomHandle();
         await state.saveCode({
@@ -344,7 +348,9 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           const { clientId: clientCode } = saved.authorization;
           const { clientName } = observedClient;
           const parent = await root(browser.globalSessionToken);
-          if (parent && (!saved.reauthFrom || isReauthSatisfied(saved.reauthFrom, parent))) {
+          const reauth =
+            parent !== null && needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent);
+          if (parent && !reauth) {
             return { decision: "continue" as const, clientCode, clientName, clearGlobalSessionCookie: false };
           }
           const completion = randomHandle();
@@ -362,7 +368,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             clearGlobalSessionCookie: !parent && Boolean(browser.globalSessionToken),
             completion,
             ttl: continuationTtl,
-            ...(saved.reauthFrom ? { reauth: true } : {}),
+            ...(reauth || saved.reauthFrom ? { reauth: true } : {}),
           };
         },
         prepareWechatQrCompletion,
@@ -378,21 +384,15 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
               Boolean(browser.globalSessionToken),
             );
           }
-          if (saved.reauthFrom) {
-            const { maxAge } = saved.authorization;
-            if (
-              !isReauthSatisfied(saved.reauthFrom, parent) ||
-              (saved.completionDigest !== null &&
-                !hasFirstLoginProof(saved.completionDigest, browser.completion, parent)) ||
-              (maxAge !== undefined && maxAge > 0 && parent.observedAt - parent.userSession.authTime > maxAge * 1000)
-            ) {
-              return loginRequired(saved.authorization);
-            }
-          } else if (
-            needsReauthentication(saved.authorization, parent) &&
-            !hasFirstLoginProof(saved.completionDigest, browser.completion, parent)
-          )
+          const requiresProof = saved.reauthFrom
+            ? saved.completionDigest !== null
+            : needsReauthentication(saved.authorization, parent);
+          if (
+            needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent) ||
+            (requiresProof && !hasFirstLoginProof(saved.completionDigest, browser.completion, parent))
+          ) {
             return loginRequired(saved.authorization);
+          }
           return await completeAuthorization(saved.authorization, parent, observedClient, {
             handle,
             browserBinding: browser.browserBinding ?? "",

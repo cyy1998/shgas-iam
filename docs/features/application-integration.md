@@ -25,7 +25,7 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 每个业务应用有默认关闭的准入策略（IAM 管理后台沿用管理授权）；关闭保留条件，开启须非空合法表达式。
 
 - **仅作用于新授权**：在签发新登录授权前按合法已发布 User Document 与目标应用的有效 Client Role / Global Role 判定（独立于披露配置），空值原子比较为假、外层 `not` 可为真。**已签发 Code、Token 及既有会话不受策略调整影响。**
-- **拒绝与暂态结果**：明确不匹配时，Custom SSO 跳至 IAM 无权限页，交互式 OIDC 返回 `access_denied` 及 `error_uri`，静默 OIDC（`prompt=none`）仅返回协议错误；文档暂不可得或无法可靠判断时返回可重试错误。审计与运行日志均省略条件值与用户属性。
+- **拒绝与暂态结果**。明确不匹配时，交互式 Custom SSO 跳至 IAM 无权限页，`prompt=none` 则重定向至已校验的 `redirectUrl`，附带 `error=access_denied` 并回传请求中的 `state`（如有）。交互式 OIDC 返回 `access_denied` 及 `error_uri`，静默 OIDC（`prompt=none`）仅返回协议错误。文档暂不可得或无法可靠判断时返回可重试错误。审计与运行日志均省略条件值与用户属性。
 
 ## OIDC、Custom SSO 与企微扫码续接
 
