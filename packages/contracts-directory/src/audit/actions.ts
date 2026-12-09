@@ -324,6 +324,10 @@ export const auditActionCatalog = [
     action: "internal.purveyor_contact.register",
     label: "注册供应商联系人",
   },
+  {
+    action: "system_config.update",
+    label: "更新系统配置",
+  },
 ] as const;
 
 type AuditActionCatalogItem = (typeof auditActionCatalog)[number];

@@ -124,6 +124,8 @@ const namedInterfacesByOwner = {
     "position/admin.ts",
     "role/admin.ts",
     "source-changes.ts",
+    "system-config/admin.ts",
+    "system-config/runtime.ts",
     "user/admin.ts",
     "user/auth-facts.ts",
     "user/facts.ts",
