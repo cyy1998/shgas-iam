@@ -48,8 +48,7 @@ function fixture(capturePage: CaptureSessions) {
         throw new Error("Unexpected session storage request");
       },
     },
-    userSessionTtlSeconds: 60,
-    clientSessionTtlSeconds: 60,
+    readSessionTtls: async () => ({ userSessionTtlSeconds: 60, clientSessionTtlSeconds: 60 }),
     assertOperationActive: () => {},
   });
   const captureSessions = mock(capturePage);

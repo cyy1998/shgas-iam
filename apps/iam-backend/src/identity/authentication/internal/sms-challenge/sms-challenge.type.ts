@@ -1,3 +1,5 @@
+import type { SystemConfigValueMap } from "@iam/contracts-directory";
+
 export type SmsChallengeScope =
   | { purpose: "login"; userId: number; phone: string }
   | { purpose: "password_reset"; userId: number; phone: string }
@@ -7,15 +9,15 @@ export type SmsChallengeScope =
 export type SmsChallengeConsumeResult = "verified" | "missing_or_expired" | "invalid" | "exhausted";
 
 export interface SmsChallengeConfig {
-  ttlSeconds: number;
-  maxAttempts: number;
-  cooldownSeconds: number;
-  hourlyLimit: number;
-  dailyLimit: number;
   maxConcurrentSends: number;
   activeKeyVersion: string;
   peppersByVersion: ReadonlyMap<string, Buffer>;
 }
+
+export type SmsChallengePolicy = Pick<
+  SystemConfigValueMap["sms_challenge"],
+  "ttlSeconds" | "maxAttempts" | "cooldownSeconds" | "hourlyLimit" | "dailyLimit"
+>;
 
 export interface SmsChallengeRedisPort {
   eval(script: string, keyCount: number, ...args: (string | number)[]): Promise<unknown>;

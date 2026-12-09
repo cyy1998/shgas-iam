@@ -23,7 +23,7 @@ function createHandlers() {
       loginWithPassword: { execute: loginPasswordService },
     },
     loginCredentialParser: { parseLoginPasswordCredential },
-    config: { userSessionTtlSeconds: 3600, cookieSecure: true },
+    config: { readSessionTtls: async () => ({ userSessionTtlSeconds: 3600 }), cookieSecure: true },
   });
 }
 

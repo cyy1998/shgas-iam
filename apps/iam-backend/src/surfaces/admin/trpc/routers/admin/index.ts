@@ -12,6 +12,7 @@ import type { OrganizationResponsibilityAdapter } from "@backend/surfaces/admin/
 import type { PositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
 import type { RoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import type { SessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
+import type { createSystemConfigAdapter } from "@backend/surfaces/admin/routes/admin/system-config/system-config.adapter";
 import type { UserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 
 export interface CreateAdminRouterDeps {
@@ -29,6 +30,7 @@ export interface CreateAdminRouterDeps {
   role: RoleAdapter["roleAdminRouter"];
   sessionManagement: SessionManagementAdapter["sessionManagementAdminRouter"];
   user: UserAdapter["userAdminRouter"];
+  systemConfig: ReturnType<typeof createSystemConfigAdapter>;
 }
 
 export function createAdminRouter(deps: CreateAdminRouterDeps) {
@@ -47,6 +49,7 @@ export function createAdminRouter(deps: CreateAdminRouterDeps) {
     clientAdmission: deps.clientAdmission,
     clientSso: deps.clientSso,
     customAttribute: deps.customAttribute,
+    systemConfig: deps.systemConfig,
   });
 }
 

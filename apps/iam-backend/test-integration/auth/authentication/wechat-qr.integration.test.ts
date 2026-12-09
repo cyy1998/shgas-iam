@@ -40,9 +40,11 @@ import {
   SubjectClaim,
   UserStatus,
 } from "@iam/contracts-core";
+import { SYSTEM_CONFIG_DEFAULTS, type SystemConfigValueMap } from "@iam/contracts-directory";
 import { eq } from "drizzle-orm";
 import pino from "pino";
 import { sm2 } from "sm-crypto";
+import { setSystemConfigSection } from "../../directory/system-config/fixtures";
 import { authTestEnv, expireRedisKey, seedAuthUser, ssoOrigin, useAuthRedis } from "../support/auth-testkit";
 
 const getDatabase = useDrizzlePostgresTestHarness();
@@ -132,6 +134,8 @@ async function setup(
     suspendWake?: () => Promise<void>;
     continuationTtlSeconds?: number;
     environment?: NodeJS.ProcessEnv;
+    humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
+    smsChallenge?: Partial<SystemConfigValueMap["sms_challenge"]>;
     reauthAccount?: "same" | "different";
   } = {},
 ) {
@@ -143,6 +147,8 @@ async function setup(
     reauthAccount,
   } = fixture;
   const pg = getDatabase();
+  await setSystemConfigSection(pg.db, "human_verification", { capEnabled: false, ...fixture.humanVerification });
+  if (fixture.smsChallenge) await setSystemConfigSection(pg.db, "sms_challenge", fixture.smsChallenge);
   const env = authTestEnv(pg.databaseUrl, {
     IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN: qrMobileOrigin,
     IAM_AUTH_API_WECHAT_QR_AGENT_ID: "1000001",
@@ -204,6 +210,7 @@ async function setup(
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
+    readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive: requireSubjectAccessOperation,
   });
   const operations = createSubjectAccessOperations({
@@ -385,7 +392,7 @@ function deliveredWechatCode(message: string | undefined) {
 }
 
 test("five invalid WeCom binding codes restrict SMS send and verification for the account", async () => {
-  const f = await setup("custom_sso", true, { environment: { IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED: "false" } });
+  const f = await setup("custom_sso", true, { humanVerification: { imageCaptchaEnabled: false } });
   const qr = await startQr(f);
   await confirmOnPhone(f, qr.mobileUrl);
   const sent = await bindSms(f, qr.requestId);
@@ -460,7 +467,7 @@ test("resending a WeCom binding code preserves the original QR expiry", async ()
 }, 15_000);
 
 test("WeCom SMS binding requires the originating browser, phone confirmation and human verification", async () => {
-  const f = await setup("custom_sso", true, { environment: { IAM_AUTH_API_CAP_ENABLED: "true" } });
+  const f = await setup("custom_sso", true, { humanVerification: { capEnabled: true } });
   if (f.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
   const otherBrowser = { ...f, ...(await f.newCustomBrowser()) };
   const qr = await startQr(f);
@@ -566,7 +573,8 @@ test("WeCom SMS binding rechecks the mobile under its user lock after consuming 
 
 test("WeCom SMS source limits different target phones before gateway delivery or quota reservation", async () => {
   const f = await setup("custom_sso", true, {
-    environment: { IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "10.0.0.7/32", IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37" },
+    environment: { IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "10.0.0.7/32" },
+    smsChallenge: { cooldownSeconds: 37 },
   });
   const qr = await startQr(f);
   await confirmOnPhone(f, qr.mobileUrl);
@@ -605,11 +613,11 @@ test("WeCom SMS source limits different target phones before gateway delivery or
 });
 
 test.each([
-  { dailyLimit: "2", code: AuthErrorCode.SmsHourlyLimit, seconds: 3600 },
-  { dailyLimit: "1", code: AuthErrorCode.SmsDailyLimit, seconds: 86400 },
+  { dailyLimit: 2, code: AuthErrorCode.SmsHourlyLimit, seconds: 3600 },
+  { dailyLimit: 1, code: AuthErrorCode.SmsDailyLimit, seconds: 86400 },
 ])("WeCom SMS send returns Retry-After for $code", async ({ dailyLimit, code, seconds }) => {
   const f = await setup("custom_sso", true, {
-    environment: { IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1", IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit },
+    smsChallenge: { hourlyLimit: 1, dailyLimit },
   });
   if (f.protocol !== "custom_sso") throw new Error("Expected a Custom SSO fixture");
   const qr = await startQr(f);

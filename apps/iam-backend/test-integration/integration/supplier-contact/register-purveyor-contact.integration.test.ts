@@ -337,6 +337,7 @@ function createUseCase({ readExistingContact = false, delayLockedMobileMiss = fa
       recordAuditLog: mock(async (event) => {
         auditEvents.push(event);
       }),
+      readDefaultPositionCode: async () => "P001",
       recordUserDocumentChanges: mock(async () => undefined),
       uuid: () => {
         const receipt = pendingSubjectAccessReceipts.shift();

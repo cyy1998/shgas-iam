@@ -30,7 +30,7 @@ export interface CreateOpenHandlersDeps {
   };
   auditLogWriter: AuditLogWriterPort;
   logger: { warn: (data: object, message: string) => void };
-  smsCooldownSeconds: number;
+  readSmsPolicy: () => Promise<{ cooldownSeconds: number }>;
   recoveryRateLimit: { enforceSendSource: (ip?: string) => Promise<void> };
   publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
@@ -88,6 +88,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     await deps.humanVerification
       .ensureActionAllowed(HumanVerificationAction.SendSmsCode, capToken, context)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
+    const { cooldownSeconds } = await deps.readSmsPolicy();
     if (isRecovery) {
       const targetUsername = requireRecoveryUsername(username);
       await deps.recoveryRateLimit.enforceSendSource(source);
@@ -101,7 +102,7 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
       await sendLoginCode(targetPhoneNumber).catch(logDeliveryFailure);
     }
     // The published wait is identical for every target, including targets that received no SMS.
-    return c.json(resp.ok({ retryAfterSeconds: deps.smsCooldownSeconds }), OK);
+    return c.json(resp.ok({ retryAfterSeconds: cooldownSeconds }), OK);
 
     async function sendLoginCode(phone: string) {
       const user = await deps.userService.getActiveUserByMobile(phone);

@@ -253,6 +253,7 @@ type Shape26 = {
     | "delegation"
     | "sessionManagement"
     | "audit"
+    | "systemConfig"
   >;
   collectionActions: Shape27;
 };
@@ -2135,6 +2136,126 @@ type Shape321 = { code: string; entityType: "user" | "organization" | "position"
 
 type Shape323 = { code: string; entityType: "user" | "organization" | "position"; enabled: false | true };
 
+type Shape325 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
+
+type Shape324 = {
+  sectionKey: "login_restriction";
+  value: Shape325;
+  defaultValue: Shape325;
+  version: number;
+  updateTime: null | string;
+};
+
+type Shape327 = {
+  ttlSeconds: number;
+  maxAttempts: number;
+  cooldownSeconds: number;
+  hourlyLimit: number;
+  dailyLimit: number;
+  sendIpRateLimit: number;
+  sendIpWindowMs: number;
+};
+
+type Shape326 = {
+  sectionKey: "sms_challenge";
+  value: Shape327;
+  defaultValue: Shape327;
+  version: number;
+  updateTime: null | string;
+};
+
+type Shape329 = {
+  capEnabled: false | true;
+  imageCaptchaEnabled: false | true;
+  windowSeconds: number;
+  loginFailureThreshold: number;
+  lookupThreshold: number;
+  capChallengeCount: number;
+  capChallengeDifficulty: number;
+  imageCaptchaIpRateLimit: number;
+};
+
+type Shape328 = {
+  sectionKey: "human_verification";
+  value: Shape329;
+  defaultValue: Shape329;
+  version: number;
+  updateTime: null | string;
+};
+
+type Shape331 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
+
+type Shape330 = {
+  sectionKey: "session";
+  value: Shape331;
+  defaultValue: Shape331;
+  version: number;
+  updateTime: null | string;
+};
+
+type Shape333 = { generatedPasswordLength: number };
+
+type Shape332 = {
+  sectionKey: "account_policy";
+  value: Shape333;
+  defaultValue: Shape333;
+  version: number;
+  updateTime: null | string;
+};
+
+type Shape335 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
+
+type Shape334 = {
+  sectionKey: "purveyor_registration";
+  value: Shape335;
+  defaultValue: Shape335;
+  version: number;
+  updateTime: null | string;
+};
+
+type Shape337 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
+
+type Shape336 = { sectionKey: "login_restriction"; expectedVersion: number; value: Shape337 };
+
+type Shape339 = {
+  ttlSeconds: number;
+  maxAttempts: number;
+  cooldownSeconds: number;
+  hourlyLimit: number;
+  dailyLimit: number;
+  sendIpRateLimit: number;
+  sendIpWindowMs: number;
+};
+
+type Shape338 = { sectionKey: "sms_challenge"; expectedVersion: number; value: Shape339 };
+
+type Shape341 = {
+  capEnabled: false | true;
+  imageCaptchaEnabled: false | true;
+  windowSeconds: number;
+  loginFailureThreshold: number;
+  lookupThreshold: number;
+  capChallengeCount: number;
+  capChallengeDifficulty: number;
+  imageCaptchaIpRateLimit: number;
+};
+
+type Shape340 = { sectionKey: "human_verification"; expectedVersion: number; value: Shape341 };
+
+type Shape343 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
+
+type Shape342 = { sectionKey: "session"; expectedVersion: number; value: Shape343 };
+
+type Shape345 = { generatedPasswordLength: number };
+
+type Shape344 = { sectionKey: "account_policy"; expectedVersion: number; value: Shape345 };
+
+type Shape347 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
+
+type Shape346 = { sectionKey: "purveyor_registration"; expectedVersion: number; value: Shape347 };
+
+type Shape348 = { changed: false | true; result: Shape324 | Shape326 | Shape328 | Shape330 | Shape332 | Shape334 };
+
 export type AppRouter = TRPCBuiltRouter<
   { ctx: object; meta: object; errorShape: Shape1; transformer: false },
   {
@@ -2699,6 +2820,20 @@ export type AppRouter = TRPCBuiltRouter<
         setEnabled: TRPCMutationProcedure<{
           input: Shape323;
           output: Shape58;
+          meta: object;
+          errorShape: Shape1;
+        }>;
+      };
+      systemConfig: {
+        list: TRPCQueryProcedure<{
+          input: Shape25;
+          output: Array<Shape324 | Shape326 | Shape328 | Shape330 | Shape332 | Shape334>;
+          meta: object;
+          errorShape: Shape1;
+        }>;
+        update: TRPCMutationProcedure<{
+          input: Shape336 | Shape338 | Shape340 | Shape342 | Shape344 | Shape346;
+          output: Shape348;
           meta: object;
           errorShape: Shape1;
         }>;

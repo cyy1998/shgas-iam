@@ -13,8 +13,12 @@ if redis.call("INCR", KEYS[1]) == 1 then redis.call("PEXPIRE", KEYS[1], ARGV[2])
 return 0
 `;
 
-export function createSmsSendRateLimit(redis: SmsChallengeRedisPort, { limit = 10, windowMs = 60_000 } = {}) {
+export function createSmsSendRateLimit(
+  redis: SmsChallengeRedisPort,
+  readConfig: () => Promise<{ limit: number; windowMs: number }>,
+) {
   async function checkSource(purpose: "login" | "wechat_bind", ip: string | undefined) {
+    const { limit, windowMs } = await readConfig();
     const waitMs = await redis
       .eval(takeSlot, 1, `sms-send-rate:${purpose}:${ip ?? "unknown"}`, limit, windowMs)
       .catch(() => undefined);

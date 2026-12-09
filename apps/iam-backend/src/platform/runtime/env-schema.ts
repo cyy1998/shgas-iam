@@ -217,7 +217,6 @@ export const backendEnvFields = {
   subjectAccessCacheTtlSeconds: intString({ default: 15, min: 1 }),
   passwordHashRounds: intString({ default: 10, min: 4, max: 31 }),
   sessionKernelNamespace: namespaceString("iam:session"),
-  sessionTtlSeconds: intString({ default: 86400, min: 1 }),
 };
 
 export class EnvConfigurationError extends Error {}

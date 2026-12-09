@@ -12,8 +12,6 @@ describe("Integration API environment", () => {
       ...baseEnv,
       IAM_INTEGRATION_API_PORT: "",
       IAM_INTEGRATION_API_RETRY_AFTER_SECONDS: "",
-      IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: "",
-      IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: "",
     });
 
     expect(env).toMatchObject({
@@ -21,7 +19,7 @@ describe("Integration API environment", () => {
       http: { retryAfterSeconds: 3, drainTimeoutMs: 5000 },
       dbPool: { max: 10, idleTimeoutSeconds: 30, connectTimeoutSeconds: 5 },
       internal: { poolMax: 5, statementTimeoutMs: 2000, handlerTimeoutMs: 5000 },
-      sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+      sessionKernel: { namespace: "iam:session" },
     });
   });
 
@@ -51,22 +49,7 @@ describe("Integration API environment", () => {
     expect(env.sms).toEqual({ smsUrl, signatureKey: "sms-signature", origin: "SHGAS", timeoutMs: 10_000 });
   });
 
-  test("uses the existing purveyor welcome defaults when overrides are blank", () => {
-    const env = parseIntegrationApiEnv({
-      ...baseEnv,
-      IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL: "",
-      IAM_INTEGRATION_API_PURVEYOR_WELCOME_SIGN_NAME: "",
-      IAM_INTEGRATION_API_PURVEYOR_DEFAULT_POSITION_CODE: "",
-    });
-
-    expect(env.purveyor).toEqual({
-      portalUrl: "https://tender.shgas.com.cn/tender-portal/",
-      welcomeSignName: "上海燃气有限公司",
-      defaultPositionCode: "P001",
-    });
-  });
-
-  test("parses custom production welcome SMS and purveyor settings", () => {
+  test("parses production welcome SMS gateway overrides", () => {
     const env = parseIntegrationApiEnv({
       ...baseEnv,
       NODE_ENV: "production",
@@ -74,17 +57,9 @@ describe("Integration API environment", () => {
       IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: "sms-signature",
       IAM_INTEGRATION_API_SMS_ORIGIN: "SUPPLIER",
       IAM_INTEGRATION_API_SMS_TIMEOUT_MS: "4400",
-      IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL: "http://purveyor-portal/register/",
-      IAM_INTEGRATION_API_PURVEYOR_WELCOME_SIGN_NAME: " Example Co ",
-      IAM_INTEGRATION_API_PURVEYOR_DEFAULT_POSITION_CODE: "PARTNER",
     });
 
     expect(env.sms).toMatchObject({ origin: "SUPPLIER", timeoutMs: 4400 });
-    expect(env.purveyor).toEqual({
-      portalUrl: "http://purveyor-portal/register/",
-      welcomeSignName: "Example Co",
-      defaultPositionCode: "PARTNER",
-    });
   });
 
   test("defaults to development and treats blank hostname and SMS settings as unset", () => {
@@ -153,14 +128,11 @@ describe("Integration API environment", () => {
   test.each([
     ["NODE_ENV", "prod"],
     ["IAM_INTEGRATION_API_PORT", "3e4"],
-    ["IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS", "1.0"],
-    ["IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS", "60s"],
     ["IAM_INTEGRATION_API_LOG_LEVEL", "verbose"],
     ["IAM_INTEGRATION_API_LOG_FORMAT", "text"],
     ["IAM_INTEGRATION_API_HOSTNAME", "bad/hostname"],
     ["IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
     ["IAM_INTEGRATION_API_SMS_TIMEOUT_MS", "0"],
-    ["IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL", "ftp://purveyor.example.test/"],
   ])("rejects an invalid %s", (key, value) => {
     expect(() => parseIntegrationApiEnv({ ...baseEnv, [key]: value })).toThrow(key);
   });

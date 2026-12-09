@@ -116,7 +116,7 @@ services:
       IAM_AUTH_API_DATABASE_URL: *database-url
       IAM_AUTH_API_REDIS_URL: *redis-url
       IAM_AUTH_API_LOG_FORMAT: json
-      IAM_AUTH_API_CAP_ENABLED: "false"
+      IAM_AUTH_API_CAP_SECRET: cap-e2e-secret-only
       IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID: "2026-05-primary"
       IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: '{"2026-05-primary":"319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65"}'
       IAM_AUTH_API_WECHAT_CORP_ID: ww-e2e-local

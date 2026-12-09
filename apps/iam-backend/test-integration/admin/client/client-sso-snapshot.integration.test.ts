@@ -166,8 +166,7 @@ test("rotation authentication uses cached current credentials, retains accepted 
     const sessions = createSessionKernel({
       redis: scope.clients.redis,
       namespace: code,
-      userSessionTtlSeconds: 3600,
-      clientSessionTtlSeconds: 1800,
+      readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
       assertOperationActive() {},
     }).forOperation({});
     const root = await sessions.createUserSession({
@@ -358,8 +357,7 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
     const kernel = createSessionKernel<SubjectAccessOperation>({
       redis: scope.clients.observer,
       namespace: code,
-      userSessionTtlSeconds: 3600,
-      clientSessionTtlSeconds: 1800,
+      readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
       assertOperationActive: requireSubjectAccessOperation,
     });
     const root = await operations.run(async (operation) => {

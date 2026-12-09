@@ -35,8 +35,6 @@ test("SSO API uses numeric defaults when environment overrides are blank", () =>
     IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS: "",
     IAM_SSO_API_AUTH_CODE_TTL_SECONDS: "",
     IAM_SSO_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: "",
-    IAM_SSO_API_USER_SESSION_TTL_SECONDS: "",
-    IAM_SSO_API_CLIENT_SESSION_TTL_SECONDS: "",
     IAM_SSO_API_OIDC_AUTHORIZATION_CODE_TTL_SECONDS: "",
     IAM_SSO_API_OIDC_CONTINUATION_TTL_SECONDS: "",
     IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS: "",
@@ -51,7 +49,7 @@ test("SSO API uses numeric defaults when environment overrides are blank", () =>
       continuationTtlSeconds: 600,
       projectionRetryAfterSeconds: 3,
     },
-    sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+    sessionKernel: { namespace: "iam:session" },
     oidc: {
       authorizationCodeTtlSeconds: 300,
       continuationTtlSeconds: 600,

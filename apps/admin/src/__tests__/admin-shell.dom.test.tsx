@@ -23,7 +23,20 @@ it("routes unavailable links to forbidden and omits the retired system-log item"
     .getAllByRole("link")
     .map((link) => link.getAttribute("href"));
   expect(destinations).toContain("/iam-admin/audit-logs");
+  expect(destinations).toContain("/iam-admin/system-config");
   expect(destinations).not.toContain("/iam-admin/system-logs");
+});
+
+it("hides the system configuration menu and blocks direct access for HR", async () => {
+  const { handler, requests } = mockAdminRpc({
+    "admin.authorization.capabilitySummary": () => hrAdminCapabilitySummary,
+  });
+  server.use(mockCurrentAdminUser(currentHrAdminUser), handler);
+  renderAdminApp("/iam-admin/system-config");
+
+  expect(await screen.findByText("抱歉，你无权访问该页面")).toBeVisible();
+  expect(within(screen.getByRole("menu")).queryByRole("link", { name: "系统配置" })).not.toBeInTheDocument();
+  expect(requests.map(({ procedure }) => procedure)).toEqual(["admin.authorization.capabilitySummary"]);
 });
 
 it("returns from a missing page to the first accessible module in registry order", async () => {

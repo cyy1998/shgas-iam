@@ -49,8 +49,6 @@ const RawEnvSchema = z.object({
   IAM_SSO_API_LOG_FORMAT: backendEnvFields.logFormat,
   IAM_SSO_API_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
   IAM_SSO_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
-  IAM_SSO_API_USER_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
-  IAM_SSO_API_CLIENT_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
   IAM_SSO_API_OIDC_CURRENT_JWK_JSON: nonEmptyString(),
   IAM_SSO_API_OIDC_PREVIOUS_JWK_JSON: optionalNonEmptyString(),
   IAM_SSO_API_OIDC_NAMESPACE: namespaceString("iam:oidc"),
@@ -108,8 +106,6 @@ export function parseSsoApiEnv(source: NodeJS.ProcessEnv = process.env) {
     },
     sessionKernel: {
       namespace: raw.IAM_SSO_API_SESSION_KERNEL_NAMESPACE,
-      userSessionTtlSeconds: raw.IAM_SSO_API_USER_SESSION_TTL_SECONDS,
-      clientSessionTtlSeconds: raw.IAM_SSO_API_CLIENT_SESSION_TTL_SECONDS,
     },
     oidc: {
       currentJwkJson: raw.IAM_SSO_API_OIDC_CURRENT_JWK_JSON,

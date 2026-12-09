@@ -232,8 +232,7 @@ async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestH
   const kernel = createSessionKernel({
     redis: redis.writer,
     namespace,
-    userSessionTtlSeconds: 3600,
-    clientSessionTtlSeconds: 1800,
+    readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
     assertOperationActive() {},
   });
   const root = await kernel.forOperation({}).createUserSession({

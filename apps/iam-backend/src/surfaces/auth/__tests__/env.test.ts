@@ -8,6 +8,7 @@ function validEnv(): NodeJS.ProcessEnv {
   return {
     IAM_AUTH_API_DATABASE_URL: "postgresql://iam:password@localhost/iam",
     IAM_AUTH_API_REDIS_URL: "redis://localhost:6379/0",
+    IAM_AUTH_API_CAP_SECRET: "auth-test-cap-secret",
     IAM_AUTH_API_SMS_SIGNATURE_KEY: "sms-signature",
     IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: JSON.stringify({ v1: pepper }),
     IAM_AUTH_API_SMS_URL: "https://sms.example.com/send",
@@ -78,13 +79,8 @@ describe("Auth API environment", () => {
       IAM_AUTH_API_CUSTOM_SSO_PROJECTION_RETRY_AFTER_SECONDS: "",
       IAM_AUTH_API_CAP_CHALLENGE_TTL_MS: "",
       IAM_AUTH_API_CAP_TOKEN_TTL_SECONDS: "",
-      IAM_AUTH_API_HUMAN_VERIFICATION_WINDOW_SECONDS: "",
-      IAM_AUTH_API_HUMAN_VERIFICATION_LOGIN_FAILURE_THRESHOLD: "",
-      IAM_AUTH_API_HUMAN_VERIFICATION_LOOKUP_THRESHOLD: "",
       IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: "",
       IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: "",
-      IAM_AUTH_API_USER_SESSION_TTL_SECONDS: "",
-      IAM_AUTH_API_CLIENT_SESSION_TTL_SECONDS: "",
     });
 
     expect(env).toMatchObject({
@@ -92,16 +88,13 @@ describe("Auth API environment", () => {
       passwordHashRounds: 10,
       sso: { projectionRetryAfterSeconds: 3 },
       cap: { challengeTtlMs: 600_000, tokenTtlSeconds: 600 },
-      humanVerification: { windowSeconds: 600, loginFailureThreshold: 3, lookupThreshold: 20 },
       loginCredential: { maxSkewMs: 300_000, nonceTtlSeconds: 660 },
-      sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+      sessionKernel: { namespace: "iam:session" },
     });
   });
 
   test.each([
     ["IAM_AUTH_API_PORT", "3e4"],
-    ["IAM_AUTH_API_USER_SESSION_TTL_SECONDS", "1.0"],
-    ["IAM_AUTH_API_HUMAN_VERIFICATION_LOGIN_FAILURE_THRESHOLD", "3failures"],
     ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "3"],
     ["IAM_AUTH_API_PASSWORD_HASH_ROUNDS", "32"],
     ["IAM_AUTH_API_SMS_TIMEOUT_MS", "0"],
@@ -167,38 +160,23 @@ describe("Auth API environment", () => {
     expect(parseAuthApiEnv({ ...validEnv(), IAM_AUTH_API_HOSTNAME: " \t " }).hostname).toBeUndefined();
   });
 
-  test("loads OTP defaults and a versioned pepper without changing the SMS gateway config", () => {
+  test("loads OTP replica defaults and a versioned pepper without changing the SMS gateway config", () => {
     const { smsChallenge } = parseAuthApiEnv(validEnv());
     expect(smsChallenge).toMatchObject({
-      ttlSeconds: 300,
-      maxAttempts: 5,
-      cooldownSeconds: 60,
-      hourlyLimit: 5,
-      dailyLimit: 10,
       maxConcurrentSends: 32,
       activeKeyVersion: "v1",
     });
     expect(smsChallenge.peppersByVersion.get("v1")).toEqual(Buffer.from(pepper, "hex"));
   });
 
-  test("accepts OTP overrides and two configured generations", () => {
+  test("accepts OTP replica overrides and two configured generations", () => {
     const env = parseAuthApiEnv({
       ...validEnv(),
       IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION: "v2",
       IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: JSON.stringify({ v1: pepper, v2: `29${pepper.slice(2)}` }),
-      IAM_AUTH_API_SMS_OTP_TTL_SECONDS: "240",
-      IAM_AUTH_API_SMS_OTP_MAX_ATTEMPTS: "4",
-      IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "30",
-      IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "3",
-      IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: "9",
       IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS: "2",
     });
     expect(env.smsChallenge).toMatchObject({
-      ttlSeconds: 240,
-      maxAttempts: 4,
-      cooldownSeconds: 30,
-      hourlyLimit: 3,
-      dailyLimit: 9,
       maxConcurrentSends: 2,
       activeKeyVersion: "v2",
     });
@@ -209,10 +187,6 @@ describe("Auth API environment", () => {
     ["IAM_AUTH_API_SMS_OTP_PEPPERS_JSON", undefined, "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
     ["IAM_AUTH_API_SMS_OTP_PEPPERS_JSON", '{"v1":"sensitive-input"}', "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
     ["IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION", "v2", "IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION"],
-    ["IAM_AUTH_API_SMS_OTP_TTL_SECONDS", "0", "IAM_AUTH_API_SMS_OTP_TTL_SECONDS"],
-    ["IAM_AUTH_API_SMS_OTP_MAX_ATTEMPTS", "0", "IAM_AUTH_API_SMS_OTP_MAX_ATTEMPTS"],
-    ["IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS", "-1", "IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS"],
-    ["IAM_AUTH_API_SMS_OTP_DAILY_LIMIT", "4", "IAM_AUTH_API_SMS_OTP_DAILY_LIMIT"],
     ["IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS", "0", "IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS"],
     ["IAM_AUTH_API_CAP_SECRET", pepper, "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
     ["IAM_AUTH_API_SMS_SIGNATURE_KEY", pepper.toUpperCase(), "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON"],
@@ -273,12 +247,9 @@ describe("Auth API environment", () => {
         parseAuthApiEnv({
           ...validEnv(),
           NODE_ENV: "production",
-          IAM_AUTH_API_CAP_ENABLED: "true",
           IAM_AUTH_API_CAP_SECRET: secret,
         }),
-      ).toThrow(
-        "IAM_AUTH_API_CAP_SECRET is required and must not use the development default when CAP is enabled in production",
-      );
+      ).toThrow("IAM_AUTH_API_CAP_SECRET is required and must not use the development default in production");
     },
   );
 
@@ -286,10 +257,9 @@ describe("Auth API environment", () => {
     const env = parseAuthApiEnv({
       ...validEnv(),
       NODE_ENV: "production",
-      IAM_AUTH_API_CAP_ENABLED: "true",
       IAM_AUTH_API_CAP_SECRET: " production-cap-fixture ",
     });
-    expect(env.cap).toMatchObject({ enabled: true, secret: "production-cap-fixture" });
+    expect(env.cap).toMatchObject({ secret: "production-cap-fixture" });
   });
 
   test.each([
@@ -546,17 +516,9 @@ test("parses transport, login policy and cache overrides from Auth API variables
     IAM_AUTH_API_LOG_EXTRA_REDACT_PATHS: " payload.otp, , extensions.token ",
     IAM_AUTH_API_CLIENT_CACHE_TTL_SECONDS: "6",
     IAM_AUTH_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: "3",
-    IAM_AUTH_API_LOGIN_FAILURE_THRESHOLD: "2",
-    IAM_AUTH_API_LOGIN_FAILURE_WINDOW_SECONDS: "60",
-    IAM_AUTH_API_LOGIN_RESTRICTION_DURATION_SECONDS: "90",
     IAM_AUTH_API_IMAGE_CAPTCHA_CHALLENGE_TTL_MS: "1000",
     IAM_AUTH_API_IMAGE_CAPTCHA_TICKET_TTL_MS: "2000",
     IAM_AUTH_API_IMAGE_CAPTCHA_PROOF_TTL_MS: "3000",
-    IAM_AUTH_API_IMAGE_CAPTCHA_IP_RATE_LIMIT: "4",
-    IAM_AUTH_API_CAP_CHALLENGE_COUNT: "5",
-    IAM_AUTH_API_CAP_CHALLENGE_DIFFICULTY: "6",
-    IAM_AUTH_API_SMS_SEND_IP_RATE_LIMIT: "7",
-    IAM_AUTH_API_SMS_SEND_IP_WINDOW_MS: "4000",
     IAM_AUTH_API_OA_LOGIN_MAX_SKEW_MS: "5000",
     IAM_AUTH_API_WECHAT_QR_TTL_SECONDS: "30",
   });
@@ -566,10 +528,7 @@ test("parses transport, login policy and cache overrides from Auth API variables
     http: { drainTimeoutMs: 250, idleTimeoutSeconds: 0, maxRequestBodyBytes: 4096 },
     redis: { tls: true, db: 1, commandTimeout: 750, maxRetriesPerRequest: 0 },
     log: { extraRedactPaths: ["payload.otp", "extensions.token"] },
-    loginRestriction: { failureThreshold: 2, failureWindowSeconds: 60, restrictionDurationSeconds: 90 },
-    imageCaptcha: { challengeTtlMs: 1000, ticketTtlMs: 2000, proofTtlMs: 3000, ipRateLimit: 4 },
-    cap: { challengeCount: 5, challengeDifficulty: 6 },
-    smsSendRateLimit: { limit: 7, windowMs: 4000 },
+    imageCaptcha: { challengeTtlMs: 1000, ticketTtlMs: 2000, proofTtlMs: 3000 },
     oaLoginMaxSkewMs: 5000,
     wechatQrTtlSeconds: 30,
     clientCacheTtlSeconds: 6,
@@ -587,7 +546,6 @@ test.each([
   ["IAM_AUTH_API_HTTP_MAX_REQUEST_BODY_BYTES", "1023"],
   ["IAM_AUTH_API_REDIS_COMMAND_TIMEOUT_MS", "0"],
   ["IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST", "-1"],
-  ["IAM_AUTH_API_CAP_CHALLENGE_DIFFICULTY", "9"],
 ])("rejects an out-of-range %s", (key, value) => {
   expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
 });

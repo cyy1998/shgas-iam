@@ -15,6 +15,7 @@ import {
 import type {
   SmsChallengeConfig,
   SmsChallengeConsumeResult,
+  SmsChallengePolicy,
   SmsChallengeRedisPort,
   SmsChallengeScope,
 } from "./sms-challenge.type";
@@ -26,6 +27,7 @@ interface SmsChallengeDependencies {
   redis: SmsChallengeRedisPort;
   sender: { sendVerificationMessage(phone: string, message: string): Promise<boolean> };
   config: SmsChallengeConfig;
+  readPolicy: () => Promise<SmsChallengePolicy>;
   random?: { integer(min: number, max: number): number };
 }
 
@@ -72,6 +74,7 @@ export function createSmsChallengeService({
   redis,
   sender,
   config,
+  readPolicy,
   random = { integer: randomInt },
 }: SmsChallengeDependencies) {
   const activePepper = config.peppersByVersion.get(config.activeKeyVersion);
@@ -91,6 +94,7 @@ export function createSmsChallengeService({
     if (inFlightSends >= config.maxConcurrentSends) throw new SmsUnavailableError();
     inFlightSends += 1;
     try {
+      const policy = await readPolicy();
       const canonical = canonicalScope(scope, phone);
       const key = challengeKey(canonical);
       const cooldownKey = mobileCodeCooldownKey(phone);
@@ -111,15 +115,15 @@ export function createSmsChallengeService({
           cooldownKey,
           quotaKey,
           reservationKey,
-          config.ttlSeconds * 1000,
+          policy.ttlSeconds * 1000,
           expiresAt ?? "",
-          config.cooldownSeconds * 1000,
+          policy.cooldownSeconds * 1000,
           sendId,
           config.activeKeyVersion,
           digest(pepper, canonical, primaryCode),
-          config.maxAttempts,
-          config.hourlyLimit,
-          config.dailyLimit,
+          policy.maxAttempts,
+          policy.hourlyLimit,
+          policy.dailyLimit,
           digest(pepper, canonical, alternateCode),
           reservationMs,
           ...digestsForCode(canonical, primaryCode),
@@ -154,11 +158,11 @@ export function createSmsChallengeService({
         if (typeof remaining !== "number" || remaining === -1) throw new SmsUnavailableError();
         throw new SmsSendFailedError(Math.max(0, Math.ceil(remaining / 1000)));
       }
-      if (attemptRecorded !== 1) throw new SmsActivationUnconfirmedError(config.cooldownSeconds);
+      if (attemptRecorded !== 1) throw new SmsActivationUnconfirmedError(policy.cooldownSeconds);
 
       const remaining = await redis.eval(activateScript, 2, key, cooldownKey, sendId).catch(() => undefined);
       if (remaining === -1) throw new SmsChallengeExpiredError();
-      if (typeof remaining !== "number") throw new SmsActivationUnconfirmedError(config.cooldownSeconds);
+      if (typeof remaining !== "number") throw new SmsActivationUnconfirmedError(policy.cooldownSeconds);
       return { retryAfterSeconds: Math.ceil(remaining / 1000) };
     } finally {
       inFlightSends -= 1;
@@ -169,7 +173,10 @@ export function createSmsChallengeService({
     const canonical = canonicalScope(scope, scope.phone.trim());
     const candidate = SMS_CODE_REGEX.test(code) ? code : "";
     const candidates = digestsForCode(canonical, candidate);
-    const result = await redisCommand(() => redis.eval(consumeScript, 1, challengeKey(canonical), ...candidates));
+    const { maxAttempts } = await readPolicy();
+    const result = await redisCommand(() =>
+      redis.eval(consumeScript, 1, challengeKey(canonical), maxAttempts, ...candidates),
+    );
     switch (result) {
       case "verified":
       case "missing_or_expired":

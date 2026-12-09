@@ -1,6 +1,6 @@
 import type { RouteObject } from "react-router";
 import { describe, expect, it, vi } from "vitest";
-import { hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
+import { adminCapabilitySummary, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
 import access from "../access";
 import {
   ADMIN_MANAGEMENT_ROUTE_REGISTRY,
@@ -60,5 +60,9 @@ describe("Admin route registry", () => {
   it("denies every protected route and collection action before capabilities are available", () => {
     const permissions = access({});
     expect(Object.values(permissions).every((allowed) => allowed === false)).toBe(true);
+  });
+
+  it("opens the system configuration route when its module is visible", () => {
+    expect(access({ capabilities: adminCapabilitySummary })[getAdminRouteAccess("/system-config")]).toBe(true);
   });
 });

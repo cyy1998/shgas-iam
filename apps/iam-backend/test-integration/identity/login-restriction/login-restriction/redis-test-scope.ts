@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
-import {
-  createLoginRestriction,
-  LOGIN_FAILURE_WINDOW_SECONDS,
-} from "@backend/identity/login-restriction/login-restriction";
+import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import type { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import type Redis from "ioredis";
 
@@ -51,7 +49,7 @@ export async function createLoginRestrictionRedisTestScope(
       const now = await redisNow(writerRedis);
       const key = `${keyPrefix}login-failures:user:${userId}`;
       await writerRedis.zadd(key, ...agesMilliseconds.flatMap((age, index) => [now - age, `seed-${index}`]));
-      await writerRedis.expire(key, LOGIN_FAILURE_WINDOW_SECONDS);
+      await writerRedis.expire(key, SYSTEM_CONFIG_DEFAULTS.login_restriction.failureWindowSeconds);
     },
     async setRestrictionExpiries(expirations) {
       const now = await redisNow(writerRedis);

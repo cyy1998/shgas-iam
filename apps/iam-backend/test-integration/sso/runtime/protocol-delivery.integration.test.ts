@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
@@ -14,14 +15,16 @@ import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
 import { ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { eq } from "drizzle-orm";
+import { setSystemConfigSection } from "../../directory/system-config/fixtures";
 import { createTestUserSession, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
 
 const getDatabase = useDrizzlePostgresTestHarness();
 
-test("standalone Custom SSO exchanges a Code, audits delivery and accepts the client cookie", async () => {
+async function startCustomSso() {
   const { databaseUrl, db } = getDatabase();
   const env = parseSsoApiEnv({
     NODE_ENV: "production",
@@ -66,35 +69,45 @@ test("standalone Custom SSO exchanges a Code, audits delivery and accepts the cl
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
+    readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive: requireSubjectAccessOperation,
   });
   const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: db, redis }));
-  const root = await createTestUserSession(kernel, operations, subjectIdentifier);
-  const authorize = await app.request(`/sso/authorize?${new URLSearchParams({ client: clientCode, redirectUrl })}`, {
-    headers: { Cookie: `global_session=${root}` },
-  });
-  expect(authorize.status).toBe(302);
-  const callback = new URL(authorize.headers.get("Location")!);
-  const code = callback.searchParams.get("code");
-  if (!code) throw new Error("Custom SSO authorization omitted its Code");
-  expect(authorize.headers.getSetCookie()).toEqual([]);
-  const exchanged = await app.request(
-    "/sso/token",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${clientCode}:${ssoSecret}`).toString("base64")}`,
-        "Content-Type": "application/x-www-form-urlencoded",
+  async function exchange() {
+    const root = await createTestUserSession(kernel, operations, subjectIdentifier);
+    const authorize = await app.request(`/sso/authorize?${new URLSearchParams({ client: clientCode, redirectUrl })}`, {
+      headers: { Cookie: `global_session=${root}` },
+    });
+    expect(authorize.status).toBe(302);
+    const location = authorize.headers.get("Location");
+    if (location === null) throw new Error("Custom SSO authorization omitted its callback");
+    const callback = new URL(location);
+    const code = callback.searchParams.get("code");
+    if (!code) throw new Error("Custom SSO authorization omitted its Code");
+    expect(authorize.headers.getSetCookie()).toEqual([]);
+    const exchanged = await app.request(
+      "/sso/token",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${clientCode}:${ssoSecret}`).toString("base64")}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ code, redirect_uri: redirectUrl }),
       },
-      body: new URLSearchParams({ code, redirect_uri: redirectUrl }),
-    },
-    { server: { requestIP: () => ({ address: "127.0.0.1" }) } },
-  );
-  expect(exchanged.status).toBe(200);
-  const {
-    data: { sid },
-  } = await exchanged.json();
-  expect(exchanged.headers.getSetCookie()).toEqual([]);
+      { server: { requestIP: () => ({ address: "127.0.0.1" }) } },
+    );
+    expect(exchanged.status).toBe(200);
+    const { data } = await exchanged.json();
+    expect(exchanged.headers.getSetCookie()).toEqual([]);
+    return data;
+  }
+  return { app, db, redis, subjectIdentifier, clientCode, exchange };
+}
+
+test("standalone Custom SSO exchanges a Code, audits delivery and accepts the client cookie", async () => {
+  const { app, db, subjectIdentifier, clientCode, exchange } = await startCustomSso();
+  const { sid } = await exchange();
 
   const headers = {
     Client: clientCode,
@@ -125,4 +138,17 @@ test("standalone Custom SSO exchanges a Code, audits delivery and accepts the cl
     targetType: "subject",
     targetCode: subjectIdentifier,
   });
+});
+
+test("standalone SSO applies an updated client session TTL to the next token exchange", async () => {
+  const { db, redis, exchange } = await startCustomSso();
+  const configuration = createSystemConfigCacheInvalidation({ redis });
+  await setSystemConfigSection(db, "session", { clientSessionTtlSeconds: 120 });
+  const first = await exchange();
+  expect(first.ttl).toBeWithin(118, 121);
+
+  await setSystemConfigSection(db, "session", { clientSessionTtlSeconds: 45 });
+  await configuration.invalidateSection("session");
+  const second = await exchange();
+  expect(second.ttl).toBeWithin(43, 46);
 });

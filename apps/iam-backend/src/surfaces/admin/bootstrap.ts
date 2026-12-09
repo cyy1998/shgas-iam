@@ -39,6 +39,11 @@ import {
 } from "@backend/directory/organization-responsibility/admin";
 import { createPositionAdmin, createPositionRepository } from "@backend/directory/position/admin";
 import { createRoleAdmin, createRoleRepository } from "@backend/directory/role/admin";
+import { createSystemConfigAdmin } from "@backend/directory/system-config/admin";
+import {
+  createSystemConfigCacheInvalidation,
+  createSystemConfigReader,
+} from "@backend/directory/system-config/runtime";
 import {
   type AdminUserCommandDeps,
   type AdminUserQueryDeps,
@@ -110,6 +115,7 @@ import { createOrganizationResponsibilityAdapter } from "@backend/surfaces/admin
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
+import { createSystemConfigAdapter } from "@backend/surfaces/admin/routes/admin/system-config/system-config.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import { createTrpcMiddlewares } from "@backend/surfaces/admin/routes/trpc/_middleware";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
@@ -165,7 +171,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
         "Redis connection failed",
       ),
     );
-    const runtime = createAdminApiRuntime({ env: compositionEnv, logger: compositionLogger, redis });
+    const runtime = createAdminApiRuntime({ db: compositionDb, env: compositionEnv, logger: compositionLogger, redis });
     const session = createAdminApiSession({ runtime, db: compositionDb });
     const roleAssignmentResolver = createRoleAssignmentResolver(compositionDb);
     const hrAdministrationScopeResolver = createHrAdministrationScopeResolver({
@@ -280,18 +286,22 @@ function generateRandomPassword(length: number) {
 }
 
 function createAdminApiRuntime(options: {
+  db: Database;
   env: Env;
   logger: ReturnType<typeof createLogger>;
   redis: ReturnType<typeof createOwnedRedisClient>;
 }) {
   const { env: runtimeEnv, logger: runtimeLogger, redis: runtimeRedis } = options;
+  const systemConfig = createSystemConfigReader({ db: options.db, redis: runtimeRedis, logger: runtimeLogger });
   return {
+    systemConfig,
     logger: runtimeLogger,
     redis: runtimeRedis,
     passwordHasher: createPasswordHasher(runtimeEnv.passwordHashRounds),
     random: {
       ...createRuntimeRandom(),
-      password: () => generateRandomPassword(runtimeEnv.auth.generatedPasswordLength),
+      password: async () =>
+        generateRandomPassword((await systemConfig.readSection("account_policy")).generatedPasswordLength),
     },
     clock: createRuntimeClock(),
     config: runtimeEnv,
@@ -310,6 +320,7 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
   const loginRestriction = createLoginRestriction({
     clock: options.runtime.clock,
     random: options.runtime.random,
+    readConfig: () => options.runtime.systemConfig.readSection("login_restriction"),
     store: createRedisLoginRestrictionStore({
       redis: options.runtime.redis,
     }),
@@ -319,7 +330,10 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
     redis: options.runtime.redis,
     logger: options.runtime.logger,
     ttlSeconds: options.runtime.config.subjectAccessCacheTtlSeconds,
-    sessionKernel: options.runtime.config.sessionKernel,
+    sessionKernel: {
+      ...options.runtime.config.sessionKernel,
+      readSessionTtls: () => options.runtime.systemConfig.readSection("session"),
+    },
   });
   return { kernel, runtime: { operations, revocation }, loginRestriction, subjectAccess: store };
 }
@@ -618,6 +632,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     roleAssignmentResolver,
     roleRepository: repositories.role,
   });
+  const { invalidateSection } = createSystemConfigCacheInvalidation({ redis: runtime.redis, logger: runtime.logger });
 
   return {
     delegation: createDelegationService({
@@ -654,6 +669,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     role: createRoleAdmin(source, repositories.role),
     rootSecurity,
     sessionManagement: rootSecurity.sessionManagement,
+    systemConfig: createSystemConfigAdmin({ db: options.db, uow: source.uow, clock: runtime.clock, invalidateSection }),
     user: rootSecurity.user,
   };
 }
@@ -723,6 +739,7 @@ export function createAdminApiRouteComposition(options: CreateAdminApiRoutesOpti
     position: positionAdapter.positionAdminRouter,
     role: roleAdapter.roleAdminRouter,
     sessionManagement: sessionManagementAdapter.sessionManagementAdminRouter,
+    systemConfig: createSystemConfigAdapter(services.systemConfig),
     user: userAdapter.userAdminRouter,
   });
   const appRouter = createAppRouter(adminRouter);

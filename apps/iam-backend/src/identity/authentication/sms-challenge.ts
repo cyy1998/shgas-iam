@@ -12,6 +12,7 @@ export { createSmsChallengeService, type SmsChallengeService } from "./internal/
 export type {
   SmsChallengeConfig,
   SmsChallengeConsumeResult,
+  SmsChallengePolicy,
   SmsChallengeRedisPort,
   SmsChallengeScope,
 } from "./internal/sms-challenge/sms-challenge.type";

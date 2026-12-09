@@ -15,6 +15,7 @@ import { seedUser } from "@backend/platform/db/testing/seed";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { UserStatus } from "@iam/contracts-core";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import Redis from "ioredis";
 import { authTestEnv, useAuthRedis } from "../support/auth-testkit";
 
@@ -125,6 +126,7 @@ function createSmsFixture() {
     redis,
     sender: { sendVerificationMessage: async () => true },
     random: { integer: () => 4217 },
+    readPolicy: async () => SYSTEM_CONFIG_DEFAULTS.sms_challenge,
     config: authTestEnv(getDatabase().databaseUrl).smsChallenge,
   });
   return { smsChallenge, redis, closeRedis };

@@ -26,13 +26,10 @@ test("uses the configured lockout policy and reports the correct number of attem
         return [1, 0, null, null, -2];
       },
     },
-    failureThreshold,
-    failureWindowSeconds: 45,
-    restrictionDurationSeconds: 90,
   });
   const restriction = createLoginRestriction({
     store,
-    failureThreshold,
+    readConfig: async () => ({ failureThreshold, failureWindowSeconds: 45, restrictionDurationSeconds: 90 }),
     clock: { now: () => 1000 },
     random: { uuid: () => "failure-id" },
   });

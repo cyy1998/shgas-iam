@@ -4,6 +4,7 @@ import {
   HumanVerificationAction,
 } from "@backend/identity/authentication/human-verification";
 import { AuthErrorCode } from "@iam/contracts-auth";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { expireRedisKey, useAuthRedis } from "../support/auth-testkit";
 
 const getRedis = useAuthRedis();
@@ -14,7 +15,7 @@ async function fixture() {
   } = await getRedis().openScope("image-captcha", ["redis"]);
   const service = createImageCaptchaService({
     redis,
-    enabled: true,
+    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
     secret: "test-image-captcha-secret",
     clock: { now: Date.now },
     render: () => ({ answer: "AC9TV3", imageBase64: "test-image" }),
@@ -26,7 +27,7 @@ test("allows further answers on the same image while limiting submit frequency",
   const { redis, service } = await fixture();
   const action = HumanVerificationAction.PasswordLogin;
   const context = { subject: "user" };
-  const ticket = service.issueTicket(action, context);
+  const ticket = await service.issueTicket(action, context);
   if (!ticket) throw new Error("Expected image CAPTCHA ticket");
   const { challengeId } = await service.createChallenge(ticket);
   for (let i = 0; i < 4; i++) {
@@ -58,7 +59,7 @@ test("refreshes the image and binds the proof to its operation, target and SMS u
   const action = HumanVerificationAction.SendSmsCode;
   const phoneNumber = "13800000000";
   const context = { subject: phoneNumber, sms: { usage: "login" as const, phoneNumber } };
-  const ticket = service.issueTicket(action, context);
+  const ticket = await service.issueTicket(action, context);
   if (!ticket) throw new Error("Expected image CAPTCHA ticket");
   const first = await service.createChallenge(ticket);
   const second = await service.createChallenge(ticket);
@@ -86,8 +87,8 @@ test("shares the issue rate limit across new tickets and refreshes for the same 
   const { service } = await fixture();
   const action = HumanVerificationAction.OpenUserInfoLookup;
   const context = { subject: "user" };
-  const firstTicket = service.issueTicket(action, context);
-  const secondTicket = service.issueTicket(action, context);
+  const firstTicket = await service.issueTicket(action, context);
+  const secondTicket = await service.issueTicket(action, context);
   if (!firstTicket || !secondTicket) throw new Error("Expected image CAPTCHA tickets");
   for (let i = 0; i < 10; i++) {
     await service.createChallenge(firstTicket, "192.0.2.1");

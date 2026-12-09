@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { once } from "node:events";
 import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { AuthErrorCode } from "@iam/contracts-auth";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { expireRedisKey, shortenRedisExpiry, useAuthRedis } from "../support/auth-testkit";
 
 const getRedis = useAuthRedis();
@@ -19,14 +20,10 @@ async function fixture(cooldownSeconds = 60) {
     createSmsChallengeService({
       redis,
       sender: { sendVerificationMessage: sender },
+      readPolicy: async () => ({ ...SYSTEM_CONFIG_DEFAULTS.sms_challenge, cooldownSeconds }),
       config: {
         activeKeyVersion: "v1",
         peppersByVersion: new Map([["v1", Buffer.alloc(32, 1)]]),
-        ttlSeconds: 300,
-        maxAttempts: 5,
-        cooldownSeconds,
-        hourlyLimit: 5,
-        dailyLimit: 10,
         maxConcurrentSends: 32,
       },
       random: { integer: () => 1234 },

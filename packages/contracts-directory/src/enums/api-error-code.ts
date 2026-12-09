@@ -57,6 +57,7 @@ export const DirectoryErrorCode = {
   ClientDelegationResolutionUnavailable: "CLIENT_DELEGATION.RESOLUTION_UNAVAILABLE",
   ClientDelegationConflict: "CLIENT_DELEGATION.CONFLICT",
   CustomAttributeDefinitionCodeConflict: "CUSTOM_ATTRIBUTE.DEFINITION_CODE_CONFLICT",
+  SystemConfigVersionConflict: "SYSTEM_CONFIG.VERSION_CONFLICT",
 } as const;
 
 export type DirectoryErrorCode = (typeof DirectoryErrorCode)[keyof typeof DirectoryErrorCode];

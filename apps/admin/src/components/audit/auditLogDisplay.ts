@@ -24,6 +24,7 @@ export const targetTypeLabels: Record<string, string> = {
   organization_responsibility_type: "组织责任类型",
   organization_responsibility_assignment: "组织责任任命",
   custom_attribute_definition: "自定义属性定义",
+  system_config: "系统配置",
 };
 
 export const outcomeLabels: Record<string, string> = {

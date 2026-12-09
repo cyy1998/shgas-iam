@@ -27,6 +27,7 @@ import {
 import { createAdminApiComposition, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { readAdminApiEnv } from "@backend/surfaces/admin/env";
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { createUserDocumentSourceConsumer } from "./user-document-workflow";
 
@@ -176,6 +177,7 @@ export function useFullStackAdminHarness() {
     const kernel = createSessionKernel<SubjectAccessOperation>({
       redis,
       ...env.sessionKernel,
+      readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
       assertOperationActive: requireSubjectAccessOperation,
     });
     const operations = createSubjectAccessOperations({
@@ -194,6 +196,6 @@ export function useFullStackAdminHarness() {
       return { Client: "iam-admin", Cookie: `global_session=${bearer}` };
     }
 
-    return { app, db: pg.db, signIn };
+    return { app, db: pg.db, redis, signIn };
   };
 }

@@ -19,6 +19,7 @@ export function authTestEnv(databaseUrl: string, overrides: NodeJS.ProcessEnv = 
     IAM_AUTH_API_DATABASE_URL: databaseUrl,
     IAM_AUTH_API_REDIS_URL: requireDedicatedRedisTestUrl(),
     IAM_AUTH_API_SMS_URL: "https://sms.example.test/send",
+    IAM_AUTH_API_CAP_SECRET: "auth-test-cap-secret",
     IAM_AUTH_API_SMS_SIGNATURE_KEY: "fixture",
     IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: authTestSmsPeppersJson,
     IAM_AUTH_API_WECHAT_CORP_ID: "fixture",

@@ -42,8 +42,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
     const kernel = createSessionKernel<SubjectAccessOperation>({
       redis,
       namespace,
-      userSessionTtlSeconds: 86400,
-      clientSessionTtlSeconds: 86400,
+      readSessionTtls: async () => ({ userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 }),
       assertOperationActive: requireSubjectAccessOperation,
     });
     const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: pg.db, redis }));

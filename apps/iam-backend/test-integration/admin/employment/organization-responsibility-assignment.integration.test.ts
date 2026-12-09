@@ -2162,7 +2162,7 @@ function createHistoryParentCommands(
       ...uow.source,
       userRepository: repositories.user,
       passwordHasher: { hashPassword: async (password) => `hash:${password}` },
-      random: { uuid: randomUUID, password: () => "Random123!" },
+      random: { uuid: randomUUID, password: async () => "Random123!" },
       sessionRevocation: { revokeUserSessions: async () => undefined },
       invalidateSubjectAccess: async () => {},
     }),

@@ -45,8 +45,7 @@ export interface SessionKernelOptions<Operation extends object> {
   redis: SessionRedis;
   /** The new generation always appends its own fixed namespace segment. */
   namespace?: string;
-  userSessionTtlSeconds: number;
-  clientSessionTtlSeconds: number;
+  readSessionTtls: () => Promise<{ userSessionTtlSeconds: number; clientSessionTtlSeconds: number }>;
   /** Lifecycle assertion only. The outer owner separately acquires Subject Access Permission. */
   assertOperationActive: (operation: Operation) => void;
 }
@@ -100,8 +99,6 @@ function failure(status: string): { status: "missing" | "terminated" | "expired"
 
 /** Transitional new-generation entry; a composition selects this factory or the legacy one. */
 export function createSessionKernel<Operation extends object>(options: SessionKernelOptions<Operation>) {
-  const userTtl = ttlSchema.parse(options.userSessionTtlSeconds) * 1000;
-  const clientTtl = ttlSchema.parse(options.clientSessionTtlSeconds) * 1000;
   const namespace = z
     .string()
     .regex(/^[\w:-]+$/u)
@@ -278,6 +275,8 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       async createUserSession(authentication: UserSessionAuthentication) {
         active();
         const facts = authenticationSchema.parse(authentication);
+        const { userSessionTtlSeconds } = await options.readSessionTtls();
+        active();
         const bearer = `us_${randomBytes(32).toString("base64url")}`;
         const record = {
           ...facts,
@@ -291,7 +290,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
           action: "create",
           record,
           digest: digest(bearer),
-          ttl: userTtl,
+          ttl: ttlSchema.parse(userSessionTtlSeconds) * 1000,
         });
         if (result.status !== "created") throw new SessionStorageError("failed");
         return { bearer, observation: observeUser(userSessionSchema.parse(result.value), result.observedAt) };
@@ -335,7 +334,14 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
           subjectContext: root.subjectContext,
           expiresAt: 0,
         };
-        const result = await storage.execute({ action: "open", parent: root, record, ttl: clientTtl });
+        const { clientSessionTtlSeconds } = await options.readSessionTtls();
+        active();
+        const result = await storage.execute({
+          action: "open",
+          parent: root,
+          record,
+          ttl: ttlSchema.parse(clientSessionTtlSeconds) * 1000,
+        });
         active();
         if (result.status !== "created" && result.status !== "reused") return failure(result.status);
         return {

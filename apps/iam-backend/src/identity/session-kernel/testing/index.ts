@@ -86,15 +86,16 @@ export async function createSessionRedisTestScope(
     if (!operations.has(operation)) throw new SessionObservationRequiredError();
   }
   function createFactory(
-    overrides: Partial<Pick<SessionKernelOptions<object>, "userSessionTtlSeconds" | "clientSessionTtlSeconds">> = {},
+    overrides: Partial<Awaited<ReturnType<SessionKernelOptions<object>["readSessionTtls"]>>> = {},
   ) {
     return createSessionKernel({
       redis: adapter,
       namespace,
       assertOperationActive,
-      userSessionTtlSeconds: ttl.user ?? 3600,
-      clientSessionTtlSeconds: ttl.client ?? 1800,
-      ...overrides,
+      readSessionTtls: async () => ({
+        userSessionTtlSeconds: overrides.userSessionTtlSeconds ?? ttl.user ?? 3600,
+        clientSessionTtlSeconds: overrides.clientSessionTtlSeconds ?? ttl.client ?? 1800,
+      }),
     });
   }
   async function recordKey(target: CapturedSession) {
@@ -127,8 +128,10 @@ export async function createSessionRedisTestScope(
         redis: adapter,
         namespace,
         assertOperationActive: assertActive,
-        userSessionTtlSeconds: ttl.user ?? 3600,
-        clientSessionTtlSeconds: ttl.client ?? 1800,
+        readSessionTtls: async () => ({
+          userSessionTtlSeconds: ttl.user ?? 3600,
+          clientSessionTtlSeconds: ttl.client ?? 1800,
+        }),
       });
     },
     createOperation() {

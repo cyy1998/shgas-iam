@@ -33,8 +33,7 @@ export function createSessionMaintenanceTestFixture(redis: Redis, namespace: str
       const kernel = createSessionKernel({
         redis,
         namespace,
-        userSessionTtlSeconds: 3600,
-        clientSessionTtlSeconds: 1800,
+        readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
         assertOperationActive: () => {},
       }).forOperation({});
       const root = await kernel.createUserSession({

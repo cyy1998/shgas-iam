@@ -10,6 +10,7 @@ import {
   ProfileOutlined,
   QuestionCircleOutlined,
   SafetyOutlined,
+  SettingOutlined,
   SolutionOutlined,
   SwapOutlined,
   TeamOutlined,
@@ -45,6 +46,7 @@ const menu: MenuRoute[] = [
   { path: "/sessions", name: "会话管理", icon: <HistoryOutlined /> },
   { path: "/delegations", name: "委托管理", icon: <SwapOutlined /> },
   { path: "/audit-logs", name: "审计日志", icon: <FileSearchOutlined /> },
+  { path: "/system-config", name: "系统配置", icon: <SettingOutlined /> },
 ];
 
 function visibleMenu(items: MenuRoute[], access: ReturnType<typeof useAccess>): MenuDataItem[] {
