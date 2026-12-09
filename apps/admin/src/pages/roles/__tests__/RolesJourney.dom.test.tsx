@@ -364,8 +364,10 @@ describe("Role mutations", () => {
     const { user } = await page();
     for (const changed of [false, true]) {
       const requests = mutation("updateStatus", changed);
-      await user.hover(screen.getByRole("button", { name: "状态" }));
-      await user.click(await screen.findByRole("menuitem", { name: "切为「暂停」" }));
+      const statusButton = screen.getByRole("button", { name: "状态" });
+      await user.hover(statusButton);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "切为「暂停」" }));
+      await user.unhover(statusButton);
       expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeVisible();
       await waitFor(() => expect(screen.queryByRole("menuitem", { name: "切为「暂停」" })).not.toBeInTheDocument());
       expect(requests).toHaveLength(1);
