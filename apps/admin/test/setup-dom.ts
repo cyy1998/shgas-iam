@@ -10,6 +10,7 @@ import { domConfig } from "./dom-config";
 import { resetTestAccess } from "./render";
 
 const nativeSetImmediate = globalThis.setImmediate;
+const nativeSetTimeout = globalThis.setTimeout;
 configure({ asyncUtilTimeout: 3000 });
 
 beforeEach(() => {
@@ -131,6 +132,7 @@ Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
 
 afterEach(async () => {
   cleanup();
+  await new Promise<void>((resolve) => nativeSetTimeout(resolve, 0));
   if (document.querySelector(".ant-message, .ant-modal-root")) {
     await act(async () => {
       Modal.destroyAll();

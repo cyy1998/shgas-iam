@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { routePath } from "hono/route";
 import type { Logger } from "pino";
 import { getTraceIdFromHeaders } from "../http/request-log";
 
@@ -36,6 +37,14 @@ export function getRequestLogger(c: Context) {
   return getContextValue<Pick<Logger, "info" | "warn" | "error" | "bindings">>(c, "logger");
 }
 
+function getRoutePath(c: Context): string | undefined {
+  try {
+    return routePath(c, -1) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getRequestLogContext(c: Context, redactedPath?: string) {
   const request = c.req;
   return {
@@ -43,6 +52,6 @@ export function getRequestLogContext(c: Context, redactedPath?: string) {
     traceId: getTraceId(c) ?? undefined,
     method: request.method,
     path: redactedPath ?? request.path,
-    route: redactedPath ?? request.routePath ?? request.path,
+    route: redactedPath ?? getRoutePath(c) ?? request.path,
   };
 }

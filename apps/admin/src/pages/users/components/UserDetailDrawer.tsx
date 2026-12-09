@@ -123,8 +123,8 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
         okType: "danger",
         onOk: () => {
           discardConfirmationOpen.current = false;
-          setProfileDirty(false);
           onDiscard();
+          setProfileDirty(false);
         },
         onCancel: () => {
           discardConfirmationOpen.current = false;

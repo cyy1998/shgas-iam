@@ -12,25 +12,41 @@ function fixture(adminClientCodes?: readonly string[]) {
     [10, 100],
     [20, 200],
   ]);
+  const encoder = new TextEncoder();
   const client = Object.assign(postgres(), {
     unsafe(query: string, params: readonly unknown[]) {
+      const resolveRows = () => {
+        if (query.includes('from "client"')) {
+          return [...clientIdsByCode.entries()]
+            .filter(([code]) => params.includes(code) && params.includes(false))
+            .map(([, id]) => [id]);
+        }
+        if (query.includes('from "employment"')) {
+          return [...rootByEmployment.entries()];
+        }
+        if (query.includes('"hr_scope_organization"')) {
+          return [...rootByEmployment.values()].filter((id) => params.includes(id)).flatMap((id) => [[id], [id + 1]]);
+        }
+        if (query.includes('from "organization_closure"')) {
+          return [...rootByEmployment.values()].filter((id) => params.includes(id)).map((id) => [id, id]);
+        }
+        throw new Error(`Unexpected query: ${query}`);
+      };
       return {
         async values() {
-          if (query.includes('from "client"')) {
-            return [...clientIdsByCode.entries()]
-              .filter(([code]) => params.includes(code) && params.includes(false))
-              .map(([, id]) => [id]);
-          }
-          if (query.includes('from "employment"')) {
-            return [...rootByEmployment.entries()];
-          }
-          if (query.includes('"hr_scope_organization"')) {
-            return [...rootByEmployment.values()].filter((id) => params.includes(id)).flatMap((id) => [[id], [id + 1]]);
-          }
-          if (query.includes('from "organization_closure"')) {
-            return [...rootByEmployment.values()].filter((id) => params.includes(id)).map((id) => [id, id]);
-          }
-          throw new Error(`Unexpected query: ${query}`);
+          return resolveRows();
+        },
+        async raw() {
+          const rows = resolveRows();
+          const encoded = rows.map((row) => row.map((value) => encoder.encode(String(value))));
+          const colCount = rows[0]?.length ?? 1;
+          return Object.assign(encoded, {
+            columns: Array.from({ length: colCount }, (_, index) => ({
+              name: `c${index}`,
+              type: 23,
+              parser: Number,
+            })),
+          });
         },
       };
     },

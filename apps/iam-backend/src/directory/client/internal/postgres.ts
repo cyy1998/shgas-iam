@@ -45,7 +45,7 @@ export function createClientRepository(db: ClientSql) {
           .insert(clients)
           .values({
             ...data,
-            extAttributes: sql`${JSON.stringify(extAttributes)}::jsonb`,
+            extAttributes: sql`${JSON.stringify(extAttributes)}::text::jsonb`,
           })
           .returning(clientColumns);
         const row = firstRow(rows);
@@ -143,7 +143,7 @@ function toClientStorageUpdate(data: ClientUpdateDto | Omit<ClientInputDto, "cli
   if (extAttributes === undefined) return update;
   return {
     ...update,
-    extAttributes: sql`${JSON.stringify(extAttributes)}::jsonb`,
+    extAttributes: sql`${JSON.stringify(extAttributes)}::text::jsonb`,
   };
 }
 

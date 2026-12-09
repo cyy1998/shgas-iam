@@ -1,14 +1,12 @@
-import { afterAll, afterEach, beforeAll } from "vitest";
+import { afterAll, aroundEach, beforeAll } from "vitest";
 import { server } from "./mocks/server";
 
 export function registerMswLifecycle() {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: "error" });
+    server.listen({ onUnhandledFrame: "error" });
   });
 
-  afterEach(() => {
-    server.resetHandlers();
-  });
+  aroundEach((runTest) => server.boundary(runTest)());
 
   afterAll(() => {
     server.close();

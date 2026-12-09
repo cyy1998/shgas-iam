@@ -1,7 +1,7 @@
 # Build context: monorepo root
 
 ARG NODE_IMAGE=docker.xuanyuan.run/node:24.22.3-alpine
-ARG BUN_IMAGE=docker.xuanyuan.run/oven/bun:1.4.4-alpine
+ARG BUN_IMAGE=docker.xuanyuan.run/oven/bun:1.4.5-alpine
 FROM ${NODE_IMAGE} AS deps
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -17,7 +17,7 @@ ARG NPM_REGISTRY="https://registry.npmmirror.com"
 ENV COREPACK_NPM_REGISTRY="${NPM_REGISTRY}"
 ENV NPM_CONFIG_REGISTRY="${NPM_REGISTRY}"
 ENV npm_config_registry="${NPM_REGISTRY}"
-RUN corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm --version
+RUN corepack enable && corepack prepare pnpm@12.26.0 --activate && pnpm --version
 
 WORKDIR /app
 COPY .npmrc pnpm-workspace.yaml pnpm-lock.yaml ./

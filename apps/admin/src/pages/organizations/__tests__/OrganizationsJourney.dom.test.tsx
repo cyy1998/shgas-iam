@@ -195,7 +195,9 @@ it("creates with a configured attribute, then clears the persisted value", async
   expect(screen.queryByText("/10")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "自定义属性" }));
   const drawer = await findModal("自定义属性定义");
-  fireEvent.click(await drawer.findByRole("button", { name: "新建属性定义" }));
+  const createDefinition = await drawer.findByRole("button", { name: "新建属性定义" });
+  await waitFor(() => expect(createDefinition).toBeEnabled());
+  fireEvent.click(createDefinition);
   fillField(drawer.getByRole("textbox", { name: /属性编码/ }), costCenter.code);
   fillField(drawer.getByRole("textbox", { name: /显示名称/ }), costCenter.displayName);
   fireEvent.click(drawer.getByRole("button", { name: "保存定义" }));

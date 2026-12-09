@@ -111,7 +111,9 @@ it("refreshes status changes and no-ops, then closes the drawer after deletion",
   });
   const drawer = await openUser();
   const change = async (label: string) => {
-    await operator.click(drawer.getByRole("button", { name: /状\s*态/ }));
+    const button = drawer.getByRole("button", { name: /状\s*态/ });
+    await waitFor(() => expect(button).toBeEnabled());
+    await operator.click(button);
     await operator.click(await screen.findByRole("menuitem", { name: `切为「${label}」` }));
   };
   await operator.click(drawer.getByRole("button", { name: /状\s*态/ }));

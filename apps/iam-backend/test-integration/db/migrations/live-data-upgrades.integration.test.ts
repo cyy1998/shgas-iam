@@ -30,7 +30,7 @@ test("OIDC compatibility migration preserves existing rows and checks optional s
   };
   for (const type of ["public", "confidential"]) {
     await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
-      VALUES (${type}, ${type}, 'internal-fixture', '{}', true, ${JSON.stringify({ ...oidc, clientType: type })}::jsonb)`;
+      VALUES (${type}, ${type}, 'internal-fixture', '{}', true, ${JSON.stringify({ ...oidc, clientType: type })}::text::jsonb)`;
   }
   await sql`UPDATE client SET sso_secret = 'sso-fixture', sso_credential_id = gen_random_uuid(), sso_secret_updated_at = now()
     WHERE client_code = 'confidential'`;
@@ -42,13 +42,13 @@ test("OIDC compatibility migration preserves existing rows and checks optional s
   expect((await migrationJournal(sql)).slice(journal.length).map(({ name }) => name)).toEqual([migration]);
 
   function saveSettings(clientType: string, patch: Record<string, unknown>) {
-    return sql`UPDATE client SET sso_config = ${JSON.stringify({ ...oidc, clientType, ...patch })}::jsonb
+    return sql`UPDATE client SET sso_config = ${JSON.stringify({ ...oidc, clientType, ...patch })}::text::jsonb
       WHERE client_code = ${clientType} RETURNING sso_config`;
   }
   const publicSettings = { tokenEndpointAuthMethod: "none", pkceRequired: true, redirectUris: ["com.example.app:/cb"] };
   const confidentialSettings = { tokenEndpointAuthMethod: "client_secret_post", pkceRequired: false };
-  expect(await saveSettings("public", publicSettings)).toMatchObject([{ sso_config: publicSettings }]);
-  expect(await saveSettings("confidential", confidentialSettings)).toMatchObject([
+  expect([...(await saveSettings("public", publicSettings))]).toMatchObject([{ sso_config: publicSettings }]);
+  expect([...(await saveSettings("confidential", confidentialSettings))]).toMatchObject([
     { sso_config: confidentialSettings },
   ]);
   for (const [clientType, patch] of [
@@ -454,7 +454,7 @@ function legacyCustomSsoClient(clientCode: string, redirectUrls: string[], callb
   };
   return harness.sql`
     INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
-    VALUES (${clientCode}, ${clientCode}, 'internal-secret', '{}', true, ${JSON.stringify(config)}::jsonb)
+    VALUES (${clientCode}, ${clientCode}, 'internal-secret', '{}', true, ${JSON.stringify(config)}::text::jsonb)
   `;
 }
 

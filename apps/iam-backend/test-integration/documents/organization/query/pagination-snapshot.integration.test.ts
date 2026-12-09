@@ -124,6 +124,7 @@ function createPublicationGate(client: ReturnType<typeof postgres>, publishNext:
                   return (resolve: (rows: unknown) => unknown, reject: (error: unknown) => unknown) =>
                     schedule(() => Promise.resolve(query)).then(resolve, reject);
                 if (key === "values") return () => schedule(() => query.values());
+                if (key === "raw") return () => schedule(() => query.raw());
                 const value = Reflect.get(query, key);
                 return typeof value === "function" ? value.bind(query) : value;
               },

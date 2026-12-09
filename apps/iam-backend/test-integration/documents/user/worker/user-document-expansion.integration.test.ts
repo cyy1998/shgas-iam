@@ -37,7 +37,7 @@ test("a large completed receipt replays every target with its original version a
   const count = 1_002;
   await pg.sql`INSERT INTO user_document_rebuild_state
     (user_id, version, reason_codes, dirty_at, request_id, trace_id)
-    SELECT id, 2, ${JSON.stringify([UserDocumentRebuildReason.OrganizationUpdated])}::jsonb,
+    SELECT id, 2, ${JSON.stringify([UserDocumentRebuildReason.OrganizationUpdated])}::text::jsonb,
       ${observedAt.toISOString()}, 'large-request', 'large-trace'
     FROM generate_series(1, ${count}) AS id`;
   const id = await seedUserOutbox(pg.db, {
@@ -76,7 +76,7 @@ test("a large position expansion commits every requirement with its source metad
   const { processor, jobs } = runtime();
   const result = await processor.processOutbox({ outboxId: id });
   const [coverage] = await pg.sql`SELECT count(*)::integer AS count,
-    bool_and(version=1 AND reason_codes=${JSON.stringify([UserDocumentRebuildReason.PositionUpdated])}::jsonb
+    bool_and(version=1 AND reason_codes=${JSON.stringify([UserDocumentRebuildReason.PositionUpdated])}::text::jsonb
       AND request_id='position-request' AND trace_id='position-trace') AS complete
     FROM user_document_rebuild_state`;
   const [receipt] = await pg.sql`SELECT status, jsonb_array_length(rebuild_requests) AS count

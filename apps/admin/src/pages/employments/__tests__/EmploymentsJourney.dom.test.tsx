@@ -431,6 +431,6 @@ it("guards closing, navigation and reload when an employment draft is dirty", as
   expect(router.state.location.pathname).toBe("/employments");
   await confirmModal("放弃未保存的修改？", "放弃修改");
   await waitFor(() => expect(router.state.location.pathname).toBe("/positions"));
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(rpc.collectMutationRequests()).toEqual([]);
 });

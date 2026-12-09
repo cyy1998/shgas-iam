@@ -150,17 +150,18 @@ function getPathHooks(paths: FilterCompileContext["paths"], path: string): Filte
 }
 
 function compileJsonbCondition(condition: FilterCondition, fieldValue: SQL): SQL {
-  if (condition.op === "eq") return sql`COALESCE(${fieldValue} = ${JSON.stringify(condition.value)}::jsonb, FALSE)`;
+  if (condition.op === "eq")
+    return sql`COALESCE(${fieldValue} = ${JSON.stringify(condition.value)}::text::jsonb, FALSE)`;
   if (condition.op === "containsAll")
-    return sql`COALESCE(${fieldValue} @> ${JSON.stringify(condition.value)}::jsonb, FALSE)`;
+    return sql`COALESCE(${fieldValue} @> ${JSON.stringify(condition.value)}::text::jsonb, FALSE)`;
   if (condition.op === "containsAny") {
     return joinBooleanExpressions(
-      condition.value.map((value) => sql`COALESCE(${fieldValue} @> ${JSON.stringify([value])}::jsonb, FALSE)`),
+      condition.value.map((value) => sql`COALESCE(${fieldValue} @> ${JSON.stringify([value])}::text::jsonb, FALSE)`),
       sql` OR `,
     );
   }
   return joinBooleanExpressions(
-    condition.value.map((value) => sql`COALESCE(${fieldValue} = ${JSON.stringify(value)}::jsonb, FALSE)`),
+    condition.value.map((value) => sql`COALESCE(${fieldValue} = ${JSON.stringify(value)}::text::jsonb, FALSE)`),
     sql` OR `,
   );
 }

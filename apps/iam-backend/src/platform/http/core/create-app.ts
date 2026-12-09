@@ -1,9 +1,9 @@
 import { getLoggerSourceApp } from "@backend/platform/runtime/logger";
+import { serveStatic } from "@hono/bun";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { ApiReferenceConfiguration } from "@scalar/hono-api-reference";
 import { Scalar as ScalarHonoAPIReference } from "@scalar/hono-api-reference";
 import type { Context, MiddlewareHandler } from "hono";
-import { serveStatic } from "hono/bun";
 import { except } from "hono/combine";
 import { requestId } from "hono/request-id";
 import { pinoLogger } from "hono-pino";

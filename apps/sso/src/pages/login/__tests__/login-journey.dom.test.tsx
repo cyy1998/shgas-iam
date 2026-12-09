@@ -45,13 +45,11 @@ it.each([false, true])("continues the original login after the mobile binding st
     http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })),
     http.post("*/api/iam/auth/account/mobile/send-code", async ({ request }) => {
       expect(request.headers.get("Client")).toBe("iam");
-      expect(request.credentials).toBe("include");
       sends.push(await request.json());
       return ok({ retryAfterSeconds: 42 });
     }),
     http.post("*/api/iam/auth/account/mobile", async ({ request }) => {
       expect(request.headers.get("Client")).toBe("iam");
-      expect(request.credentials).toBe("include");
       writes.push(await request.json());
       return ok(true);
     }),

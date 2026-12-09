@@ -68,7 +68,7 @@ testPublishedUser(
     });
     for (const invalid of ["null", "[]", "{}"]) {
       await db.execute(querySql`UPDATE user_document SET employment_roles =
-    jsonb_set(employment_roles, ARRAY['clients', 'c:__proto__'], ${invalid}::jsonb)`);
+    jsonb_set(employment_roles, ARRAY['clients', 'c:__proto__'], ${invalid}::text::jsonb)`);
       const failure = await search.searchDocuments(request, "__proto__").catch((error: unknown) => error);
       expect(failure).toMatchObject({
         httpStatus: 503,
@@ -119,14 +119,14 @@ testPublishedUser(
         },
       ],
     ] as const) {
-      await db.execute(querySql`UPDATE user_document SET custom_attributes = ${attributes}::jsonb`);
-      await db.execute(querySql`UPDATE organization_document SET custom_attributes = ${attributes}::jsonb`);
+      await db.execute(querySql`UPDATE user_document SET custom_attributes = ${attributes}::text::jsonb`);
+      await db.execute(querySql`UPDATE organization_document SET custom_attributes = ${attributes}::text::jsonb`);
       expect((await users.searchDocuments(request, "__proto__")).items).toEqual([expected]);
       expect((await organizations.search(request)).items).toEqual([expected]);
     }
     for (const invalid of ["null", "{}", "[]"]) {
-      await db.execute(querySql`UPDATE user_document SET custom_attributes = ${invalid}::jsonb`);
-      await db.execute(querySql`UPDATE organization_document SET custom_attributes = ${invalid}::jsonb`);
+      await db.execute(querySql`UPDATE user_document SET custom_attributes = ${invalid}::text::jsonb`);
+      await db.execute(querySql`UPDATE organization_document SET custom_attributes = ${invalid}::text::jsonb`);
       const userFailure = await users.searchDocuments(request, "__proto__").catch((error: unknown) => error);
       const organizationFailure = await organizations.search(request).catch((error: unknown) => error);
       for (const failure of [userFailure, organizationFailure])

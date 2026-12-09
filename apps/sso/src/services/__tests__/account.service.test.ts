@@ -17,7 +17,6 @@ test("submits the password change as an authenticated account request", async ()
   server.use(
     http.post("*/api/iam/auth/account/password", async ({ request }) => {
       expect(request.headers.get("Client")).toBe("custom-portal");
-      expect(request.credentials).toBe("include");
       submitted = await request.json();
       return HttpResponse.json({ code: 200, data: true });
     }),

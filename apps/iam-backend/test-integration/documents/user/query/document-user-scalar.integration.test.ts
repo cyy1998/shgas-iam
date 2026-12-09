@@ -70,8 +70,8 @@ test("the shared Filter engine compiles caller-defined paths against each suppli
     and(within("record.chain", is("identifier", "root")), within("entries", and(is("code", "A"), is("active", true)))),
   );
   const rows = await harness.db.execute(sql`SELECT
-    ${engine.compile(filter, sql`${JSON.stringify(first)}::jsonb`)} AS first,
-    ${engine.compile(filter, sql`${JSON.stringify(second)}::jsonb`)} AS second
+    ${engine.compile(filter, sql`${JSON.stringify(first)}::text::jsonb`)} AS first,
+    ${engine.compile(filter, sql`${JSON.stringify(second)}::text::jsonb`)} AS second
   `);
   expect([...rows]).toEqual([{ first: false, second: true }]);
 });

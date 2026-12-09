@@ -108,8 +108,8 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
         okType: "danger",
         onOk: () => {
           discardConfirmationOpen.current = false;
-          setDirty(false);
           onDiscard();
+          setDirty(false);
         },
         onCancel: () => {
           discardConfirmationOpen.current = false;

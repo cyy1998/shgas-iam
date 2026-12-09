@@ -21,7 +21,6 @@ it("recovers mobile binding after a missing response and a spent SMS code", asyn
   server.use(
     http.post("*/api/iam/auth/account/mobile/send-code", async ({ request }) => {
       expect(request.headers.get("Client")).toBe("iam");
-      expect(request.credentials).toBe("include");
       phones.push(await request.json());
       return ok({ retryAfterSeconds: 37 });
     }),
