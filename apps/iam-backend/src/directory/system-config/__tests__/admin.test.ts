@@ -277,3 +277,48 @@ test("accepts an enabled registration position and excludes URL credentials and 
     changes: { portalUrl: { from: "https://tender.shgas.com.cn/tender-portal/", to: "https://localhost/portal" } },
   });
 });
+
+test("falls back to defaults when listing a corrupt row and allows repairing it via update", async () => {
+  const { admin, auditWrites, invalidations } = fixture({
+    position: { status: PositionStatus.Enable, isDelete: false },
+    sections: [
+      {
+        id: 6,
+        sectionKey: "purveyor_registration",
+        value: JSON.stringify({ portalUrl: "not-a-valid-url", welcomeSignName: "", defaultPositionCode: "P001" }),
+        version: 3,
+        updateTime: seededAt,
+      },
+    ],
+  });
+
+  const listed = await admin.listSections();
+  expect(listed[5]).toEqual({
+    sectionKey: "purveyor_registration",
+    value: SYSTEM_CONFIG_DEFAULTS.purveyor_registration,
+    defaultValue: SYSTEM_CONFIG_DEFAULTS.purveyor_registration,
+    version: 3,
+    updateTime: seededAt,
+  });
+
+  const repaired = await admin.updateSection(
+    {
+      sectionKey: "purveyor_registration",
+      expectedVersion: 3,
+      value: SYSTEM_CONFIG_DEFAULTS.purveyor_registration,
+    },
+    context,
+  );
+  expect(repaired).toMatchObject({
+    changed: true,
+    result: { value: SYSTEM_CONFIG_DEFAULTS.purveyor_registration, version: 4 },
+  });
+  expect(JSON.parse(String(auditWrites[0]?.at(-1)))).toMatchObject({
+    previousVersion: 3,
+    version: 4,
+    changes: {
+      portalUrl: { from: "[invalid-url]", to: SYSTEM_CONFIG_DEFAULTS.purveyor_registration.portalUrl },
+    },
+  });
+  expect(invalidations).toEqual([{ sectionKey: "purveyor_registration", committedVersion: 4, auditCount: 1 }]);
+});

@@ -225,3 +225,28 @@ it("queries enabled positions, retains the configured code, and warns when editi
     },
   ]);
 });
+
+it("clears manual field validation errors when the field is corrected", async () => {
+  const { collectMutationRequests } = mountPage({
+    "admin.systemConfig.update": () => rpcFailure(409, DirectoryErrorCode.SystemConfigVersionConflict),
+  });
+  const sms = await section("短信验证码与限流");
+  const ttlField = sms.getByRole("spinbutton", { name: "验证码有效期" });
+  const dailyField = sms.getByRole("spinbutton", { name: "每日发送上限" });
+
+  fillField(ttlField, "0");
+  fillField(dailyField, "0");
+  await submit(sms);
+  expect(await sms.findByText("每日上限不能低于每小时上限")).toBeVisible();
+  expect(sms.getAllByText("请输入不小于 1 的整数").length).toBeGreaterThanOrEqual(1);
+  expect(collectMutationRequests()).toEqual([]);
+
+  fillField(ttlField, "300");
+  fillField(dailyField, "15");
+  await submit(sms);
+  expect(await sms.findByRole("alert")).toHaveTextContent("此区段已被其他管理员更新");
+  await waitFor(() => {
+    expect(sms.queryAllByText("请输入不小于 1 的整数")).toEqual([]);
+    expect(sms.queryByText("每日上限不能低于每小时上限")).not.toBeInTheDocument();
+  });
+});

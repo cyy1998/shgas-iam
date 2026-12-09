@@ -60,12 +60,15 @@ export const AccountPolicyConfigSchema = z.strictObject({
 });
 
 export const PurveyorRegistrationConfigSchema = z.strictObject({
-  portalUrl: z.string().refine((value) => {
-    const hasInvalidCharacter =
-      /[\s\\]/u.test(value) ||
-      [...value].some((character) => character.charCodeAt(0) <= 0x20 || character.charCodeAt(0) === 0x7f);
-    return !hasInvalidCharacter && /^https?:\/\/[^/?#]/iu.test(value) && !!URL.parse(value)?.hostname;
-  }, "请输入包含主机名的 HTTP(S) URL"),
+  portalUrl: z
+    .string()
+    .max(512)
+    .refine((value) => {
+      const hasInvalidCharacter =
+        /[\s\\]/u.test(value) ||
+        [...value].some((character) => character.charCodeAt(0) <= 0x20 || character.charCodeAt(0) === 0x7f);
+      return !hasInvalidCharacter && /^https?:\/\/[^/?#]/iu.test(value) && !!URL.parse(value)?.hostname;
+    }, "请输入包含主机名的 HTTP(S) URL"),
   welcomeSignName: requiredText,
   defaultPositionCode: requiredText,
 });

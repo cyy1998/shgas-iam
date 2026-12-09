@@ -20,6 +20,7 @@ import {
   SYSTEM_CONFIG_SECTION_KEYS,
   type SystemConfigSectionKey,
   SystemConfigSectionRecordSchema,
+  SystemConfigValueSchemaBySection,
   type UpdateSystemConfigSectionInput,
   UpdateSystemConfigSectionInputSchema,
   type UpdateSystemConfigSectionResult,
@@ -31,12 +32,20 @@ interface SystemConfigAdminOptions extends Pick<AdminSourceCommandDeps, "uow"> {
   clock?: AdminSourceCommandDeps["clock"];
 }
 
+function readStoredSection(sectionKey: SystemConfigSectionKey, row?: typeof systemConfigSections.$inferSelect) {
+  const defaultValue = SYSTEM_CONFIG_DEFAULTS[sectionKey];
+  if (!row) return { valid: true, value: defaultValue };
+  const parsed = SystemConfigValueSchemaBySection[sectionKey].safeParse(row.value);
+  return parsed.success ? { valid: true, value: parsed.data } : { valid: false, value: defaultValue };
+}
+
 function sectionRecord(sectionKey: SystemConfigSectionKey, row?: typeof systemConfigSections.$inferSelect) {
   const defaultValue = SYSTEM_CONFIG_DEFAULTS[sectionKey];
+  const stored = readStoredSection(sectionKey, row);
   return SystemConfigSectionRecordSchema.parse({
     sectionKey,
     defaultValue,
-    value: row?.value ?? defaultValue,
+    value: stored.value,
     version: row?.version ?? 1,
     updateTime: row?.updateTime.toISOString() ?? null,
   });
@@ -60,7 +69,8 @@ async function lockSection({ db }: SourceTx, sectionKey: SystemConfigSectionKey)
 function configAuditValue(field: string, value: unknown) {
   if (field !== "portalUrl" || typeof value !== "string") return value;
   // Portal URLs can contain credentials or sensitive query parameters.
-  const url = new URL(value);
+  const url = URL.parse(value);
+  if (url === null) return "[invalid-url]";
   return url.username || url.password || url.search || url.hash ? `${url.origin}${url.pathname}` : value;
 }
 
@@ -100,14 +110,17 @@ export function createSystemConfigAdmin({
           throw new BadRequestError("供应商注册的默认岗位必须存在且已启用");
         }
 
+        const stored = readStoredSection(sectionKey, row);
         const current = sectionRecord(sectionKey, row);
-        const currentValue: Record<string, unknown> = current.value;
+        const rawCurrentValue: Record<string, unknown> = stored.valid ? current.value : row.value;
         const changes: Record<string, { from: unknown; to: unknown }> = {};
         for (const [field, to] of Object.entries(value)) {
-          const from = currentValue[field];
-          if (from !== to) changes[field] = { from: configAuditValue(field, from), to: configAuditValue(field, to) };
+          const from = rawCurrentValue[field];
+          if (!stored.valid || from !== to) {
+            changes[field] = { from: configAuditValue(field, from), to: configAuditValue(field, to) };
+          }
         }
-        if (Object.keys(changes).length === 0) return { changed: false, result: current };
+        if (stored.valid && Object.keys(changes).length === 0) return { changed: false, result: current };
 
         const updated = firstRow(
           await tx.db

@@ -84,9 +84,21 @@ function SectionEditor({
     values &&
     (values.welcomeSignName !== purveyor.welcomeSignName || values.portalUrl !== purveyor.portalUrl);
 
+  function clearErrors(names: Iterable<string>) {
+    form.setFields([...names].map((name) => ({ name, errors: [] })));
+  }
+
   function fillFields(next: SystemConfigSection["value"]) {
     form.setFieldsValue(next);
-    form.setFields(Object.keys(fields).map((name) => ({ name, errors: [] })));
+    clearErrors(Object.keys(fields));
+  }
+
+  function handleValuesChange(changedValues: Record<string, unknown>) {
+    const names = new Set(Object.keys(changedValues));
+    if (section.sectionKey === "sms_challenge" && names.has("hourlyLimit")) {
+      names.add("dailyLimit");
+    }
+    clearErrors(names);
   }
 
   async function save(value: unknown) {
@@ -97,15 +109,20 @@ function SectionEditor({
       value,
     });
     if (!parsed.success) {
-      form.setFields(
-        parsed.error.issues.flatMap((issue) => {
-          const name = issue.path[1];
-          return typeof name === "string" ? [{ name, errors: [fieldError(issue)] }] : [];
-        }),
-      );
+      const errorsByField = new Map<string, string[]>();
+      for (const issue of parsed.error.issues) {
+        const name = issue.path[1];
+        if (typeof name === "string") {
+          const list = errorsByField.get(name) ?? [];
+          list.push(fieldError(issue));
+          errorsByField.set(name, list);
+        }
+      }
+      form.setFields(Object.keys(fields).map((name) => ({ name, errors: errorsByField.get(name) ?? [] })));
       return;
     }
 
+    clearErrors(Object.keys(fields));
     setStatus({ kind: "saving" });
     try {
       const { changed, result } = await updateSystemConfigSection(parsed.data);
@@ -165,6 +182,7 @@ function SectionEditor({
         layout="vertical"
         initialValues={section.value}
         disabled={status.kind !== "editing"}
+        onValuesChange={handleValuesChange}
         onFinish={save}
       >
         <Row gutter={16}>

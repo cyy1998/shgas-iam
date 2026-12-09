@@ -107,6 +107,7 @@ test.each([
   "https://tender-intranet/a\nb",
   "https://tender-intranet/a\u007fb",
   "https://tender-intranet/a\\b",
+  `https://tender-intranet/${"a".repeat(500)}`,
 ])("rejects an invalid portal URL %j", (portalUrl) => {
   expect(
     SystemConfigValueSchemaBySection.purveyor_registration.safeParse({
