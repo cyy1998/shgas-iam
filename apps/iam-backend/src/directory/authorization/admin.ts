@@ -22,6 +22,7 @@ export {
 } from "./internal/admin-organization-responsibility-authorization.type";
 export type { AdminUserAuthorization } from "./internal/admin-user-authorization.type";
 export {
+  type AdminActiveEmploymentRoles,
   createHrAdministrationScopeResolver,
   type HrAdministrationScope,
 } from "./internal/hr-administration-scope.resolver";

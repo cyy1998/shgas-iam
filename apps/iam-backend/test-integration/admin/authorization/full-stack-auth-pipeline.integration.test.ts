@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import net from "node:net";
 import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { employments, organizationClosures, organizations, roles } from "@backend/platform/db/schema/public";
+import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,
@@ -12,7 +14,7 @@ import {
 } from "@backend/platform/db/testing/seed";
 import { readAdminResult, requestAdminMutation, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import { CommonErrorCode, EmploymentStatus, RoleAssignmentTargetType, RoleStatus, UserType } from "@iam/contracts-core";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { setSystemConfigSection } from "../../directory/system-config/fixtures";
 import { createTestHrScopeResolver, grantAdminRole, useFullStackAdminHarness } from "../support/admin-harness";
 
@@ -113,6 +115,207 @@ describe("Admin API authentication and request-time scope", () => {
       result: expect.stringMatching(/^.{16}$/u),
     });
   });
+
+  test("each HR request runs one auth hydration and one HR scope query, honors iam:admin priority, and fails closed across requests", async () => {
+    let executedSql: string[] = [];
+    const { app, db, signIn } = await start({
+      wrapDatabaseUrl: async (databaseUrl) => {
+        const parsed = new URL(databaseUrl);
+        const upstreamHost = parsed.hostname;
+        const upstreamPort = Number(parsed.port || "5432");
+        const sockets = new Set<net.Socket>();
+        const server = net.createServer((client) => {
+          sockets.add(client);
+          const upstream = net.createConnection({ host: upstreamHost, port: upstreamPort });
+          sockets.add(upstream);
+          let startupDone = false;
+          let buf = Buffer.alloc(0);
+          const statements = new Map<string, string>();
+          const portals = new Map<string, string>();
+          client.on("data", (chunk: Buffer) => {
+            upstream.write(chunk);
+            buf = Buffer.concat([buf, chunk]);
+            if (!startupDone) {
+              if (buf.length < 4) return;
+              const len = buf.readInt32BE(0);
+              if (buf.length < len) return;
+              if (len === 8 && buf.readInt32BE(4) === 80877103) {
+                buf = buf.subarray(8);
+                return;
+              }
+              buf = buf.subarray(len);
+              startupDone = true;
+            }
+            while (buf.length >= 5) {
+              const firstByte = buf[0];
+              if (firstByte === undefined) break;
+              const type = String.fromCharCode(firstByte);
+              const len = buf.readInt32BE(1);
+              if (buf.length < 1 + len) break;
+              const body = buf.subarray(5, 1 + len);
+              buf = buf.subarray(1 + len);
+              if (type === "Q") {
+                const end = body.indexOf(0);
+                executedSql.push(body.subarray(0, end === -1 ? body.length : end).toString("utf8"));
+              } else if (type === "P") {
+                const z1 = body.indexOf(0);
+                const z2 = body.indexOf(0, z1 + 1);
+                if (z1 !== -1 && z2 !== -1) {
+                  statements.set(body.subarray(0, z1).toString("utf8"), body.subarray(z1 + 1, z2).toString("utf8"));
+                }
+              } else if (type === "B") {
+                const z1 = body.indexOf(0);
+                const z2 = body.indexOf(0, z1 + 1);
+                if (z1 !== -1 && z2 !== -1) {
+                  portals.set(body.subarray(0, z1).toString("utf8"), body.subarray(z1 + 1, z2).toString("utf8"));
+                }
+              } else if (type === "E") {
+                const z1 = body.indexOf(0);
+                const portal = body.subarray(0, z1 === -1 ? body.length : z1).toString("utf8");
+                const stmt = portals.get(portal) ?? "";
+                const query = statements.get(stmt);
+                if (query) executedSql.push(query);
+              }
+            }
+          });
+          upstream.on("data", (chunk: Buffer) => client.write(chunk));
+          const teardown = () => {
+            client.destroy();
+            upstream.destroy();
+          };
+          client.on("close", () => {
+            sockets.delete(client);
+            upstream.destroy();
+          });
+          upstream.on("close", () => {
+            sockets.delete(upstream);
+            client.destroy();
+          });
+          client.on("error", teardown);
+          upstream.on("error", teardown);
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected TCP proxy address");
+        parsed.hostname = "127.0.0.1";
+        parsed.port = String(address.port);
+        return {
+          url: parsed.toString(),
+          close: async () => {
+            for (const s of sockets) s.destroy();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+          },
+        };
+      },
+    });
+
+    const root = await seedOrganization(db, { orgCode: "reg-root" });
+    const child = await seedOrganization(db, { orgCode: "reg-child", parentId: root.id });
+    const otherRoot = await seedOrganization(db, { orgCode: "reg-other" });
+    const hr = await seedUser(db, { username: "reg-hr-user" });
+    const dualAdmin = await seedUser(db, { username: "reg-dual-admin" });
+    const hrCarrier = await grantAdminRole(db, hr.id, child.id, "iam:hr-admin");
+    await grantAdminRole(db, dualAdmin.id, child.id, "iam:hr-admin");
+    await grantAdminRole(db, dualAdmin.id, otherRoot.id, "iam:admin");
+    const [hrHeaders, dualHeaders] = await Promise.all([signIn(hr), signIn(dualAdmin)]);
+
+    // Warm up Subject Access Redis cache.
+    expect((await requestAdminQuery(app, "admin.authorization.capabilitySummary", {}, hrHeaders)).status).toBe(200);
+    expect((await requestAdminQuery(app, "admin.authorization.capabilitySummary", {}, dualHeaders)).status).toBe(200);
+
+    const record = async (fn: () => Promise<Response> | Response) => {
+      executedSql = [];
+      const res = await fn();
+      return { res, sql: [...executedSql] };
+    };
+    const countMatching = (queries: readonly string[], pattern: RegExp) =>
+      queries.filter((query) => pattern.test(query)).length;
+
+    const capHr = await record(() => requestAdminQuery(app, "admin.authorization.capabilitySummary", {}, hrHeaders));
+    expect(capHr.res.status).toBe(200);
+    expect(countMatching(capHr.sql, /from "user" left join "employment"/iu)).toBe(1);
+    expect(countMatching(capHr.sql, /with recursive target_employments as materialized/iu)).toBe(1);
+    expect(countMatching(capHr.sql, /with carrier_roots as materialized/iu)).toBe(1);
+    expect(capHr.sql).toHaveLength(3);
+
+    const orgDetailHr = await record(() =>
+      requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders),
+    );
+    expect(orgDetailHr.res.status).toBe(200);
+    expect(countMatching(orgDetailHr.sql, /from "user" left join "employment"/iu)).toBe(1);
+    expect(countMatching(orgDetailHr.sql, /with recursive target_employments as materialized/iu)).toBe(1);
+    expect(countMatching(orgDetailHr.sql, /with carrier_roots as materialized/iu)).toBe(1);
+
+    const dualDetail = await record(() =>
+      requestAdminQuery(app, "admin.organization.detail", { orgCode: otherRoot.orgCode }, dualHeaders),
+    );
+    expect(dualDetail.res.status).toBe(200);
+    expect(countMatching(dualDetail.sql, /with carrier_roots as materialized/iu)).toBe(0);
+
+    // Full-admin role on a soft-deleted carrier org or missing depth-0 self-closure must NOT grant iam:admin.
+    const fragileOrg = await seedOrganization(db, { orgCode: "reg-fragile" });
+    const fragileAdmin = await seedUser(db, { username: "reg-fragile-admin" });
+    await grantAdminRole(db, fragileAdmin.id, fragileOrg.id, "iam:admin");
+    const fragileHeaders = await signIn(fragileAdmin);
+    expect((await requestAdminQuery(app, "admin.systemConfig.list", {}, fragileHeaders)).status).toBe(200);
+    await db
+      .delete(organizationClosures)
+      .where(
+        and(eq(organizationClosures.ancestorId, fragileOrg.id), eq(organizationClosures.descendantId, fragileOrg.id)),
+      );
+    expect((await requestAdminQuery(app, "admin.systemConfig.list", {}, fragileHeaders)).status).toBe(403);
+    await db.insert(organizationClosures).values({ ancestorId: fragileOrg.id, descendantId: fragileOrg.id, depth: 0 });
+    expect((await requestAdminQuery(app, "admin.systemConfig.list", {}, fragileHeaders)).status).toBe(200);
+    await db.update(organizations).set({ isDelete: true }).where(eq(organizations.id, fragileOrg.id));
+    expect((await requestAdminQuery(app, "admin.systemConfig.list", {}, fragileHeaders)).status).toBe(403);
+
+    // Non-root HR carrier missing ONLY its depth-0 self-closure (root->carrier intact) must fail closed.
+    await db
+      .delete(organizationClosures)
+      .where(and(eq(organizationClosures.ancestorId, child.id), eq(organizationClosures.descendantId, child.id)));
+    expect(
+      (await requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders)).status,
+    ).toBe(403);
+    await db.insert(organizationClosures).values({ ancestorId: child.id, descendantId: child.id, depth: 0 });
+    expect(
+      (await requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders)).status,
+    ).toBe(200);
+
+    // Multi-root corruption on carrier must fail closed immediately on the next request.
+    await db.insert(organizationClosures).values({ ancestorId: otherRoot.id, descendantId: child.id, depth: 1 });
+    expect(
+      (await requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders)).status,
+    ).toBe(403);
+    await db
+      .delete(organizationClosures)
+      .where(and(eq(organizationClosures.ancestorId, otherRoot.id), eq(organizationClosures.descendantId, child.id)));
+    expect(
+      (await requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders)).status,
+    ).toBe(200);
+
+    // Soft-deleted carrier organization must fail closed immediately on the next request.
+    await db.update(organizations).set({ isDelete: true }).where(eq(organizations.id, child.id));
+    expect(
+      (await requestAdminQuery(app, "admin.organization.detail", { orgCode: root.orgCode }, hrHeaders)).status,
+    ).toBe(403);
+    await db.update(organizations).set({ isDelete: false }).where(eq(organizations.id, child.id));
+    expect(
+      (await requestAdminQuery(app, "admin.organization.detail", { orgCode: root.orgCode }, hrHeaders)).status,
+    ).toBe(200);
+
+    // Revoking the role assignment must fail closed immediately on the next request.
+    await db
+      .delete(roleAssignments)
+      .where(
+        and(
+          eq(roleAssignments.targetType, RoleAssignmentTargetType.Employment),
+          eq(roleAssignments.targetId, hrCarrier.id),
+        ),
+      );
+    expect(
+      (await requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders)).status,
+    ).toBe(403);
+  });
 });
 
 test("the HR resolver unions role carriers and fails closed for a broken carrier", async () => {
@@ -176,6 +379,14 @@ test("the HR resolver unions role carriers and fails closed for a broken carrier
     await db.update(organizations).set({ isDelete: true }).where(eq(organizations.id, leaf.id));
     expect(await resolver.resolveForActor(employee.id)).toBeNull();
     await db.update(organizations).set({ isDelete: false }).where(eq(organizations.id, leaf.id));
+    await db.insert(organizationClosures).values({ ancestorId: unrelated.id, descendantId: leaf.id, depth: 1 });
+    expect(await resolver.resolveForActor(employee.id)).toBeNull();
+    await db
+      .delete(organizationClosures)
+      .where(and(eq(organizationClosures.ancestorId, unrelated.id), eq(organizationClosures.descendantId, leaf.id)));
+    await db.update(organizations).set({ isDelete: true }).where(eq(organizations.id, rootA.id));
+    expect(await resolver.resolveForActor(employee.id)).toBeNull();
+    await db.update(organizations).set({ isDelete: false }).where(eq(organizations.id, rootA.id));
     await db.delete(organizationClosures).where(eq(organizationClosures.descendantId, leaf.id));
     expect(await resolver.resolveForActor(employee.id)).toBeNull();
   } finally {

@@ -86,7 +86,6 @@ export function createAdminUserQueries(deps: AdminUserQueryDeps) {
   }
 
   return {
-    getUserDetailForAdmin,
     getUserDetailByUsernameForAdmin,
     listWecomExternalBindings: deps.userRepository.listWecomExternalBindings,
     searchUsersFuzzyForAdmin,

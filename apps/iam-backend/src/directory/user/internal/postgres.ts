@@ -5,6 +5,9 @@ import {
   clientDelegations,
   customAttributeDefinitions,
   employments,
+  organizationClosures,
+  organizations,
+  positions,
   users,
   userWechatExternalBindings,
 } from "@backend/platform/db/schema/public";
@@ -28,6 +31,37 @@ const sessionUserColumns = {
 
 export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selectDistinct" | "update" | "insert">) {
   const shared = createUserStore(db);
+  const buildPermittedAdminActorIdentityQuery = () =>
+    db
+      .select({
+        id: users.id,
+        username: users.username,
+        name: users.name,
+        employmentId: employments.id,
+        organizationId: employments.orgId,
+        hasValidCarrier: sql<boolean>`(${organizations.id} is not null and ${organizationClosures.descendantId} is not null and ${positions.id} is not null)`,
+      })
+      .from(users)
+      .leftJoin(
+        employments,
+        and(
+          eq(employments.userId, users.id),
+          sql`${employments.status} = ${sql.raw(String(EmploymentStatus.Enable))} and ${employments.isDelete} = false`,
+        ),
+      )
+      .leftJoin(organizations, and(eq(organizations.id, employments.orgId), sql`${organizations.isDelete} = false`))
+      .leftJoin(
+        organizationClosures,
+        and(
+          eq(organizationClosures.ancestorId, organizations.id),
+          eq(organizationClosures.descendantId, organizations.id),
+          sql`${organizationClosures.depth} = 0`,
+        ),
+      )
+      .leftJoin(positions, eq(positions.id, employments.posId))
+      .where(eq(users.subjectIdentifier, sql.placeholder("subjectIdentifier")))
+      .prepare("iam_admin_actor_identity_by_subject");
+  let permittedAdminActorIdentityQuery: ReturnType<typeof buildPermittedAdminActorIdentityQuery> | undefined;
   async function getEmploymentOrganizationIds(userId: number, statusCondition: SQL) {
     const rows = await db
       .selectDistinct({ organizationId: employments.orgId })
@@ -132,8 +166,21 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
       getEmploymentOrganizationIds(userId, inArray(employments.status, OPEN_EMPLOYMENT_STATUSES)),
     getEndedEmploymentOrganizationIdsByUserId: (userId: number) =>
       getEmploymentOrganizationIds(userId, eq(employments.status, EmploymentStatus.Disable)),
-    async getUserBySubjectIdentifierForPermittedAdmin(subjectIdentifier: string) {
-      return (await db.query.users.findFirst({ where: { subjectIdentifier } })) ?? null;
+    async getPermittedAdminActorIdentityBySubjectIdentifier(subjectIdentifier: string) {
+      permittedAdminActorIdentityQuery ??= buildPermittedAdminActorIdentityQuery();
+      const rows = await permittedAdminActorIdentityQuery.execute({ subjectIdentifier });
+      const [account] = rows;
+      if (account === undefined) return null;
+      return {
+        id: account.id,
+        username: account.username,
+        name: account.name,
+        activeEmployments: rows.flatMap(({ employmentId, organizationId, hasValidCarrier }) =>
+          employmentId === null || organizationId === null
+            ? []
+            : [{ id: employmentId, organizationId, hasValidCarrier }],
+        ),
+      };
     },
     async searchUsersFuzzyPaged(userPaginationQueryDto: UserPaginationQueryDto) {
       const { pageNum, pageSize } = userPaginationQueryDto;

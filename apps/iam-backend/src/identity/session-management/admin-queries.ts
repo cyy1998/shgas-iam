@@ -1,6 +1,7 @@
 import { createPageResult } from "@backend/directory/admin/pagination";
+import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
+import type { AdminActiveEmploymentRoles } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { AdminUserQueries, UserDetailDto } from "@backend/directory/user/admin";
 import type { UserFacts } from "@backend/directory/user/facts";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import type { SessionKernel } from "@backend/identity/session-kernel";
@@ -29,20 +30,51 @@ import {
 } from "./admin-schema";
 import { AdminLoginStateUnavailableError } from "./internal/errors";
 
+export interface AdminPermittedActor {
+  id: number;
+  username: string;
+  name: string;
+  roles: string[];
+  activeEmploymentRoles: readonly AdminActiveEmploymentRoles[];
+}
+
 export function createAdminAccountQueries(
-  deps: Pick<UserFacts, "getUserBySubjectIdentifierForPermittedAdmin"> &
-    Pick<AdminUserQueries, "getUserDetailForAdmin">,
+  deps: Pick<UserFacts, "getPermittedAdminActorIdentityBySubjectIdentifier"> & {
+    roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoleDetails">;
+  },
 ) {
   async function getUserDetailForPermittedAdmin(
     operation: SubjectAccessOperation,
     subjectIdentifier: string,
-  ): Promise<UserDetailDto> {
+  ): Promise<AdminPermittedActor> {
     requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier);
-    const user = await deps.getUserBySubjectIdentifierForPermittedAdmin(subjectIdentifier);
-    if (user === null) throw new UserNotFoundError("用户不存在");
-    const detail = await deps.getUserDetailForAdmin(user);
+    const account = await deps.getPermittedAdminActorIdentityBySubjectIdentifier(subjectIdentifier);
+    if (account === null) throw new UserNotFoundError("用户不存在");
+    const { id, username, name, activeEmployments } = account;
+    const rolesByEmployment =
+      activeEmployments.length === 0
+        ? undefined
+        : await deps.roleAssignmentResolver.resolveEffectiveRoleDetails({
+            employmentIds: activeEmployments.map((employment) => employment.id),
+          });
+    const activeEmploymentRoles = activeEmployments.map((employment) => ({
+      organizationId: employment.organizationId,
+      roles: (rolesByEmployment?.get(employment.id) ?? []).map(({ roleCode, clientCode }) => ({
+        roleCode,
+        clientCode,
+      })),
+    }));
+    const roles = [
+      ...new Set(
+        activeEmployments.flatMap((employment, index) =>
+          employment.hasValidCarrier === false
+            ? []
+            : (activeEmploymentRoles[index]?.roles.map((role) => role.roleCode) ?? []),
+        ),
+      ),
+    ];
     requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier);
-    return detail;
+    return { id, username, name, roles, activeEmploymentRoles };
   }
 
   return { getUserDetailForPermittedAdmin };

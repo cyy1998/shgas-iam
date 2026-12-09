@@ -386,9 +386,9 @@ export function createRootSecurityComposition(
   });
   const userQueries = createAdminUserQueries(options.user);
   const accountQueries = createAdminAccountQueries({
-    getUserDetailForAdmin: userQueries.getUserDetailForAdmin,
-    getUserBySubjectIdentifierForPermittedAdmin:
-      options.user.userRepository.getUserBySubjectIdentifierForPermittedAdmin,
+    getPermittedAdminActorIdentityBySubjectIdentifier:
+      options.user.userRepository.getPermittedAdminActorIdentityBySubjectIdentifier,
+    roleAssignmentResolver: options.user.roleAssignmentResolver,
   });
   const user = { ...userQueries, ...userCommands };
   const authentication = createAdminRootAuthenticationHandlers({
