@@ -3,7 +3,6 @@ import {
   buildInternalPurveyorRegisterAudit,
   type InternalOrganizationCommands,
 } from "@backend/directory/organization/internal-commands";
-import type { InternalOrganizationQueries } from "@backend/directory/organization/internal-queries";
 import {
   type OrganizationDocumentQueryService,
   OrganizationDocumentUnavailableError,
@@ -26,7 +25,9 @@ export interface CreateOrganizationHandlersDeps {
   handlerBudgetMs?: number;
   auditLogWriter: AuditLogWriterPort;
   organizationDocument: Pick<OrganizationDocumentQueryService, "searchParsed" | "getByCode">;
-  organizationService: InternalOrganizationCommands & InternalOrganizationQueries;
+  organizationService: InternalOrganizationCommands & {
+    hasEnabledOrganizationByCode: (orgCode: string) => Promise<boolean>;
+  };
 }
 
 export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps) {
@@ -58,8 +59,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
 
   const purveyorRegister: OrganizationRouteHandler<"purveyorRegister"> = async (c) => {
     const { orgCode, orgName, parentOrg } = c.req.valid("json");
-    const existingOrg = await deps.organizationService.findOrganizationByCode(orgCode);
-    if (existingOrg !== null) {
+    if (await deps.organizationService.hasEnabledOrganizationByCode(orgCode)) {
       return c.json(resp.ok(true), HttpStatusCodes.OK);
     }
     const organizationCreateDto = OrganizationCreateDtoSchema.parse({

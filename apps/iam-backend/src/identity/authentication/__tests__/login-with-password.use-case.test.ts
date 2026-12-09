@@ -11,6 +11,13 @@ const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
 
 const userDetail = { id: 1001, username: "138550", name: "测试用户", mobile: "17721462865" };
 const credentials = { username: userDetail.username, password: "correct-password" };
+const passwordLoginUser = {
+  id: userDetail.id,
+  username: userDetail.username,
+  name: userDetail.name,
+  subjectIdentifier,
+};
+const passwordRecord = { password: "password-hash" };
 
 function loginRestrictionUnavailable() {
   return new LoginRestrictionUnavailableError({
@@ -29,7 +36,7 @@ function createFixture(
   overrides: {
     passwordMatches?: boolean;
     restriction?: ReturnType<typeof temporaryRestriction> | null;
-    user?: { id: number; subjectIdentifier: string; username: string; name: string } | null;
+    user?: Awaited<ReturnType<LoginWithPasswordDeps["users"]["getActiveUserByUsername"]>>;
   } = {},
 ) {
   const auditLogs: Parameters<LoginWithPasswordDeps["auditLogWriter"]["recordAuditLog"]>[0][] = [];
@@ -56,13 +63,10 @@ function createFixture(
       recordFailure,
     },
     principalSessions: { createPrincipalSession },
+    verifyUserPassword: mock(async () => overrides.passwordMatches ?? false),
     users: {
-      checkPassword: mock(async () => overrides.passwordMatches ?? false),
-      getActiveUserByUsername: mock(async () =>
-        overrides.user === undefined
-          ? { id: userDetail.id, username: userDetail.username, name: userDetail.name, subjectIdentifier }
-          : overrides.user,
-      ),
+      getActiveUserByUsername: mock(async () => (overrides.user === undefined ? passwordLoginUser : overrides.user)),
+      getActivePasswordHashByUserId: mock(async () => passwordRecord),
       getLoginProfileById: mock(async () => ({
         username: userDetail.username,
         name: userDetail.name,
@@ -106,6 +110,7 @@ test("invalid password delegates one atomic failure transition with the password
     triggerMethod: "password",
     userId: userDetail.id,
   });
+  expect(fixture.deps.verifyUserPassword).toHaveBeenCalledWith(passwordRecord, "wrong-password");
   expect(fixture.auditLogs).toHaveLength(1);
   expect(fixture.auditLogs[0]).toMatchObject({
     action: "auth.login.password",
@@ -120,7 +125,7 @@ test("Temporary Login Restriction prevents password verification with the canoni
   const failure = await captureRejection(fixture.useCase.execute(credentials));
   expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：手机验证码") });
 
-  expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
+  expect(fixture.deps.verifyUserPassword).not.toHaveBeenCalled();
   expect(fixture.auditLogs[0]).toMatchObject({
     details: { reason: "too_many_login_failures" },
     outcome: "failure",
@@ -137,7 +142,7 @@ test("fails closed when Temporary Login Restriction state cannot be confirmed", 
     httpStatus: 503,
   });
 
-  expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
+  expect(fixture.deps.verifyUserPassword).not.toHaveBeenCalled();
   expect(fixture.auditLogs).toHaveLength(1);
   expect(fixture.auditLogs[0]).toMatchObject({
     details: { reason: "login_protection_unavailable" },
@@ -157,7 +162,7 @@ test("keeps the fixed unavailable response when its audit write also fails", asy
   });
 
   expect(fixture.recordAuditLog).toHaveBeenCalledTimes(1);
-  expect(fixture.deps.users.checkPassword).not.toHaveBeenCalled();
+  expect(fixture.deps.verifyUserPassword).not.toHaveBeenCalled();
 });
 
 test("does not misclassify an unexpected restriction-port error as an infrastructure outage", async () => {

@@ -34,17 +34,14 @@ export function createPurveyorEmploymentStore(db: SqlSession) {
       return row ?? null;
     },
     async setEmployment(userId: number, posId: number, orgId: number) {
-      await db
-        .insert(employments)
-        .values({
-          userId,
-          posId,
-          orgId,
-          status: EmploymentStatus.Enable,
-          startTime: null,
-          endTime: null,
-        })
-        .returning();
+      await db.insert(employments).values({
+        userId,
+        posId,
+        orgId,
+        status: EmploymentStatus.Enable,
+        startTime: null,
+        endTime: null,
+      });
     },
   };
 }

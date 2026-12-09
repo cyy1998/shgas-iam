@@ -37,10 +37,10 @@ export function createInternalOrganizationCommands(
     return await deps.uow.transaction(async (tx) => {
       const repository = bindRepository(tx.db);
       const newOrg = await repository.getAnyOrganizationByCode(input.orgCode);
-      const parentOrg = input.parentCode ? await repository.getOrganizationByCode(input.parentCode) : null;
       if (newOrg !== null) {
         throw new OrganizationAlreadyExistsError("待创建组织已存在");
       }
+      const parentOrg = input.parentCode ? await repository.findEnabledOrganizationByCode(input.parentCode) : null;
       const created = await repository.setOrganization(input, parentOrg);
       await deps.recordOrganizationDocumentChanges(tx, [{ kind: "created", organizationId: created.id }]);
       return true;
@@ -50,7 +50,7 @@ export function createInternalOrganizationCommands(
   async function updateOrganization(orgCode: string, data: OrganizationUpdateDto) {
     return await deps.uow.transaction(async (tx) => {
       const repository = bindRepository(tx.db);
-      const existing = await repository.getOrganizationByCodeIncludingDisabled(orgCode);
+      const existing = await repository.findOrganizationIdByCode(orgCode);
       if (existing === null) {
         throw new OrganizationNotFoundError("组织不存在");
       }

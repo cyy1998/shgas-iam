@@ -336,7 +336,15 @@ function createAuthApiRoutes(options: {
   };
   const authentication = {
     loginWithMobile: createLoginWithMobileUseCase({ ...protectedLogin, smsChallenge }),
-    loginWithPassword: createLoginWithPasswordUseCase(protectedLogin),
+    loginWithPassword: createLoginWithPasswordUseCase({
+      ...protectedLogin,
+      verifyUserPassword: passwordHelper.verifyUserPassword,
+      users: {
+        getActiveUserByUsername: userRepository.getPasswordLoginUser,
+        getActivePasswordHashByUserId: userRepository.getActivePasswordHashByUserId,
+        getLoginProfileById: user.getLoginProfileById,
+      },
+    }),
     loginWithOa: createLoginWithOaUseCase({
       auditLogWriter,
       createInvalidClientError: (message) => new InvalidSsoClientError(message),

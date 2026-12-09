@@ -1,15 +1,10 @@
 import type { Database } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
-import {
-  USER_WECHAT_EXTERNAL_BINDING_UNIQUE_INDEX,
-  USER_WX_ID_UNIQUE_INDEX,
-  users,
-  userWechatExternalBindings,
-} from "@backend/platform/db/schema/public";
+import { USER_WX_ID_UNIQUE_INDEX, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { createUserStore, nextUserAccessVersion, rethrowUserWriteError } from "./internal/records";
 
 type WechatExternalIdentity = { corpId: string; openId: string };
@@ -52,15 +47,44 @@ export function createAuthUserFacts(db: Database | SqlSession) {
         })) !== undefined
       );
     },
-    async lockUserById(id: number) {
+    async getPasswordLoginUser(username: string) {
       return (
-        firstRow(
-          await db
-            .select({ id: users.id })
-            .from(users)
-            .where(and(eq(users.id, id), eq(users.isDelete, false)))
-            .for("update"),
-        ) ?? null
+        (await db.query.users.findFirst({
+          columns: { id: true, subjectIdentifier: true, username: true, name: true },
+          where: { username, status: UserStatus.Enable, isDelete: false },
+        })) ?? null
+      );
+    },
+    async getActivePasswordHashByUserId(userId: number) {
+      return firstRow(
+        await db
+          .select({ password: users.password })
+          .from(users)
+          .where(
+            and(
+              eq(users.id, userId),
+              sql`${users.status} = ${sql.raw(String(UserStatus.Enable))} and ${users.isDelete} = false`,
+            ),
+          )
+          .limit(1),
+      );
+    },
+    async lockUserForWechatBinding(id: number) {
+      return firstRow(
+        await db
+          .select({
+            id: users.id,
+            subjectIdentifier: users.subjectIdentifier,
+            username: users.username,
+            name: users.name,
+            password: users.password,
+            mobile: users.mobile,
+            wxId: users.wxId,
+            status: users.status,
+          })
+          .from(users)
+          .where(and(eq(users.id, id), eq(users.isDelete, false)))
+          .for("update"),
       );
     },
     async findUserIdentityByUsername(username: string) {
@@ -85,8 +109,6 @@ export function createAuthUserFacts(db: Database | SqlSession) {
         eq(users.isDelete, false),
         eq(users.mobile, mobile),
       );
-      const locked = await db.select({ id: users.id }).from(users).where(activeBinding).for("update");
-      if (locked.length !== 1) return false;
       const updated = await db
         .update(users)
         .set({ password, accessVersion: nextUserAccessVersion })
@@ -117,26 +139,17 @@ export function createAuthUserFacts(db: Database | SqlSession) {
       }
     },
     async bindWechatExternalIdentity(userId: number, identity: WechatExternalIdentity) {
+      const [binding] = await db
+        .insert(userWechatExternalBindings)
+        .values({ userId, corpId: identity.corpId, openId: identity.openId })
+        .onConflictDoNothing({
+          target: [userWechatExternalBindings.corpId, userWechatExternalBindings.openId],
+          where: isNull(userWechatExternalBindings.revokedAt),
+        })
+        .returning({ id: userWechatExternalBindings.id });
+      if (binding) return { kind: "bound" as const, id: binding.id };
       const existing = await findRegisteredWechatExternalIdentity(identity);
-      if (existing) {
-        return existing.userId === userId ? { kind: "already_bound" as const } : { kind: "binding_conflict" as const };
-      }
-      try {
-        const binding = firstRow(
-          await db
-            .insert(userWechatExternalBindings)
-            .values({ userId, corpId: identity.corpId, openId: identity.openId })
-            .returning({ id: userWechatExternalBindings.id }),
-        );
-        if (!binding) throw new Error("WeCom external binding was not created");
-        return { kind: "bound" as const, id: binding.id };
-      } catch (error) {
-        const detail = extractPostgresError(error);
-        if (detail?.code === "23505" && detail.constraint === USER_WECHAT_EXTERNAL_BINDING_UNIQUE_INDEX) {
-          return { kind: "binding_conflict" as const };
-        }
-        throw error;
-      }
+      return existing?.userId === userId ? { kind: "already_bound" as const } : { kind: "binding_conflict" as const };
     },
     async setMobile(userId: number, phoneNumber: string) {
       try {

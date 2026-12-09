@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { bindPurveyorFacts, getActivePurveyorContact } from "@backend/directory/user/purveyor-facts";
+import { bindPurveyorFacts } from "@backend/directory/user/purveyor-facts";
 import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import { employments, positions, users } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -119,7 +119,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
   test.each([false, true])("rejects a disabled contact Position for an existing User: %s", async (existing) => {
     if (existing) await seedUser(harness.db, { username: "existing", name: "Existing", mobile });
     await harness.db.update(positions).set({ status: PositionStatus.Disable }).where(eq(positions.posCode, "P001"));
-    const { useCase, auditEvents } = createUseCase({ readExistingContact: existing });
+    const { useCase, auditEvents } = createUseCase();
     const response = await requestContact(createContactApp(useCase), {
       mobile,
       name: "Contact",
@@ -268,7 +268,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
 
   test("a disabled contact retains the number and is not assigned a new Employment", async () => {
     await seedUser(harness.db, { username: "owner", name: "Owner", mobile, status: UserStatus.Disable });
-    const { useCase, auditEvents } = createUseCase({ readExistingContact: true });
+    const { useCase, auditEvents } = createUseCase();
     const response = await requestContact(createContactApp(useCase), {
       mobile: " 13800000000 ",
       name: "Contact",
@@ -284,7 +284,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
   });
 
   test("does not match contacts with missing phone numbers", async () => {
-    const { useCase } = createUseCase({ readExistingContact: true });
+    const { useCase } = createUseCase();
     const app = createContactApp(useCase);
     for (const [username, mobile] of [
       ["first", " \t"],
@@ -329,7 +329,7 @@ describe("Register Purveyor Contact PostgreSQL contract", () => {
   });
 });
 
-function createUseCase({ readExistingContact = false, delayLockedMobileMiss = false } = {}) {
+function createUseCase({ delayLockedMobileMiss = false } = {}) {
   const auditEvents: AuditLogInput[] = [];
   const pendingSubjectAccessReceipts = [...subjectAccessMutationReceipts];
   const useCase = createRegisterPurveyorContactUseCase(
@@ -348,9 +348,6 @@ function createUseCase({ readExistingContact = false, delayLockedMobileMiss = fa
         warn: mock(() => undefined),
       }),
       invalidateSubjectAccess: async () => {},
-      getActiveUserByMobile: readExistingContact
-        ? (mobile) => getActivePurveyorContact(harness.db, mobile)
-        : mock(async () => null),
     },
     (db) => {
       const facts = bindPurveyorFacts(db);

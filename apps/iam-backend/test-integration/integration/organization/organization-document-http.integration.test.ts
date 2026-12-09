@@ -824,9 +824,8 @@ function createOrganizationApp() {
       repository: createOrganizationDocumentQueryRepository(queryResource.db),
     }),
     organizationService: {
-      findOrganizationByCode: async () => null,
-      getOrganizationByCode: async () => {
-        throw new Error("DSL cannot read source detail");
+      hasEnabledOrganizationByCode: async () => {
+        throw new Error("DSL cannot read source organizations");
       },
       setOrganization: async () => true,
       updateOrganization: async () => true,

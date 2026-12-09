@@ -21,11 +21,6 @@ type OrganizationWithRelations = OrganizationRecord & {
   children: OrganizationRecord[];
 };
 
-export async function readEnabledOrganizationByCode(db: Database | SqlSession, orgCode: string) {
-  const row = await findEnabledOrganizationByCode(db, orgCode);
-  return row === null ? null : firstRow(await attachOrganizationRelations([row], db));
-}
-
 export async function findEnabledOrganizationByCode(db: Pick<SqlSession, "select">, orgCode: string) {
   return firstRow(
     await db
@@ -36,6 +31,26 @@ export async function findEnabledOrganizationByCode(db: Pick<SqlSession, "select
           eq(organizations.orgCode, orgCode),
           eq(organizations.status, OrganizationStatus.Enable),
           eq(organizations.isDelete, false),
+        ),
+      )
+      .limit(1),
+  );
+}
+
+export async function findOrganizationIdByCode(
+  db: Pick<SqlSession, "select">,
+  orgCode: string,
+  { enabledOnly = false }: { enabledOnly?: boolean } = {},
+) {
+  return firstRow(
+    await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(
+        and(
+          eq(organizations.orgCode, orgCode),
+          eq(organizations.isDelete, false),
+          enabledOnly ? eq(organizations.status, OrganizationStatus.Enable) : undefined,
         ),
       )
       .limit(1),
@@ -138,9 +153,9 @@ export function createOrganizationRecords(db: Database | SqlSession) {
           .limit(1),
       );
     },
-    getOrganizationByCode: (orgCode: string) => readEnabledOrganizationByCode(db, orgCode),
     findEnabledOrganizationByCode: (orgCode: string) => findEnabledOrganizationByCode(db, orgCode),
     findOrganizationByCodeIncludingDisabled: (orgCode: string) => findOrganizationByCodeIncludingDisabled(db, orgCode),
+    findOrganizationIdByCode: (orgCode: string) => findOrganizationIdByCode(db, orgCode),
     async setOrganization(organizationCreateDto: OrganizationCreateValues, parentOrganization: Organization | null) {
       const { parentCode, ...org } = organizationCreateDto;
       const newOrganization = await write(async () => firstRow(await db.insert(organizations).values(org).returning()));

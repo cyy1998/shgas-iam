@@ -18,6 +18,7 @@ import {
 } from "@iam/contracts-core";
 import type {
   DelegationCreateInput,
+  DelegationDetail,
   DelegationSearchInput,
   DelegationUpdateInput,
 } from "@iam/contracts-core/delegation";
@@ -86,6 +87,46 @@ function scopePredicate(scope: DelegationReadScope) {
 const delegator = alias(users, "delegation_delegator");
 const delegatee = alias(users, "delegation_delegatee");
 
+const userSummary = { id: users.id, username: users.username, name: users.name, isDelete: users.isDelete };
+const clientSummary = {
+  id: clients.id,
+  clientCode: clients.clientCode,
+  clientName: clients.clientName,
+  isDelete: clients.isDelete,
+};
+const organizationSummary = {
+  id: organizations.id,
+  orgCode: organizations.orgCode,
+  orgName: organizations.orgName,
+  isDelete: organizations.isDelete,
+};
+type DelegationSummaries = Pick<DelegationDetail, "delegatorUser" | "delegateeUser" | "client" | "organizationScope">;
+
+async function readRelatedSummaries(
+  db: DbClient,
+  filters: { delegatee: ReturnType<typeof and>; client: ReturnType<typeof and>; organization: ReturnType<typeof and> },
+) {
+  const [row] = await db
+    .select({ delegateeUser: userSummary, client: clientSummary, organizationScope: organizationSummary })
+    .from(sql`(select 1) as probe`)
+    .leftJoin(users, filters.delegatee)
+    .leftJoin(clients, filters.client)
+    .leftJoin(organizations, filters.organization);
+  if (!row) throw new Error("Delegation summary query returned no row");
+  return row;
+}
+
+function toDelegationDetail(row: typeof delegations.$inferSelect, summaries: DelegationSummaries) {
+  return DelegationDetailSchema.parse({
+    ...row,
+    ...summaries,
+    delegatorUsername: summaries.delegatorUser.username,
+    delegatorName: summaries.delegatorUser.name,
+    delegateeUsername: summaries.delegateeUser.username,
+    delegateeName: summaries.delegateeUser.name,
+  });
+}
+
 async function details(db: DbClient, where: ReturnType<typeof and>) {
   const rows = await db
     .select({
@@ -102,18 +143,8 @@ async function details(db: DbClient, where: ReturnType<typeof and>) {
         name: delegatee.name,
         isDelete: delegatee.isDelete,
       },
-      client: {
-        id: clients.id,
-        clientCode: clients.clientCode,
-        clientName: clients.clientName,
-        isDelete: clients.isDelete,
-      },
-      organizationScope: {
-        id: organizations.id,
-        orgCode: organizations.orgCode,
-        orgName: organizations.orgName,
-        isDelete: organizations.isDelete,
-      },
+      client: clientSummary,
+      organizationScope: organizationSummary,
     })
     .from(delegations)
     .innerJoin(delegator, eq(delegator.id, delegations.delegatorUserId))
@@ -122,15 +153,7 @@ async function details(db: DbClient, where: ReturnType<typeof and>) {
     .innerJoin(organizations, eq(organizations.id, delegations.organizationScopeId))
     .where(where)
     .orderBy(desc(delegations.id));
-  return rows.map((row) =>
-    DelegationDetailSchema.parse({
-      ...row,
-      delegatorUsername: row.delegatorUser.username,
-      delegatorName: row.delegatorUser.name,
-      delegateeUsername: row.delegateeUser.username,
-      delegateeName: row.delegateeUser.name,
-    }),
-  );
+  return rows.map((row) => toDelegationDetail(row, row));
 }
 
 function overlapsDelegationPeriod({ startTime, endTime }: { startTime?: Date; endTime?: Date }) {
@@ -206,58 +229,45 @@ export function createDelegationService(deps: DelegationServiceDependencies) {
           : dto.delegatorUsername
             ? eq(users.username, dto.delegatorUsername)
             : invalid("必须指定委托人");
-      const owner = firstRow(
+      const lockedOwner = firstRow(
         await tx
-          .select()
+          .select({ ...userSummary, status: users.status })
           .from(users)
           .where(and(ownerFilter, eq(users.isDelete, false)))
           .for("update"),
       );
-      if (!owner || owner.status !== UserStatus.Enable) invalid("委托人不存在或未启用");
+      if (!lockedOwner || lockedOwner.status !== UserStatus.Enable) invalid("委托人不存在或未启用");
+      const { status: _status, ...owner } = lockedOwner;
       if (scope.kind === "delegator" && dto.delegatorUsername !== undefined && dto.delegatorUsername !== owner.username)
         invalid("不能为其他用户创建委托");
-      const receiver = firstRow(
-        await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(
-            and(
-              eq(users.username, dto.delegateeUsername),
-              eq(users.isDelete, false),
-              eq(users.status, UserStatus.Enable),
-            ),
-          ),
-      );
-      if (!receiver) invalid("受托人不存在或未启用");
       const clientId = scope.kind === "client" ? scope.clientId : dto.clientId;
+      const { delegateeUser, client, organizationScope } = await readRelatedSummaries(tx, {
+        delegatee: and(
+          eq(users.username, dto.delegateeUsername),
+          eq(users.isDelete, false),
+          eq(users.status, UserStatus.Enable),
+        ),
+        client:
+          clientId === undefined
+            ? sql`false`
+            : and(eq(clients.id, clientId), eq(clients.isDelete, false), eq(clients.status, ClientStatus.Enable)),
+        organization: and(
+          eq(organizations.orgCode, dto.orgCode),
+          eq(organizations.isDelete, false),
+          eq(organizations.status, OrganizationStatus.Enable),
+        ),
+      });
+      if (!delegateeUser) invalid("受托人不存在或未启用");
       if (clientId === undefined) invalid("必须指定应用");
       if (scope.kind === "client" && dto.clientId !== undefined && dto.clientId !== scope.clientId)
         invalid("不能管理其他应用的委托");
-      const client = firstRow(
-        await tx
-          .select({ id: clients.id })
-          .from(clients)
-          .where(and(eq(clients.id, clientId), eq(clients.isDelete, false), eq(clients.status, ClientStatus.Enable))),
-      );
       if (!client) invalid("应用不存在或未启用");
-      const organization = firstRow(
-        await tx
-          .select({ id: organizations.id })
-          .from(organizations)
-          .where(
-            and(
-              eq(organizations.orgCode, dto.orgCode),
-              eq(organizations.isDelete, false),
-              eq(organizations.status, OrganizationStatus.Enable),
-            ),
-          ),
-      );
-      if (!organization) invalid("组织不存在或未启用");
+      if (!organizationScope) invalid("组织不存在或未启用");
       const candidate = {
         delegatorUserId: owner.id,
-        delegateeUserId: receiver.id,
+        delegateeUserId: delegateeUser.id,
         clientId,
-        organizationScopeId: organization.id,
+        organizationScopeId: organizationScope.id,
         startTime: dto.startTime,
         endTime: dto.endTime,
         status: ClientDelegationStatus.Enable,
@@ -265,8 +275,9 @@ export function createDelegationService(deps: DelegationServiceDependencies) {
       };
       validateClientDelegationCandidate(candidate);
       await assertNoConflict(tx, candidate);
-      const row = firstRow(await tx.insert(delegations).values(candidate).returning({ id: delegations.id }))!;
-      const result = (await details(tx, eq(delegations.id, row.id)))[0]!;
+      const [row] = await tx.insert(delegations).values(candidate).returning();
+      if (!row) throw new Error("Delegation insert returned no row");
+      const result = toDelegationDetail(row, { delegatorUser: owner, delegateeUser, client, organizationScope });
       await audit(tx, "create", row.id, context, {
         changed: true,
         clientId,
@@ -284,6 +295,20 @@ export function createDelegationService(deps: DelegationServiceDependencies) {
     input: DelegationUpdateInput,
     scope: DelegationWriteScope,
     context: DelegationCommandContext,
+  ): Promise<{ changed: boolean; result: DelegationDetail }>;
+  async function update(
+    id: number,
+    input: DelegationUpdateInput,
+    scope: DelegationWriteScope,
+    context: DelegationCommandContext,
+    options: { includeDetail: false },
+  ): Promise<{ changed: boolean }>;
+  async function update(
+    id: number,
+    input: DelegationUpdateInput,
+    scope: DelegationWriteScope,
+    context: DelegationCommandContext,
+    { includeDetail = true }: { includeDetail?: boolean } = {},
   ) {
     const dto = DelegationUpdateSchema.parse(input);
     if (scope.kind !== "all" && scope.kind !== "client" && scope.kind !== "delegator") invalid("此范围不允许管理委托");
@@ -295,7 +320,7 @@ export function createDelegationService(deps: DelegationServiceDependencies) {
       if (!locator) throw new ClientDelegationNotFoundError();
       const owner = firstRow(
         await tx
-          .select({ id: users.id })
+          .select(userSummary)
           .from(users)
           .where(and(eq(users.id, locator.userId), eq(users.isDelete, false)))
           .for("update"),
@@ -304,36 +329,43 @@ export function createDelegationService(deps: DelegationServiceDependencies) {
       const current = firstRow(await tx.select().from(delegations).where(withinScope).for("update"));
       if (!current) throw new ClientDelegationNotFoundError();
       if (current.delegatorUserId !== owner.id) throw new Error("Delegation lock owner changed");
-      const fields = Object.keys(dto).filter((key) => dto[key as keyof typeof dto] !== undefined);
+      const patch = compactUpdate(dto);
+      const fields = Object.keys(patch);
+      let changed = false;
+      let row = current;
       if (current.status === ClientDelegationStatus.Disable) {
         if (fields.length !== 1 || dto.status !== ClientDelegationStatus.Disable)
           throw new ClientDelegationEndedError();
-        const result = (await details(tx, withinScope))[0]!;
-        await audit(tx, "update", id, context, { patch: dto, changed: false });
-        return { changed: false, result };
+      } else {
+        if (!fields.length) invalid("更新参数不能为空");
+        const candidate = { ...current, ...patch };
+        validateClientDelegationCandidate(candidate);
+        await assertNoConflict(tx, candidate, id);
+        changed =
+          candidate.startTime.getTime() !== current.startTime.getTime() ||
+          candidate.endTime.getTime() !== current.endTime.getTime() ||
+          candidate.status !== current.status ||
+          candidate.description !== current.description;
+        if (changed) {
+          const [updated] = await tx.update(delegations).set(patch).where(eq(delegations.id, id)).returning();
+          if (!updated) throw new Error("Locked delegation update affected no rows");
+          row = updated;
+        }
       }
-      if (!fields.length) invalid("更新参数不能为空");
-      const candidate = { ...current, ...compactUpdate(dto) };
-      validateClientDelegationCandidate(candidate);
-      await assertNoConflict(tx, candidate, id);
-      const changed =
-        candidate.startTime.getTime() !== current.startTime.getTime() ||
-        candidate.endTime.getTime() !== current.endTime.getTime() ||
-        candidate.status !== current.status ||
-        candidate.description !== current.description;
-      if (changed) {
-        const updated = firstRow(
-          await tx
-            .update(delegations)
-            .set(compactUpdate(dto))
-            .where(eq(delegations.id, id))
-            .returning({ id: delegations.id }),
-        );
-        if (!updated) throw new Error("Locked delegation update affected no rows");
+
+      let result: DelegationDetail | undefined;
+      if (includeDetail) {
+        const { delegateeUser, client, organizationScope } = await readRelatedSummaries(tx, {
+          delegatee: eq(users.id, row.delegateeUserId),
+          client: eq(clients.id, row.clientId),
+          organization: eq(organizations.id, row.organizationScopeId),
+        });
+        if (delegateeUser && client && organizationScope) {
+          result = toDelegationDetail(row, { delegatorUser: owner, delegateeUser, client, organizationScope });
+        }
       }
-      const result = (await details(tx, withinScope))[0]!;
       if (changed || dto.status !== undefined) await audit(tx, "update", id, context, { patch: dto, changed });
-      return { changed, result };
+      return includeDetail ? { changed, result } : { changed };
     });
   }
   async function search(input: DelegationSearchInput, scope: DelegationReadScope) {

@@ -2,7 +2,7 @@ import type { UserDocumentSourceChange } from "@backend/directory/source-changes
 import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { CustomError } from "@backend/platform/runtime/errors";
 import type { SourcePorts, SourceTx, UnitOfWorkPort } from "@backend/platform/unit-of-work";
-import { CommonErrorCode } from "@iam/contracts-core";
+import { CommonErrorCode, UserStatus } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { buildWechatBindingAudit } from "../auth.audit";
@@ -39,10 +39,9 @@ interface WechatQrBindingDeps<Tx extends SourcePorts> {
   uow: UnitOfWorkPort<Tx>;
   bindParticipants: (tx: SourceTx & Tx) => {
     userRepository: {
-      lockUserById: (userId: number) => Promise<{ id: number } | null>;
-      getUserById: (
+      lockUserForWechatBinding: (
         userId: number,
-      ) => Promise<(CredentialAccount & { mobile: string | null; wxId: string | null }) | null>;
+      ) => Promise<(CredentialAccount & { mobile: string | null; wxId: string | null; status: UserStatus }) | null>;
       setFirstWechatBinding: (userId: number, wxId: string) => Promise<"bound" | "conflict">;
       bindWechatExternalIdentity: (
         userId: number,
@@ -288,10 +287,10 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
       await deps.uow.transaction(
         async (tx) => {
           const { userRepository, auditLogWriter, userDocumentInvalidation } = deps.bindParticipants(tx);
-          const locked = await userRepository.lockUserById(account.id);
-          const current = locked && (await userRepository.getUserById(locked.id));
+          const current = await userRepository.lockUserForWechatBinding(account.id);
           if (
             !current ||
+            current.status !== UserStatus.Enable ||
             current.subjectIdentifier !== account.subjectIdentifier ||
             (account.method === "password"
               ? current.password !== account.password || current.username !== account.username

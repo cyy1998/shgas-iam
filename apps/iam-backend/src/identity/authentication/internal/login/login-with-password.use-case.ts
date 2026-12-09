@@ -25,9 +25,10 @@ export interface LoginWithPasswordDeps {
   humanVerification: Pick<CapService, "ensureActionAllowed">;
   loginRestriction: AuthenticationLoginRestriction;
   principalSessions: LoginPrincipalSessions;
+  verifyUserPassword: (user: { password: string | null }, password: string) => Promise<boolean>;
   users: {
-    checkPassword: (username: string, password: string) => Promise<boolean>;
     getActiveUserByUsername: (username: string) => Promise<PasswordLoginUser | null>;
+    getActivePasswordHashByUserId: (userId: number) => Promise<{ password: string | null } | null>;
     getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
   };
 }
@@ -75,7 +76,11 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
       });
       throw new LoginFailedError(formatTemporaryLoginRestrictionMessage(restriction));
     }
-    const isMatch = await deps.users.checkPassword(activeUser.username, input.password);
+    const passwordRecord = await deps.users.getActivePasswordHashByUserId(activeUser.id);
+    if (passwordRecord === null) {
+      throw new UserNotFoundError("用户不存在");
+    }
+    const isMatch = await deps.verifyUserPassword(passwordRecord, input.password);
     if (!isMatch) {
       await deps.humanRisk.recordLoginFailure(HumanVerificationAction.PasswordLogin, context);
       const failureResult: AuthenticationLoginFailureStatus = await runLoginProtection(() =>
