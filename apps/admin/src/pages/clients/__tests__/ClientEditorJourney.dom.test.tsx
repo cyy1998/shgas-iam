@@ -389,16 +389,21 @@ it("writes profile, credentials and global status separately and refreshes each 
     rpc.requests.filter((request) => request.procedure === `admin.client.${procedure}`).map(({ input }) => input);
   const secret = await screen.findByLabelText("通用应用密钥");
   const name = screen.getByLabelText("应用名称");
-  const save = () => fireEvent.click(screen.getByRole("button", { name: "保存基础信息" }));
-  const statusSubmit = () => screen.getByRole("button", { name: "更新全局状态" });
+  const save = async () => fireEvent.click(await screen.findByRole("button", { name: "保存基础信息" }));
+  const statusSubmit = () => screen.findByRole("button", { name: "更新全局状态" });
   const changeStatus = async (label: string) => {
     await selectAntdOption(screen.getByRole("combobox", { name: "全局状态" }), label);
-    fireEvent.click(statusSubmit());
+    const button = await waitFor(() => {
+      const candidate = screen.getByRole("button", { name: "更新全局状态" });
+      expect(candidate).toBeEnabled();
+      return candidate;
+    });
+    fireEvent.click(button);
   };
   fill(secret, "explicit-new-secret");
   fill(name, "新的应用名称");
   client = { ...client, status: ClientStatus.Disable };
-  save();
+  await save();
   expect(await screen.findByText("基础信息已保存")).toBeVisible();
   expect(secret).toHaveValue("explicit-new-secret");
   await waitFor(() =>
@@ -419,7 +424,7 @@ it("writes profile, credentials and global status separately and refreshes each 
   expect(await screen.findByText("内部 API 凭据已保存")).toBeVisible();
   expect(inputs("update").at(-1)).toEqual({ clientCode, data: { clientSecret: "explicit-new-secret" } });
   await act(async () => message.destroy());
-  save();
+  await save();
   expect(await screen.findByText("无需修改")).toBeVisible();
   await waitFor(() => expect(inputs("detail")).toHaveLength(4));
 
@@ -440,7 +445,7 @@ it("writes profile, credentials and global status separately and refreshes each 
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "全局状态" }).closest(".ant-select")).toHaveTextContent("停用"),
   );
-  expect(statusSubmit()).toBeDisabled();
+  expect(await statusSubmit()).toBeDisabled();
   expect(inputs("updateStatus")).toEqual(
     [ClientStatus.Maintenance, ClientStatus.Disable, ClientStatus.Disable].map((status) => ({ clientCode, status })),
   );
