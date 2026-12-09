@@ -19,16 +19,22 @@ export default function OrgSearchPanel({ onSelect }: Props) {
         placeholder="搜索组织名称或编码"
         allowClear
         value={keyword}
-        onChange={(e) => setKeyword(e.target.value)}
+        onChange={(e) => {
+          const next = e.target.value;
+          setKeyword(next);
+          if (next.trim() !== text) setRetryCount(0);
+        }}
       />
       {text ? (
         <OrgSearchResults
           key={`${text}:${retryCount}`}
           text={text}
+          immediate={retryCount > 0}
           onRetry={() => setRetryCount((current) => current + 1)}
           onSelect={(orgCode) => {
             onSelect(orgCode);
             setKeyword("");
+            setRetryCount(0);
           }}
         />
       ) : null}
@@ -38,18 +44,19 @@ export default function OrgSearchPanel({ onSelect }: Props) {
 
 type ResultsProps = {
   text: string;
+  immediate: boolean;
   onRetry: () => void;
   onSelect: (orgCode: string) => void;
 };
 
-function OrgSearchResults({ text, onRetry, onSelect }: ResultsProps) {
+function OrgSearchResults({ text, immediate, onRetry, onSelect }: ResultsProps) {
   const [results, setResults] = useState<OrganizationVo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const timer = setTimeout(async () => {
+    const load = async () => {
       try {
         const data = await searchOrganizations({
           pageNum: 1,
@@ -65,13 +72,22 @@ function OrgSearchResults({ text, onRetry, onSelect }: ResultsProps) {
       } finally {
         if (!cancelled) setLoading(false);
       }
+    };
+    if (immediate) {
+      void load();
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = setTimeout(() => {
+      void load();
     }, 250);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [text]);
+  }, [text, immediate]);
 
   return (
     <div

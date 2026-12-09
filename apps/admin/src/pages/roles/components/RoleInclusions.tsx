@@ -5,7 +5,7 @@ import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import { ProFormSelect } from "@ant-design/pro-components";
 import { roleStatusToString, roleTypeToString } from "@iam/contracts-core";
 import { Button, Col, Form, message, Row, Select, Space, Spin, Typography } from "antd";
-import { type MouseEvent, useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 
 type RoleEndpoint = RoleDetailVo["members"][number];
 type MemberSearch = { clientCode?: string; text: string; pageNum: number };
@@ -57,6 +57,7 @@ export function RoleInclusionEditor({
   onChange: (members: RoleEndpoint[]) => void;
 }) {
   const [query, setQuery] = useState<MemberSearch>({ text: "", pageNum: 1 });
+  const lastSearchedText = useRef(query.text);
   const [open, setOpen] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [response, setResponse] = useState<{ query: MemberSearch; retryCount: number; page: RoleSearchPage | null }>();
@@ -68,7 +69,9 @@ export function RoleInclusionEditor({
 
   useEffect(() => {
     let cancelled = false;
-    const timer = setTimeout(async () => {
+    const textChanged = query.text !== lastSearchedText.current;
+    lastSearchedText.current = query.text;
+    const load = async () => {
       try {
         const page = await searchRoles({
           pageNum: query.pageNum,
@@ -84,6 +87,15 @@ export function RoleInclusionEditor({
         setResponse({ query, retryCount, page: null });
         message.error(error instanceof Error ? error.message : "成员角色查询失败");
       }
+    };
+    if (!textChanged) {
+      void load();
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = setTimeout(() => {
+      void load();
     }, 300);
     return () => {
       cancelled = true;
