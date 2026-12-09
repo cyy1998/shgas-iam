@@ -5,7 +5,7 @@ import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { message } from "antd";
 import { expect, it, vi } from "vitest";
-import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
+import { confirmModal, fillField, findModal, selectAntdOption, submitModal } from "~admin/test/mocks/factories";
 import { adminCapabilitySummary, currentAdminUser, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { mockScopedManagement, scopedOrganizationRoots } from "~admin/test/mocks/scoped-management";
@@ -256,27 +256,27 @@ it("keeps rejected drafts, omits untouched status and rereads committed changes"
   });
   expect(await screen.findByText("ROOT-A（授权根 A）")).toBeVisible();
   let form = await editOrganization();
-  const save = () => fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
+  const save = () => submitModal(form);
   for (const error of ["组织不存在", "组织冲突"]) {
-    save();
+    await save();
     expect(await screen.findByText(error)).toBeVisible();
     expect(form.getByRole("textbox", { name: "组织名称" })).toHaveValue(name);
     expect(inputs("admin.organization.detail")).toHaveLength(1);
   }
-  save();
+  await save();
   expect(await screen.findByText("无需修改")).toBeVisible();
   await waitFor(() => expect(inputs("admin.organization.detail")).toHaveLength(2));
   const input = { orgCode: root.orgCode, data: { orgName: root.orgName, orgType: root.orgType } };
   expect(inputs("admin.organization.update")).toEqual([input, input, input]);
   form = await editOrganization();
   await selectAntdOption(form.getByRole("combobox", { name: /^状态/ }), "暂停");
-  save();
+  await save();
   expect(await screen.findByText("更新成功")).toBeVisible();
   expect(inputs("admin.organization.update").at(-1)).toMatchObject({ data: { status: OrganizationStatus.Pause } });
   await waitFor(() => expect(inputs("admin.organization.detail")).toHaveLength(3));
   form = await editOrganization();
   fillField(form.getByRole("textbox", { name: "组织名称" }), "  已提交的组织名称  ");
-  save();
+  await save();
   expect((await screen.findAllByText("已提交的组织名称"))[0]).toBeVisible();
   expect(inputs("admin.organization.detail")).toHaveLength(4);
   expect(inputs("admin.organization.update").at(-1)).toEqual({

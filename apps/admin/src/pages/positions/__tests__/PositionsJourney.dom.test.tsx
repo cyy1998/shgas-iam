@@ -1,7 +1,7 @@
 import PositionsPage from "@admin/pages/positions";
 import { PositionStatus } from "@iam/contracts-core";
 import { expect, it } from "vitest";
-import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
+import { confirmModal, fillField, findModal, selectAntdOption, submitModal } from "~admin/test/mocks/factories";
 import { adminPositions } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
@@ -120,14 +120,14 @@ it("keeps a rejected edit open and applies changes or no-ops only when submitted
   let form = await edit();
   const name = form.getByRole("textbox", { name: "岗位名称" });
   fillField(name, " 修改后的岗位 ");
-  const save = () => fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
-  save();
+  const save = () => submitModal(form);
+  await save();
   expect(await screen.findByText("岗位不存在")).toBeVisible();
   expect(name).toHaveValue(" 修改后的岗位 ");
   expect(screen.queryByText("更新成功")).not.toBeInTheDocument();
   expect(inputs("admin.position.update")).toHaveLength(1);
   const searchesBefore = inputs("admin.position.search").length;
-  save();
+  await save();
   expect(await screen.findByText("更新成功")).toBeVisible();
   await waitFor(() => expect(inputs("admin.position.search").length).toBeGreaterThan(searchesBefore));
   const expected = { posCode: position.posCode, data: { posName: "修改后的岗位", description: position.description } };
@@ -135,7 +135,7 @@ it("keeps a rejected edit open and applies changes or no-ops only when submitted
 
   form = await edit();
   await selectAntdOption(form.getByRole("combobox", { name: "状态" }), "暂停");
-  save();
+  await save();
   expect(await screen.findByText("无需修改")).toBeVisible();
   expect(inputs("admin.position.update").at(-1)).toMatchObject({ data: { status: PositionStatus.Pause } });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

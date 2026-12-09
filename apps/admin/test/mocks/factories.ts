@@ -24,6 +24,17 @@ export async function confirmModal(title: string, submit: string | RegExp = /^�
   fireEvent.click(button);
 }
 
+export async function submitModal(scope: ReturnType<typeof within>, submit: string | RegExp = /^确\s*定$/) {
+  const button = await waitFor(() => {
+    const candidate = scope.getByRole("button", { name: submit });
+    if (candidate.classList.contains("ant-btn-loading") || candidate.hasAttribute("disabled")) {
+      throw new Error("Submit button is still busy");
+    }
+    return candidate;
+  });
+  fireEvent.click(button);
+}
+
 export async function selectAntdOption(input: HTMLElement, option: string) {
   fireEvent.mouseDown(input);
   fireEvent.click(
