@@ -25,7 +25,9 @@ test("Resume conceals the identity of an unmanageable Assignment blocking the sl
       assignmentStore: {
         isEndpointPairWithinReadScope: () => true,
         findOpenAssignmentForSlot: async () => ({ id: 999, employmentId: 888, isManageable: false }),
-        lockAssignmentLifecycleContextById: async () => ({
+        lockAssignmentById: unexpectedTestCall,
+        getAssignmentHolder: unexpectedTestCall,
+        lockAssignmentForResume: async () => ({
           assignment: {
             id: 31,
             employmentId: 11,
@@ -35,9 +37,21 @@ test("Resume conceals the identity of an unmanageable Assignment blocking the sl
             startTime: new Date("2026-08-20"),
             endTime: null,
           },
-          type: { assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single, enabled: true },
-          employment: { userId: 7, organizationId: 21, status: EmploymentStatus.Enable, isDelete: false },
-          targetOrganization: { status: OrganizationStatus.Enable, isDelete: false },
+          type: {
+            id: 1,
+            code: "head",
+            name: "负责人",
+            description: null,
+            displayOrder: 0,
+            createTime: new Date("2026-08-20"),
+            updateTime: new Date("2026-08-20"),
+            assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
+            enabled: true,
+          },
+        }),
+        getAssignmentEndpoints: async () => ({
+          employment: { id: 11, userId: 7, organizationId: 21, status: EmploymentStatus.Enable, isDelete: false },
+          targetOrganization: { id: 22, status: OrganizationStatus.Enable, isDelete: false },
         }),
         updateLockedAssignmentLifecycle: unexpectedTestCall,
       },

@@ -438,10 +438,9 @@ describe("Employment lifecycle reads through production PostgreSQL", () => {
 
     if (!fixture.employment || !organization || !position) throw new Error("Expected seeded lifecycle records");
     const repository = createAdminApiRepositories(getHarness().db).employment;
-    expect(await repository.getEmploymentLifecycleContextById(fixture.employment.id)).toEqual({
-      employment: fixture.employment,
-      organization,
-      position,
+    expect(await repository.getEmploymentParents(fixture.employment.orgId, fixture.employment.posId)).toMatchObject({
+      organization: { orgCode: organization.orgCode, status: organizationStatus, isDelete },
+      position: { posCode: position.posCode, status: positionStatus, isDelete },
     });
   });
 });

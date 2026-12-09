@@ -16,8 +16,7 @@ test("a missing target stops resignation before Subject Access or transaction wo
     userReader: {
       getUserByUsernameForAdmin: async () => null,
       getAnyUserByUsername: unexpectedTestCall,
-      getOpenEmploymentOrganizationIdsByUserId: unexpectedTestCall,
-      getEndedEmploymentOrganizationIdsByUserId: unexpectedTestCall,
+      getResignationEmploymentOrganizations: unexpectedTestCall,
     },
   });
   expect(await captureRejection(useCase.execute({ username: "missing" }))).toBeInstanceOf(UserNotFoundError);

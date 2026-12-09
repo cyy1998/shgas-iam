@@ -38,7 +38,7 @@ test.each(["create", "update", "delete"] as const)(
             setPosition: noRow,
             updatePositionByCode: noRow,
             softDeletePositionByCode: noRow,
-            countOpenEmploymentsByPosCode: async () => 0,
+            hasOpenEmployments: async () => false,
           },
           customAttributeDefinitions: { ...participants.customAttributeDefinitions, lockForValues: async () => [] },
           auditService: { recordAuditLog },

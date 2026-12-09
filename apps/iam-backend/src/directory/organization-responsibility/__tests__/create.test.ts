@@ -36,18 +36,15 @@ test("rejects a paused target Organization before recording an Assignment", asyn
         findOpenAssignmentForSlot: unexpectedTestCall,
         createAssignmentRecord: unexpectedTestCall,
         isEndpointPairWithinReadScope: () => true,
-        getEmploymentForResponsibilityById: async () => ({
-          id: 11,
-          userId: 7,
-          organizationId: 12,
-          status: EmploymentStatus.Enable,
-          isDelete: false,
-        }),
-        getOrganizationForResponsibilityByCode: async () => ({
-          id: 22,
-          orgCode: "TARGET",
-          status: OrganizationStatus.Pause,
-          isDelete: false,
+        getAssignmentEndpoints: async () => ({
+          employment: {
+            id: 11,
+            userId: 7,
+            organizationId: 12,
+            status: EmploymentStatus.Enable,
+            isDelete: false,
+          },
+          targetOrganization: { id: 22, status: OrganizationStatus.Pause, isDelete: false },
         }),
       },
       auditLogWriter: { recordAuditLog: unexpectedTestCall },

@@ -36,9 +36,9 @@ export function createClientSsoTestFixture(initial: Partial<ClientSsoRecord> = {
   const client = {
     get: async () => record,
     getDetail: async () => null,
-    lock: mock(async () => record),
-    hasOpenDelegations: async () => false,
-    hasUndeletedRoles: async () => false,
+    lock: mock(async (): Promise<ClientSsoRecord | null> => record),
+    getDeletionBlockers: async () => ({ hasOpenDelegations: false, hasUndeletedRoles: false }),
+    softDelete: async () => ({ id: record.id }),
     update: mock(async (_code: string, patch: ClientSsoStorageUpdate) => ({ ...record, ...patch })),
   };
   const recordAuditLog = mock(async () => {});

@@ -27,7 +27,7 @@ import {
   createEmploymentRepository,
   createEmploymentUserReader,
 } from "./postgres";
-import { clearLockedPrimaryEmployments, lockPrimaryEmploymentSelection } from "./primary-selection";
+import { clearLockedPrimaryEmployments } from "./primary-selection";
 import {
   assertEnabledEmploymentOrganization,
   assertEnabledEmploymentPosition,
@@ -61,7 +61,7 @@ export interface CreateEmploymentParticipants {
   >;
   organizationReader: {
     getOrganizationByCode: (orgCode: string) => Promise<Organization | null>;
-    isOrganizationDescendantOf: (descendantOrgCode: string, ancestorOrgCode: string) => Promise<boolean>;
+    isOrganizationDescendantOf: (descendantOrgId: number, ancestorOrgCode: string) => Promise<boolean>;
   };
   positionReader: {
     getPositionByCode: (
@@ -112,7 +112,7 @@ export function createCreateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
       }
       await assertEmploymentOrganizationScope(
         tx.organizationReader,
-        organization.orgCode,
+        organization.id,
         input.expectedAncestorOrgCode,
         "任职组织不属于期望组织范围",
       );
@@ -127,7 +127,9 @@ export function createCreateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
 
       const isPrimary = input.isPrimary ?? false;
       const selected = isPrimary
-        ? await lockPrimaryEmploymentSelection(tx.employmentStore, { primaryUserId: user.id })
+        ? await tx.employmentStore.lockEmploymentsByIds(
+            await tx.employmentStore.getOpenPrimaryEmploymentIdsByUserId(user.id),
+          )
         : [];
       const observedAt = deps.clock.nowDate();
       const operationDate = getEmploymentDate(observedAt);

@@ -33,9 +33,8 @@ test.each([
     },
     () => ({
       employmentStore: {
-        getEmploymentLifecycleContextById: async () =>
-          "missing" in example ? null : { employment: employmentRecord, organization: null, position: null },
-        getOpenPrimaryEmploymentIdsByUserId: async () => [],
+        lockEmploymentById: async () => example.locked?.[0] ?? null,
+        selectEmploymentAndOpenPrimaryIds: async () => ("missing" in example ? [] : [employmentRecord.id]),
         lockEmploymentsByIds: async () => [...(example.locked ?? [])],
         updateEmploymentRecord: unexpectedTestCall,
       },

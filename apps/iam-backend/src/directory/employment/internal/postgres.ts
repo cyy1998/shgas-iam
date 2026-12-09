@@ -41,14 +41,55 @@ export type AdminEmploymentRecordUpdate = {
   status?: EmploymentStatus;
 };
 
+const employmentOrganizationColumns = {
+  id: organizations.id,
+  orgCode: organizations.orgCode,
+  orgName: organizations.orgName,
+  status: organizations.status,
+  isDelete: organizations.isDelete,
+};
+const employmentPositionColumns = {
+  posCode: positions.posCode,
+  posName: positions.posName,
+  status: positions.status,
+  isDelete: positions.isDelete,
+};
+
 export function createEmploymentWriteStore(db: Pick<SqlSession, "select" | "update">) {
   return {
-    async lockEmploymentById(id: number) {
+    async lockEmploymentById(id: number, { requireRelations = false } = {}) {
+      // Period and profile edits treat orphaned Employments as missing.
       return firstRow(
         await db
           .select()
           .from(employments)
-          .where(and(eq(employments.id, id), eq(employments.isDelete, false)))
+          .where(
+            and(
+              eq(employments.id, id),
+              eq(employments.isDelete, false),
+              requireRelations
+                ? exists(db.select({ id: users.id }).from(users).where(eq(users.id, employments.userId)))
+                : undefined,
+              requireRelations
+                ? exists(db.select({ id: positions.id }).from(positions).where(eq(positions.id, employments.posId)))
+                : undefined,
+              requireRelations
+                ? exists(
+                    db
+                      .select({ id: organizations.id })
+                      .from(organizations)
+                      .innerJoin(
+                        organizationClosures,
+                        and(
+                          eq(organizationClosures.ancestorId, organizations.id),
+                          eq(organizationClosures.descendantId, organizations.id),
+                        ),
+                      )
+                      .where(and(eq(organizations.id, employments.orgId), eq(organizations.isDelete, false))),
+                  )
+                : undefined,
+            ),
+          )
           .for("update"),
       );
     },
@@ -93,40 +134,79 @@ export function createEmploymentRepository(db: EmploymentSql) {
     if (rows.length !== selectedIds.length) throw new Error("Selected Employment lock returned missing rows");
     return rows;
   }
-  async function getOpenEmploymentIds(userId: number, primaryOnly = false) {
-    const rows = await db
-      .select({ id: employments.id })
-      .from(employments)
-      .where(
-        and(
-          eq(employments.userId, userId),
-          eq(employments.isDelete, false),
-          inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
-          primaryOnly ? eq(employments.isPrimary, true) : undefined,
-        ),
-      );
-    return rows.map((row) => row.id);
-  }
-
-  async function attachLifecycleParents(employment: Employment | null) {
-    if (employment === null) return null;
-    const [organization, position] = await Promise.all([
-      db.query.organizations.findFirst({ where: { id: employment.orgId } }),
-      db.query.positions.findFirst({ where: { id: employment.posId } }),
-    ]);
-    return { employment, organization: organization ?? null, position: position ?? null };
+  function openEmploymentsForUser(userId: number) {
+    return and(
+      eq(employments.userId, userId),
+      eq(employments.isDelete, false),
+      inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
+    );
   }
 
   return {
+    lockEmploymentById: writes.lockEmploymentById,
     lockEmploymentsByIds,
-    getOpenEmploymentIdsByUserId: (userId: number) => getOpenEmploymentIds(userId),
-    getOpenPrimaryEmploymentIdsByUserId: (userId: number) => getOpenEmploymentIds(userId, true),
-    async lockEmploymentByIdForAdmin(id: number) {
-      const row = await writes.lockEmploymentById(id);
-      return (await attachEmploymentRelations(row === null ? [] : [row], db))[0] ?? null;
+    async getOpenEmploymentIdsByUserId(userId: number) {
+      const rows = await db.select({ id: employments.id }).from(employments).where(openEmploymentsForUser(userId));
+      return rows.map((row) => row.id);
     },
-    async lockEmploymentLifecycleContextById(id: number) {
-      return await attachLifecycleParents(await writes.lockEmploymentById(id));
+    async getOpenPrimaryEmploymentIdsByUserId(userId: number) {
+      const rows = await db
+        .select({ id: employments.id })
+        .from(employments)
+        .where(and(openEmploymentsForUser(userId), eq(employments.isPrimary, true)));
+      return rows.map((row) => row.id);
+    },
+    async selectEmploymentAndOpenPrimaryIds(id: number) {
+      const target = alias(employments, "primary_selection_target");
+      const rows = await db
+        .select({ id: employments.id })
+        .from(target)
+        .innerJoin(
+          employments,
+          or(
+            eq(employments.id, target.id),
+            and(
+              eq(employments.userId, target.userId),
+              eq(employments.isDelete, false),
+              eq(employments.isPrimary, true),
+              inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
+            ),
+          ),
+        )
+        .where(and(eq(target.id, id), eq(target.isDelete, false)));
+      return rows.map((row) => row.id);
+    },
+    async getResignationEmployments(userId: number) {
+      return db
+        .select({ id: employments.id, organizationId: employments.orgId, status: employments.status })
+        .from(employments)
+        .where(and(eq(employments.userId, userId), eq(employments.isDelete, false)));
+    },
+    async getEmploymentAuditRelations({ userId, orgId, posId }: Pick<Employment, "userId" | "orgId" | "posId">) {
+      const [row] = await db
+        .select({
+          user: { username: users.username, name: users.name },
+          organization: { orgCode: organizations.orgCode, orgName: organizations.orgName },
+          position: { posCode: positions.posCode, posName: positions.posName },
+        })
+        .from(sql`(select 1) as probe`)
+        .leftJoin(users, eq(users.id, userId))
+        .leftJoin(organizations, eq(organizations.id, orgId))
+        .leftJoin(positions, eq(positions.id, posId));
+      return {
+        user: row?.user ?? undefined,
+        organization: row?.organization ? { assignedOrg: row.organization } : undefined,
+        position: row?.position ?? undefined,
+      };
+    },
+    async getEmploymentParents(orgId: number | null, posId: number | null) {
+      const [row] = await db
+        .select({ organization: employmentOrganizationColumns, position: employmentPositionColumns })
+        .from(sql`(select 1) as probe`)
+        .leftJoin(organizations, orgId === null ? sql`false` : eq(organizations.id, orgId))
+        .leftJoin(positions, posId === null ? sql`false` : eq(positions.id, posId));
+      if (!row) throw new Error("Employment parent lookup returned no row");
+      return row;
     },
     async getAllEmploymentsByUserIdForAdmin(userId: number, user?: User) {
       const rows = await db.query.employments.findMany({
@@ -137,16 +217,10 @@ export function createEmploymentRepository(db: EmploymentSql) {
       });
       return await attachEmploymentRelations(rows, db, user);
     },
-    async getEmploymentLifecycleContextById(id: number) {
-      const employment = await db.query.employments.findFirst({
-        where: { id, isDelete: false },
-      });
-      return await attachLifecycleParents(employment ?? null);
-    },
     async getOpenEmploymentByUserOrgPosId(userId: number, orgId: number, posId: number, exceptEmploymentId?: number) {
       return firstRow(
         await db
-          .select()
+          .select({ id: employments.id })
           .from(employments)
           .where(
             and(
@@ -477,17 +551,17 @@ function buildEmploymentFuzzyTextCondition(text: string | undefined, tx: Employm
 export function createEmploymentOrganizationReader(db: Pick<SqlSession, "query" | "select">) {
   return {
     getOrganizationByCode: (orgCode: string) => findEnabledOrganizationByCode(db, orgCode),
-    async isOrganizationDescendantOf(descendantOrgCode: string, ancestorOrgCode: string) {
-      const descendant = alias(organizations, "ancestor_check_descendant");
+    async isOrganizationDescendantOf(descendantOrgId: number, ancestorOrgCode: string) {
       const ancestor = alias(organizations, "ancestor_check_ancestor");
+      const descendant = alias(organizations, "ancestor_check_descendant");
       const rows = await db
         .select({ value: sql`1` })
         .from(organizationClosures)
-        .innerJoin(descendant, eq(organizationClosures.descendantId, descendant.id))
         .innerJoin(ancestor, eq(organizationClosures.ancestorId, ancestor.id))
+        .innerJoin(descendant, eq(organizationClosures.descendantId, descendant.id))
         .where(
           and(
-            eq(descendant.orgCode, descendantOrgCode),
+            eq(organizationClosures.descendantId, descendantOrgId),
             eq(descendant.isDelete, false),
             eq(ancestor.orgCode, ancestorOrgCode),
             eq(ancestor.isDelete, false),

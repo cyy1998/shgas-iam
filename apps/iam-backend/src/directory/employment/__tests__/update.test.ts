@@ -33,7 +33,11 @@ function fixture() {
       recordUserDocumentChanges: recordChanges,
     },
     () => ({
-      employmentStore: { lockEmploymentByIdForAdmin: async () => employment, updateEmploymentRecord },
+      employmentStore: {
+        lockEmploymentById: async () => employmentRecord,
+        getEmploymentAuditRelations: async () => employment,
+        updateEmploymentRecord,
+      },
       auditLogWriter: { recordAuditLog },
 
       responsibilityParentLifecycle: {

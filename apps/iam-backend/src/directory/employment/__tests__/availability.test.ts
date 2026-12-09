@@ -48,11 +48,8 @@ test.each([
       },
       () => ({
         employmentStore: {
-          lockEmploymentLifecycleContextById: async () => ({
-            employment: { ...employmentRecord, status: EmploymentStatus.Pause },
-            organization,
-            position,
-          }),
+          lockEmploymentById: async () => ({ ...employmentRecord, status: EmploymentStatus.Pause }),
+          getEmploymentParents: async () => ({ organization, position }),
           getOpenEmploymentByUserOrgPosId: async () => conflict,
           updateEmploymentRecord: unexpectedTestCall,
         },

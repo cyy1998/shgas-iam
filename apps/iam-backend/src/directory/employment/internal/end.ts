@@ -45,10 +45,6 @@ export function createEndEmployment(deps: AdminSourceCommandDeps, bind = bindEnd
     return await mutation.transaction(async (tx) => {
       const { employmentStore, responsibilityParentLifecycle, auditLogWriter } = bind(tx);
       const employment = await employmentStore.lockEmploymentById(employmentId);
-      const selectedAssignments =
-        employment === null
-          ? []
-          : await responsibilityParentLifecycle.lockAssignmentsForEmployment({ employmentId, command: "end" });
       const target = { authorization, operationId: "admin.employment.end", resourceIdentifier: employmentId } as const;
       if (employment === null) throwMissingEmployment(target);
       assertEmploymentMutationScope({ ...target, orgId: employment.orgId });
@@ -72,6 +68,10 @@ export function createEndEmployment(deps: AdminSourceCommandDeps, bind = bindEnd
         throw new EmploymentNotEditableError("当前任职状态不允许结束");
       }
 
+      const selectedAssignments = await responsibilityParentLifecycle.lockAssignmentsForEmployment({
+        employmentId,
+        command: "end",
+      });
       const transactionTime = deps.clock.nowDate();
       const operationDate = getEmploymentDate(transactionTime);
       const {

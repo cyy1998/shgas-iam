@@ -98,8 +98,10 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
       throw new BadRequestError("至少提交一个角色更新字段");
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
-      if (inclusions !== undefined) await tx.roleRepository.lockRoleInclusionGraph();
-      const existing = await tx.roleRepository.lockRoleByCode(roleCode);
+      if (inclusions !== undefined && hasInclusionChanges(inclusions)) {
+        await tx.roleRepository.lockRoleInclusionGraph();
+      }
+      const existing = await tx.roleRepository.lockRoleRowByCode(roleCode);
       if (existing === null) throw new RoleNotFoundError();
       const statusChanged = profile.status !== undefined && profile.status !== existing.status;
       const profileChanged =
@@ -120,7 +122,7 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
       if (profileChanged) {
         const updated = await tx.roleRepository.updateRoleByCode(roleCode, profile);
         if (updated === null) throw new Error("Locked Role update returned no row");
-        current = { ...updated, client: existing.client, assignmentCount: existing.assignmentCount };
+        current = updated;
       }
       await tx.auditService.recordAuditLog(
         buildRoleAudit(
@@ -150,10 +152,9 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
       await tx.roleRepository.lockRoleInclusionGraph();
-      const existing = await tx.roleRepository.lockRoleByCode(roleCode);
+      const existing = await tx.roleRepository.lockRoleRowByCode(roleCode);
       if (existing === null) throw new RoleNotFoundError();
-      const assignmentCount = await tx.roleRepository.countAssignmentsByRoleId(existing.id);
-      if (assignmentCount > 0) {
+      if (await tx.roleRepository.hasAssignments(existing.id)) {
         throw new RoleHasAssignmentError();
       }
       const deleted = await tx.roleRepository.softDeleteRoleByCode(roleCode);
@@ -191,7 +192,7 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
       // Coordinate with Role deletion while concurrent Assignment inserts still use the unique constraint.
-      const role = await tx.roleRepository.lockRoleByCode(roleCode, "key share");
+      const role = await tx.roleRepository.lockRoleRowByCode(roleCode, "key share");
       if (role === null) {
         throw new RoleNotFoundError();
       }
@@ -239,6 +240,7 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
       if (existing.targetType !== RoleAssignmentTargetType.Organization) {
         throw new InvalidRoleAssignmentScopeError("仅组织角色分配允许修改作用范围");
       }
+      const assignment = await tx.roleRepository.attachAssignmentTarget(existing);
       const changed = existing.includeDescendants !== includeDescendants;
       if (changed) {
         const updated = await tx.roleRepository.updateAssignmentScope(role.id, assignmentId, includeDescendants);
@@ -248,7 +250,7 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
         buildRoleAssignmentAudit(
           "admin.role.assignment.update_scope",
           role,
-          { ...existing, includeDescendants },
+          { ...assignment, includeDescendants },
           { previousIncludeDescendants: existing.includeDescendants, changed },
           auditContext,
         ),
@@ -270,13 +272,14 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
       const { role, assignment: existing } = await lockAssignment(tx.roleRepository, roleCode, assignmentId);
+      const assignment = await tx.roleRepository.attachAssignmentTarget(existing);
       const deleted = await tx.roleRepository.deleteAssignment(role.id, assignmentId);
       if (deleted === null) throw new Error("Locked Role Assignment delete returned no row");
       await tx.auditService.recordAuditLog(
         buildRoleAssignmentAudit(
           "admin.role.assignment.delete",
           role,
-          existing,
+          assignment,
           { deleted: true, changed: true },
           auditContext,
         ),
@@ -297,7 +300,7 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
     roleCode: string,
     assignmentId: number,
   ) {
-    const role = await repository.getRoleByCode(roleCode);
+    const role = await repository.findRoleRowByCode(roleCode);
     if (role === null) throw new RoleNotFoundError();
     const assignment = await repository.lockAssignmentByIdForRole(role.id, assignmentId);
     if (assignment === null) throw new RoleAssignmentTargetNotFoundError("角色分配不存在");
@@ -315,12 +318,17 @@ export function createRoleCommands(deps: RoleCommandDeps, bind = bindRolePartici
   };
 }
 
+function hasInclusionChanges(patch: RoleInclusionPatch) {
+  return patch.addRoleIds.length > 0 || patch.removeRoleIds.length > 0;
+}
+
 async function updateInclusions(
   repository: ReturnType<typeof createRoleRepository>,
   container: { id: number; roleKind: RoleKind },
   patch: RoleInclusionPatch,
 ) {
   if (container.roleKind !== RoleKind.Composite) throw new BadRequestError("仅组合角色允许维护直接成员");
+  if (!hasInclusionChanges(patch)) return patch;
   const addRoleIds = [...new Set(patch.addRoleIds)];
   const removeRoleIds = [...new Set(patch.removeRoleIds)];
   const undeleted = await repository.getUndeletedRoleIds(addRoleIds);

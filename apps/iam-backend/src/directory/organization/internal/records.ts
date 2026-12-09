@@ -11,7 +11,7 @@ import { organizationClosures, organizations } from "@backend/platform/db/schema
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
 type OrganizationCreateValues = OrganizationCreateDto & { customAttributes?: CustomAttributeValues };
 type OrganizationUpdateValues = OrganizationUpdateDto & { customAttributes?: CustomAttributeValues };
@@ -36,6 +36,26 @@ export async function findEnabledOrganizationByCode(db: Pick<SqlSession, "select
           eq(organizations.orgCode, orgCode),
           eq(organizations.status, OrganizationStatus.Enable),
           eq(organizations.isDelete, false),
+        ),
+      )
+      .limit(1),
+  );
+}
+
+export async function findOrganizationByCodeIncludingDisabled(
+  db: Pick<SqlSession, "select">,
+  orgCode: string,
+  organizationIds?: readonly number[],
+) {
+  return firstRow(
+    await db
+      .select()
+      .from(organizations)
+      .where(
+        and(
+          eq(organizations.orgCode, orgCode),
+          eq(organizations.isDelete, false),
+          organizationIds ? inArray(organizations.id, organizationIds) : undefined,
         ),
       )
       .limit(1),
@@ -110,9 +130,17 @@ export function createOrganizationRecords(db: Database | SqlSession) {
 
   return {
     async getAnyOrganizationByCode(orgCode: string) {
-      return firstRow(await db.select().from(organizations).where(eq(organizations.orgCode, orgCode)).limit(1));
+      return firstRow(
+        await db
+          .select({ id: organizations.id })
+          .from(organizations)
+          .where(eq(organizations.orgCode, orgCode))
+          .limit(1),
+      );
     },
     getOrganizationByCode: (orgCode: string) => readEnabledOrganizationByCode(db, orgCode),
+    findEnabledOrganizationByCode: (orgCode: string) => findEnabledOrganizationByCode(db, orgCode),
+    findOrganizationByCodeIncludingDisabled: (orgCode: string) => findOrganizationByCodeIncludingDisabled(db, orgCode),
     async setOrganization(organizationCreateDto: OrganizationCreateValues, parentOrganization: Organization | null) {
       const { parentCode, ...org } = organizationCreateDto;
       const newOrganization = await write(async () => firstRow(await db.insert(organizations).values(org).returning()));
@@ -138,51 +166,29 @@ export function createOrganizationRecords(db: Database | SqlSession) {
       );
       if (updatedOrganization === null) throw new Error("Organization initialization returned no row");
 
-      const parentAncestors =
-        parentOrganization === null
-          ? []
-          : await db
-              .select({
-                ancestorId: organizationClosures.ancestorId,
-                depth: organizationClosures.depth,
-              })
-              .from(organizationClosures)
-              .where(eq(organizationClosures.descendantId, parentOrganization.id));
-
-      const closureRelations = parentAncestors.map((rel) => ({
-        ancestorId: rel.ancestorId,
-        descendantId: newOrganization.id,
-        depth: rel.depth + 1,
-      }));
-      closureRelations.push({
-        ancestorId: newOrganization.id,
-        descendantId: newOrganization.id,
-        depth: 0,
-      });
-
-      await db.insert(organizationClosures).values(closureRelations).onConflictDoNothing();
-      return firstRow(await attachOrganizationRelations([updatedOrganization], db))!;
+      const id = updatedOrganization.id;
+      if (parentOrganization === null) {
+        await db
+          .insert(organizationClosures)
+          .values({ ancestorId: id, descendantId: id, depth: 0 })
+          .onConflictDoNothing();
+      } else {
+        await db.execute(sql`
+          insert into ${organizationClosures} (ancestor_id, descendant_id, depth)
+          select ${organizationClosures.ancestorId}, ${id}::integer, ${organizationClosures.depth} + 1
+          from ${organizationClosures}
+          where ${organizationClosures.descendantId} = ${parentOrganization.id}
+          union all select ${id}::integer, ${id}::integer, 0
+          on conflict do nothing
+        `);
+      }
+      return { ...updatedOrganization, parent: parentOrganization, children: [] };
     },
     async getOrganizationByCodeIncludingDisabled(orgCode: string, organizationIds?: readonly number[]) {
-      const rows = await db
-        .select()
-        .from(organizations)
-        .where(
-          and(
-            eq(organizations.orgCode, orgCode),
-            eq(organizations.isDelete, false),
-            organizationIds ? inArray(organizations.id, organizationIds) : undefined,
-          ),
-        )
-        .limit(1);
-      return (
-        firstRow(
-          await attachOrganizationRelations(rows, db, {
-            activeChildrenOnly: true,
-            organizationIds,
-          }),
-        ) ?? null
-      );
+      const row = await findOrganizationByCodeIncludingDisabled(db, orgCode, organizationIds);
+      return row === null
+        ? null
+        : firstRow(await attachOrganizationRelations([row], db, { activeChildrenOnly: true, organizationIds }));
     },
     async updateOrganizationByCode(orgCode: string, data: OrganizationUpdateValues) {
       return write(async () => firstRow(await updateByCode(orgCode, data).returning()));

@@ -44,6 +44,9 @@ export function createRoleRepository(db: Database | SqlSession) {
       throw error;
     }
   }
+  async function findRoleRowByCode(roleCode: string) {
+    return (await db.query.roles.findFirst({ where: { roleCode, isDelete: false } })) ?? null;
+  }
   return {
     async getRoleNamesByIds(ids: number[]) {
       if (ids.length === 0) return [];
@@ -52,27 +55,33 @@ export function createRoleRepository(db: Database | SqlSession) {
         .from(roles)
         .where(inArray(roles.id, ids));
     },
-    async lockRoleByCode(roleCode: string, strength: "update" | "key share" = "update") {
-      const rows = await db
-        .select()
-        .from(roles)
-        .where(and(eq(roles.roleCode, roleCode), eq(roles.isDelete, false)))
-        .for(strength);
-      return firstRow(await attachRoleContext(rows, db));
+    async lockRoleRowByCode(roleCode: string, strength: "update" | "key share" = "update") {
+      return firstRow(
+        await db
+          .select()
+          .from(roles)
+          .where(and(eq(roles.roleCode, roleCode), eq(roles.isDelete, false)))
+          .for(strength),
+      );
     },
     async lockAssignmentByIdForRole(roleId: number, assignmentId: number) {
-      const rows = await db
-        .select()
-        .from(roleAssignments)
-        .where(and(eq(roleAssignments.roleId, roleId), eq(roleAssignments.id, assignmentId)))
-        .for("update");
-      return firstRow(await attachAssignmentTargets(rows, db));
+      return firstRow(
+        await db
+          .select()
+          .from(roleAssignments)
+          .where(and(eq(roleAssignments.roleId, roleId), eq(roleAssignments.id, assignmentId)))
+          .for("update"),
+      );
     },
+    async attachAssignmentTarget(assignment: RoleAssignmentRow) {
+      const [withTarget] = await attachAssignmentTargets([assignment], db);
+      if (!withTarget) throw new Error("Role Assignment target lookup returned no row");
+      return withTarget;
+    },
+    findRoleRowByCode,
     async getRoleByCode(roleCode: string) {
-      const row = await db.query.roles.findFirst({
-        where: { roleCode, isDelete: false },
-      });
-      return firstRow(await attachRoleContext(row === undefined ? [] : [row], db)) ?? null;
+      const row = await findRoleRowByCode(roleCode);
+      return firstRow(await attachRoleContext(row === null ? [] : [row], db));
     },
 
     async getRoleInclusions(roleId: number) {
@@ -237,9 +246,13 @@ export function createRoleRepository(db: Database | SqlSession) {
       );
     },
 
-    async countAssignmentsByRoleId(roleId: number) {
-      const rows = await db.select({ value: count() }).from(roleAssignments).where(eq(roleAssignments.roleId, roleId));
-      return firstRow(rows)?.value ?? 0;
+    async hasAssignments(roleId: number) {
+      const rows = await db
+        .select({ id: roleAssignments.id })
+        .from(roleAssignments)
+        .where(eq(roleAssignments.roleId, roleId))
+        .limit(1);
+      return rows.length > 0;
     },
 
     async lockClientForRoleCreation(clientCode: string) {
@@ -524,8 +537,27 @@ async function attachAssignmentTargets(rows: RoleAssignmentRow[], tx: Database |
   const [orgRows, posRows, employmentRows] = await Promise.all([
     orgIds.length === 0
       ? Promise.resolve([])
-      : tx.select().from(organizations).where(inArray(organizations.id, orgIds)),
-    posIds.length === 0 ? Promise.resolve([]) : tx.select().from(positions).where(inArray(positions.id, posIds)),
+      : tx
+          .select({
+            id: organizations.id,
+            orgCode: organizations.orgCode,
+            orgName: organizations.orgName,
+            status: organizations.status,
+          })
+          .from(organizations)
+          .where(inArray(organizations.id, orgIds)),
+    posIds.length === 0
+      ? Promise.resolve([])
+      : tx
+          .select({
+            id: positions.id,
+            posCode: positions.posCode,
+            posName: positions.posName,
+            status: positions.status,
+            description: positions.description,
+          })
+          .from(positions)
+          .where(inArray(positions.id, posIds)),
     employmentIds.length === 0
       ? Promise.resolve([])
       : selectEmploymentTargets(tx).where(inArray(employments.id, employmentIds)),

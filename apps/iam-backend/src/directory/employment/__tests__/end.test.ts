@@ -158,7 +158,7 @@ test("conceals the Employment when its locked organization is outside HR scope",
     ),
   );
   expect(error).toBe(denial);
-  expect(events).toEqual(["lock employment", "lock assignments"]);
+  expect(events).toEqual(["lock employment"]);
 });
 
 test("an already ended Employment retains its cutoff and records only the intent audit", async () => {
@@ -168,7 +168,7 @@ test("an already ended Employment retains its cutoff and records only the intent
   });
 
   expect(await command.execute({ employmentId: employment.id })).toEqual({ changed: false, result: null });
-  expect(events).toEqual(["lock employment", "lock assignments", "audit", "commit"]);
+  expect(events).toEqual(["lock employment", "audit", "commit"]);
   expect(audits).toMatchObject([
     {
       action: "admin.employment.end",

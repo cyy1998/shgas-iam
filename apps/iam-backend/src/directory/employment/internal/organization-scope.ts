@@ -49,16 +49,16 @@ export function assertEmploymentMutationScope<
 
 export async function assertEmploymentOrganizationScope(
   organizationReader: {
-    isOrganizationDescendantOf: (descendantOrgCode: string, ancestorOrgCode: string) => Promise<boolean>;
+    isOrganizationDescendantOf: (descendantOrgId: number, ancestorOrgCode: string) => Promise<boolean>;
   },
-  orgCode: string,
+  orgId: number,
   expectedAncestorOrgCode: string | undefined,
   mismatchMessage: string,
 ) {
   if (expectedAncestorOrgCode === undefined) {
     return;
   }
-  const matches = await organizationReader.isOrganizationDescendantOf(orgCode, expectedAncestorOrgCode);
+  const matches = await organizationReader.isOrganizationDescendantOf(orgId, expectedAncestorOrgCode);
   if (!matches) {
     throw new EmploymentOrganizationScopeMismatchError(mismatchMessage);
   }

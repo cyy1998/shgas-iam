@@ -27,10 +27,7 @@ interface ResignUserOptions {
 interface ResignUserDeps extends AdminSourceCommandDeps {
   userReader: Pick<
     UserFacts,
-    | "getAnyUserByUsername"
-    | "getUserByUsernameForAdmin"
-    | "getOpenEmploymentOrganizationIdsByUserId"
-    | "getEndedEmploymentOrganizationIdsByUserId"
+    "getAnyUserByUsername" | "getUserByUsernameForAdmin" | "getResignationEmploymentOrganizations"
   >;
   invalidateSubjectAccess: AdminUserCommandDeps["invalidateSubjectAccess"];
   sessionRevocation: AdminUserCommandDeps["sessionRevocation"];

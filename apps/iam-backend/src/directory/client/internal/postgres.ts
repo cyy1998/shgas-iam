@@ -4,10 +4,16 @@ import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/pl
 import { clientDelegations, clients, roles, users } from "@backend/platform/db/schema/public";
 import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus } from "@iam/contracts-core";
-import { and, count, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, exists, isNotNull, ne, or, sql } from "drizzle-orm";
 import { toAdminClientRecord } from "../admin-schema";
 import { ClientSsoAdminDtoSchema, ClientSsoAdminRecordSchema } from "../sso-schema";
-import type { ClientCreateDto, ClientInputDto, ClientPaginationQueryDto, ClientUpdateDto } from "./admin-types";
+import type {
+  ClientCreateDto,
+  ClientInputDto,
+  ClientPaginationQueryDto,
+  ClientUpdateDto,
+  ClientWriteTarget,
+} from "./admin-types";
 import type { ClientSsoStorageUpdate } from "./sso-types";
 
 type ClientSql = Omit<SqlSession, "rollback" | "setTransaction">;
@@ -75,12 +81,18 @@ export function createClientRepository(db: ClientSql) {
       const row = firstRow(await db.select(clientColumns).from(clients).where(eq(clients.clientCode, clientCode)));
       return row === null ? null : toAdminClientRecord(row);
     },
-    async getClientById(id: number) {
+    async findAnyClientIdByCode(clientCode: string) {
+      return firstRow(
+        await db.select({ id: clients.id }).from(clients).where(eq(clients.clientCode, clientCode)).limit(1),
+      );
+    },
+    async lockClientById(id: number) {
       const row = firstRow(
         await db
           .select(clientColumns)
           .from(clients)
-          .where(and(eq(clients.id, id), eq(clients.isDelete, false))),
+          .where(and(eq(clients.id, id), eq(clients.isDelete, false)))
+          .for("update"),
       );
       return row === null ? null : toAdminClientRecord(row);
     },
@@ -169,32 +181,44 @@ export function createClientSsoRepository(db: ClientSql) {
     async get(clientCode: string) {
       return parse(await db.select(ssoColumns).from(clients).where(undeletedClientByCode(clientCode)));
     },
-    async lock(clientCode: string, includeDeleted = false) {
+    async lock(target: ClientWriteTarget, includeDeleted = false) {
+      const matchTarget = typeof target === "string" ? eq(clients.clientCode, target) : eq(clients.id, target.id);
       return parse(
         await db
           .select(ssoColumns)
           .from(clients)
-          .where(includeDeleted ? eq(clients.clientCode, clientCode) : undeletedClientByCode(clientCode))
+          .where(and(matchTarget, includeDeleted ? undefined : eq(clients.isDelete, false)))
           .for("update"),
       );
     },
-    async hasOpenDelegations(clientId: number) {
-      const rows = await db
+    async getDeletionBlockers(clientId: number) {
+      const openDelegations = db
         .select({ id: clientDelegations.id })
         .from(clientDelegations)
         .where(
           and(eq(clientDelegations.clientId, clientId), ne(clientDelegations.status, ClientDelegationStatus.Disable)),
-        )
-        .limit(1);
-      return rows.length > 0;
-    },
-    async hasUndeletedRoles(clientId: number) {
-      const rows = await db
+        );
+      const undeletedRoles = db
         .select({ id: roles.id })
         .from(roles)
-        .where(and(eq(roles.clientId, clientId), eq(roles.isDelete, false)))
-        .limit(1);
-      return rows.length > 0;
+        .where(and(eq(roles.clientId, clientId), eq(roles.isDelete, false)));
+      const [blockers] = await db
+        .select({
+          hasOpenDelegations: exists(openDelegations).mapWith(Boolean),
+          hasUndeletedRoles: exists(undeletedRoles).mapWith(Boolean),
+        })
+        .from(sql`(select 1) as probe`);
+      if (!blockers) throw new Error("Client deletion blockers returned no row");
+      return blockers;
+    },
+    async softDelete(clientCode: string) {
+      return firstRow(
+        await db
+          .update(clients)
+          .set({ isDelete: true })
+          .where(undeletedClientByCode(clientCode))
+          .returning({ id: clients.id }),
+      );
     },
     async update(clientCode: string, patch: ClientSsoStorageUpdate) {
       try {

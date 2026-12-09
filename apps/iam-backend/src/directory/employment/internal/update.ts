@@ -22,13 +22,14 @@ import {
 import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import { createEmploymentAssignmentLifecycleParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
 import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import type { Employment } from "@backend/platform/db/schema/public";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
-import type { EmploymentDetail, EmploymentUpdateDto } from "../admin-schema";
+import type { EmploymentUpdateDto } from "../admin-schema";
 import { buildEmploymentAudit } from "./audit";
 import { assertEmploymentMutationScope, throwMissingEmployment } from "./organization-scope";
-import { type AdminEmploymentRecordUpdate, createEmploymentRepository } from "./postgres";
+import { type AdminEmploymentRecordUpdate, createEmploymentRepository, type EmploymentRepository } from "./postgres";
 
 type UpdateEmploymentInput = EmploymentUpdateDto & { employmentId: number };
 
@@ -38,8 +39,7 @@ interface UpdateEmploymentOptions {
 }
 
 export interface UpdateEmploymentParticipants {
-  employmentStore: {
-    lockEmploymentByIdForAdmin: (id: number) => Promise<EmploymentDetail | null>;
+  employmentStore: Pick<EmploymentRepository, "lockEmploymentById" | "getEmploymentAuditRelations"> & {
     updateEmploymentRecord: (id: number, patch: AdminEmploymentRecordUpdate) => Promise<{ id: number } | null>;
   };
   auditLogWriter: AuditLogWriter;
@@ -88,7 +88,7 @@ export function createUpdateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
 
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
-      const employment = await tx.employmentStore.lockEmploymentByIdForAdmin(employmentId);
+      const employment = await tx.employmentStore.lockEmploymentById(employmentId, { requireRelations: true });
       const target = {
         authorization,
         operationId: "admin.employment.update",
@@ -118,10 +118,11 @@ export function createUpdateEmploymentUseCase(deps: AdminSourceCommandDeps, bind
         const updated = await tx.employmentStore.updateEmploymentRecord(employmentId, descriptionPatch);
         if (updated == null) throw new Error("Locked Employment update returned no row");
       }
+      const relations = await tx.employmentStore.getEmploymentAuditRelations(employment);
       await tx.auditLogWriter.recordAuditLog(
         buildEmploymentAudit(
           "admin.employment.update",
-          employment,
+          { ...employment, ...relations },
           {
             changed: true,
             patch: { ...descriptionPatch, ...(periodChange ? periodChange.finalPeriod : {}) },
@@ -152,7 +153,7 @@ export type UpdateEmploymentUseCase = ReturnType<typeof createUpdateEmploymentUs
 
 async function persistPeriod(
   tx: UpdateEmploymentParticipants,
-  employment: EmploymentDetail,
+  employment: Employment,
   period: EmploymentPeriod,
   descriptionPatch: { description?: string | null },
   clock: AdminSourceCommandDeps["clock"],
