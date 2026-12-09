@@ -112,8 +112,7 @@ function createCommand({
     userRepository: repositories.user,
     customAttributeDefinitions: repositories.customAttribute,
     employmentRepository: repositories.employment,
-    roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
-    roleRepository: repositories.role,
+    roleAssignmentResolver: { resolveEffectiveRoleDetails: async () => new Map() },
   });
   return {
     employment: employment.createEmployment,

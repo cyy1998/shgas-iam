@@ -9,8 +9,7 @@ import type { EmploymentAdminPaginationQueryDto } from "./admin-schema";
 
 export interface AdminEmploymentServiceDeps {
   employmentRepository: Pick<EmploymentRepository, "getEmploymentByIdForAdmin" | "searchEmploymentsFuzzyForAdminPaged">;
-  roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoles">;
-  roleRepository: { getRoleNamesByIds: (ids: number[]) => Promise<Array<{ roleCode: string; roleName: string }>> };
+  roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoleDetails">;
 }
 
 export function createEmploymentService(deps: AdminEmploymentServiceDeps) {
@@ -23,18 +22,13 @@ export function createEmploymentService(deps: AdminEmploymentServiceDeps) {
     if (employment === null) {
       throw new EmploymentNotFoundError();
     }
-    const rolesByEmployment = await deps.roleAssignmentResolver.resolveEffectiveRoles({
+    const rolesByEmployment = await deps.roleAssignmentResolver.resolveEffectiveRoleDetails({
       employmentIds: [employment.id],
     });
     const roles = rolesByEmployment.get(employment.id) ?? [];
     const dto = EmploymentDetailDtoSchema.parse(toEmploymentDto(employment));
     dto.roles = roles.map((r) => r.roleCode);
-    dto.roleNames = Object.fromEntries(
-      (await deps.roleRepository.getRoleNamesByIds(roles.map((r) => r.id))).map((role) => [
-        role.roleCode,
-        role.roleName,
-      ]),
-    );
+    dto.roleNames = Object.fromEntries(roles.map(({ roleCode, roleName }) => [roleCode, roleName]));
     return { ...dto, userStatus: employment.user.status };
   }
 

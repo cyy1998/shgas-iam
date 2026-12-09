@@ -128,14 +128,14 @@ export function createEmploymentRepository(db: EmploymentSql) {
     async lockEmploymentLifecycleContextById(id: number) {
       return await attachLifecycleParents(await writes.lockEmploymentById(id));
     },
-    async getAllEmploymentsByUserIdForAdmin(userId: number) {
+    async getAllEmploymentsByUserIdForAdmin(userId: number, user?: User) {
       const rows = await db.query.employments.findMany({
         where: {
           userId,
           isDelete: false,
         },
       });
-      return await attachEmploymentRelations(rows, db);
+      return await attachEmploymentRelations(rows, db, user);
     },
     async getEmploymentLifecycleContextById(id: number) {
       const employment = await db.query.employments.findFirst({
@@ -235,7 +235,11 @@ type EmploymentOrgNode = Pick<
   distanceToAssignedOrg: number;
 };
 
-async function attachEmploymentRelations(rows: Employment[], tx: EmploymentSql): Promise<EmploymentWithRelations[]> {
+async function attachEmploymentRelations(
+  rows: Employment[],
+  tx: EmploymentSql,
+  user?: User,
+): Promise<EmploymentWithRelations[]> {
   if (rows.length === 0) {
     return [];
   }
@@ -244,7 +248,7 @@ async function attachEmploymentRelations(rows: Employment[], tx: EmploymentSql):
   const orgIds = [...new Set(rows.map((row) => row.orgId))];
   const posIds = [...new Set(rows.map((row) => row.posId))];
   const [userRows, ancestorPaths, posRows] = await Promise.all([
-    tx.select().from(users).where(inArray(users.id, userIds)),
+    user === undefined ? tx.select().from(users).where(inArray(users.id, userIds)) : [user],
     loadOrganizationAncestorPaths(tx, orgIds),
     tx.select().from(positions).where(inArray(positions.id, posIds)),
   ]);

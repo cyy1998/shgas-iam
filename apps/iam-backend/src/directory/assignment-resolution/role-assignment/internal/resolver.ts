@@ -1,5 +1,6 @@
 import type { DbClient } from "@backend/platform/db";
 import {
+  clients,
   employments,
   organizationClosures,
   organizations,
@@ -15,27 +16,35 @@ import {
   RoleAssignmentTargetType,
   RoleStatus,
 } from "@iam/contracts-core";
-import { and, eq, gt, inArray, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, getTableName, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { EffectiveRole, RoleAssignmentResolver } from "../index.ts";
+import type { EffectiveRole, EffectiveRoleDetail, ResolveEffectiveRolesInput, RoleAssignmentResolver } from "../index";
 
-type EmploymentRoleRow = { employmentId: number; id: number; roleCode: string };
+type EmploymentRoleRow<Role extends EffectiveRole> = Role & { employmentId: number };
 
 const assignmentOrganization = alias(organizations, "role_resolution_assignment_organization");
+const employmentTarget = sql.raw(`'${RoleAssignmentTargetType.Employment}'`);
+const positionTarget = sql.raw(`'${RoleAssignmentTargetType.Position}'`);
+const organizationTarget = sql.raw(`'${RoleAssignmentTargetType.Organization}'`);
+const activeEmployment = sql`${employments.status} = ${sql.raw(String(EmploymentStatus.Enable))}
+  and ${employments.isDelete} = false`;
+const activeRole = sql`${roles.status} = ${sql.raw(String(RoleStatus.Enable))} and ${roles.isDelete} = false`;
+const organizationAssignmentInheritance = sql`(${organizationClosures.depth} = 0
+  or (${organizationClosures.depth} > 0 and ${roleAssignments.includeDescendants} = true))`;
 
 export function createResolver(db: DbClient): RoleAssignmentResolver {
   return {
     async resolveEffectiveRoles(input) {
       const employmentIds = unique(input.employmentIds);
-      const result = new Map<number, EffectiveRole[]>(employmentIds.map((id) => [id, []]));
-      if (employmentIds.length === 0) return result;
-
-      const rows = await loadEffectiveRoles(db, employmentIds, input.clientId);
-      for (const { employmentId, id, roleCode } of rows) {
-        result.get(employmentId)?.push({ id, roleCode });
-      }
-      for (const roles of result.values()) roles.sort(compareEffectiveRoles);
-      return result;
+      if (employmentIds.length === 0) return new Map();
+      if (input.clientCodes?.length === 0) return groupEffectiveRoles(employmentIds, []);
+      return groupEffectiveRoles(employmentIds, await loadEffectiveRoles(db, { ...input, employmentIds }, false));
+    },
+    async resolveEffectiveRoleDetails(input) {
+      const employmentIds = unique(input.employmentIds);
+      if (employmentIds.length === 0) return new Map();
+      if (input.clientCodes?.length === 0) return groupEffectiveRoles(employmentIds, []);
+      return groupEffectiveRoles(employmentIds, await loadEffectiveRoles(db, { ...input, employmentIds }, true));
     },
     async resolveAffectedUserIds(input) {
       const roleIds = unique(input.roleIds);
@@ -50,9 +59,9 @@ export function createResolver(db: DbClient): RoleAssignmentResolver {
 // Reverse impact includes inactive Roles and assignment targets so a status change
 // still reaches users who may hold the old published grant.
 async function loadAffectedUsers(db: DbClient, roleIds: number[]) {
-  const affectedRoleIds = sql`(select role_id from affected_roles)`;
+  const affectedAssignment = sql`${roleAssignments.roleId} in (select role_id from affected_roles)`;
   return await db.execute<{ userId: number }>(sql`
-    with recursive affected_roles(role_id) as (
+    with recursive affected_roles(role_id) as materialized (
       select unnest(${sql.param(roleIds)}::integer[])
       union
       select ${roleInclusions.containerRoleId}
@@ -61,179 +70,104 @@ async function loadAffectedUsers(db: DbClient, roleIds: number[]) {
     )
     select user_id as "userId"
     from (
-      ${selectUsersAffectedByEmploymentAssignments(db, affectedRoleIds)}
+      select ${employments.userId}
+      from ${roleAssignments}
+      join ${employments} on ${employments.id} = ${roleAssignments.targetId}
+      where ${roleAssignments.targetType} = ${employmentTarget} and ${affectedAssignment} and ${activeEmployment}
       union
-      ${selectUsersAffectedByPositionAssignments(db, affectedRoleIds)}
+      select ${employments.userId}
+      from ${roleAssignments}
+      join ${employments} on ${employments.posId} = ${roleAssignments.targetId}
+      where ${roleAssignments.targetType} = ${positionTarget} and ${affectedAssignment} and ${activeEmployment}
       union
-      ${selectUsersAffectedByOrganizationAssignments(db, affectedRoleIds)}
+      select ${employments.userId}
+      from ${roleAssignments}
+      join ${organizationClosures} on ${organizationClosures.ancestorId} = ${roleAssignments.targetId}
+      join ${employments} on ${employments.orgId} = ${organizationClosures.descendantId}
+      where ${roleAssignments.targetType} = ${organizationTarget} and ${affectedAssignment} and ${activeEmployment}
+        and ${organizationAssignmentInheritance}
     ) as affected_users(user_id)
     order by user_id
   `);
 }
 
-function selectUsersAffectedByEmploymentAssignments(db: DbClient, roleIds: SQL) {
-  return db
-    .select({ userId: employments.userId })
-    .from(roleAssignments)
-    .innerJoin(employments, eq(employments.id, roleAssignments.targetId))
-    .where(
-      and(
-        eq(roleAssignments.targetType, RoleAssignmentTargetType.Employment),
-        inArray(roleAssignments.roleId, roleIds),
-        activeEmploymentWhere(),
-      ),
-    );
-}
-
-function selectUsersAffectedByPositionAssignments(db: DbClient, roleIds: SQL) {
-  return db
-    .select({ userId: employments.userId })
-    .from(roleAssignments)
-    .innerJoin(employments, eq(employments.posId, roleAssignments.targetId))
-    .where(
-      and(
-        eq(roleAssignments.targetType, RoleAssignmentTargetType.Position),
-        inArray(roleAssignments.roleId, roleIds),
-        activeEmploymentWhere(),
-      ),
-    );
-}
-
-function selectUsersAffectedByOrganizationAssignments(db: DbClient, roleIds: SQL) {
-  return db
-    .select({ userId: employments.userId })
-    .from(roleAssignments)
-    .innerJoin(organizationClosures, eq(organizationClosures.ancestorId, roleAssignments.targetId))
-    .innerJoin(employments, eq(employments.orgId, organizationClosures.descendantId))
-    .where(
-      and(
-        eq(roleAssignments.targetType, RoleAssignmentTargetType.Organization),
-        inArray(roleAssignments.roleId, roleIds),
-        activeEmploymentWhere(),
-        organizationAssignmentInheritanceWhere(),
-      ),
-    );
-}
-
-function organizationAssignmentInheritanceWhere() {
-  return or(
-    eq(organizationClosures.depth, 0),
-    and(gt(organizationClosures.depth, 0), eq(roleAssignments.includeDescendants, true)),
+function loadEffectiveRoles(
+  db: DbClient,
+  input: ResolveEffectiveRolesInput,
+  includeDetails: false,
+): Promise<readonly EmploymentRoleRow<EffectiveRole>[]>;
+function loadEffectiveRoles(
+  db: DbClient,
+  input: ResolveEffectiveRolesInput,
+  includeDetails: true,
+): Promise<readonly EmploymentRoleRow<EffectiveRoleDetail>[]>;
+async function loadEffectiveRoles(
+  db: DbClient,
+  { employmentIds, clientId, clientCodes }: ResolveEffectiveRolesInput,
+  includeDetails: boolean,
+): Promise<readonly EmploymentRoleRow<EffectiveRole | EffectiveRoleDetail>[]> {
+  const clientFilter = and(
+    clientId === undefined ? undefined : eq(roles.clientId, clientId),
+    clientCodes === undefined ? undefined : sql`${clients.clientCode} = any(${sql.param(clientCodes)}::text[])`,
   );
-}
-
-function activeEmploymentWhere() {
-  return and(eq(employments.status, EmploymentStatus.Enable), eq(employments.isDelete, false));
-}
-
-// Read the assignments and the graph in one statement snapshot. UNION deduplicates by
-// employment and role at each recursive step, including where different assignment sources meet.
-async function loadEffectiveRoles(db: DbClient, employmentIds: number[], clientId?: number) {
-  const targetEmploymentIds = sql`(select employment_id from target_employments)`;
-  return await db.execute<EmploymentRoleRow>(sql`
-    with recursive target_employments(employment_id) as (
-      select unnest(${sql.param(employmentIds)}::integer[])
+  return await db.execute<EmploymentRoleRow<EffectiveRole | EffectiveRoleDetail>>(sql`
+    with recursive target_employments as materialized (
+      select ${employments.id} as employment_id, ${employments.posId} as pos_id, ${employments.orgId} as org_id,
+        (${positions.status} = ${sql.raw(String(PositionStatus.Enable))} and ${positions.isDelete} = false) as pos_active
+      from ${employments}
+      join ${positions} on ${positions.id} = ${employments.posId}
+      join ${organizations} on ${organizations.id} = ${employments.orgId}
+      where ${employments.id} = any(${sql.param(employmentIds)}::integer[]) and ${activeEmployment}
     ),
     effective(employment_id, role_id) as (
       (
-        ${selectEmploymentAssignmentRoles(db, targetEmploymentIds)}
+        select te.employment_id, ${roles.id}
+        from target_employments te
+        join ${roleAssignments} on ${roleAssignments.targetType} = ${employmentTarget}
+          and ${roleAssignments.targetId} = te.employment_id
+        join ${roles} on ${roles.id} = ${roleAssignments.roleId} and ${activeRole}
         union
-        ${selectPositionAssignmentRoles(db, targetEmploymentIds)}
+        select te.employment_id, ${roles.id}
+        from target_employments te
+        join ${roleAssignments} on ${roleAssignments.targetType} = ${positionTarget}
+          and ${roleAssignments.targetId} = te.pos_id
+        join ${roles} on ${roles.id} = ${roleAssignments.roleId} and ${activeRole}
+        where te.pos_active
         union
-        ${selectOrganizationAssignmentRoles(db, targetEmploymentIds)}
+        select te.employment_id, ${roles.id}
+        from target_employments te
+        join ${organizationClosures} on ${organizationClosures.descendantId} = te.org_id
+        join ${roleAssignments} on ${roleAssignments.targetType} = ${organizationTarget}
+          and ${roleAssignments.targetId} = ${organizationClosures.ancestorId}
+        join ${organizations} as ${sql.identifier(getTableName(assignmentOrganization))}
+          on ${assignmentOrganization.id} = ${roleAssignments.targetId}
+        join ${roles} on ${roles.id} = ${roleAssignments.roleId} and ${activeRole}
+        where ${assignmentOrganization.status} = ${sql.raw(String(OrganizationStatus.Enable))}
+          and ${assignmentOrganization.isDelete} = false and ${organizationAssignmentInheritance}
       )
       union
       select effective.employment_id, ${roleInclusions.memberRoleId}
       from effective
       join ${roleInclusions} on ${roleInclusions.containerRoleId} = effective.role_id
-      join ${roles} on ${roles.id} = ${roleInclusions.memberRoleId} and ${activeRoleWhere()}
+      join ${roles} on ${roles.id} = ${roleInclusions.memberRoleId} and ${activeRole}
     )
     select effective.employment_id as "employmentId", ${roles.id}, ${roles.roleCode} as "roleCode"
+      ${includeDetails ? sql`, ${roles.roleName} as "roleName", ${roles.clientId} as "clientId", ${clients.clientCode} as "clientCode"` : sql.empty()}
     from effective
     join ${roles} on ${roles.id} = effective.role_id
-    ${clientId === undefined ? sql.empty() : sql`where ${eq(roles.clientId, clientId)}`}
+    ${includeDetails || clientCodes !== undefined ? sql`left join ${clients} on ${clients.id} = ${roles.clientId} and ${clients.isDelete} = false` : sql.empty()}
+    ${clientFilter === undefined ? sql.empty() : sql`where ${clientFilter}`}
   `);
 }
 
-function selectEmploymentAssignmentRoles(db: DbClient, targetEmploymentIds: SQL) {
-  return db
-    .select(rootRoleSelection())
-    .from(employments)
-    .innerJoin(
-      roleAssignments,
-      and(
-        eq(roleAssignments.targetType, RoleAssignmentTargetType.Employment),
-        eq(roleAssignments.targetId, employments.id),
-      ),
-    )
-    .innerJoin(positions, eq(positions.id, employments.posId))
-    .innerJoin(organizations, eq(organizations.id, employments.orgId))
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(and(inArray(employments.id, targetEmploymentIds), activeEmploymentWhere(), activeRoleWhere()));
-}
-
-function selectPositionAssignmentRoles(db: DbClient, targetEmploymentIds: SQL) {
-  return db
-    .select(rootRoleSelection())
-    .from(employments)
-    .innerJoin(
-      roleAssignments,
-      and(
-        eq(roleAssignments.targetType, RoleAssignmentTargetType.Position),
-        eq(roleAssignments.targetId, employments.posId),
-      ),
-    )
-    .innerJoin(positions, eq(positions.id, employments.posId))
-    .innerJoin(organizations, eq(organizations.id, employments.orgId))
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(
-      and(
-        inArray(employments.id, targetEmploymentIds),
-        activeEmploymentWhere(),
-        activePositionAssignmentTargetWhere(),
-        activeRoleWhere(),
-      ),
-    );
-}
-
-function selectOrganizationAssignmentRoles(db: DbClient, targetEmploymentIds: SQL) {
-  return db
-    .select(rootRoleSelection())
-    .from(employments)
-    .innerJoin(positions, eq(positions.id, employments.posId))
-    .innerJoin(organizations, eq(organizations.id, employments.orgId))
-    .innerJoin(organizationClosures, eq(organizationClosures.descendantId, employments.orgId))
-    .innerJoin(
-      roleAssignments,
-      and(
-        eq(roleAssignments.targetType, RoleAssignmentTargetType.Organization),
-        eq(roleAssignments.targetId, organizationClosures.ancestorId),
-      ),
-    )
-    .innerJoin(assignmentOrganization, eq(assignmentOrganization.id, roleAssignments.targetId))
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(
-      and(
-        inArray(employments.id, targetEmploymentIds),
-        activeEmploymentWhere(),
-        eq(assignmentOrganization.status, OrganizationStatus.Enable),
-        eq(assignmentOrganization.isDelete, false),
-        activeRoleWhere(),
-        organizationAssignmentInheritanceWhere(),
-      ),
-    );
-}
-
-function activeRoleWhere() {
-  return and(eq(roles.status, RoleStatus.Enable), eq(roles.isDelete, false));
-}
-
-function activePositionAssignmentTargetWhere() {
-  return and(eq(positions.status, PositionStatus.Enable), eq(positions.isDelete, false));
-}
-
-function rootRoleSelection() {
-  return { employmentId: employments.id, roleId: roles.id };
+function groupEffectiveRoles<Role extends EffectiveRole>(
+  employmentIds: readonly number[],
+  rows: readonly EmploymentRoleRow<Role>[],
+) {
+  const result = new Map<number, Omit<EmploymentRoleRow<Role>, "employmentId">[]>(employmentIds.map((id) => [id, []]));
+  for (const { employmentId, ...role } of rows) result.get(employmentId)?.push(role);
+  for (const roles of result.values()) roles.sort(compareEffectiveRoles);
+  return result;
 }
 
 function compareEffectiveRoles(left: EffectiveRole, right: EffectiveRole) {

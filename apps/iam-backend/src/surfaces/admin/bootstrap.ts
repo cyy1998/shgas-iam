@@ -585,7 +585,6 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
         customAttributeDefinitions: repositories.customAttribute,
         employmentRepository: repositories.employment,
         roleAssignmentResolver,
-        roleRepository: repositories.role,
         passwordHasher: runtime.passwordHasher,
         random: runtime.random,
         invalidateSubjectAccess: session.subjectAccess.invalidate,
@@ -630,7 +629,6 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
   const employmentService = createEmploymentService({
     employmentRepository: repositories.employment,
     roleAssignmentResolver,
-    roleRepository: repositories.role,
   });
   const { invalidateSection } = createSystemConfigCacheInvalidation({ redis: runtime.redis, logger: runtime.logger });
 

@@ -5,7 +5,7 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { createAdminUserQueries } from "../admin-queries";
 
 function fixture(target: null) {
-  const resolveEffectiveRoles = mock(unexpectedTestCall);
+  const resolveEffectiveRoleDetails = mock(unexpectedTestCall);
   const service = createAdminUserQueries({
     userRepository: {
       getUserByUsernameForAdmin: async () => target,
@@ -14,14 +14,13 @@ function fixture(target: null) {
     },
     customAttributeDefinitions: { list: unexpectedTestCall },
     employmentRepository: { getAllEmploymentsByUserIdForAdmin: unexpectedTestCall },
-    roleAssignmentResolver: { resolveEffectiveRoles },
-    roleRepository: { getRoleNamesByIds: unexpectedTestCall },
+    roleAssignmentResolver: { resolveEffectiveRoleDetails },
   });
-  return { service, resolveEffectiveRoles };
+  return { service, resolveEffectiveRoleDetails };
 }
 
 test("returns User not found before resolving effective roles", async () => {
-  const { service, resolveEffectiveRoles } = fixture(null);
+  const { service, resolveEffectiveRoleDetails } = fixture(null);
   expect(await captureRejection(service.getUserDetailByUsernameForAdmin("missing"))).toBeInstanceOf(UserNotFoundError);
-  expect(resolveEffectiveRoles).not.toHaveBeenCalled();
+  expect(resolveEffectiveRoleDetails).not.toHaveBeenCalled();
 });

@@ -35,8 +35,7 @@ export interface AdminUserQueryDeps {
     list: (entityType: CustomAttributeEntityType, enabledOnly?: boolean) => Promise<CustomAttributeDefinition[]>;
   };
   employmentRepository: Pick<EmploymentRepository, "getAllEmploymentsByUserIdForAdmin">;
-  roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoles">;
-  roleRepository: { getRoleNamesByIds: (ids: number[]) => Promise<Array<{ roleCode: string; roleName: string }>> };
+  roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoleDetails">;
 }
 
 export function createAdminUserQueries(deps: AdminUserQueryDeps) {
@@ -61,25 +60,16 @@ export function createAdminUserQueries(deps: AdminUserQueryDeps) {
 
   async function getUserDetailForAdmin(user: UserRecord): Promise<UserDetailDto> {
     const userDto = UserProfileDetailSchema.parse(user);
-    const employments = await deps.employmentRepository.getAllEmploymentsByUserIdForAdmin(userDto.id);
-    const rolesByEmployment = await deps.roleAssignmentResolver.resolveEffectiveRoles({
+    const employments = await deps.employmentRepository.getAllEmploymentsByUserIdForAdmin(userDto.id, user);
+    const rolesByEmployment = await deps.roleAssignmentResolver.resolveEffectiveRoleDetails({
       employmentIds: employments.map((employment) => employment.id),
     });
     const employmentDtos = [];
-    const roleIds = [...new Set([...rolesByEmployment.values()].flatMap((roles) => roles.map((role) => role.id)))];
-    const roleNames = new Map(
-      (await deps.roleRepository.getRoleNamesByIds(roleIds)).map((role) => [role.roleCode, role.roleName]),
-    );
     for (const employment of employments) {
       const roles = rolesByEmployment.get(employment.id) ?? [];
       const employmentDto = EmploymentDetailDtoSchema.parse(toEmploymentDto(employment));
       employmentDto.roles = roles.map((r) => r.roleCode);
-      employmentDto.roleNames = Object.fromEntries(
-        roles.flatMap((role) => {
-          const name = roleNames.get(role.roleCode);
-          return name === undefined ? [] : [[role.roleCode, name]];
-        }),
-      );
+      employmentDto.roleNames = Object.fromEntries(roles.map(({ roleCode, roleName }) => [roleCode, roleName]));
       employmentDtos.push(employmentDto);
     }
     userDto.employments = employmentDtos;

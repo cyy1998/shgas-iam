@@ -226,9 +226,8 @@ function commands(
     update: bindUpdate ? createUpdateEmploymentUseCase(source, bindUpdate) : employment.updateEmployment,
     profile: createEmploymentService({
       employmentRepository: repositories.employment,
-      roleRepository: repositories.role,
 
-      roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
+      roleAssignmentResolver: { resolveEffectiveRoleDetails: async () => new Map() },
     }),
     assignment: withTestFullOrganizationResponsibilityAuthorization(
       bindAssignment
