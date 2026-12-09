@@ -204,7 +204,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
             const result = await registerRebuilds(tx, ids, observedAt);
             await input.registered?.(tx, source, result);
             await tx.execute(sql`UPDATE ${outbox} SET status='processed',
-            rebuild_requests=${JSON.stringify(result)}::jsonb, processing_token=NULL, processing_started_at=NULL,
+            rebuild_requests=${JSON.stringify(result)}::text::jsonb, processing_token=NULL, processing_started_at=NULL,
             processed_at=${observedAt.toISOString()}, updated_at=${observedAt.toISOString()} WHERE id=${payload.outboxId}`);
             return result;
           },

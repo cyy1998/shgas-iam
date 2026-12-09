@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
       - id: classify
         name: Classify change scope
         env:
@@ -115,7 +115,7 @@ jobs:
         run: |
           docker build \
             --build-context docker.xuanyuan.run/node:24.22.3-alpine=docker-image://docker.io/library/node:24.22.3-alpine \
-            --build-context docker.xuanyuan.run/oven/bun:1.4.4-alpine=docker-image://docker.io/oven/bun:1.4.4-alpine \
+            --build-context docker.xuanyuan.run/oven/bun:1.4.5-alpine=docker-image://docker.io/oven/bun:1.4.5-alpine \
             --build-arg NPM_REGISTRY=https://registry.npmjs.org \
             -f apps/iam-backend/Dockerfile -t iam-backend:smoke .
           docker run --rm iam-backend:smoke dist/ops/index.js --help
@@ -192,7 +192,7 @@ jobs:
           IAM_E2E_REDIS_IMAGE: redis:8.8.0
           IAM_E2E_ETCD_IMAGE: bitnamilegacy/etcd:3.5.11
           IAM_E2E_APISIX_BASE_IMAGE: apache/apisix:3.16.0-debian
-          IAM_E2E_BUN_IMAGE: oven/bun:1.4.4-alpine
+          IAM_E2E_BUN_IMAGE: oven/bun:1.4.5-alpine
         run: pnpm test:e2e --shard=${{ matrix.shard }}/2
       - name: Upload E2E diagnostics
         if: failure()
@@ -226,7 +226,7 @@ jobs:
           IAM_E2E_REDIS_IMAGE: redis:8.8.0
           IAM_E2E_ETCD_IMAGE: bitnamilegacy/etcd:3.5.11
           IAM_E2E_APISIX_BASE_IMAGE: apache/apisix:3.16.0-debian
-          IAM_E2E_BUN_IMAGE: oven/bun:1.4.4-alpine
+          IAM_E2E_BUN_IMAGE: oven/bun:1.4.5-alpine
         run: pnpm --filter @iam/e2e-system runtime:build-images
 
   ci-gate:

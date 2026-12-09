@@ -24,7 +24,7 @@ export function createUserDocumentWakeFault(options: { db: DbClient; redis: Bull
         .where(
           and(
             eq(userDocumentOutboxEntries.status, "pending"),
-            sql`${userDocumentOutboxEntries.source} @> ${JSON.stringify({ change })}::jsonb`,
+            sql`${userDocumentOutboxEntries.source} @> ${JSON.stringify({ change })}::text::jsonb`,
           ),
         )
         .limit(2);

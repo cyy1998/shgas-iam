@@ -4,7 +4,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../../../test/mocks/server";
 import { registerMswLifecycle } from "../../../test/setup-msw";
 import { restoreLoginRedirectState } from "../../utils/url";
-import { request } from "../request";
+import { request, requestRaw } from "../request";
+
+describe("request credentials", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends credentials: include for request and requestRaw", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ code: 200, data: true }), { status: 200 }));
+
+    await request("/auth/account/password", { method: "POST" });
+    await requestRaw("/sso/user-info");
+
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("/auth/account/password"),
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("/sso/user-info"),
+      expect.objectContaining({ credentials: "include" }),
+    );
+  });
+});
 
 describe("request retry metadata", () => {
   it("preserves the server retry delay on a failed SMS request", async () => {

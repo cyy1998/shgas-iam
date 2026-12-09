@@ -93,7 +93,7 @@ export async function expectCompletedUserDocumentSources(db: Database, userId: n
       kind: sql<string>`${userDocumentOutboxEntries.source}->'change'->>'kind'`,
     })
     .from(userDocumentOutboxEntries)
-    .where(sql`${userDocumentOutboxEntries.source} @> ${JSON.stringify({ change: { userId } })}::jsonb`);
+    .where(sql`${userDocumentOutboxEntries.source} @> ${JSON.stringify({ change: { userId } })}::text::jsonb`);
   expect(entries.length).toBeGreaterThan(0);
   expect(entries.every(({ status }) => status === "processed")).toBe(true);
   expect(entries.map(({ kind }) => kind)).toEqual(expect.arrayContaining(requiredKinds));

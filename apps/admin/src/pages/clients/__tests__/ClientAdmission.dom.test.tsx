@@ -65,7 +65,8 @@ it("saves a dynamic responsibility type code and accepts a custom type name as t
   await app.choose("条件类型", "存在满足条件的组织责任", 1);
   await app.choose("条件值", "风险核查员（risk_reviewer）");
   await app.user.click(saveButton());
-  await waitFor(() => expect(saveButton()).toBeDisabled());
+  await screen.findByText("准入条件已保存");
+  expect(saveButton()).toBeDisabled();
   await app.choose("字段", "责任类型名称");
   fill(screen.getByRole("textbox", { name: "条件值" }), "风险复核员");
   await app.user.click(saveButton());

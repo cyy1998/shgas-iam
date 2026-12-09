@@ -51,7 +51,7 @@ function createProcessor(
     expand: async () => options.targets ?? [1],
     async registered(tx, _source, requests) {
       await tx.execute(sql`INSERT INTO source_metadata (target_id,version)
-        SELECT "targetId", version::bigint FROM jsonb_to_recordset(${JSON.stringify(requests)}::jsonb)
+        SELECT "targetId", version::bigint FROM jsonb_to_recordset(${JSON.stringify(requests)}::text::jsonb)
           AS requests("targetId" integer, version text)
         ON CONFLICT (target_id) DO UPDATE SET version=EXCLUDED.version`);
       if (options.failRegistered) throw new Error("domain metadata rejected");

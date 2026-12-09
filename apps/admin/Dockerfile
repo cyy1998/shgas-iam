@@ -18,7 +18,7 @@ ARG NPM_REGISTRY="https://registry.npmmirror.com"
 ENV COREPACK_NPM_REGISTRY="${NPM_REGISTRY}"
 ENV NPM_CONFIG_REGISTRY="${NPM_REGISTRY}"
 ENV npm_config_registry="${NPM_REGISTRY}"
-RUN corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm --version
+RUN corepack enable && corepack prepare pnpm@12.26.0 --activate && pnpm --version
 
 WORKDIR /app
 COPY .npmrc pnpm-workspace.yaml pnpm-lock.yaml ./

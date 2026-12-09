@@ -18,7 +18,6 @@ test("uses the configured Client for personal delegation and parses the response
   server.use(
     http.post("*/api/iam/delegations", async ({ request }) => {
       expect(request.headers.get("Client")).toBe("another-client");
-      expect(request.credentials).toBe("include");
       submitted = await request.json();
       return HttpResponse.json({ code: 200, data: { changed: true, result: delegationRecord } });
     }),

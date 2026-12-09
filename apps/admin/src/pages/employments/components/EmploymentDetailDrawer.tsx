@@ -29,7 +29,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useBlocker } from "react-router";
 import EmploymentEditForm from "./EmploymentEditForm";
 
@@ -108,8 +108,8 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
         okType: "danger",
         onOk: () => {
           discardConfirmationOpen.current = false;
-          setDirty(false);
           onDiscard();
+          setDirty(false);
         },
         onCancel: () => {
           discardConfirmationOpen.current = false;
@@ -131,9 +131,12 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
   }, [open, dirty, saving]);
 
   const blocker = useBlocker(open && (dirty || saving));
+  const onBlockedNavigation = useEffectEvent((proceed: () => void, reset: () => void) => {
+    confirmDiscard(proceed, reset);
+  });
   useEffect(() => {
-    if (blocker.state === "blocked") confirmDiscard(blocker.proceed, blocker.reset);
-  }, [blocker, confirmDiscard]);
+    if (blocker.state === "blocked") onBlockedNavigation(blocker.proceed, blocker.reset);
+  }, [blocker]);
 
   const loadDetail = useCallback(
     async (errorTitle = "雇佣详情加载失败") => {

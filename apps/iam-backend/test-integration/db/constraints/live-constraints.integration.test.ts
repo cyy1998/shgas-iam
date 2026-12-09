@@ -218,7 +218,7 @@ test("accepts explicit Custom SSO callback endpoints and enforces the storage sh
   };
   await sql`
     INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
-    VALUES ('current', 'Portal', 'fixture-secret', '{}', true, ${JSON.stringify(config)}::jsonb)
+    VALUES ('current', 'Portal', 'fixture-secret', '{}', true, ${JSON.stringify(config)}::text::jsonb)
   `;
 
   for (const value of [
@@ -240,7 +240,7 @@ test("accepts explicit Custom SSO callback endpoints and enforces the storage sh
     { ...config, subjectClaims: [] },
   ]) {
     const failure = await captureRejection(sql`
-      UPDATE client SET sso_config = ${JSON.stringify(value)}::jsonb WHERE client_code = 'current'
+      UPDATE client SET sso_config = ${JSON.stringify(value)}::text::jsonb WHERE client_code = 'current'
     `);
     expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: "client_sso_config_check" });
   }

@@ -1,6 +1,6 @@
 x-official-bun-contexts: &official-bun-contexts
   docker.xuanyuan.run/node:24.22.3-alpine: docker-image://docker.io/library/node:24.22.3-alpine
-  docker.xuanyuan.run/oven/bun:1.4.4-alpine: docker-image://docker.io/oven/bun:1.4.4-alpine
+  docker.xuanyuan.run/oven/bun:1.4.5-alpine: docker-image://docker.io/oven/bun:1.4.5-alpine
 
 x-official-web-contexts: &official-web-contexts
   docker.xuanyuan.run/node:24.22.3-alpine: docker-image://docker.io/library/node:24.22.3-alpine

@@ -1,6 +1,6 @@
+import { getConnInfo } from "@hono/bun";
 import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import type { Context } from "hono";
-import { getConnInfo } from "hono/bun";
 
 export class ClientIpUnavailableError extends Error {
   readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;

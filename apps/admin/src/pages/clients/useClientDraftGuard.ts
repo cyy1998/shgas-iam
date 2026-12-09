@@ -25,8 +25,8 @@ export function useClientDraftGuard(shouldBlock: () => boolean, discard: () => v
       okText: "放弃修改",
       okType: "danger",
       onOk: () => {
-        discardDraft();
         blocker.proceed();
+        discardDraft();
       },
       onCancel: () => blocker.reset(),
     });

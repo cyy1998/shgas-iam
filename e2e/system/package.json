@@ -11,9 +11,9 @@
     "@iam/contracts-core": "workspace:*",
     "@iam/contracts-directory": "workspace:*",
     "bcrypt-ts": "^9.0.3",
-    "drizzle-orm": "1.0.0-rc.2",
-    "ioredis": "^6.0.0",
-    "postgres": "^3.4.9"
+    "drizzle-orm": "1.0.0-rc.6",
+    "ioredis": "^6.1.1",
+    "postgres": "^4.2.0"
   },
   "scripts": {
     "runtime:build-images": "bun src/runtime/cli.ts build-images",
@@ -31,7 +31,7 @@
   "devDependencies": {
     "@iam/backend": "workspace:*",
     "@iam/test-support": "workspace:*",
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "@types/bun": "latest",
     "@typescript/native": "npm:typescript@7.0.2",
     "typescript": "npm:@typescript/typescript6@6.0.2"

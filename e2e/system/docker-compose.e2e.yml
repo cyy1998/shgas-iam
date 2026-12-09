@@ -90,7 +90,7 @@ services:
       context: e2e/system
       dockerfile: docker/e2e-stubs/Dockerfile
       args:
-        BUN_IMAGE: "${IAM_E2E_BUN_IMAGE:-docker.xuanyuan.run/oven/bun:1.4.4-alpine}"
+        BUN_IMAGE: "${IAM_E2E_BUN_IMAGE:-docker.xuanyuan.run/oven/bun:1.4.5-alpine}"
     labels: *labels
     ports: ["127.0.0.1:0:8080"]
     networks:

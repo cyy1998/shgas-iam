@@ -95,6 +95,7 @@ test("edits only mutable fields at full precision, then pauses, resumes and ends
   expect(dialog.queryByLabelText("受托人")).not.toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText("说明"), { target: { value: "延期代办" } });
   fireEvent.click(dialog.getByRole("button", { name: "保存委托" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await screen.findByText("延期代办");
   fireEvent.click(screen.getByRole("button", { name: "暂停" }));
   expect(await screen.findByText("暂停（期间内）")).toBeVisible();

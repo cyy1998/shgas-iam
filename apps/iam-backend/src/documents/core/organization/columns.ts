@@ -10,8 +10,8 @@ import {
 
 export const organizationDocumentRowSelection = {
   ...getColumns(organizationDocuments),
-  attributesPresent: sql<boolean>`${organizationDocuments.customAttributes} IS NOT NULL`,
-  pathJsonNullAbsent: sql<boolean>`${organizationDocuments.path} IS DISTINCT FROM 'null'::jsonb`,
+  attributesPresent: sql<boolean>`CASE WHEN ${organizationDocuments.organizationId} IS NULL THEN NULL ELSE ${organizationDocuments.customAttributes} IS NOT NULL END`,
+  pathJsonNullAbsent: sql<boolean>`CASE WHEN ${organizationDocuments.organizationId} IS NULL THEN NULL ELSE ${organizationDocuments.path} IS DISTINCT FROM 'null'::jsonb END`,
 };
 
 export type OrganizationDocumentRow = typeof organizationDocuments.$inferSelect & {

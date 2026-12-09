@@ -1,5 +1,5 @@
 name: Setup workspace
-description: Install pnpm, Node 24.22.3, Bun 1.4.4, optional Turbo cache, dependencies, and optional Playwright Chromium
+description: Install pnpm, Node 24.22.3, Bun 1.4.5, optional Turbo cache, dependencies, and optional Playwright Chromium
 
 inputs:
   turbo-cache-scope:
@@ -17,7 +17,7 @@ runs:
         cache: pnpm
     - uses: oven-sh/setup-bun@v2
       with:
-        bun-version: "1.4.4"
+        bun-version: "1.4.5"
     - if: ${{ inputs.turbo-cache-scope != '' }}
       uses: actions/cache@v4
       with:

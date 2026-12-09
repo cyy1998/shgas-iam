@@ -1,4 +1,4 @@
-ARG BUN_IMAGE=docker.xuanyuan.run/oven/bun:1.4.4-alpine
+ARG BUN_IMAGE=docker.xuanyuan.run/oven/bun:1.4.5-alpine
 FROM ${BUN_IMAGE}
 WORKDIR /app
 COPY src/stubs/ ./src/stubs/

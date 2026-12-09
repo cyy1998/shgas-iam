@@ -60,7 +60,7 @@ beforeEach(async () => {
     await harness.sql`INSERT INTO organization_document
       (organization_id,schema_version,source_version,search_visible,code,name,type,level,status,is_virtual,is_entity,path,path_codes)
       VALUES (${id},2,1,true,${document.code},${document.name},${document.type},${document.level},${document.status},
-        ${document.isVirtual},${document.isEntity},${JSON.stringify(document.path)}::jsonb,${document.path.map(({ code }) => code)}::text[])`;
+        ${document.isVirtual},${document.isEntity},${JSON.stringify(document.path)}::text::jsonb,${document.path.map(({ code }) => code)}::text[])`;
   }
   await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id,version,status,processed_at)
     VALUES (1,1,'processed',NOW()),(2,1,'processed',NOW())`;

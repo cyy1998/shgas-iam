@@ -260,7 +260,7 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
     return latest;
   };
   try {
-    const identity = await db.execute(
+    const identity = await db.execute<{ database: string; version: number }>(
       sql`select current_database() as database, current_setting('server_version_num')::integer as version`,
     );
     expect(identity[0]?.database).toBe(input.database);

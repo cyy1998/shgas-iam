@@ -105,10 +105,10 @@ function interleaveReads(reader: postgres.Sql, afterSelect: () => Promise<void>)
       get(target, property, receiver) {
         if (property === "unsafe") {
           return (...args: unknown[]) => {
-            const execute = (values: boolean) => {
+            const execute = (mode: "default" | "values" | "raw") => {
               const operation = tail.then(async () => {
                 const pending: ReturnType<typeof client.unsafe> = Reflect.apply(target.unsafe, target, args);
-                const rows = await (values ? pending.values() : pending);
+                const rows = await (mode === "values" ? pending.values() : mode === "raw" ? pending.raw() : pending);
                 if (enabled && rows.command === "SELECT") await afterSelect();
                 return rows;
               });
@@ -120,8 +120,9 @@ function interleaveReads(reader: postgres.Sql, afterSelect: () => Promise<void>)
             return {
               // biome-ignore lint/suspicious/noThenProperty: Preserve postgres-js's intentional lazy thenable query API.
               then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
-                execute(false).then(resolve, reject),
-              values: () => execute(true),
+                execute("default").then(resolve, reject),
+              values: () => execute("values"),
+              raw: () => execute("raw"),
             };
           };
         }

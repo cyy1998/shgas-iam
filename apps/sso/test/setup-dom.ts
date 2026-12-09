@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeEach, vi } from "vitest";
 import { domConfig } from "./dom-config";
 
 const nativeSetImmediate = globalThis.setImmediate;
+const nativeSetTimeout = globalThis.setTimeout;
 configure({ asyncUtilTimeout: 3000 });
 
 beforeEach(() => {
@@ -137,5 +138,9 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => nativeSetImmediate(resolve));
+  await act(async () => {
+    await new Promise<void>((resolve) => nativeSetTimeout(resolve, 0));
+    await new Promise<void>((resolve) => nativeSetImmediate(resolve));
+    await new Promise<void>((resolve) => nativeSetImmediate(resolve));
+  });
 });

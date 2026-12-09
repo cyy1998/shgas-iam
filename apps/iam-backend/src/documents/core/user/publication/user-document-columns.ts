@@ -25,12 +25,12 @@ const { createTime: _createTime, updateTime: _updateTime, ...publicationColumns 
 const { orgPathCodes, roleKeys, ...authoritativeColumns } = publicationColumns;
 export const authoritativeUserDocumentColumns = {
   ...authoritativeColumns,
-  jsonNullsAbsent: sql<boolean>`(
+  jsonNullsAbsent: sql<boolean>`CASE WHEN ${userDocuments.userId} IS NULL THEN NULL ELSE (
     ${userDocuments.customAttributes} IS DISTINCT FROM 'null'::jsonb AND
     ${userDocuments.publicEmployments} IS DISTINCT FROM 'null'::jsonb AND
     ${userDocuments.employmentRoles} IS DISTINCT FROM 'null'::jsonb AND
     ${userDocuments.responsibilityTargetOrgAttrs} IS DISTINCT FROM 'null'::jsonb
-  )`.as("json_nulls_absent"),
+  ) END`.as("json_nulls_absent"),
 };
 
 export const publishedUserDocumentColumns = { ...authoritativeUserDocumentColumns, orgPathCodes, roleKeys };
