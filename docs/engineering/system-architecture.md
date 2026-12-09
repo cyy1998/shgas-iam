@@ -34,18 +34,19 @@ Admin 的业务入口仅使用 tRPC。容器在本地端口 30001 检查 `/ready
 
 ## 数据权威来源与恢复责任
 
-| 数据或状态                           | 权威来源                                     | 恢复责任                                               |
-| ------------------------------------ | -------------------------------------------- | ------------------------------------------------------ |
-| 用户、任职、组织、角色、Client       | PostgreSQL 业务表                            | 业务入口维护源事实                                     |
-| User Document / Subject Facts        | PostgreSQL Document、Outbox 与 Rebuild State | Worker 重建发布，Facts 缓存未命中时从已发布文档加载    |
-| Organization Document                | PostgreSQL Outbox、Rebuild State、文档与墓碑 | 独立读模型与 Worker 恢复两阶段工作                     |
-| UserSession、ClientSession、登录限制 | Redis 实时状态                               | Session Kernel / Login Restriction；丢失不可从审计重建 |
-| Subject Access                       | PostgreSQL 账号状态、删除标记与访问版本      | 账号写入在事务内更新事实，提交后尽力使 Redis 缓存失效  |
-| Client Snapshot 与通用 Client 缓存   | PostgreSQL Client 配置与凭据                 | 写入提交后尽力失效，未命中或 Redis 读取故障时回源      |
-| 重建队列                             | PostgreSQL 持久待处理事实                    | 队列仅负责唤醒，repair 补偿丢失唤醒                    |
-| 业务审计                             | PostgreSQL 审计表                            | 各业务入口按审计契约写入                               |
-| 运行日志                             | 应用 stdout/stderr                           | 外部统一监控平台负责采集、存储、展示与告警             |
-| Gateway 配置                         | 调用方 YAML、APISIX/etcd 生效配置            | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复       |
+| 数据或状态                              | 权威来源                                     | 恢复责任                                                        |
+| --------------------------------------- | -------------------------------------------- | --------------------------------------------------------------- |
+| 用户、任职、组织、角色、Client          | PostgreSQL 业务表                            | 业务入口维护源事实                                              |
+| User Document / Subject Facts           | PostgreSQL Document、Outbox 与 Rebuild State | Worker 重建发布，Facts 缓存未命中时从已发布文档加载             |
+| Organization Document                   | PostgreSQL Outbox、Rebuild State、文档与墓碑 | 独立读模型与 Worker 恢复两阶段工作                              |
+| UserSession、ClientSession、登录限制    | Redis 实时状态                               | Session Kernel / Login Restriction；丢失不可从审计重建          |
+| Subject Access                          | PostgreSQL 账号状态、删除标记与访问版本      | 账号写入在事务内更新事实，提交后尽力使 Redis 缓存失效           |
+| Client Snapshot 与通用 Client 缓存      | PostgreSQL Client 配置与凭据                 | 写入提交后尽力失效，未命中或 Redis 读取故障时回源               |
+| 动态系统配置（`system_config_section`） | PostgreSQL 系统配置区段表                    | 写入提交后尽力失效（默认 30 秒 TTL），未命中或 Redis 故障时回源 |
+| 重建队列                                | PostgreSQL 持久待处理事实                    | 队列仅负责唤醒，repair 补偿丢失唤醒                             |
+| 业务审计                                | PostgreSQL 审计表                            | 各业务入口按审计契约写入                                        |
+| 运行日志                                | 应用 stdout/stderr                           | 外部统一监控平台负责采集、存储、展示与告警                      |
+| Gateway 配置                            | 调用方 YAML、APISIX/etcd 生效配置            | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复                |
 
 Redis 保存会话、登录限制与限流等短期运行状态。登录态丢失后须重新认证。Subject Access、Client 和 Subject Facts 可在缓存未命中或读取失败时从各自的 PostgreSQL 事实加载。参见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。
 

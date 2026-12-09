@@ -118,7 +118,9 @@
 
 ## 读取缓存异常
 
-账号事实、Client 配置与凭据、Subject Facts 在 Redis 读取失败或缓存缺失时从 PostgreSQL 加载。提交后失效失败或在途读取回填旧值时，等待缓存到期后经受控入口复核。账号访问缓存默认 15 秒，Client 与 Subject Facts 缓存为 30 秒。
+账号事实、Client 配置与凭据、Subject Facts 与动态系统配置（`system_config_section`）在 Redis 读取失败或缓存缺失时从 PostgreSQL 加载。提交后失效失败或在途读取回填旧值时，等待缓存到期后经受控入口复核。账号访问缓存默认 15 秒，Client、Subject Facts 与动态系统配置缓存（`system-config:v1:section:*`）为 30 秒。
+
+- **升级核对**：原通过环境变量覆写的登录锁定、短信挑战/限流、人机校验阈值与开关、全局会话有效期、随机密码长度及供应商注册参数已迁入 `system_config_section`（迁移自动预置默认值，其中 `human_verification.capEnabled` 默认为 `true`）。升级执行数据库迁移后，由完整管理员在 `/iam-admin/system-config` 核对并同步既有生产自定义值。
 
 - **账号访问**。核对 PostgreSQL 的账号状态和访问版本。旧格式或旧版本会话应重新登录。账号状态正常但仍无法交付资料时，按[数据维护](data-maintenance.md)核验已发布 User Document。
 - **Client 配置或凭据**。核对已提交配置，再经受限协议或 Internal API 入口验证当前配置与凭据。轮换后核对旧凭据已失效。
