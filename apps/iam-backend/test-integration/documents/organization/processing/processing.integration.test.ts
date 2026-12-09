@@ -423,6 +423,77 @@ test("Organization Document and processed status roll back together when complet
   });
 });
 
+test("multi-target batch completion trigger failure rolls back all documents without binary fallback", async () => {
+  await seedOrganization(harness.db, { id: 1, orgCode: "ROOT-1", orgName: "One" });
+  await seedOrganization(harness.db, { id: 2, orgCode: "ROOT-2", orgName: "Two" });
+  const { processor, sourceJobs, rebuildJobs } = createOrganizationDocumentTestRuntime(harness.db);
+  await processor.backfillAllOrganizations();
+  for (const payload of sourceJobs) await processor.processOutbox(payload);
+  await harness.sql.unsafe(`CREATE FUNCTION reject_batch_org_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.status='processed' THEN
+        RAISE EXCEPTION 'controlled batch completion failure' USING ERRCODE='23514';
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await harness.sql.unsafe(`CREATE TRIGGER reject_batch_org_completion BEFORE UPDATE
+    ON organization_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_batch_org_completion()`);
+  let transactions = 0;
+  const countingDb = new Proxy(harness.db, {
+    get(target, key, receiver) {
+      if (key === "transaction")
+        return (...args: Parameters<typeof target.transaction>) => {
+          transactions += 1;
+          return target.transaction(...args);
+        };
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const counted = createOrganizationDocumentTestRuntime(countingDb);
+  try {
+    const outcome = await observePublication(counted.processor.processRebuildBatch(rebuildJobs, 10));
+    expect(outcome.error).toBeInstanceOf(AggregateError);
+    expect(transactions).toBe(2);
+    const docs = await harness.sql`SELECT organization_id FROM organization_document ORDER BY organization_id`;
+    const states =
+      await harness.sql`SELECT organization_id, status, processing_token FROM organization_document_rebuild_state ORDER BY organization_id`;
+    expect([...docs]).toEqual([]);
+    expect([...states]).toEqual([
+      { organization_id: 1, status: "failed", processing_token: null },
+      { organization_id: 2, status: "failed", processing_token: null },
+    ]);
+  } finally {
+    await harness.sql.unsafe("DROP TRIGGER reject_batch_org_completion ON organization_document_rebuild_state");
+    await harness.sql.unsafe("DROP FUNCTION reject_batch_org_completion()");
+  }
+});
+
+test("multi-target lockAndPublishMany isolates a retained newer document while publishing healthy siblings", async () => {
+  await seedOrganization(harness.db, { id: 1, orgCode: "ROOT-1", orgName: "One" });
+  await seedOrganization(harness.db, { id: 2, orgCode: "ROOT-2", orgName: "Two" });
+  const { processor, sourceJobs, rebuildJobs } = createOrganizationDocumentTestRuntime(harness.db);
+  await processor.backfillAllOrganizations();
+  for (const payload of sourceJobs) await processor.processOutbox(payload);
+  await harness.sql`INSERT INTO organization_document (
+    organization_id, schema_version, source_version, search_visible, rebuilt_at, code, name, type, level, status, is_virtual, is_entity, path, path_codes
+  ) VALUES (2, 2, 99, true, NOW(), 'ROOT-2', 'Retained', 'company', 1, 1, false, true,
+    '[{"code":"ROOT-2","name":"Retained","type":"company","level":1,"distanceToTarget":0}]'::jsonb, ARRAY['ROOT-2'])`;
+  const outcome = await observePublication(processor.processRebuildBatch(rebuildJobs, 10));
+  expect(outcome.error).toBeInstanceOf(AggregateError);
+  const docs =
+    await harness.sql`SELECT organization_id, source_version, name FROM organization_document ORDER BY organization_id`;
+  const states =
+    await harness.sql`SELECT organization_id, status FROM organization_document_rebuild_state ORDER BY organization_id`;
+  expect([...docs]).toEqual([
+    { organization_id: 1, source_version: "1", name: "One" },
+    { organization_id: 2, source_version: "99", name: "Retained" },
+  ]);
+  expect([...states]).toEqual([
+    { organization_id: 1, status: "processed" },
+    { organization_id: 2, status: "failed" },
+  ]);
+});
+
 async function readyWork(lockTimeoutMs?: number) {
   await seedOrganization(harness.db, { id: 1, orgCode: "ROOT", orgName: "Before" });
   const { processor, sourceJobs, rebuildJobs } = createOrganizationDocumentTestRuntime(harness.db, lockTimeoutMs);

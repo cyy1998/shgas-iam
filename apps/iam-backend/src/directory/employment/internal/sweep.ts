@@ -101,6 +101,7 @@ export function createSweep(
             );
           }
         }
+        if (candidates.length < pageSize) break;
         afterId = last.id;
       }
     }

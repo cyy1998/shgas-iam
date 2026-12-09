@@ -100,6 +100,108 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
       .returning({ organizationId: organizationDocuments.organizationId });
     return stored.map(({ organizationId }) => organizationId);
   }
+
+  async function lockAndPublishDocuments(
+    tx: DbTransaction,
+    prepared: readonly PreparedDocumentPublication<Publication>[],
+  ) {
+    if (!prepared.length) return { eligibleIds: [], publishedIds: [] };
+    const ids = prepared.map(({ targetId }) => targetId);
+    const payloadRows = prepared.map((candidate) => {
+      const { document } = candidate;
+      const values = "values" in document ? document.values : prepareValues(document.document);
+      return {
+        organization_id: candidate.targetId,
+        version: candidate.version,
+        processing_token: candidate.processingToken,
+        schema_version: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
+        rebuilt_at: candidate.rebuiltAt.toISOString(),
+        search_visible: values.searchVisible,
+        code: values.code,
+        name: values.name,
+        type: values.type,
+        level: values.level,
+        status: values.status,
+        is_virtual: values.isVirtual,
+        is_entity: values.isEntity,
+        ...(values.path === null ? {} : { path: values.path }),
+        ...(values.customAttributes === null ? {} : { custom_attributes: values.customAttributes }),
+        path_codes: values.pathCodes,
+      };
+    });
+    const rows = await tx.execute<{ targetId: number; published: boolean }>(sql`WITH locked AS MATERIALIZED (
+      SELECT ${organizationDocumentRebuildStates.organizationId} AS target_id,
+        ${organizationDocumentRebuildStates.version},
+        ${organizationDocumentRebuildStates.status},
+        ${organizationDocumentRebuildStates.processingToken} AS processing_token
+      FROM ${organizationDocumentRebuildStates}
+      WHERE ${organizationDocumentRebuildStates.organizationId} = ANY(${sql.param(ids)}::integer[])
+      ORDER BY ${organizationDocumentRebuildStates.organizationId}
+      FOR UPDATE OF ${organizationDocumentRebuildStates}
+    ), payload AS (
+      SELECT * FROM jsonb_to_recordset(${JSON.stringify(payloadRows)}::text::jsonb) AS v(
+        organization_id integer,
+        version bigint,
+        processing_token uuid,
+        schema_version integer,
+        rebuilt_at timestamp,
+        search_visible boolean,
+        code text,
+        name text,
+        type text,
+        level integer,
+        status integer,
+        is_virtual boolean,
+        is_entity boolean,
+        path jsonb,
+        custom_attributes jsonb,
+        path_codes text[]
+      )
+    ), eligible AS MATERIALIZED (
+      SELECT p.*
+      FROM payload p
+      INNER JOIN locked l
+        ON l.target_id = p.organization_id
+        AND l.status = 'processing'
+        AND l.version = p.version
+        AND l.processing_token = p.processing_token
+    ), published AS (
+      INSERT INTO ${organizationDocuments} (
+        organization_id, source_version, schema_version, search_visible, rebuilt_at,
+        code, name, type, level, status, is_virtual, is_entity, path, custom_attributes, path_codes
+      )
+      SELECT
+        organization_id, version, schema_version, search_visible, rebuilt_at,
+        code, name, type, level, status, is_virtual, is_entity, path, custom_attributes, path_codes
+      FROM eligible
+      ORDER BY organization_id
+      ON CONFLICT (organization_id) DO UPDATE SET
+        source_version = excluded.source_version,
+        schema_version = excluded.schema_version,
+        code = excluded.code,
+        name = excluded.name,
+        type = excluded.type,
+        level = excluded.level,
+        status = excluded.status,
+        is_virtual = excluded.is_virtual,
+        is_entity = excluded.is_entity,
+        path = excluded.path,
+        custom_attributes = excluded.custom_attributes,
+        path_codes = excluded.path_codes,
+        search_visible = excluded.search_visible,
+        rebuilt_at = excluded.rebuilt_at
+      WHERE ${organizationDocuments.sourceVersion} <= excluded.source_version
+      RETURNING organization_id
+    )
+    SELECT e.organization_id AS "targetId", (p.organization_id IS NOT NULL) AS published
+    FROM eligible e
+    LEFT JOIN published p ON p.organization_id = e.organization_id
+    ORDER BY e.organization_id`);
+    return {
+      eligibleIds: rows.map(({ targetId }) => targetId),
+      publishedIds: rows.filter(({ published }) => published).map(({ targetId }) => targetId),
+    };
+  }
   const processor = createDocumentUpdateProcessor<z.infer<typeof OrganizationDocumentOutboxSourceSchema>, Publication>({
     db: input.db,
     clock: input.clock,
@@ -150,24 +252,26 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
     build: async (targetId) => ({ document: await readOrganizationDocumentSourceSnapshot(input.db, targetId) }),
     async buildMany(tx, requests) {
       const reader = createOrganizationDocumentSourceReader(tx);
-      const results: DocumentBuildResult<Publication>[] = [];
-      for (const request of requests) {
+      const documents = await reader.readDocuments(requests.map(({ targetId }) => targetId));
+      return requests.map((request): DocumentBuildResult<Publication> => {
+        const result = documents.get(request.targetId);
+        if (!result) throw new Error("Organization Document batch read coverage mismatch");
+        if (result.status === "failed") return { ...request, status: "failed", error: result.error };
         try {
-          const document = await reader.readDocument(request.targetId);
-          results.push({ ...request, status: "built", document: { values: prepareValues(document) } });
+          return { ...request, status: "built", document: { values: prepareValues(result.document) } };
         } catch (error) {
           if (!(error instanceof OrganizationDocumentSourceIntegrityError) && !(error instanceof z.ZodError))
             throw error;
-          results.push({ ...request, status: "failed", error });
+          return { ...request, status: "failed", error };
         }
-      }
-      return results;
+      });
     },
     async publish(tx, prepared) {
       const written = await publishDocuments(tx, [prepared]);
       if (written.length !== 1) throw new Error("Organization Document publication is older than stored version");
     },
     publishMany: publishDocuments,
+    lockAndPublishMany: lockAndPublishDocuments,
     publicationPayload: (publication) =>
       "values" in publication ? publication.values : prepareValues(publication.document),
     jobProducer: {
