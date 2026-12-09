@@ -2,7 +2,7 @@ import RolesPage from "@admin/pages/roles";
 import type { RoleDetailVo, RoleSearchParams } from "@admin/services/role";
 import { ClientStatus, RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
 import { describe, expect, it } from "vitest";
-import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
+import { confirmModal, selectAntdOption, submitModal } from "~admin/test/mocks/factories";
 import { mockAdminRpc, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
@@ -109,13 +109,12 @@ it("corrects a rejected Global Composite Role creation without losing form choic
   await user.click(code);
   await user.paste("global:reviewer");
   fill(form.getByRole("textbox", { name: "角色名称" }), "审核职责");
-  const submit = form.getByRole("button", { name: /确\s*定/ });
-  fireEvent.click(submit);
+  await submitModal(form);
   expect(await screen.findByText("角色编码已存在")).toBeVisible();
   expect(form.queryByRole("combobox", { name: "所属应用" })).not.toBeInTheDocument();
   expect(form.getByRole("textbox", { name: "角色名称" })).toHaveValue("审核职责");
   fill(code, "review-duty");
-  fireEvent.click(submit);
+  await submitModal(form);
   await screen.findByRole("row", { name: /global:review-duty.*详情/ });
   const detail = within(await screen.findByRole("region", { name: "基本信息" }));
   expect(detail.getByText("组合角色", { exact: true })).toBeVisible();
@@ -211,11 +210,11 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
     }),
   );
   expect(direct.getByText(/启用后/)).toBeInTheDocument();
-  const save = () => fireEvent.click(drawer.getByRole("button", { name: /保\s*存/ }));
-  save();
+  const save = () => submitModal(drawer, /^保\s*存$/);
+  await save();
   expect(await screen.findByText("角色包含关系不能形成循环")).toBeVisible();
   expect(direct.getByRole("button", { name: /移除.*工单审核/ })).toBeVisible();
-  save();
+  await save();
   await waitFor(() => expect(direct.queryByRole("combobox", { name: "添加直接成员" })).not.toBeInTheDocument());
   const persisted = within(await drawer.findByRole("region", { name: "直接成员" }));
   expect(await persisted.findByText("工单审核", { exact: true })).toBeVisible();
@@ -365,8 +364,10 @@ describe("Role mutations", () => {
     const { user } = await page();
     for (const changed of [false, true]) {
       const requests = mutation("updateStatus", changed);
-      await user.hover(screen.getByRole("button", { name: "状态" }));
-      await user.click(await screen.findByRole("menuitem", { name: "切为「暂停」" }));
+      const statusButton = screen.getByRole("button", { name: "状态" });
+      await user.hover(statusButton);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "切为「暂停」" }));
+      await user.unhover(statusButton);
       expect(await screen.findByText(changed ? "状态已更新" : "无需修改")).toBeVisible();
       await waitFor(() => expect(screen.queryByRole("menuitem", { name: "切为「暂停」" })).not.toBeInTheDocument());
       expect(requests).toHaveLength(1);

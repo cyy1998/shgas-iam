@@ -1,7 +1,7 @@
 import EmploymentsPage from "@admin/pages/employments";
 import { EmploymentStatus, getEmploymentDate } from "@iam/contracts-core";
 import { expect, it, vi } from "vitest";
-import { confirmModal } from "~admin/test/mocks/factories";
+import { confirmModal, submitModal } from "~admin/test/mocks/factories";
 import {
   adminEmploymentSearchResult,
   adminUserSearchResult,
@@ -179,11 +179,11 @@ it("validates and retries a transfer across granted roots", async () => {
   expect(await form.findByText("新任职截止日须晚于转岗当天")).toBeVisible();
   expect(rpc.collectMutationRequests()).toEqual([]);
   fill(date, "2090-04-01");
-  fireEvent.click(submit);
+  await submitModal(form);
   expect(await screen.findByText("用户已停用，不能新增任职或转岗")).toBeVisible();
   expect(date).toHaveValue("2090-04-01");
   expect(rpc.collectMutationRequests()).toHaveLength(1);
-  fireEvent.click(submit);
+  await submitModal(form);
   await waitFor(() => expect(drawer.getByRole("button", { name: /转\s*岗/ })).toBeDisabled());
   expect(rpc.collectMutationRequests()).toHaveLength(2);
   expect(rpc.collectMutationRequests().slice(-1)).toMatchObject([
@@ -248,13 +248,13 @@ it("loads scoped audit history on demand and keeps the description draft through
   expect(await screen.findByText("无需修改")).toBeVisible();
   await edit();
   fill(note(), "拒绝保存");
-  await user.click(drawer.getByRole("button", { name: /^保\s*存$/ }));
+  await submitModal(drawer, /^保\s*存$/);
   expect(await screen.findByText("备注修改被拒绝")).toBeVisible();
   expect(note()).toHaveValue("拒绝保存");
   expect(rpc.requests.filter(({ procedure }) => procedure === "admin.employment.detail")).toHaveLength(2);
   expect(rpc.collectMutationRequests()).toHaveLength(2);
   fill(note(), "  更新任职备注  ");
-  await user.click(drawer.getByRole("button", { name: /^保\s*存$/ }));
+  await submitModal(drawer, /^保\s*存$/);
   await waitFor(() => expect(drawer.getByText("更新任职备注", { selector: ":not(textarea)" })).toBeVisible());
   expect(rpc.collectMutationRequests().slice(-1)).toMatchObject([
     { procedure: "admin.employment.update", input: { id: 42, data: { description: "  更新任职备注  " } } },
@@ -337,13 +337,12 @@ it("retains a cleared creation draft after rejection and refreshes committed cre
   await user.click(form.getByPlaceholderText("开始日"));
   fireEvent.click(await screen.findByText("清空开始日"));
   fill(form.getByRole("textbox", { name: "备注" }), "保留备注");
-  const submit = form.getByRole("button", { name: /确\s*定/ });
-  fireEvent.click(submit);
+  await submitModal(form);
   expect(await screen.findByText("用户已停用，不能新增任职或转岗")).toBeVisible();
   expect(form.getByRole("textbox", { name: "备注" })).toHaveValue("保留备注");
   expect(form.getByPlaceholderText("开始日")).toHaveValue("");
   expect(rpc.collectMutationRequests()).toHaveLength(1);
-  fireEvent.click(submit);
+  await submitModal(form);
   expect(await screen.findByRole("cell", { name: /新任职用户/ })).toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual(

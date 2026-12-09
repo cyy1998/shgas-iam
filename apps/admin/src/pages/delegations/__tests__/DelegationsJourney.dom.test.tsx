@@ -1,7 +1,7 @@
 import DelegationsPage from "@admin/pages/delegations";
 import type { DelegationVo } from "@admin/services/delegation";
 import { afterEach, expect, it, vi } from "vitest";
-import { fillField, selectAntdOption } from "~admin/test/mocks/factories";
+import { fillField, selectAntdOption, submitModal } from "~admin/test/mocks/factories";
 import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
@@ -142,13 +142,12 @@ it("retains a conflicting draft and preserves exact period values when retrying 
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.queryByRole("combobox")).not.toBeInTheDocument();
   const note = dialog.getByLabelText("说明");
-  const save = dialog.getByRole("button", { name: /确\s*定/ });
   fillField(note, "仅改说明");
-  fireEvent.click(save);
+  await submitModal(dialog);
   expect(await screen.findByText("委托期间冲突")).toBeVisible();
   expect(note).toHaveValue("仅改说明");
   expect(inputs("update")).toHaveLength(1);
-  fireEvent.click(save);
+  await submitModal(dialog);
   expect(await screen.findByRole("cell", { name: "仅改说明" })).toBeVisible();
   expect(inputs("update")).toEqual(
     Array.from({ length: 2 }, () => ({

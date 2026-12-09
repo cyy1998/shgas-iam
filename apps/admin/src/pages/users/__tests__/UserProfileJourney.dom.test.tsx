@@ -1,6 +1,6 @@
 import { UserStatus, UserType } from "@iam/contracts-core";
 import { expect, it } from "vitest";
-import { confirmModal, fillField, findModal, selectAntdOption } from "~admin/test/mocks/factories";
+import { confirmModal, fillField, findModal, selectAntdOption, submitModal } from "~admin/test/mocks/factories";
 import { adminUserDetail } from "~admin/test/mocks/fixtures";
 import { rpcFailure } from "~admin/test/mocks/rpc";
 import { fireEvent, screen, waitFor } from "~admin/test/render";
@@ -85,14 +85,14 @@ it("validates user identity, retains a conflict and preserves the explicit passw
   const form = await findModal("新建用户");
   const userInput = form.getByRole("textbox", { name: "用户名" });
   const nameInput = form.getByRole("textbox", { name: "姓名" });
-  const save = () => fireEvent.click(form.getByRole("button", { name: /确\s*定/ }));
+  const save = () => submitModal(form);
   for (const [username, name, usernameError, nameError] of [
     ["   ", "   ", "请输入用户名", "请输入姓名"],
     ["U".repeat(65), "N".repeat(65), "用户名最多64个字符", "姓名最多64个字符"],
   ]) {
     fillField(userInput, username);
     fillField(nameInput, name);
-    save();
+    await save();
     expect(await form.findByText(usernameError)).toBeVisible();
     expect(await form.findByText(nameError)).toBeVisible();
     expect(calls("admin.user.create")).toEqual([]);
@@ -101,11 +101,11 @@ it("validates user identity, retains a conflict and preserves the explicit passw
   fillField(nameInput, "  新用户  ");
   fillField(form.getByLabelText("初始密码"), "  Secret123  ");
   await selectAntdOption(form.getAllByRole("combobox")[0], UserType.Formal);
-  save();
+  await save();
   expect(await screen.findByText("用户名已存在")).toBeVisible();
   expect(screen.queryByText("创建成功")).not.toBeInTheDocument();
   expect(calls("admin.user.create")).toHaveLength(1);
-  save();
+  await save();
   expect(await screen.findByText("创建成功")).toBeVisible();
   expect(screen.queryByText("用户创建成功 — 初始密码")).not.toBeInTheDocument();
   const input = {
