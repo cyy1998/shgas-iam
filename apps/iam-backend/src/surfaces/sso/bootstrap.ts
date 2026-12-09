@@ -1,4 +1,5 @@
 import process from "node:process";
+import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import {
   createSubjectFactsLoggerObservability,
@@ -123,12 +124,13 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
   return runWithCleanupOnError(createApplication, close, "SSO API startup and cleanup failed");
 
   function createApplication() {
+    const systemConfig = createSystemConfigReader({ db, redis, logger });
     const { kernel, operations } = createSubjectAccessSessionStack({
       db,
       redis,
       logger,
       ttlSeconds: env.subjectAccessCacheTtlSeconds,
-      sessionKernel: env.sessionKernel,
+      sessionKernel: { ...env.sessionKernel, readSessionTtls: () => systemConfig.readSection("session") },
     });
     const subjectFacts = createSubjectFactsReader({
       db,

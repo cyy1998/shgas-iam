@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { CustomError } from "@backend/platform/runtime/errors";
 import { AuthErrorCode, type ImageCaptchaAnswer } from "@iam/contracts-auth";
 import { BAD_REQUEST, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
-import type { HumanVerificationContext } from "./human-verification.type";
+import type { HumanVerificationConfig, HumanVerificationContext } from "./human-verification.type";
 import type { HumanVerificationAction } from "./human-verification-action";
 import { renderImageCaptcha } from "./image-captcha.renderer";
 
@@ -46,18 +46,22 @@ if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
 return redis.call("DEL", KEYS[1])
 `;
 
+type ImageCaptchaPolicy = Pick<
+  HumanVerificationConfig,
+  "capEnabled" | "imageCaptchaEnabled" | "imageCaptchaIpRateLimit"
+>;
+
 type ImageCaptchaDeps = {
   redis: {
     eval(script: string, keyCount: number, ...keysAndArgs: Array<string | number>): Promise<unknown>;
   };
   clock: { now: () => number };
-  enabled: boolean;
+  readConfig: () => Promise<ImageCaptchaPolicy>;
   secret: string;
   render?: typeof renderImageCaptcha;
   challengeTtlMs?: number;
   ticketTtlMs?: number;
   proofTtlMs?: number;
-  ipRateLimit?: number;
 };
 
 function expiredTicket() {
@@ -76,10 +80,14 @@ class ImageCaptchaCooldownError extends CustomError {
   }
 }
 
+function enabled(config: ImageCaptchaPolicy) {
+  return config.capEnabled && config.imageCaptchaEnabled;
+}
+
 const randomToken = () => randomBytes(32).toString("base64url");
 
 export function createImageCaptchaService(deps: ImageCaptchaDeps) {
-  const { challengeTtlMs = 120_000, ticketTtlMs = 300_000, proofTtlMs = 60_000, ipRateLimit = 120 } = deps;
+  const { challengeTtlMs = 120_000, ticketTtlMs = 300_000, proofTtlMs = 60_000 } = deps;
 
   function digest(purpose: string, value: string) {
     return createHmac("sha256", deps.secret).update(purpose).update("\0").update(value).digest("base64url");
@@ -91,16 +99,20 @@ export function createImageCaptchaService(deps: ImageCaptchaDeps) {
     return digest("image-captcha-operation", JSON.stringify(operation));
   }
 
-  function issueTicket(action: HumanVerificationAction, context: HumanVerificationContext) {
-    if (!deps.enabled || !context.subject) return undefined;
+  async function issueTicket(
+    action: HumanVerificationAction,
+    context: HumanVerificationContext,
+    config?: ImageCaptchaPolicy,
+  ) {
+    if (!context.subject || !enabled(config ?? (await deps.readConfig()))) return undefined;
     const payload = `${randomToken()}.${bindingFor(action, context)}.${deps.clock.now() + ticketTtlMs}`;
     return `${payload}.${digest("image-captcha-ticket", payload)}`;
   }
 
-  function readTicket(ticket: string, graceMs = 0) {
+  function readTicket(ticket: string, config: ImageCaptchaPolicy, graceMs = 0) {
     const [id, binding, expiry, signature, extra] = ticket.split(".");
     if (
-      !deps.enabled ||
+      !enabled(config) ||
       extra !== undefined ||
       !id ||
       !binding ||
@@ -118,10 +130,15 @@ export function createImageCaptchaService(deps: ImageCaptchaDeps) {
     return { id, binding };
   }
 
-  async function enforceRate(kind: "issue" | "answer", binding: string, ip?: string) {
+  async function enforceRate(
+    kind: "issue" | "answer",
+    binding: string,
+    ip: string | undefined,
+    config: ImageCaptchaPolicy,
+  ) {
     const source = digest("image-captcha-source", ip ?? "");
     const bindingLimit = kind === "issue" ? [10, 60_000] : [1, 1000];
-    const sourceLimit = kind === "issue" ? [ipRateLimit, 60_000] : [180, 60_000];
+    const sourceLimit = kind === "issue" ? [config.imageCaptchaIpRateLimit, 60_000] : [180, 60_000];
     const remaining = await deps.redis.eval(
       takeRateSlot,
       2,
@@ -135,8 +152,9 @@ export function createImageCaptchaService(deps: ImageCaptchaDeps) {
   }
 
   async function createChallenge(ticket: string, ip?: string) {
-    const { id, binding } = readTicket(ticket);
-    await enforceRate("issue", binding, ip);
+    const config = await deps.readConfig();
+    const { id, binding } = readTicket(ticket, config);
+    await enforceRate("issue", binding, ip, config);
     const challengeId = randomToken();
     const { answer, imageBase64 } = (deps.render ?? renderImageCaptcha)();
     const replaced = await deps.redis.eval(
@@ -157,8 +175,9 @@ export function createImageCaptchaService(deps: ImageCaptchaDeps) {
     answer: string,
     ip?: string,
   ): Promise<ImageCaptchaAnswer> {
-    const { id, binding } = readTicket(ticket, challengeTtlMs);
-    await enforceRate("answer", binding, ip);
+    const config = await deps.readConfig();
+    const { id, binding } = readTicket(ticket, config, challengeTtlMs);
+    await enforceRate("answer", binding, ip, config);
     const proof = randomToken();
     const result = await deps.redis.eval(
       checkAnswer,
@@ -178,9 +197,13 @@ export function createImageCaptchaService(deps: ImageCaptchaDeps) {
     throw new Error("Invalid image CAPTCHA answer state");
   }
 
-  async function verifyProof(action: HumanVerificationAction, context: HumanVerificationContext) {
+  async function verifyProof(
+    action: HumanVerificationAction,
+    context: HumanVerificationContext,
+    config?: ImageCaptchaPolicy,
+  ) {
     const proof = context.imageCaptchaProof;
-    if (!deps.enabled || !proof || !TOKEN.test(proof) || !context.subject) return false;
+    if (!proof || !TOKEN.test(proof) || !context.subject || !enabled(config ?? (await deps.readConfig()))) return false;
     const consumed = await deps.redis.eval(
       consumeProof,
       1,

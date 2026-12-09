@@ -1,3 +1,4 @@
+import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
 import {
@@ -164,6 +165,10 @@ function createAuthApiRoutes(options: {
   const { env, db, logger, redis, smsChallengeRedis, integrationFetch, userDocumentJobProducer } = options;
   const clock = createRuntimeClock();
   const random = createRuntimeRandom();
+  const systemConfig = createSystemConfigReader({ db, redis, logger });
+  const readSessionTtls = () => systemConfig.readSection("session");
+  const readSmsPolicy = () => systemConfig.readSection("sms_challenge");
+  const readHumanVerification = () => systemConfig.readSection("human_verification");
   const cap = createCapClient({ redis, clock });
   const { sms: smsConfig, wechat: wechatConfig } = env.integrations;
   const sms = createSmsClient({
@@ -203,7 +208,7 @@ function createAuthApiRoutes(options: {
     redis,
     logger,
     ttlSeconds: env.subjectAccessCacheTtlSeconds,
-    sessionKernel: env.sessionKernel,
+    sessionKernel: { ...env.sessionKernel, readSessionTtls },
   });
   const clientService = createGenericClientRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
   const clientSnapshots = createClientSnapshotRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
@@ -212,22 +217,18 @@ function createAuthApiRoutes(options: {
     redis: smsChallengeRedis,
     sender: sms,
     config: env.smsChallenge,
+    readPolicy: readSmsPolicy,
   });
 
   const humanRiskService = createHumanRiskService({
     redis,
-    config: {
-      capEnabled: env.cap.enabled,
-      windowSeconds: env.humanVerification.windowSeconds,
-      loginFailureThreshold: env.humanVerification.loginFailureThreshold,
-      lookupThreshold: env.humanVerification.lookupThreshold,
-    },
+    readConfig: readHumanVerification,
   });
 
   const imageCaptcha = createImageCaptchaService({
     redis,
     clock,
-    enabled: env.cap.enabled && env.humanVerification.imageCaptchaEnabled,
+    readConfig: readHumanVerification,
     secret: env.cap.secret,
     ...env.imageCaptcha,
   });
@@ -237,15 +238,8 @@ function createAuthApiRoutes(options: {
     redis,
     logger,
     riskService: humanRiskService,
-    config: {
-      capEnabled: env.cap.enabled,
-      siteKey: env.cap.siteKey,
-      secret: env.cap.secret,
-      challengeTtlMs: env.cap.challengeTtlMs,
-      challengeCount: env.cap.challengeCount,
-      challengeDifficulty: env.cap.challengeDifficulty,
-      tokenTtlSeconds: env.cap.tokenTtlSeconds,
-    },
+    config: env.cap,
+    readConfig: readHumanVerification,
   });
 
   const userDocumentQuery = createUserLoginQuery(db);
@@ -297,11 +291,14 @@ function createAuthApiRoutes(options: {
   const loginRestriction = createLoginRestriction({
     clock,
     random,
-    failureThreshold: env.loginRestriction.failureThreshold,
-    store: createRedisLoginRestrictionStore({ redis, ...env.loginRestriction }),
+    readConfig: () => systemConfig.readSection("login_restriction"),
+    store: createRedisLoginRestrictionStore({ redis }),
   });
   const loginCredentialParser = createLoginCredentialParser({ nonceStore: redis, config: env.loginCredential });
-  const smsSendRateLimit = createSmsSendRateLimit(smsChallengeRedis, env.smsSendRateLimit);
+  const smsSendRateLimit = createSmsSendRateLimit(smsChallengeRedis, async () => {
+    const { sendIpRateLimit, sendIpWindowMs } = await readSmsPolicy();
+    return { limit: sendIpRateLimit, windowMs: sendIpWindowMs };
+  });
 
   const retryAfterSeconds = env.sso.projectionRetryAfterSeconds;
   const clients = clientSnapshots.client;
@@ -314,7 +311,7 @@ function createAuthApiRoutes(options: {
   });
   const principalSessions = createUserSessionAuthenticationAdapter(kernel, operations);
   const config = {
-    userSessionTtlSeconds: env.sessionKernel.userSessionTtlSeconds,
+    readSessionTtls,
     cookieSecure: env.sso.cookieSecure,
   };
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
@@ -372,7 +369,7 @@ function createAuthApiRoutes(options: {
     recoveryRateLimit,
     publicSourceIp,
     logger,
-    smsCooldownSeconds: env.smsChallenge.cooldownSeconds,
+    readSmsPolicy,
     auditLogWriter,
     clientService,
     humanVerification: capService,

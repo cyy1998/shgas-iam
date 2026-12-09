@@ -23,7 +23,7 @@ import { toUserDetailVo, toUserVo } from "./user.schema";
 const openEmploymentStatuses: readonly EmploymentStatus[] = OPEN_EMPLOYMENT_STATUSES;
 
 export interface CreateUserAdapterDeps {
-  random: { password: () => string };
+  random: { password: () => Promise<string> };
   userService: Pick<
     AdminUserCommands<z.infer<typeof SessionEffectSchema>> & AdminUserQueries,
     | "deleteUser"
@@ -171,7 +171,7 @@ export function createUserAdapter(deps: CreateUserAdapterDeps) {
     operationId: "admin.user.generatePassword",
     input: z.object({}).optional(),
 
-    handler: () => deps.random.password(),
+    handler: async () => await deps.random.password(),
   });
 
   const userAdminRouter = router({

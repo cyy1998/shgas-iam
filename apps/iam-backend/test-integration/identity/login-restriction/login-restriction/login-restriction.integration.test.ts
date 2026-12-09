@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
-import {
-  LOGIN_FAILURE_WINDOW_SECONDS,
-  LOGIN_RESTRICTION_DURATION_SECONDS,
-} from "@backend/identity/login-restriction/login-restriction";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { createDeferredLatch, releaseTogether } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import type { LoginRestrictionRedisTestScope } from "./redis-test-scope";
@@ -50,8 +47,12 @@ describe("LoginRestriction real Redis contract", () => {
       userId: 1001,
     });
     const stored = await scope.inspectLoginState(1001);
-    expect(stored.restrictionTtl).toBeGreaterThan(LOGIN_RESTRICTION_DURATION_SECONDS * 1_000 - 4_000);
-    expect(stored.restrictionTtl).toBeLessThanOrEqual(LOGIN_RESTRICTION_DURATION_SECONDS * 1_000);
+    expect(stored.restrictionTtl).toBeGreaterThan(
+      SYSTEM_CONFIG_DEFAULTS.login_restriction.restrictionDurationSeconds * 1_000 - 4_000,
+    );
+    expect(stored.restrictionTtl).toBeLessThanOrEqual(
+      SYSTEM_CONFIG_DEFAULTS.login_restriction.restrictionDurationSeconds * 1_000,
+    );
     expect(Math.abs(Number(stored.indexedUntil) - threshold.restriction!.restrictedUntil)).toBeLessThanOrEqual(5);
     const inventory = await observer.listRestrictions({ limit: 1, offset: 0 });
     expect(inventory).toMatchObject({
@@ -79,10 +80,10 @@ describe("LoginRestriction real Redis contract", () => {
 
   test("rolling window cleanup removes old members from a still-live failure key", async () => {
     await scope.seedFailureHistory(1001, [
-      LOGIN_FAILURE_WINDOW_SECONDS * 1_000 + 10_000,
-      LOGIN_FAILURE_WINDOW_SECONDS * 1_000 + 9_000,
-      LOGIN_FAILURE_WINDOW_SECONDS * 1_000 + 8_000,
-      LOGIN_FAILURE_WINDOW_SECONDS * 1_000 + 7_000,
+      SYSTEM_CONFIG_DEFAULTS.login_restriction.failureWindowSeconds * 1_000 + 10_000,
+      SYSTEM_CONFIG_DEFAULTS.login_restriction.failureWindowSeconds * 1_000 + 9_000,
+      SYSTEM_CONFIG_DEFAULTS.login_restriction.failureWindowSeconds * 1_000 + 8_000,
+      SYSTEM_CONFIG_DEFAULTS.login_restriction.failureWindowSeconds * 1_000 + 7_000,
       1_000,
     ]);
     const result = await writer.recordFailure({ triggerMethod: "mobile", userId: 1001 });

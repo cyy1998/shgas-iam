@@ -17,18 +17,18 @@
 
 ## 图片验证码
 
-启用 `IAM_AUTH_API_CAP_ENABLED` 时图片验证码默认开启。开发和生产应用 Compose（[compose.dev.yaml](../../docker/compose.dev.yaml)、[compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml)）默认均未向容器传入 `IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED`。要单独关闭图片验证码，在 [Compose 覆盖文件](deployment.md#compose-覆盖配置)的 `auth-api.environment` 中加入 `IAM_AUTH_API_IMAGE_CAPTCHA_ENABLED: "false"` 并重建全部 Auth API 副本。
+人机校验策略存放于 PostgreSQL 的 `system_config_section`。默认开启 Cap 和图片验证码。图片验证码仅在 `human_verification.capEnabled` 与 `human_verification.imageCaptchaEnabled` 同时开启时使用。
 
-全部 Auth API 副本共用独立高熵 `IAM_AUTH_API_CAP_SECRET`。若部署收紧了 CSP 图片源，须放行验证码区域的 PNG `data:` URL。
+生产环境始终要求提供 `IAM_AUTH_API_CAP_SECRET`。全部 Auth API 副本共用独立高熵密钥。若部署收紧了 CSP 图片源，须放行验证码区域的 PNG `data:` URL。
 
-限流与时效：取图/换图同操作目标 10 次/分、同 IP 120 次/分；答题同操作目标 1 次/秒、同 IP 180 次/分（IP 取自可信代理配置）；领图票据 5 分钟、答对凭证 1 分钟。验收时在测试浏览器阻断 Cap 核对自动降级、换图失效与 `429 Retry-After`。
+限流与时效：取图/换图同操作目标 10 次/分、同 IP 默认 120 次/分，由 `human_verification.imageCaptchaIpRateLimit` 控制。答题同操作目标 1 次/秒、同 IP 180 次/分（IP 取自可信代理配置）；领图票据 5 分钟、答对凭证 1 分钟。验收时在测试浏览器阻断 Cap 核对自动降级、换图失效与 `429 Retry-After`。
 
 ## 短信挑战配置
 
 - 在启动 Auth API 前，为所有副本注入相同的 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。该变量是以密钥版本为键的 JSON 对象，值为独立生成的 32 字节随机密钥（64 位十六进制字符，可用 `openssl rand -hex 32` 生成）。生产环境从私有环境注入，避免复用短信签名密钥或 Cap secret。
 - `IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION` 默认 `v1`，且必须在密钥映射中存在。轮换时先向全部副本分发新旧两把密钥，再切换发码版本。待最后一个旧版本签发的挑战经过其 TTL 后移除旧密钥。保留原有 Redis 冷却与配额键。
-- 短信挑战的 `TTL_SECONDS` 默认 **300 秒**。`MAX_ATTEMPTS` 默认 **5 次**，`COOLDOWN_SECONDS` 默认 **60 秒**，`HOURLY_LIMIT` 和 `DAILY_LIMIT` 默认 **5 次／小时**和 **10 次／天**（按手机号滚动统计）。`MAX_CONCURRENT_SENDS` 默认 **32**，按 Auth API 副本限制并发签发。以上参数均带 `IAM_AUTH_API_SMS_OTP_` 前缀。
-- 短信发码按来源 IP 限流。短信登录和企微首次绑定各每分钟最多 10 次，找回密码每分钟最多 20 次。在 Auth API 的 `IAM_AUTH_API_TRUSTED_PROXY_CIDRS` 填入逗号分隔的 APISIX 实际上游连接地址或最小网段，按 Auth API 容器观察到的对端地址填写。可信 APISIX 应覆盖 `X-Real-IP`，并仅从受信任的前置代理解析客户端地址。配置为空、对端不匹配或头部无有效地址时，Auth API 按连接的对端 IP 限流。
+- `sms_challenge` 控制挑战有效期、尝试次数、冷却时间与手机号滚动配额。默认有效期 300 秒，最多尝试 5 次，冷却 60 秒，配额为每小时 5 次、每日 10 次。`IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS` 默认 32，按 Auth API 副本限制并发签发。
+- 短信发码按来源 IP 限流。`sms_challenge.sendIpRateLimit` 和 `sms_challenge.sendIpWindowMs` 分别控制短信登录和企微首次绑定各自的限流。默认各每分钟最多 10 次。找回密码每分钟最多 20 次。在 Auth API 的 `IAM_AUTH_API_TRUSTED_PROXY_CIDRS` 填入逗号分隔的 APISIX 实际上游连接地址或最小网段，按 Auth API 容器观察到的对端地址填写。可信 APISIX 应覆盖 `X-Real-IP`，并仅从受信任的前置代理解析客户端地址。配置为空、对端不匹配或头部无有效地址时，Auth API 按连接的对端 IP 限流。
 - 发布前与短信网关供应商确认四种消息正文（短信登录、找回密码、绑定或更换手机号、企微扫码绑定）的模板白名单和分段。网关签名覆盖完整正文，正文含用途、北京时间截止时刻和保密提醒。
 - 协同发布 SSO 表单与 Auth API，并刷新前端缓存。核对 APISIX 路由允许列表覆盖已登录绑手机的发码与提交，以及企微桌面绑定。经正式入口确认匿名绑定发码被拒绝，并核验可信来源配额、`429 Retry-After`、六位码登录和找回密码同页提交后的会话下线结果。
 - 网关确认投递后若 Redis 激活回执丢失，用户收到验证码仍可尝试提交。等待返回的冷却时间后再请求发送。公开发码统一报告受理和配置的等待秒数，手机号发送配额在服务端独立执行。未触达网关的短预留最多保留 10 秒，原手机号冷却按配置过期，小时／日配额在调用网关后登记。

@@ -6,7 +6,7 @@ import type { Logger } from "pino";
 import type { CapClient } from "../integrations/cap.client";
 import type { HumanRiskService } from "./human-risk.service";
 import { HumanVerificationRequiredError } from "./human-verification.error";
-import type { HumanVerificationContext } from "./human-verification.type";
+import type { HumanVerificationConfig, HumanVerificationContext } from "./human-verification.type";
 import { HumanVerificationAction } from "./human-verification-action";
 import type { ImageCaptchaService } from "./image-captcha.service";
 
@@ -16,13 +16,11 @@ interface CapServiceDeps {
   redis: Pick<Redis, "getdel" | "set">;
   logger: Pick<Logger, "info" | "warn">;
   riskService: Pick<HumanRiskService, "shouldRequireVerification">;
+  readConfig: () => Promise<HumanVerificationConfig>;
   config: {
-    capEnabled: boolean;
     siteKey: string;
     secret: string;
     challengeTtlMs: number;
-    challengeCount?: number;
-    challengeDifficulty?: number;
     tokenTtlSeconds: number;
   };
 }
@@ -58,10 +56,11 @@ export function createCapService(deps: CapServiceDeps) {
   }
 
   async function createChallenge() {
+    const { capChallengeCount, capChallengeDifficulty } = await deps.readConfig();
     return await deps.capClient.createChallenge({
       expiresMs: deps.config.challengeTtlMs,
-      challengeCount: deps.config.challengeCount,
-      challengeDifficulty: deps.config.challengeDifficulty,
+      challengeCount: capChallengeCount,
+      challengeDifficulty: capChallengeDifficulty,
     });
   }
 
@@ -83,8 +82,13 @@ export function createCapService(deps: CapServiceDeps) {
     return Object.values(HumanVerificationAction).includes(value as HumanVerificationAction);
   }
 
-  function verificationRequired(action: HumanVerificationAction, context?: HumanVerificationContext) {
-    return new HumanVerificationRequiredError(undefined, context && deps.imageCaptcha?.issueTicket(action, context));
+  async function verificationRequired(
+    config: HumanVerificationConfig,
+    action: HumanVerificationAction,
+    context?: HumanVerificationContext,
+  ) {
+    const ticket = context && (await deps.imageCaptcha?.issueTicket(action, context, config));
+    return new HumanVerificationRequiredError(undefined, ticket);
   }
 
   async function verifyTokenForAction(
@@ -92,11 +96,18 @@ export function createCapService(deps: CapServiceDeps) {
     token?: string,
     context?: HumanVerificationContext,
   ) {
-    if (!deps.config.capEnabled) {
-      return;
-    }
+    const config = await deps.readConfig();
+    if (config.capEnabled) await verifyRequiredAction(config, action, token, context);
+  }
+
+  async function verifyRequiredAction(
+    config: HumanVerificationConfig,
+    action: HumanVerificationAction,
+    token?: string,
+    context?: HumanVerificationContext,
+  ) {
     if (context?.imageCaptchaProof) {
-      if (await deps.imageCaptcha?.verifyProof(action, context)) {
+      if (await deps.imageCaptcha?.verifyProof(action, context, config)) {
         deps.logger.info(
           verificationLogFields(SystemLogEvent.HumanVerificationValidated, action, context),
           "image captcha proof validated",
@@ -107,14 +118,14 @@ export function createCapService(deps: CapServiceDeps) {
         verificationLogFields(SystemLogEvent.HumanVerificationFailed, action, context),
         "image captcha proof rejected",
       );
-      throw verificationRequired(action, context);
+      throw await verificationRequired(config, action, context);
     }
     if (!token) {
       deps.logger.warn(
         verificationLogFields(SystemLogEvent.HumanVerificationMissing, action, context),
         "human verification token missing",
       );
-      throw verificationRequired(action, context);
+      throw await verificationRequired(config, action, context);
     }
 
     const actionKey = tokenActionKey(deps.config.secret, token);
@@ -127,7 +138,7 @@ export function createCapService(deps: CapServiceDeps) {
         },
         "human verification token action mismatch",
       );
-      throw verificationRequired(action, context);
+      throw await verificationRequired(config, action, context);
     }
 
     const result = await deps.capClient.validateToken(token);
@@ -136,7 +147,7 @@ export function createCapService(deps: CapServiceDeps) {
         verificationLogFields(SystemLogEvent.HumanVerificationFailed, action, context),
         "human verification token validation failed",
       );
-      throw verificationRequired(action, context);
+      throw await verificationRequired(config, action, context);
     }
     deps.logger.info(
       verificationLogFields(SystemLogEvent.HumanVerificationValidated, action, context),
@@ -149,7 +160,9 @@ export function createCapService(deps: CapServiceDeps) {
     token: string | undefined,
     context: HumanVerificationContext,
   ) {
-    const required = await deps.riskService.shouldRequireVerification(action, context);
+    const config = await deps.readConfig();
+    if (!config.capEnabled) return;
+    const required = await deps.riskService.shouldRequireVerification(action, context, config);
     if (required) {
       deps.logger.info(
         {
@@ -160,7 +173,7 @@ export function createCapService(deps: CapServiceDeps) {
       );
     }
     if (required || context.imageCaptchaProof) {
-      await verifyTokenForAction(action, token, context);
+      await verifyRequiredAction(config, action, token, context);
     }
   }
 

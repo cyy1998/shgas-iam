@@ -39,6 +39,7 @@ import {
 } from "@backend/directory/organization-responsibility/admin";
 import { createPositionAdmin, createPositionRepository } from "@backend/directory/position/admin";
 import { createRoleAdmin, createRoleRepository } from "@backend/directory/role/admin";
+import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import {
   type AdminUserCommandDeps,
   type AdminUserQueryDeps,
@@ -165,7 +166,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
         "Redis connection failed",
       ),
     );
-    const runtime = createAdminApiRuntime({ env: compositionEnv, logger: compositionLogger, redis });
+    const runtime = createAdminApiRuntime({ db: compositionDb, env: compositionEnv, logger: compositionLogger, redis });
     const session = createAdminApiSession({ runtime, db: compositionDb });
     const roleAssignmentResolver = createRoleAssignmentResolver(compositionDb);
     const hrAdministrationScopeResolver = createHrAdministrationScopeResolver({
@@ -280,18 +281,22 @@ function generateRandomPassword(length: number) {
 }
 
 function createAdminApiRuntime(options: {
+  db: Database;
   env: Env;
   logger: ReturnType<typeof createLogger>;
   redis: ReturnType<typeof createOwnedRedisClient>;
 }) {
   const { env: runtimeEnv, logger: runtimeLogger, redis: runtimeRedis } = options;
+  const systemConfig = createSystemConfigReader({ db: options.db, redis: runtimeRedis, logger: runtimeLogger });
   return {
+    systemConfig,
     logger: runtimeLogger,
     redis: runtimeRedis,
     passwordHasher: createPasswordHasher(runtimeEnv.passwordHashRounds),
     random: {
       ...createRuntimeRandom(),
-      password: () => generateRandomPassword(runtimeEnv.auth.generatedPasswordLength),
+      password: async () =>
+        generateRandomPassword((await systemConfig.readSection("account_policy")).generatedPasswordLength),
     },
     clock: createRuntimeClock(),
     config: runtimeEnv,
@@ -310,6 +315,7 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
   const loginRestriction = createLoginRestriction({
     clock: options.runtime.clock,
     random: options.runtime.random,
+    readConfig: () => options.runtime.systemConfig.readSection("login_restriction"),
     store: createRedisLoginRestrictionStore({
       redis: options.runtime.redis,
     }),
@@ -319,7 +325,10 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
     redis: options.runtime.redis,
     logger: options.runtime.logger,
     ttlSeconds: options.runtime.config.subjectAccessCacheTtlSeconds,
-    sessionKernel: options.runtime.config.sessionKernel,
+    sessionKernel: {
+      ...options.runtime.config.sessionKernel,
+      readSessionTtls: () => options.runtime.systemConfig.readSection("session"),
+    },
   });
   return { kernel, runtime: { operations, revocation }, loginRestriction, subjectAccess: store };
 }

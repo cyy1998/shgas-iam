@@ -26,8 +26,7 @@ function fixture(callbackEndpoints = [callbackEndpoint]) {
   });
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis: { eval: unexpected },
-    userSessionTtlSeconds: 120,
-    clientSessionTtlSeconds: 60,
+    readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
     assertOperationActive: requireSubjectAccessOperation,
   });
   const config = {

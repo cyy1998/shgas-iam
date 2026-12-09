@@ -139,7 +139,7 @@ test("OA and WeChat login redirects apply all sensitive response headers", async
       loginWithOa: { execute: async () => ({ kind: "authenticated", token: "oa-session", isMobileSet: true }) },
       loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true }) },
     },
-    config: { userSessionTtlSeconds: 3600, cookieSecure: false },
+    config: { readSessionTtls: async () => ({ userSessionTtlSeconds: 3600 }), cookieSecure: false },
   });
   const app = createRouter().openapi(loginOA, handlers.loginOA).openapi(loginWX, handlers.loginWX);
   const target = "client=app&redirectUrl=https%3A%2F%2Fapp.example";

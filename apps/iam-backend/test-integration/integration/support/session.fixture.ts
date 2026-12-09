@@ -4,6 +4,7 @@ import type { Database } from "@backend/platform/db";
 import { users } from "@backend/platform/db/schema/public";
 import type { Env } from "@backend/surfaces/integration/env";
 import { UserStatus } from "@iam/contracts-core";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { eq, sql } from "drizzle-orm";
 import type Redis from "ioredis";
 
@@ -12,6 +13,7 @@ export function createSessionFixture(redis: Redis, env: Env, db: Database) {
   const sessions = createSessionKernel<object>({
     redis,
     ...env.sessionKernel,
+    readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive() {},
   }).forOperation({});
   async function setAccess(subjectIdentifier: string, state: "enabled" | "disabled") {

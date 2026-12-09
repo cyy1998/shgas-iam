@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { createSmsChallengeService } from "../sms-challenge";
 
 const scope = { purpose: "wechat_bind", userId: 1, phone: "13800000000", requestId: "request-a" } as const;
@@ -11,12 +12,8 @@ function fixture() {
   const service = createSmsChallengeService({
     redis: { eval: evalCommand },
     sender: { sendVerificationMessage },
+    readPolicy: async () => SYSTEM_CONFIG_DEFAULTS.sms_challenge,
     config: {
-      ttlSeconds: 300,
-      maxAttempts: 5,
-      cooldownSeconds: 60,
-      hourlyLimit: 5,
-      dailyLimit: 10,
       maxConcurrentSends: 32,
       activeKeyVersion: "test",
       peppersByVersion: new Map([["test", Buffer.alloc(32, 1)]]),

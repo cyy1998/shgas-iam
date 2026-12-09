@@ -77,7 +77,7 @@ describe("Open Employment parent lifecycle adapter conflicts", () => {
 
   test("returns a stable User deletion conflict that the Admin page can display", async () => {
     const adapter = createUserAdapter({
-      random: { password: () => "unused" },
+      random: { password: async () => "unused" },
       userService: {
         deleteUser: async () => {
           throw new UserHasOpenEmploymentError();

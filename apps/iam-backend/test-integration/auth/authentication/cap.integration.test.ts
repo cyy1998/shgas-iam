@@ -7,6 +7,7 @@ import {
   HumanVerificationAction,
   HumanVerificationRequiredError,
 } from "@backend/identity/authentication/human-verification";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import pino from "pino";
 import { useAuthRedis } from "../support/auth-testkit";
 
@@ -23,8 +24,8 @@ async function fixture(capEnabled = true) {
     redis,
     logger,
     riskService: { shouldRequireVerification: async () => true },
+    readConfig: async () => ({ ...SYSTEM_CONFIG_DEFAULTS.human_verification, capEnabled }),
     config: {
-      capEnabled,
       siteKey: "test-cap-site",
       secret: "test-cap-secret",
       challengeTtlMs: 60_000,
@@ -127,7 +128,12 @@ test("requires CAP for SMS send and tracks login failures independently by subje
   } = await getRedis().openScope("human-risk", ["redis"]);
   const service = createHumanRiskService({
     redis,
-    config: { capEnabled: true, windowSeconds: 60, loginFailureThreshold: 2, lookupThreshold: 2 },
+    readConfig: async () => ({
+      ...SYSTEM_CONFIG_DEFAULTS.human_verification,
+      windowSeconds: 60,
+      loginFailureThreshold: 2,
+      lookupThreshold: 2,
+    }),
   });
   const action = HumanVerificationAction.PasswordLogin;
   const context = { ip: "203.0.113.10", subject: "zhangsan" };

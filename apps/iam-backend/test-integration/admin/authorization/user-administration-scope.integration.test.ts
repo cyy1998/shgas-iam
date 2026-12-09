@@ -232,7 +232,7 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
     clock: { nowDate: () => new Date("2026-08-24T00:00:00Z") },
   });
   const random = {
-    password: mock(() => "Rand1234"),
+    password: mock(async () => "Rand1234"),
     uuid: mock(() => "10000000-0000-4000-8000-000000000001"),
   };
   const invalidateSubjectAccess = mock(async () => {});

@@ -66,8 +66,7 @@ function fixture(
         return JSON.stringify({ status: status ?? "resolved", value: root, observedAt: 1000 });
       },
     },
-    userSessionTtlSeconds: 60,
-    clientSessionTtlSeconds: 60,
+    readSessionTtls: async () => ({ userSessionTtlSeconds: 60, clientSessionTtlSeconds: 60 }),
     assertOperationActive: requireSubjectAccessOperation,
   });
   const clients: ClientSnapshotReader = {

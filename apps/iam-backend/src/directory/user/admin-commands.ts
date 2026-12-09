@@ -27,7 +27,7 @@ export interface AdminUserCommandDeps<SessionEffect = unknown>
     "getAnyUserByUsername" | "getOpenEmploymentOrganizationIdsByUserId" | "getUserByUsernameForAdmin"
   >;
   passwordHasher: { hashPassword: (password: string) => Promise<string> };
-  random: { password: () => string; uuid: () => string };
+  random: { password: () => Promise<string>; uuid: () => string };
   sessionRevocation: {
     revokeUserSessions: (input: {
       userId: number;
@@ -124,6 +124,7 @@ export function createAdminUserCommands<SessionEffect = never>(
       throw new UsernameAlreadyExistsError("用户名已存在");
     }
     const subjectIdentifier = deps.random.uuid();
+    const plainPassword = dto.password ?? (await deps.random.password());
     return await adminMutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps.recordUserDocumentChanges);
       const existing = await tx.userRepository.getAnyUserByUsername(dto.username);
@@ -131,7 +132,6 @@ export function createAdminUserCommands<SessionEffect = never>(
         throw new UsernameAlreadyExistsError("用户名已存在");
       }
       const attributes = await tx.userRepository.prepareCustomAttributeWrite({}, dto.customAttributes);
-      const plainPassword = dto.password ?? deps.random.password();
       const passwordHash = await deps.passwordHasher.hashPassword(plainPassword);
       const createdUser = await tx.userRepository.setUserForAdmin({
         username: dto.username,
@@ -372,21 +372,34 @@ export function createAdminUserCommands<SessionEffect = never>(
     auditContext?: AdminAuditContext,
     authorization?: AdminUserAuthorization,
   ) {
+    async function requireResetAllowed(
+      repository: Pick<UserFacts, "getOpenEmploymentOrganizationIdsByUserId">,
+      user: UserRecord,
+    ) {
+      await assertUserActionAllowed(repository, user, authorization, "resetPassword");
+      if (
+        deps.resetPasswordSessionEffect &&
+        auditContext?.actorUserId === user.id &&
+        !auditContext.principalSessionId
+      ) {
+        throw new BadRequestError("当前管理会话缺失，未重置密码");
+      }
+    }
+
+    const existing =
+      authorization?.kind === "scoped"
+        ? await deps.userRepository.getAnyUserByUsername(username)
+        : await deps.userRepository.getUserByUsernameForAdmin(username);
+    if (existing === null) throw new UserNotFoundError("用户不存在");
+    await requireResetAllowed(deps.userRepository, existing);
+    const newPassword = await deps.random.password();
     let sessions: SessionEffect | undefined;
     const result = await withLockedUser(
       username,
       authorization?.kind === "scoped",
       auditContext,
       async (tx, user, afterCommit) => {
-        await assertUserActionAllowed(tx.userRepository, user, authorization, "resetPassword");
-        if (
-          deps.resetPasswordSessionEffect &&
-          auditContext?.actorUserId === user.id &&
-          !auditContext.principalSessionId
-        ) {
-          throw new BadRequestError("当前管理会话缺失，未重置密码");
-        }
-        const newPassword = deps.random.password();
+        await requireResetAllowed(tx.userRepository, user);
         const newPasswordHash = await deps.passwordHasher.hashPassword(newPassword);
         const exceptPrincipalSessionId = currentPrincipalSessionException(user.id, auditContext);
         const revokeAllSessions = exceptPrincipalSessionId === undefined;

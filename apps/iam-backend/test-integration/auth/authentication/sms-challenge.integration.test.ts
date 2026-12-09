@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { activateScript } from "@backend/identity/authentication/internal/sms-challenge/sms-challenge.redis";
 import type {
   SmsChallengeConfig,
+  SmsChallengePolicy,
   SmsChallengeRedisPort,
   SmsChallengeScope,
 } from "@backend/identity/authentication/sms-challenge";
@@ -15,7 +16,9 @@ import { expireRedisKey, useAuthRedis } from "../support/auth-testkit";
 const getRedis = useAuthRedis();
 
 const login = { purpose: "login", userId: 1, phone: "13800000000" } as const;
-const defaultConfig: SmsChallengeConfig = {
+type SmsConfigFixture = SmsChallengeConfig & SmsChallengePolicy;
+
+const defaultConfig: SmsConfigFixture = {
   ttlSeconds: 300,
   maxAttempts: 5,
   cooldownSeconds: 60,
@@ -27,7 +30,7 @@ const defaultConfig: SmsChallengeConfig = {
 };
 const gatewaySuccess = () => Response.json({ resultCode: "0000", resultInfo: "ok", result: "" });
 
-async function fixture(overrides: Partial<SmsChallengeConfig> = {}) {
+async function fixture(overrides: Partial<SmsConfigFixture> = {}) {
   const {
     clients: { sender: first, observer: second },
   } = await getRedis().openScope("sms-challenge", ["sender", "observer"]);
@@ -38,11 +41,13 @@ async function fixture(overrides: Partial<SmsChallengeConfig> = {}) {
     config: { smsUrl: "https://sms.example.test", signatureKey: "fixture" },
     fetch: Object.assign(fetchMessage, { preconnect() {} }),
   });
-  function createService(redis: SmsChallengeRedisPort, config: Partial<SmsChallengeConfig> = {}, integer = () => 4217) {
+  function createService(redis: SmsChallengeRedisPort, config: Partial<SmsConfigFixture> = {}, integer = () => 4217) {
+    const options = { ...defaultConfig, ...overrides, ...config };
     return createSmsChallengeService({
       redis,
       sender,
-      config: { ...defaultConfig, ...overrides, ...config },
+      config: options,
+      readPolicy: async () => options,
       random: { integer },
     });
   }

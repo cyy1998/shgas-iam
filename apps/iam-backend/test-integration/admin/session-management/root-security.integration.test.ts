@@ -175,7 +175,7 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
 
         roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
         passwordHasher: { hashPassword: async (value) => `hash:${value}` },
-        random: { uuid: randomUUID, password: () => "New-Password-183" },
+        random: { uuid: randomUUID, password: async () => "New-Password-183" },
         invalidateSubjectAccess: store.invalidate,
         ...source,
       },
@@ -230,7 +230,10 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
       sessionManagementAdapter: createSessionManagementAdapter({
         sessionManagementService: candidate.sessionManagement,
       }),
-      userAdapter: createUserAdapter({ userService: candidate.user, random: { password: () => "New-Password-183" } }),
+      userAdapter: createUserAdapter({
+        userService: candidate.user,
+        random: { password: async () => "New-Password-183" },
+      }),
       useCases,
       store,
       redis: barrierScope.clients.redis,

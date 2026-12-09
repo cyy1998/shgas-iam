@@ -1,4 +1,5 @@
 import type { PublicSmsUsage } from "@iam/contracts-auth";
+import type { SystemConfigValueMap } from "@iam/contracts-directory";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 
 export type HumanVerificationContext = {
@@ -22,3 +23,5 @@ export function createHumanVerificationContext(
     traceId: requestContext?.traceId ?? null,
   };
 }
+
+export type HumanVerificationConfig = SystemConfigValueMap["human_verification"];

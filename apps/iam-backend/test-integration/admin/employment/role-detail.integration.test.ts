@@ -170,7 +170,7 @@ test("inherited Admin roles change later requests and HR scope follows only the 
   });
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
   mountAdminRpc(app, {
-    user: createUserAdapter({ userService, random: { password: () => "unused" } }).userAdminRouter,
+    user: createUserAdapter({ userService, random: { password: async () => "unused" } }).userAdminRouter,
     role: createRoleAdapter({ roleService }).roleAdminRouter,
   });
   const userDetailRequest = () => requestAdminQuery(app, "admin.user.detail", { username: "role-holder" });
@@ -258,7 +258,7 @@ function createSubjects() {
       userRepository: repositories.user,
       passwordHasher: { hashPassword: async (password) => password },
       random: {
-        password: () => "unused-password",
+        password: async () => "unused-password",
         uuid: () => "10000000-0000-4000-8000-000000000001",
       },
       invalidateSubjectAccess,

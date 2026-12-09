@@ -1,5 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { AuthErrorCode } from "@iam/contracts-auth";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createCapService } from "../internal/human-verification/cap.service";
 import { HumanVerificationAction } from "../internal/human-verification/human-verification-action";
@@ -14,15 +15,14 @@ test("image CAPTCHA uses the configured challenge, ticket and proof lifetimes an
   const captcha = createImageCaptchaService({
     redis,
     clock: { now: () => now },
-    enabled: true,
+    readConfig: async () => ({ ...SYSTEM_CONFIG_DEFAULTS.human_verification, imageCaptchaIpRateLimit: 3 }),
     secret: "test-captcha-key",
     challengeTtlMs: 1500,
     ticketTtlMs: 2000,
     proofTtlMs: 3000,
-    ipRateLimit: 3,
     render: () => ({ imageBase64: "test-image", answer: "AB12" }),
   });
-  const ticket = captcha.issueTicket(HumanVerificationAction.PasswordLogin, { subject: "test-user" });
+  const ticket = await captcha.issueTicket(HumanVerificationAction.PasswordLogin, { subject: "test-user" });
   if (!ticket) throw new Error("Expected an image CAPTCHA ticket");
 
   redis.eval.mockResolvedValueOnce(2500);
@@ -56,13 +56,15 @@ test("Cap challenges expose the configured number of puzzles and difficulty", as
     redis,
     logger: { info: mock(), warn: mock() },
     riskService: { shouldRequireVerification: async () => true },
+    readConfig: async () => ({
+      ...SYSTEM_CONFIG_DEFAULTS.human_verification,
+      capChallengeCount: 7,
+      capChallengeDifficulty: 2,
+    }),
     config: {
-      capEnabled: true,
       siteKey: "test-site",
       secret: "test-secret",
       challengeTtlMs: 2000,
-      challengeCount: 7,
-      challengeDifficulty: 2,
       tokenTtlSeconds: 60,
     },
   });

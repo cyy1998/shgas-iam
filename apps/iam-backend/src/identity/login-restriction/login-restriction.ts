@@ -1,6 +1,6 @@
-export const LOGIN_FAILURE_THRESHOLD = 5;
-export const LOGIN_FAILURE_WINDOW_SECONDS = 30 * 60;
-export const LOGIN_RESTRICTION_DURATION_SECONDS = 30 * 60;
+import { SYSTEM_CONFIG_DEFAULTS, type SystemConfigValueMap } from "@iam/contracts-directory";
+
+type LoginRestrictionConfig = SystemConfigValueMap["login_restriction"];
 export const LOGIN_RESTRICTION_CAUSE = "too_many_login_failures" as const;
 
 export type LoginRestrictionTriggerMethod = "password" | "mobile" | "unknown";
@@ -70,6 +70,7 @@ export interface LoginRestrictionAtomicStorePort {
     userId: number;
     triggerMethod: Exclude<LoginRestrictionTriggerMethod, "unknown">;
     failureMember: string;
+    config: LoginRestrictionConfig;
   }) => Promise<RecordLoginFailureAtomicResult>;
   getRestriction: (userId: number) => Promise<LoginRestrictionAtomicState | null>;
   clearLoginState: (userId: number) => Promise<ClearLoginStateAtomicResult>;
@@ -78,7 +79,7 @@ export interface LoginRestrictionAtomicStorePort {
 
 export interface CreateLoginRestrictionOptions {
   store: LoginRestrictionAtomicStorePort;
-  failureThreshold?: number;
+  readConfig?: () => Promise<LoginRestrictionConfig>;
   clock: {
     now: () => number;
   };
@@ -122,7 +123,7 @@ function toRestriction(state: LoginRestrictionAtomicState | null): TemporaryLogi
 }
 
 export function createLoginRestriction(options: CreateLoginRestrictionOptions) {
-  const failureThreshold = options.failureThreshold ?? LOGIN_FAILURE_THRESHOLD;
+  const readConfig = options.readConfig ?? (async () => SYSTEM_CONFIG_DEFAULTS.login_restriction);
 
   async function run<T>(operation: () => Promise<T>): Promise<T> {
     try {
@@ -138,7 +139,9 @@ export function createLoginRestriction(options: CreateLoginRestrictionOptions) {
     triggerMethod: Exclude<LoginRestrictionTriggerMethod, "unknown">;
   }): Promise<LoginFailureResult> {
     return await run(async () => {
+      const config = await readConfig();
       const result = await options.store.recordFailure({
+        config,
         ...input,
         failureMember: `${options.clock.now()}:${options.random.uuid()}`,
       });
@@ -146,7 +149,7 @@ export function createLoginRestriction(options: CreateLoginRestrictionOptions) {
 
       return {
         failureCount,
-        remainingAttempts: Math.max(failureThreshold - failureCount, 0),
+        remainingAttempts: Math.max(config.failureThreshold - failureCount, 0),
         newlyRestricted: result.newlyRestricted,
         restriction: toRestriction(result.restriction),
       };

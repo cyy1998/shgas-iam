@@ -9,6 +9,7 @@ import {
   createInternalOrganizationQueries,
   readEnabledOrganizationByCode,
 } from "@backend/directory/organization/internal-queries";
+import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import { getActivePurveyorContact, resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
 import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import {
@@ -129,14 +130,17 @@ function createIntegrationSubjectAccess(
   return { authenticate };
 }
 
-function getPurveyorWelcomeMessage(name: string, { portalUrl, welcomeSignName }: Env["purveyor"]) {
+type PurveyorWelcomeConfig = { portalUrl: string; welcomeSignName: string };
+
+function getPurveyorWelcomeMessage(name: string, { portalUrl, welcomeSignName }: PurveyorWelcomeConfig) {
   return `尊敬的${name}：
 诚挚邀请贵司成为我司的候选供应商。请通过网站 ${portalUrl} 完成相关信息登记，登录时请选择“手机号验证码登录”方式。感谢贵司的支持与配合！
 ${welcomeSignName}`;
 }
 
 export function createPurveyorWelcomeSms(
-  env: Pick<Env, "nodeEnv" | "sms" | "purveyor">,
+  env: Pick<Env, "nodeEnv" | "sms">,
+  readConfig: () => Promise<PurveyorWelcomeConfig>,
   smsFetch?: SmsTransportOptions["fetch"],
 ) {
   if (env.nodeEnv !== "production") return undefined;
@@ -148,7 +152,7 @@ export function createPurveyorWelcomeSms(
     if (!sms) throw new Error("Production welcome SMS is not configured");
     const response = await sms.transport.sendMessage(
       mobile,
-      getPurveyorWelcomeMessage(name, env.purveyor),
+      getPurveyorWelcomeMessage(name, await readConfig()),
       AbortSignal.timeout(sms.timeoutMs),
     );
     await response.body?.cancel().catch(() => undefined);
@@ -237,6 +241,8 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       auditRepository: createAuditRepository(primary.db),
     });
     const uow = createSourceUnitOfWork(primary.db, logger);
+    const systemConfig = createSystemConfigReader({ db: primary.db, redis, logger });
+    const readPurveyorConfig = () => systemConfig.readSection("purveyor_registration");
     const client = createGenericClientRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
     router.route("/", createInternalAuthzRoute(client.getClientBySecret, logger));
     const snapshots = createClientSnapshotRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
@@ -245,7 +251,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       redis,
       logger,
       ttlSeconds: env.subjectAccessCacheTtlSeconds,
-      sessionKernel: env.sessionKernel,
+      sessionKernel: { ...env.sessionKernel, readSessionTtls: () => systemConfig.readSection("session") },
     });
     const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client, env.http.retryAfterSeconds);
     const delegation = createDelegationService({
@@ -266,8 +272,8 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       recordAuditLog: auditLogWriter.recordAuditLog,
       recordUserDocumentChanges: userDocuments.recordChanges,
       invalidateSubjectAccess: sessionStack.store.invalidate,
-      defaultPositionCode: env.purveyor.defaultPositionCode,
-      sendWelcomeSms: createPurveyorWelcomeSms(env, options.smsFetch),
+      readDefaultPositionCode: async () => (await readPurveyorConfig()).defaultPositionCode,
+      sendWelcomeSms: createPurveyorWelcomeSms(env, readPurveyorConfig, options.smsFetch),
     });
 
     const organizationService = {

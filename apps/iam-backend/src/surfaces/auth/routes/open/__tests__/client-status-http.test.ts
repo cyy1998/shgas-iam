@@ -46,7 +46,7 @@ function fixture({ clientCode = "portal", wechatQrEnabled = false } = {}) {
     recoveryRateLimit: { enforceSendSource: unexpectedCall },
     publicSourceIp: () => undefined,
     logger: { warn() {} },
-    smsCooldownSeconds: 37,
+    readSmsPolicy: async () => ({ cooldownSeconds: 37 }),
     auditLogWriter: { recordAuditLog: unexpectedCall },
     humanVerification: {
       createChallenge: unexpectedCall,

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { employments, organizationClosures, organizations, roles } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
@@ -9,9 +10,10 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
-import { requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
-import { CommonErrorCode, EmploymentStatus, RoleAssignmentTargetType, RoleStatus } from "@iam/contracts-core";
+import { readAdminResult, requestAdminMutation, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
+import { CommonErrorCode, EmploymentStatus, RoleAssignmentTargetType, RoleStatus, UserType } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
+import { setSystemConfigSection } from "../../directory/system-config/fixtures";
 import { createTestHrScopeResolver, grantAdminRole, useFullStackAdminHarness } from "../support/admin-harness";
 
 describe("Admin API authentication and request-time scope", () => {
@@ -65,6 +67,51 @@ describe("Admin API authentication and request-time scope", () => {
 
     await db.update(employments).set({ status: EmploymentStatus.Pause }).where(eq(employments.id, carrier.id));
     expect((await rpc(child.orgCode, hrHeaders)).status).toBe(403);
+  });
+
+  test("the running Admin API honors a new generated password length", async () => {
+    const { app, db, redis, signIn } = await start();
+    const org = await seedOrganization(db);
+    const admin = await seedUser(db);
+    const target = await seedUser(db);
+    await grantAdminRole(db, admin.id, org.id, "iam:admin");
+    const headers = await signIn(admin);
+    const configuration = createSystemConfigCacheInvalidation({ redis });
+    const generate = () => requestAdminQuery(app, "admin.user.generatePassword", undefined, headers);
+
+    await setSystemConfigSection(db, "account_policy", { generatedPasswordLength: 10 });
+    const first = await generate();
+    expect(first.status).toBe(200);
+    expect(await readAdminResult(first)).toHaveLength(10);
+
+    await setSystemConfigSection(db, "account_policy", { generatedPasswordLength: 16 });
+    await configuration.invalidateSection("account_policy");
+    const second = await generate();
+    expect(second.status).toBe(200);
+    expect(await readAdminResult(second)).toHaveLength(16);
+
+    const created = await requestAdminMutation(
+      app,
+      "admin.user.create",
+      {
+        username: "dynamic-password-user",
+        name: "New User",
+        userType: UserType.Formal,
+      },
+      headers,
+    );
+    expect(created.status).toBe(200);
+    expect(await readAdminResult(created)).toMatchObject({
+      changed: true,
+      result: { generatedPassword: expect.stringMatching(/^.{16}$/u) },
+    });
+
+    const reset = await requestAdminMutation(app, "admin.user.resetPassword", { username: target.username }, headers);
+    expect(reset.status).toBe(200);
+    expect(await readAdminResult(reset)).toMatchObject({
+      changed: true,
+      result: expect.stringMatching(/^.{16}$/u),
+    });
   });
 });
 

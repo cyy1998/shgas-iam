@@ -43,35 +43,21 @@ describe("admin API environment", () => {
       ...validEnv(),
       IAM_ADMIN_API_PORT: "",
       IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: "",
-      IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH: "",
-      IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: "",
-      IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: "",
     });
 
     expect(env).toMatchObject({
       port: 30001,
       passwordHashRounds: 10,
-      auth: { generatedPasswordLength: 8 },
-      sessionKernel: { userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 },
+      sessionKernel: { namespace: "iam:session" },
     });
   });
 
   test.each([
     ["IAM_ADMIN_API_PORT", "3e4"],
-    ["IAM_ADMIN_API_USER_SESSION_TTL_SECONDS", "1.0"],
-    ["IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS", "60s"],
     ["IAM_ADMIN_API_PASSWORD_HASH_ROUNDS", "3"],
     ["IAM_ADMIN_API_PASSWORD_HASH_ROUNDS", "32"],
-    ["IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH", "7"],
-    ["IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH", "65"],
   ])("rejects %s=%s", (key, value) => {
     expect(() => parseAdminApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
-  });
-
-  test("accepts a configured generated password length", () => {
-    expect(
-      parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_GENERATED_PASSWORD_LENGTH: "64" }).auth.generatedPasswordLength,
-    ).toBe(64);
   });
 
   test.each([4, 31])("accepts a bcrypt cost of %i", (cost) => {
@@ -94,21 +80,6 @@ describe("admin API environment", () => {
     const env = parseAdminApiEnv({ ...validEnv(), IAM_ADMIN_API_DATABASE_URL: `  ${databaseUrl}  ` });
     expect(env.databaseUrl).toBe(databaseUrl);
     expect(process.env.DATABASE_URL).toBe(previousDatabaseUrl);
-  });
-
-  test("configures root and client lifetimes independently", () => {
-    const env = parseAdminApiEnv({
-      ...validEnv(),
-      IAM_ADMIN_API_USER_SESSION_TTL_SECONDS: "86400",
-      IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS: "3600",
-    });
-    expect(env.sessionKernel).toEqual({
-      namespace: "iam:session",
-      userSessionTtlSeconds: 86400,
-      clientSessionTtlSeconds: 3600,
-    });
-    for (const key of ["IAM_ADMIN_API_USER_SESSION_TTL_SECONDS", "IAM_ADMIN_API_CLIENT_SESSION_TTL_SECONDS"])
-      expect(() => parseAdminApiEnv({ ...validEnv(), [key]: "0" })).toThrow();
   });
 
   test("maps a Redis URL to its complete connection configuration", () => {

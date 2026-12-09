@@ -53,6 +53,7 @@ test.each([
               IAM_AUTH_API_REDIS_URL: redisUrl,
               IAM_AUTH_API_SSO_ORIGIN: origin,
               IAM_AUTH_API_SMS_URL: "http://127.0.0.1:1/sms",
+              IAM_AUTH_API_CAP_SECRET: "auth-test-cap-secret",
               IAM_AUTH_API_SMS_SIGNATURE_KEY: "fixture",
               IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: authTestSmsPeppersJson,
               IAM_AUTH_API_WECHAT_CORP_ID: "fixture",

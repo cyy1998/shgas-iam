@@ -9,6 +9,7 @@ import {
   organizations,
   positions,
   roles,
+  systemConfigSections,
   UserDocumentWorkStatus,
   userDocumentRebuildStates,
   userDocuments,
@@ -24,6 +25,7 @@ import {
   RoleAssignmentTargetType,
   RoleStatus,
 } from "@iam/contracts-core";
+import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { hash as hashSecret } from "bcrypt-ts";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Redis } from "ioredis";
@@ -44,6 +46,15 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
     const { runId } = scenario;
     const passwordHash = await hashSecret(scenario.adminPassword, input.passwordHashCost);
     await input.db.transaction(async (tx) => {
+      const humanVerification = { ...SYSTEM_CONFIG_DEFAULTS.human_verification, capEnabled: false };
+      await tx
+        .insert(systemConfigSections)
+        .values({ sectionKey: "human_verification", value: humanVerification })
+        .onConflictDoUpdate({
+          target: systemConfigSections.sectionKey,
+          set: { value: humanVerification },
+        });
+
       const clientRows = await tx
         .insert(clients)
         .values(createSeedClients(scenario, input))

@@ -44,17 +44,10 @@ const RawEnvSchema = z
     IAM_INTEGRATION_API_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_INTEGRATION_API_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
     IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
-    IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
-    IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS: backendEnvFields.sessionTtlSeconds,
     IAM_INTEGRATION_API_SMS_URL: optionalHttpUrlString(),
     IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: optionalNonEmptyString(),
     IAM_INTEGRATION_API_SMS_ORIGIN: nonEmptyStringWithDefault("SHGAS"),
     IAM_INTEGRATION_API_SMS_TIMEOUT_MS: intString({ default: 10_000, min: 1 }),
-    IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL: optionalHttpUrlString().transform(
-      (url) => url ?? "https://tender.shgas.com.cn/tender-portal/",
-    ),
-    IAM_INTEGRATION_API_PURVEYOR_WELCOME_SIGN_NAME: nonEmptyStringWithDefault("上海燃气有限公司"),
-    IAM_INTEGRATION_API_PURVEYOR_DEFAULT_POSITION_CODE: nonEmptyStringWithDefault("P001"),
   })
   .superRefine((raw, ctx) => {
     if (raw.NODE_ENV === "production") {
@@ -107,8 +100,6 @@ export function parseIntegrationApiEnv(source: NodeJS.ProcessEnv = process.env) 
     },
     sessionKernel: {
       namespace: raw.IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE,
-      userSessionTtlSeconds: raw.IAM_INTEGRATION_API_USER_SESSION_TTL_SECONDS,
-      clientSessionTtlSeconds: raw.IAM_INTEGRATION_API_CLIENT_SESSION_TTL_SECONDS,
     },
     sms:
       raw.NODE_ENV === "production" && smsUrl && signatureKey
@@ -119,11 +110,6 @@ export function parseIntegrationApiEnv(source: NodeJS.ProcessEnv = process.env) 
             timeoutMs: raw.IAM_INTEGRATION_API_SMS_TIMEOUT_MS,
           }
         : undefined,
-    purveyor: {
-      portalUrl: raw.IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL,
-      welcomeSignName: raw.IAM_INTEGRATION_API_PURVEYOR_WELCOME_SIGN_NAME,
-      defaultPositionCode: raw.IAM_INTEGRATION_API_PURVEYOR_DEFAULT_POSITION_CODE,
-    },
   };
 }
 

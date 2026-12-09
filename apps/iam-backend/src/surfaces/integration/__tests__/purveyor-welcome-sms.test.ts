@@ -11,8 +11,6 @@ test("sends a purveyor welcome SMS with the configured origin, portal, signature
     IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: "test-key",
     IAM_INTEGRATION_API_SMS_ORIGIN: "PARTNER",
     IAM_INTEGRATION_API_SMS_TIMEOUT_MS: "78",
-    IAM_INTEGRATION_API_PURVEYOR_PORTAL_URL: "https://purveyor.example.test/register",
-    IAM_INTEGRATION_API_PURVEYOR_WELCOME_SIGN_NAME: "合作伙伴服务中心",
   });
   const signal = new AbortController().signal;
   const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(signal);
@@ -31,7 +29,11 @@ test("sends a purveyor welcome SMS with the configured origin, portal, signature
   });
 
   try {
-    await createPurveyorWelcomeSms(env, smsFetch)?.("13800000000", "陈先生");
+    await createPurveyorWelcomeSms(
+      env,
+      async () => ({ portalUrl: "https://purveyor.example.test/register", welcomeSignName: "合作伙伴服务中心" }),
+      smsFetch,
+    )?.("13800000000", "陈先生");
     expect(smsFetch).toHaveBeenCalledTimes(1);
     expect(timeout).toHaveBeenCalledWith(78);
   } finally {

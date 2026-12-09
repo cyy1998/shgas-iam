@@ -84,11 +84,17 @@ return math.max(0, redis.call("PTTL", KEYS[2]))
 `;
 
 export const consumeScript = `
-local record = redis.call("HMGET", KEYS[1], "state", "keyVersion", "digest", "maxAttempts")
+local record = redis.call("HMGET", KEYS[1], "state", "keyVersion", "digest", "maxAttempts", "attempts")
 if record[1] ~= "active" then return "missing_or_expired" end
 
+local maxAttempts = math.min(tonumber(record[4]), tonumber(ARGV[1]))
+if tonumber(record[5] or "0") >= maxAttempts then
+  redis.call("DEL", KEYS[1])
+  return "exhausted"
+end
+
 local candidate
-for i = 1, #ARGV, 2 do
+for i = 2, #ARGV, 2 do
   if ARGV[i] == record[2] then
     candidate = ARGV[i + 1]
     break
@@ -106,7 +112,7 @@ if mismatch == 0 then
 end
 
 local attempts = redis.call("HINCRBY", KEYS[1], "attempts", 1)
-if attempts >= tonumber(record[4]) then
+if attempts >= maxAttempts then
   redis.call("DEL", KEYS[1])
   return "exhausted"
 end

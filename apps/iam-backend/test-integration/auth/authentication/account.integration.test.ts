@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
 import { createImageCaptchaService } from "@backend/identity/authentication/human-verification";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
@@ -30,11 +31,12 @@ import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER 
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import { ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
-import { DirectoryErrorCode } from "@iam/contracts-directory";
+import { DirectoryErrorCode, SYSTEM_CONFIG_DEFAULTS, type SystemConfigValueMap } from "@iam/contracts-directory";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
 import { eq, sql } from "drizzle-orm";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
+import { setSystemConfigSection } from "../../directory/system-config/fixtures";
 import { authTestEnv, expireRedisKey, seedAuthUser, ssoOrigin, useAuthRedis } from "../support/auth-testkit";
 
 const getDatabase = useDrizzlePostgresTestHarness();
@@ -81,8 +83,14 @@ async function fixture(
   overrides: NodeJS.ProcessEnv = {},
   fault?: Parameters<typeof authWithSessionFault>[1],
   fixtureLogger = logger,
+  config?: {
+    humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
+    smsChallenge?: Partial<SystemConfigValueMap["sms_challenge"]>;
+  },
 ) {
   const pg = getDatabase();
+  await setSystemConfigSection(pg.db, "human_verification", { capEnabled: false, ...config?.humanVerification });
+  if (config?.smsChallenge) await setSystemConfigSection(pg.db, "sms_challenge", config.smsChallenge);
   const env = authTestEnv(pg.databaseUrl, {
     IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: JSON.stringify({ fixture: keys.privateKey }),
     ...overrides,
@@ -137,6 +145,7 @@ async function fixture(
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     ...env.sessionKernel,
+    readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive: requireSubjectAccessOperation,
   });
   const store = createSubjectAccessStore({ db: pg.db, redis });
@@ -406,7 +415,7 @@ test("binding issuance rejects invalid or occupied phones before SMS delivery an
 });
 
 test("PostgreSQL allows only one user to bind the same phone with two valid challenges", async () => {
-  const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1" });
+  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 1 } });
   const phoneNumber = "17721462866";
   const other = await f.createOtherAccount();
   const headersA = { Client: "iam", Authorization: await f.issueRoot() };
@@ -430,14 +439,10 @@ test("PostgreSQL allows only one user to bind the same phone with two valid chal
 });
 
 test.each([
-  { dailyLimit: "2", code: AuthErrorCode.SmsHourlyLimit, wait: 3_600 },
-  { dailyLimit: "1", code: AuthErrorCode.SmsDailyLimit, wait: 86_400 },
+  { dailyLimit: 2, code: AuthErrorCode.SmsHourlyLimit, wait: 3_600 },
+  { dailyLimit: 1, code: AuthErrorCode.SmsDailyLimit, wait: 86_400 },
 ])("binding reports $code and Retry-After once the phone quota is reached", async ({ dailyLimit, code, wait }) => {
-  const f = await fixture({
-    IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1",
-    IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
-    IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: dailyLimit,
-  });
+  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 1, hourlyLimit: 1, dailyLimit } });
   const headers = { Client: "iam", Authorization: await f.issueRoot() };
   const send = () => f.sendBindingCode(mobile, headers);
   expect((await send()).status).toBe(200);
@@ -597,8 +602,135 @@ test.each([
   expect(audits.filter((audit) => audit.action === "auth.login.oa")).toHaveLength(0);
 });
 
+test("the running login endpoint uses updated session TTL for new roots and keeps existing expirations", async () => {
+  const f = await fixture();
+  const configuration = createSystemConfigCacheInvalidation({ redis: f.redis });
+  await setSystemConfigSection(f.pg.db, "session", { userSessionTtlSeconds: 180 });
+  const first = await f.passwordLogin();
+  const firstToken = await loginToken(first);
+  expect(first.headers.getSetCookie()[0]).toContain("Max-Age=180");
+  const before = await f.resolveRoot(firstToken);
+
+  await setSystemConfigSection(f.pg.db, "session", { userSessionTtlSeconds: 90 });
+  await configuration.invalidateSection("session");
+  const second = await f.passwordLogin();
+  await loginToken(second);
+  expect(second.headers.getSetCookie()[0]).toContain("Max-Age=90");
+
+  const after = await f.resolveRoot(firstToken);
+  if (before.status !== "resolved" || after.status !== "resolved") throw new Error("Expected the first session");
+  expect(after.value.userSession.expiresAt).toBe(before.value.userSession.expiresAt);
+});
+
+test("the running login endpoint uses the updated failure threshold and restriction duration", async () => {
+  const f = await fixture();
+  const configuration = createSystemConfigCacheInvalidation({ redis: f.redis });
+  await setSystemConfigSection(f.pg.db, "login_restriction", { failureThreshold: 4 });
+  const initial = await f.passwordLogin("wrong-password");
+  expect((await initial.json()).message).toContain("当前已连续失败 1 次");
+
+  await setSystemConfigSection(f.pg.db, "login_restriction", { failureThreshold: 2, restrictionDurationSeconds: 120 });
+  await configuration.invalidateSection("login_restriction");
+  await f.passwordLogin("wrong-password");
+  const blocked = await f.passwordLogin();
+  expect(blocked.status).toBe(400);
+  const state = await createRedisLoginRestrictionStore({ redis: f.redis }).getRestriction(f.userId);
+  if (state === null) throw new Error("Expected a login restriction");
+  expect(state.triggerMethod).toBe("password");
+  expect(state.remainingMilliseconds).toBeWithin(115_000, 120_001);
+});
+
+test("the running SMS endpoint uses updated cooldown, source limit and verification attempts", async () => {
+  const f = await fixture();
+  const configuration = createSystemConfigCacheInvalidation({ redis: f.redis });
+  await setSystemConfigSection(f.pg.db, "sms_challenge", { cooldownSeconds: 60, maxAttempts: 5 });
+  const first = await f.sendLoginCode();
+  expect(await first.json()).toMatchObject({ data: { retryAfterSeconds: 60 } });
+  const code = deliveredCode(f.sms[0]);
+  const submit = (value: string) => f.post("/auth/login/mobile", { phoneNumber: mobile, code: value });
+  await invalidSmsLogin(await submit(wrongCode(code)));
+
+  await setSystemConfigSection(f.pg.db, "sms_challenge", {
+    cooldownSeconds: 23,
+    maxAttempts: 1,
+    sendIpRateLimit: 2,
+  });
+  await configuration.invalidateSection("sms_challenge");
+  const second = await f.sendLoginCode("13800000001");
+  expect(await second.json()).toMatchObject({ data: { retryAfterSeconds: 23 } });
+  const rateLimited = await f.sendLoginCode("13800000002");
+  expect(rateLimited.status).toBe(429);
+  expect(await rateLimited.json()).toMatchObject({ code: AuthErrorCode.SmsSendRateLimited });
+  await invalidSmsLogin(await submit(code));
+});
+
+test("the running Auth API applies Cap and image CAPTCHA switches and challenge parameters", async () => {
+  const f = await fixture();
+  const configuration = createSystemConfigCacheInvalidation({ redis: f.redis });
+  expect((await f.sendLoginCode("13800000001")).status).toBe(200);
+
+  await setSystemConfigSection(f.pg.db, "human_verification", {
+    capEnabled: true,
+    imageCaptchaEnabled: true,
+    capChallengeCount: 7,
+    capChallengeDifficulty: 2,
+  });
+  await configuration.invalidateSection("human_verification");
+  const challenge = await f.post("/auth/captcha/cap/iam-sso/challenge", {});
+  expect(await challenge.json()).toMatchObject({ challenge: { c: 7, d: 2 } });
+  const required = await f.sendLoginCode();
+  expect(required.status).toBe(400);
+  const ticket = required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
+  if (ticket === null) throw new Error("Expected an image CAPTCHA ticket");
+  const answer = "AC9TV3";
+  const images = createImageCaptchaService({
+    redis: f.redis,
+    clock: { now: Date.now },
+    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
+    secret: f.env.cap.secret,
+    render: () => ({ answer, imageBase64: "test-image" }),
+  });
+  const { challengeId } = await images.createChallenge(ticket);
+  const solved = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer });
+  expect(solved.status).toBe(200);
+  const {
+    data: { proof },
+  } = await solved.json();
+  expect(typeof proof).toBe("string");
+  const pending = await f.sendLoginCode();
+  const pendingTicket = pending.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
+  if (pendingTicket === null) throw new Error("Expected a second image CAPTCHA ticket");
+  const pendingImage = await images.createChallenge(pendingTicket);
+
+  await setSystemConfigSection(f.pg.db, "human_verification", { capEnabled: true, imageCaptchaEnabled: false });
+  await configuration.invalidateSection("human_verification");
+  const capOnly = await f.sendLoginCode();
+  expect(capOnly.status).toBe(400);
+  expect(capOnly.headers.get(IMAGE_CAPTCHA_TICKET_HEADER)).toBeNull();
+  const expired = await f.post("/auth/captcha/image/challenge", { ticket: pendingTicket });
+  expect(expired.status).toBe(400);
+  expect(await expired.json()).toMatchObject({ code: AuthErrorCode.ImageCaptchaTicketExpired });
+  const lateAnswer = await f.post("/auth/captcha/image/answer", {
+    ticket: pendingTicket,
+    challengeId: pendingImage.challengeId,
+    answer,
+  });
+  expect(lateAnswer.status).toBe(400);
+  expect(await lateAnswer.json()).toMatchObject({ code: AuthErrorCode.ImageCaptchaTicketExpired });
+  const staleProof = await f.post(
+    "/auth/sms/send",
+    { usage: "login", phoneNumber: mobile },
+    {
+      [IMAGE_CAPTCHA_PROOF_HEADER]: proof,
+    },
+  );
+  expect(staleProof.status).toBe(400);
+  expect(await staleProof.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
+  expect(f.sms).toHaveLength(0);
+});
+
 test("canonical recovery and CAP endpoints use the configured security and public projection", async () => {
-  const f = await fixture({ IAM_AUTH_API_CAP_ENABLED: "true" });
+  const f = await fixture({}, undefined, logger, { humanVerification: { capEnabled: true } });
   const status = await f.auth.app.request("/auth/client/status?clientCode=iam");
   expect(await status.json()).toMatchObject({ data: { clientCode: "iam", clientName: "iam" } });
   const lookup = await f.auth.app.request(`/auth/recovery/users/${username}/masked-mobile`);
@@ -724,6 +856,7 @@ test("the login endpoint consumes the exact six-digit string with leading zeros"
   const issuer = createSmsChallengeService({
     redis: f.redis,
     config: f.env.smsChallenge,
+    readPolicy: async () => SYSTEM_CONFIG_DEFAULTS.sms_challenge,
     sender: { sendVerificationMessage: async () => true },
     random: { integer: () => 1234 },
   });
@@ -793,7 +926,7 @@ test("the fifth failed attempt burns the delivered code independently of Tempora
 });
 
 test("reissuing a code resets the challenge budget and preserves the account failure history", async () => {
-  const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "1" });
+  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 1 } });
   const send = () => f.sendLoginCode();
   const submit = (code: string) => f.post("/auth/login/mobile", { phoneNumber: mobile, code });
   const first = await send();
@@ -817,10 +950,8 @@ test("reissuing a code resets the challenge budget and preserves the account fai
 });
 
 test("public SMS sends mask shared phone cooldown and quota", async () => {
-  const f = await fixture({
-    IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37",
-    IAM_AUTH_API_SMS_OTP_HOURLY_LIMIT: "1",
-    IAM_AUTH_API_SMS_OTP_DAILY_LIMIT: "2",
+  const f = await fixture({}, undefined, logger, {
+    smsChallenge: { cooldownSeconds: 37, hourlyLimit: 1, dailyLimit: 2 },
   });
   const login = { usage: "login", phoneNumber: ` ${mobile} ` };
   const send = (body: object) => f.post("/auth/sms/send", body);
@@ -931,7 +1062,9 @@ test("reissuing a code preserves the recovery budget without restricting login",
 
 test("password reset requires a one-use human-verification proof for the recovery account", async () => {
   const secret = "test-password-reset-image-captcha-secret";
-  const f = await fixture({ IAM_AUTH_API_CAP_ENABLED: "true", IAM_AUTH_API_CAP_SECRET: secret });
+  const f = await fixture({ IAM_AUTH_API_CAP_SECRET: secret }, undefined, logger, {
+    humanVerification: { capEnabled: true },
+  });
   const body = { username, code: "1234", newPassword: "weak" };
   const required = await f.post("/auth/recovery/password-reset", body);
   expect(required.status).toBe(400);
@@ -943,7 +1076,7 @@ test("password reset requires a one-use human-verification proof for the recover
   const images = createImageCaptchaService({
     redis: f.redis,
     clock: { now: Date.now },
-    enabled: true,
+    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
     secret,
     render: () => ({ answer: "AC9TV3", imageBase64: "test-image" }),
   });
@@ -1044,7 +1177,7 @@ test("recovery send limits the observed source before touching the target phone 
 });
 
 test("recovery send accepts repeated requests uniformly for bound, unknown and unbound accounts", async () => {
-  const f = await fixture({ IAM_AUTH_API_SMS_OTP_COOLDOWN_SECONDS: "37" });
+  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 37 } });
   await f.createOtherAccount();
   expect((await f.post("/auth/sms/send", { usage: "resetPassword", username })).status).toBe(422);
   const send = (name: string) =>

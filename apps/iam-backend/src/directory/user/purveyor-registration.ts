@@ -15,7 +15,7 @@ interface RegisterPurveyorContactDeps {
   recordUserDocumentChanges: (tx: SourceTx, changes: readonly UserDocumentSourceChange[]) => Promise<void>;
   invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   sendWelcomeSms?: (mobile: string, name: string) => Promise<void>;
-  defaultPositionCode?: string;
+  readDefaultPositionCode: () => Promise<string>;
   uuid: () => string;
   uow: SourceUnitOfWork;
 }
@@ -54,12 +54,11 @@ async function requirePurveyorPlacement(
 }
 
 export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorContactDeps, bindFacts = bindPurveyorFacts) {
-  const { defaultPositionCode = "P001" } = deps;
-
   async function execute(
     input: RegisterPurveyorContactInput,
     options: RegisterPurveyorContactOptions,
   ): Promise<boolean> {
+    const defaultPositionCode = await deps.readDefaultPositionCode();
     const mobile = normalizeRegisteredIdentifier(input.mobile);
     const existingUser = mobile === null ? null : await deps.getActiveUserByMobile(mobile);
     const registerExistingContact = async (mobile: string) =>

@@ -5,11 +5,6 @@ import type {
   LoginRestrictionAtomicStorePort,
   RecordLoginFailureAtomicResult,
 } from "./login-restriction";
-import {
-  LOGIN_FAILURE_THRESHOLD,
-  LOGIN_FAILURE_WINDOW_SECONDS,
-  LOGIN_RESTRICTION_DURATION_SECONDS,
-} from "./login-restriction";
 
 const RECORD_FAILURE_SCRIPT = `-- login-restriction:record-failure
 local failureKey = KEYS[1]
@@ -146,9 +141,6 @@ export interface LoginRestrictionRedis {
 export interface CreateRedisLoginRestrictionStoreOptions {
   redis: LoginRestrictionRedis;
   keyPrefix?: string;
-  failureThreshold?: number;
-  failureWindowSeconds?: number;
-  restrictionDurationSeconds?: number;
 }
 
 function requireResultArray(value: unknown, operation: string) {
@@ -186,11 +178,6 @@ export function createRedisLoginRestrictionStore(
   options: CreateRedisLoginRestrictionStoreOptions,
 ): LoginRestrictionAtomicStorePort {
   const prefix = options.keyPrefix ?? "";
-  const {
-    failureThreshold = LOGIN_FAILURE_THRESHOLD,
-    failureWindowSeconds = LOGIN_FAILURE_WINDOW_SECONDS,
-    restrictionDurationSeconds = LOGIN_RESTRICTION_DURATION_SECONDS,
-  } = options;
   const restrictionIndexKey = `${prefix}login-blacklist:idx:users`;
 
   function failureKey(userId: number) {
@@ -201,11 +188,10 @@ export function createRedisLoginRestrictionStore(
     return `${prefix}login-blacklist:user:${userId}`;
   }
 
-  async function recordFailure(input: {
-    userId: number;
-    triggerMethod: "password" | "mobile";
-    failureMember: string;
-  }): Promise<RecordLoginFailureAtomicResult> {
+  async function recordFailure(
+    input: Parameters<LoginRestrictionAtomicStorePort["recordFailure"]>[0],
+  ): Promise<RecordLoginFailureAtomicResult> {
+    const { failureThreshold, failureWindowSeconds, restrictionDurationSeconds } = input.config;
     const result = requireResultArray(
       await options.redis.eval(
         RECORD_FAILURE_SCRIPT,

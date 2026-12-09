@@ -99,7 +99,7 @@ function createCommand({
     return { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] };
   });
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
-  const random = { uuid: randomUUID, password: mock(() => "Random123!") };
+  const random = { uuid: randomUUID, password: mock(async () => "Random123!") };
   const invalidateSubjectAccess = mock(async (_subjectIdentifier: string) => undefined);
   const source = createTestSourceCommandDependencies({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
   const { employment } = createAdminApiCommands({

@@ -38,7 +38,7 @@ function createHandlers() {
     recoveryRateLimit: { enforceSendSource: async () => undefined },
     publicSourceIp: () => undefined,
     logger: { warn() {} },
-    smsCooldownSeconds: 37,
+    readSmsPolicy: async () => ({ cooldownSeconds: 37 }),
     auditLogWriter: {
       recordAuditLog,
     },

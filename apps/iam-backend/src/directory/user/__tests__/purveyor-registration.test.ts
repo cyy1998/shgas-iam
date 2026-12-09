@@ -40,6 +40,7 @@ function fixture({
   const audit: AuditLogInput[] = [];
   const observability: unknown[] = [];
   const deps: Parameters<typeof createRegisterPurveyorContactUseCase>[0] = {
+    readDefaultPositionCode: async () => "P001",
     uuid: () => "22222222-2222-4222-8222-222222222222",
     invalidateSubjectAccess: async () => {},
     getActiveUserByMobile: async () => (existingBeforeLock ? { id: 7 } : null),
@@ -107,7 +108,7 @@ test.each([
   const { execute, setEmployment } = fixture({
     existingBeforeLock: existing,
     existingAfterLock: existing,
-    overrides: { defaultPositionCode: "PARTNER" },
+    overrides: { readDefaultPositionCode: async () => "PARTNER" },
     positions: { P001: 3, PARTNER: 4 },
   });
 
