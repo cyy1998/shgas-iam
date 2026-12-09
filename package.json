@@ -17,7 +17,7 @@
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm db:check && pnpm check:architecture && pnpm check:docs && pnpm check:env-names",
     "fix": "pnpm format && pnpm lint:fix",
     "test": "pnpm test:unit",
-    "test:unit": "bun scripts/require-linux.ts && turbo test:unit --concurrency=2",
+    "test:unit": "bun scripts/require-linux.ts && turbo test:unit --concurrency=1",
     "test:integration": "bun scripts/run-test-integration.ts",
     "test:e2e": "pnpm --filter @iam/e2e-system test:e2e",
     "test:e2e:managed": "pnpm --filter @iam/e2e-system test:e2e:managed",

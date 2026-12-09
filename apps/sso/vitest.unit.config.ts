@@ -1,7 +1,15 @@
+import { globSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import baseConfig, { domTestOptions } from "./vitest.shared";
 
 const sharedExclude = baseConfig.test?.exclude ?? [];
+const domPattern = "src/**/__tests__/**/*.dom.test.{ts,tsx}";
+const isolatedDomPattern =
+  /\bvi\.(?:mock|doMock|stubEnv|stubGlobal|resetModules)\s*\(|~sso\/test\/mocks\/(?:cap-widget|event-source)/;
+const isolatedDomFiles = globSync(domPattern, { cwd: import.meta.dirname }).filter((file) =>
+  isolatedDomPattern.test(readFileSync(resolve(import.meta.dirname, file), "utf8")),
+);
 
 export default defineConfig({
   ...baseConfig,
@@ -22,11 +30,27 @@ export default defineConfig({
         test: {
           name: "dom",
           ...domTestOptions,
-          include: ["src/**/__tests__/**/*.dom.test.{ts,tsx}"],
-          exclude: sharedExclude,
+          isolate: false,
+          include: [domPattern],
+          exclude: [...sharedExclude, ...isolatedDomFiles],
           setupFiles: ["./test/setup-dom.ts"],
         },
       },
+      ...(isolatedDomFiles.length > 0
+        ? [
+            {
+              resolve: baseConfig.resolve,
+              test: {
+                name: "dom-isolated",
+                ...domTestOptions,
+                isolate: true,
+                include: isolatedDomFiles,
+                exclude: sharedExclude,
+                setupFiles: ["./test/setup-dom.ts"],
+              },
+            },
+          ]
+        : []),
     ],
   },
 });

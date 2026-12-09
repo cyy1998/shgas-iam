@@ -18,9 +18,9 @@ beforeEach(() => {
 });
 
 class ResizeObserverMock {
-  observe = vi.fn();
-  unobserve = vi.fn();
-  disconnect = vi.fn();
+  observe() {}
+  unobserve() {}
+  disconnect() {}
 }
 
 class IntersectionObserverMock {
@@ -28,24 +28,26 @@ class IntersectionObserverMock {
   readonly rootMargin = "";
   readonly thresholds = [];
 
-  observe = vi.fn();
-  unobserve = vi.fn();
-  disconnect = vi.fn();
-  takeRecords = vi.fn(() => []);
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
 }
 
 Object.defineProperty(window, "matchMedia", {
   writable: true,
-  value: vi.fn().mockImplementation((query: string) => ({
+  value: (query: string) => ({
     matches: false,
     media: query,
     onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })),
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }),
 });
 
 Object.defineProperty(window, "ResizeObserver", {
@@ -65,7 +67,7 @@ jsdom.virtualConsole.forwardTo(console, {
 
 Object.defineProperty(window, "scrollTo", {
   writable: true,
-  value: vi.fn(),
+  value: () => {},
 });
 
 const nativeGetComputedStyle = window.getComputedStyle.bind(window);
@@ -127,7 +129,7 @@ document.head.insertBefore = ((node: Node, child: Node | null) =>
 
 Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
   writable: true,
-  value: vi.fn(),
+  value: () => {},
 });
 
 afterEach(async () => {
@@ -140,6 +142,9 @@ afterEach(async () => {
     });
   }
   ConfigProvider.config({ holderRender: undefined });
+  sessionStorage.clear();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
   resetTestAccess();
   vi.clearAllMocks();
 });
