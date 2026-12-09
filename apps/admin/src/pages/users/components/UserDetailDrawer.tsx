@@ -42,7 +42,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { CSSProperties } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link, useBlocker } from "react-router";
 import { confirmResetPassword } from "./ResetPasswordModal";
 import UserBasicInformation from "./UserBasicInformation";
@@ -146,9 +146,12 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
   }, [open, profileDirty, savingProfile]);
 
   const blocker = useBlocker(open && (profileDirty || savingProfile));
+  const onBlockedNavigation = useEffectEvent((proceed: () => void, reset: () => void) => {
+    confirmDiscard(proceed, reset);
+  });
   useEffect(() => {
-    if (blocker.state === "blocked") confirmDiscard(blocker.proceed, blocker.reset);
-  }, [blocker, confirmDiscard]);
+    if (blocker.state === "blocked") onBlockedNavigation(blocker.proceed, blocker.reset);
+  }, [blocker]);
 
   const loadDetail = useCallback(
     async (errorTitle = "用户详情加载失败") => {

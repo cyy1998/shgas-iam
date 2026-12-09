@@ -224,7 +224,7 @@ it("saves and reloads Confidential OIDC settings, then omits them when switching
   const { user } = openSso();
   expect(await screen.findByTitle(post, { exact: true })).toBeVisible();
   expect(screen.getByRole("switch", { name: pkceLabel })).not.toBeChecked();
-  expect(screen.getByText(warn)).toBeVisible();
+  expect(await screen.findByText(warn)).toBeVisible();
   await user.click(screen.getByLabelText("OIDC 客户端类型"));
   await user.click(await screen.findByTitle("Public（none + S256）", { exact: true }));
   expect(screen.queryByLabelText(authMethodLabel)).not.toBeInTheDocument();

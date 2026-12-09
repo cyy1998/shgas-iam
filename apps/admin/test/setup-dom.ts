@@ -145,5 +145,9 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => nativeSetImmediate(resolve));
+  await act(async () => {
+    await new Promise<void>((resolve) => nativeSetTimeout(resolve, 0));
+    await new Promise<void>((resolve) => nativeSetImmediate(resolve));
+    await new Promise<void>((resolve) => nativeSetImmediate(resolve));
+  });
 });
