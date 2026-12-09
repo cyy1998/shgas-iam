@@ -39,7 +39,11 @@ import {
 } from "@backend/directory/organization-responsibility/admin";
 import { createPositionAdmin, createPositionRepository } from "@backend/directory/position/admin";
 import { createRoleAdmin, createRoleRepository } from "@backend/directory/role/admin";
-import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
+import { createSystemConfigAdmin } from "@backend/directory/system-config/admin";
+import {
+  createSystemConfigCacheInvalidation,
+  createSystemConfigReader,
+} from "@backend/directory/system-config/runtime";
 import {
   type AdminUserCommandDeps,
   type AdminUserQueryDeps,
@@ -111,6 +115,7 @@ import { createOrganizationResponsibilityAdapter } from "@backend/surfaces/admin
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
+import { createSystemConfigAdapter } from "@backend/surfaces/admin/routes/admin/system-config/system-config.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import { createTrpcMiddlewares } from "@backend/surfaces/admin/routes/trpc/_middleware";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
@@ -627,6 +632,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     roleAssignmentResolver,
     roleRepository: repositories.role,
   });
+  const { invalidateSection } = createSystemConfigCacheInvalidation({ redis: runtime.redis, logger: runtime.logger });
 
   return {
     delegation: createDelegationService({
@@ -663,6 +669,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     role: createRoleAdmin(source, repositories.role),
     rootSecurity,
     sessionManagement: rootSecurity.sessionManagement,
+    systemConfig: createSystemConfigAdmin({ db: options.db, uow: source.uow, clock: runtime.clock, invalidateSection }),
     user: rootSecurity.user,
   };
 }
@@ -732,6 +739,7 @@ export function createAdminApiRouteComposition(options: CreateAdminApiRoutesOpti
     position: positionAdapter.positionAdminRouter,
     role: roleAdapter.roleAdminRouter,
     sessionManagement: sessionManagementAdapter.sessionManagementAdminRouter,
+    systemConfig: createSystemConfigAdapter(services.systemConfig),
     user: userAdapter.userAdminRouter,
   });
   const appRouter = createAppRouter(adminRouter);

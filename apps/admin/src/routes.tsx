@@ -36,6 +36,7 @@ const managementPages = {
   "/sessions": { lazy: lazyPage(() => import("./pages/sessions")) },
   "/delegations": { lazy: lazyPage(() => import("./pages/delegations")) },
   "/audit-logs": { lazy: lazyPage(() => import("./pages/audit-logs")) },
+  "/system-config": { lazy: lazyPage(() => import("./pages/system-config")) },
 } satisfies Record<AdminManagementPath, RouteObject>;
 
 const managementPaths = Object.keys(ADMIN_MANAGEMENT_ROUTE_REGISTRY) as AdminManagementPath[];

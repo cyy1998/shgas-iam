@@ -58,6 +58,7 @@ describe("Admin Authorization Policy", () => {
       "delegation",
       "sessionManagement",
       "audit",
+      "systemConfig",
     ]);
     expect(summary.collectionActions).toEqual({
       delegation: { create: allowed },

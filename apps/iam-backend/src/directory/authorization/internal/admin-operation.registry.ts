@@ -92,6 +92,8 @@ export const ADMIN_OPERATION_REGISTRY = {
   },
   "admin.authorization.capabilitySummary": { module: "user", type: "query", resourceType: "adminCapability" },
   "admin.audit.search": { module: "audit", type: "query", resourceType: "auditLog" },
+  "admin.systemConfig.list": { module: "systemConfig", type: "query", resourceType: "systemConfig" },
+  "admin.systemConfig.update": mutationFor("systemConfig")("sectionKey"),
 
   "admin.client.search": { module: "client", type: "query", resourceType: "client" },
   "admin.client.detail": { module: "client", type: "query", resourceType: "client" },
