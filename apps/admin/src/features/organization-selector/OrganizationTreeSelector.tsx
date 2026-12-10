@@ -1,3 +1,4 @@
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { getOrganizationSelectorNodes, type OrganizationSelectorNode } from "@admin/services/organization";
 import { OrganizationStatus, type OrganizationType } from "@iam/contracts-core";
 import type { TreeSelectProps } from "antd";
@@ -78,7 +79,7 @@ function OrganizationTreeSelectorContent({
   const [search, setSearch] = useState<SearchState>(closedSearch);
   const [loadedBaseQuery, setLoadedBaseQuery] = useState<object | null>(null);
   const activeRef = useRef(true);
-  const searchRequestRef = useRef(0);
+  const searchRequests = useRequestSequence();
 
   const visibleStatusesKey = (visibleStatuses ?? DEFAULT_SELECTABLE_STATUSES).join("|");
   const selectableOrgTypesKey = selectableOrgTypes?.join("|") ?? null;
@@ -105,7 +106,6 @@ function OrganizationTreeSelectorContent({
     activeRef.current = true;
     return () => {
       activeRef.current = false;
-      searchRequestRef.current += 1;
     };
   }, []);
 
@@ -172,12 +172,12 @@ function OrganizationTreeSelectorContent({
   };
 
   const clearSearch = () => {
-    searchRequestRef.current += 1;
+    searchRequests.invalidate();
     setSearch(closedSearch);
   };
 
   const onSearch = async (text: string) => {
-    const request = ++searchRequestRef.current;
+    const request = searchRequests.start();
     const keyword = text.trim();
     if (!keyword) {
       setSearch({ text, status: "idle" });
@@ -190,11 +190,11 @@ function OrganizationTreeSelectorContent({
         text: keyword,
         pageSize: 80,
       });
-      if (activeRef.current && request === searchRequestRef.current) {
+      if (activeRef.current && request.isCurrent()) {
         setSearch({ text, status: "ready", nodes: nodes.map((node) => ({ ...toTreeNode(node), isLeaf: true })) });
       }
     } catch (error) {
-      if (activeRef.current && request === searchRequestRef.current) {
+      if (activeRef.current && request.isCurrent()) {
         message.error(error instanceof Error ? error.message : "搜索组织失败");
         setSearch({ text, status: "ready", nodes: [] });
       }

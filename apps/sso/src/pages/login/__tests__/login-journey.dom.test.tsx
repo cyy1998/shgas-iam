@@ -108,17 +108,14 @@ it("uses the Custom SSO guard label and resumes after submitting a whitespace-se
   const password = "  secret 123  ";
   const privateKey = "319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65";
   const submitted: string[] = [];
-  const pendingDiscovery = Promise.withResolvers<void>();
+  const discovery = vi.fn(() => new HttpResponse(null, { status: 503 }));
   const clientStatus = vi.fn(() => new HttpResponse(null, { status: 503 }));
   server.use(
     http.get("*/sso/login-guard", () =>
       ok(loginGuardResult(LoginPageGuardDecision.Login, { clientCode: "expense", clientName: "费用报销" })),
     ),
     http.get("*/api/iam/auth/client/status", clientStatus),
-    http.get("*/sso/.well-known/authentication-configuration", async () => {
-      await pendingDiscovery.promise;
-      return new HttpResponse(null, { status: 503 });
-    }),
+    http.get("*/sso/.well-known/authentication-configuration", discovery),
     http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
       const { credential } = await request.json();
       submitted.push(decryptLoginCredential(credential, { [LOGIN_CREDENTIAL_KID]: privateKey }).payload.password);
@@ -126,17 +123,14 @@ it("uses the Custom SSO guard label and resumes after submitting a whitespace-se
     }),
   );
   const { user } = renderSsoApp(loginPath);
-  try {
-    expect(await screen.findByText("费用报销", { selector: ".client-name" })).toBeVisible();
-    fill(screen.getByPlaceholderText(usernamePlaceholder), "zhangsan");
-    fill(screen.getByPlaceholderText(passwordPlaceholder), password);
-    await user.click(screen.getByRole("button", { name: /安全登录/ }));
-    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
-  } finally {
-    pendingDiscovery.resolve();
-  }
+  expect(await screen.findByText("费用报销", { selector: ".client-name" })).toBeVisible();
+  fill(screen.getByPlaceholderText(usernamePlaceholder), "zhangsan");
+  fill(screen.getByPlaceholderText(passwordPlaceholder), password);
+  await user.click(screen.getByRole("button", { name: /安全登录/ }));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
   expect(submitted).toEqual([password]);
   expect(clientStatus).not.toHaveBeenCalled();
+  expect(discovery).not.toHaveBeenCalled();
 });
 
 it.each(["", "BMN"])("continues a verified Custom SSO session with loginType=%s", async (loginType) => {
@@ -147,7 +141,7 @@ it.each(["", "BMN"])("continues a verified Custom SSO session with loginType=%s"
   renderSsoApp(`${loginPath}&loginType=${loginType}`);
 
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
-  expect(discovery).toHaveBeenCalledOnce();
+  expect(discovery).not.toHaveBeenCalled();
   expect(guard.requests.map(({ search }) => search)).toEqual([`?ssoReturn=${ssoReturn}`]);
   expect(screen.queryByPlaceholderText(usernamePlaceholder)).not.toBeInTheDocument();
   expect(screen.queryByText("您的账号尚未绑定手机号")).not.toBeInTheDocument();
@@ -198,7 +192,7 @@ it("uses history replacement for OIDC continuation without mounting the login fo
   try {
     renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}`);
     await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/oidc/resume?oidcReturn=${oidcReturn}`));
-    expect(discovery).toHaveBeenCalledOnce();
+    expect(discovery).not.toHaveBeenCalled();
     expect(mountedForm).not.toHaveBeenCalled();
     expect(screen.queryByPlaceholderText(usernamePlaceholder)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "企业微信扫码登录" })).not.toBeInTheDocument();

@@ -1,6 +1,7 @@
 {
   "name": "@iam/admin",
   "private": true,
+  "type": "module",
   "iamWorkspace": {
     "kind": "frontend"
   },

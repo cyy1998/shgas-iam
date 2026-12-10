@@ -1,4 +1,5 @@
 import { apiClient } from "@admin/lib/api-client";
+import { readRpcErrorData } from "@admin/lib/rpc-error";
 import { getOrganization } from "@admin/services/organization";
 import { getPosition } from "@admin/services/position";
 import { getRole } from "@admin/services/role";
@@ -15,14 +16,21 @@ export type ClientAdmissionDetail = AdmissionOutputs["detail"];
 export type ClientAdmissionFilter = NonNullable<ClientAdmissionPolicy["filter"]>;
 export type ClientAdmissionPreview = AdmissionOutputs["preview"]["status"];
 
-export const clientAdmissionService = {
-  detail: (clientCode: string) => client.detail.query({ clientCode }),
-  save: (clientCode: string, filter: AdmissionInputs["save"]["data"]["filter"]) =>
-    client.save.mutate({ clientCode, data: { filter } }),
-  setEnabled: (clientCode: string, enabled: boolean) => client.setEnabled.mutate({ clientCode, data: { enabled } }),
-  preview: (clientCode: string, data: AdmissionInputs["preview"]["data"]) =>
-    client.preview.mutate({ clientCode, data }),
-};
+export function getClientAdmissionDetail(clientCode: string) {
+  return client.detail.query({ clientCode });
+}
+
+export function saveClientAdmission(clientCode: string, filter: AdmissionInputs["save"]["data"]["filter"]) {
+  return client.save.mutate({ clientCode, data: { filter } });
+}
+
+export function setClientAdmissionEnabled(clientCode: string, enabled: boolean) {
+  return client.setEnabled.mutate({ clientCode, data: { enabled } });
+}
+
+export function previewClientAdmission(clientCode: string, data: AdmissionInputs["preview"]["data"]) {
+  return client.preview.mutate({ clientCode, data });
+}
 
 const notFoundCodes = {
   organization: DirectoryErrorCode.OrganizationNotFound,
@@ -33,9 +41,7 @@ export type AdmissionReferenceKind = keyof typeof notFoundCodes;
 export type AdmissionReferenceStatus = "found" | "missing" | "unavailable";
 
 export function classifyAdmissionFailure(error: unknown) {
-  const data = admissionErrorData(error);
-  if (data === undefined) return "unknown";
-  const status = "httpStatus" in data ? data.httpStatus : undefined;
+  const status = readRpcErrorData(error)?.httpStatus;
   if (status === 400 || status === 422) return "invalid-input";
   if (status === 401 || status === 403 || status === 404 || status === 409) return "rejected";
   if (status === 429 || status === 503) return "unavailable";
@@ -65,13 +71,7 @@ export async function checkAdmissionReference(
       }
     }
   } catch (error) {
-    const data = admissionErrorData(error);
-    if (data !== undefined && "serviceCode" in data && data.serviceCode === notFoundCodes[kind]) return "missing";
+    if (readRpcErrorData(error)?.serviceCode === notFoundCodes[kind]) return "missing";
     return "unavailable";
   }
-}
-
-function admissionErrorData(error: unknown) {
-  const data = typeof error === "object" && error !== null && "data" in error ? error.data : undefined;
-  return typeof data === "object" && data !== null ? data : undefined;
 }

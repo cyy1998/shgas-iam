@@ -14,17 +14,24 @@ type EmploymentOption = {
 
 type EmploymentOptionFormatter = (employment: EmploymentVo) => EmploymentOption;
 
-function formatEmploymentOrgPath(employment: EmploymentVo) {
-  return (
-    employment.organization.fullOrgPath?.map((node) => node.orgName).join(" / ") ||
-    employment.organization.assignedOrg.orgName
-  );
+type EmploymentOrganization = {
+  fullOrgPath?: readonly { orgName: string }[] | null;
+  assignedOrg?: { orgName: string } | null;
+};
+
+export function formatEmploymentOrgPath(
+  organization: EmploymentOrganization | null | undefined,
+  fallback = "—",
+): string {
+  const path = organization?.fullOrgPath?.map((node) => node.orgName).join(" / ");
+  return path || organization?.assignedOrg?.orgName || fallback;
 }
 
 export function formatEmploymentOption(employment: EmploymentVo) {
   return {
     label: `${employment.user.name}（${employment.user.username}） / ${formatEmploymentOrgPath(
-      employment,
+      employment.organization,
+      "",
     )} / ${employment.position.posName}（${employment.position.posCode}） / #${employment.id}`,
     value: employment.id,
   };
@@ -33,7 +40,8 @@ export function formatEmploymentOption(employment: EmploymentVo) {
 export function formatEmploymentOptionWithoutId(employment: EmploymentVo) {
   return {
     label: `${employment.user.name}（${employment.user.username}） / ${formatEmploymentOrgPath(
-      employment,
+      employment.organization,
+      "",
     )} / ${employment.position.posName}（${employment.position.posCode}）`,
     value: employment.id,
   };
@@ -69,17 +77,21 @@ export function requestEmploymentOptionsWithoutId(params: SelectRequestParams) {
   return requestEmploymentOptionsWithFormatter(params, formatEmploymentOptionWithoutId);
 }
 
+export function searchActivePositions(keyword?: string) {
+  const text = keyword?.trim();
+  return searchPositions({
+    pageNum: 1,
+    pageSize: 50,
+    conditions: {
+      fuzzyConditions: text ? { text } : {},
+      exactConditions: { statuses: [PositionStatus.Enable] },
+    },
+  });
+}
+
 export async function requestActivePositionOptions({ keyWords }: SelectRequestParams) {
-  const text = keyWords?.trim();
   try {
-    const result = await searchPositions({
-      pageNum: 1,
-      pageSize: 50,
-      conditions: {
-        fuzzyConditions: text ? { text } : {},
-        exactConditions: { statuses: [PositionStatus.Enable] },
-      },
-    });
+    const result = await searchActivePositions(keyWords);
     return result.result.map(({ posName, posCode }) => ({ label: `${posName} (${posCode})`, value: posCode }));
   } catch {
     message.error("岗位选项加载失败，请重试");

@@ -1,4 +1,5 @@
 import { ClientDelegationStatus } from "@iam/contracts-core/delegation";
+import { useRequestSequence } from "@sso/hooks/useRequestSequence";
 import {
   type DelegationDetail,
   type DelegationDirection,
@@ -37,30 +38,28 @@ export default function DelegationSettings() {
   const [records, setRecords] = useState<DelegationDetail[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
-  const requestVersion = useRef(0);
+  const requests = useRequestSequence();
   const [editing, setEditing] = useState<DelegationDetail | "create">();
   const [mutating, setMutating] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const mutationPending = useRef(false);
   const refresh = useCallback(async () => {
-    const version = ++requestVersion.current;
+    const { isCurrent } = requests.start();
     setLoading(true);
     try {
       const result = await searchPersonalDelegations(direction);
-      if (version === requestVersion.current) setRecords(result);
+      if (isCurrent()) setRecords(result);
     } catch (failure) {
-      if (version === requestVersion.current) setError(failure instanceof Error ? failure.message : "委托加载失败");
+      if (isCurrent()) setError(failure instanceof Error ? failure.message : "委托加载失败");
     } finally {
-      if (version === requestVersion.current) setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [direction]);
+  }, [direction, requests]);
   useEffect(() => {
     setRecords([]);
     void refresh();
-    return () => {
-      requestVersion.current += 1;
-    };
-  }, [refresh]);
+    return requests.invalidate;
+  }, [refresh, requests]);
   async function changeStatus(record: DelegationDetail, status: ClientDelegationStatus) {
     if (mutationPending.current) return;
     mutationPending.current = true;

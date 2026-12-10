@@ -48,7 +48,6 @@ export default function UsersPage() {
       title: "用户",
       dataIndex: "name",
       width: screens.sm ? 260 : undefined,
-      search: false,
       render: (_, row) => (
         <div className={styles.identity}>
           <span className={styles.name} title={row.name || row.username}>
@@ -63,7 +62,7 @@ export default function UsersPage() {
         </div>
       ),
     },
-    { title: "手机号", dataIndex: "mobile", width: 160, search: false, responsive: ["sm"] },
+    { title: "手机号", dataIndex: "mobile", width: 160, responsive: ["sm"] },
     {
       title: "类型",
       dataIndex: "userType",
@@ -76,8 +75,6 @@ export default function UsersPage() {
       title: "状态",
       dataIndex: "status",
       width: 80,
-      valueType: "select",
-      valueEnum: Object.fromEntries(getUserStatusOptions().map((o) => [o.value, { text: o.label }])),
       render: (_, row) => <StatusTag domain="user" status={row.status} />,
     },
     {
@@ -85,13 +82,11 @@ export default function UsersPage() {
       dataIndex: "createTime",
       width: 170,
       responsive: ["lg"],
-      search: false,
       render: (_, row) => new Date(row.createTime).toLocaleString(),
     },
     {
       title: "操作",
       fixed: "right",
-      valueType: "option",
       width: 64,
       render: (_, row) => (
         <Button

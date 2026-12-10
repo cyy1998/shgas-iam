@@ -1,14 +1,13 @@
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import UserSummary from "@admin/pages/sessions/components/UserSummary";
 import { formatSessionUser, requestUserOptions } from "@admin/pages/sessions/session-selectors";
 import {
-  LoginRestrictionListError,
-  LoginRestrictionListErrorKind,
-  type LoginRestrictionListErrorKindValue,
   type LoginRestrictionListItem,
-  LoginRestrictionReleaseError,
-  LoginRestrictionReleaseErrorKind,
   listLoginRestrictions,
   releaseLoginRestriction,
+  SessionManagementError,
+  SessionManagementErrorKind,
+  type SessionManagementErrorKindValue,
 } from "@admin/services/session-management";
 import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
@@ -49,19 +48,12 @@ function RemainingTime(props: { initialSeconds: number }) {
 
 export default function LoginRestrictionsTab() {
   const actionRef = useRef<ActionType>(undefined);
-  const requestSequenceRef = useRef(0);
+  const tableRequests = useRequestSequence();
   const releasingUserIdRef = useRef<number | null>(null);
   const [filterUserId, setFilterUserId] = useState<number>();
-  const [loadError, setLoadError] = useState<LoginRestrictionListErrorKindValue | null>(null);
+  const [loadError, setLoadError] = useState<SessionManagementErrorKindValue | null>(null);
   const [restrictionRows, setRestrictionRows] = useState<LoginRestrictionListItem[]>([]);
   const [releasingUserId, setReleasingUserId] = useState<number | null>(null);
-
-  useEffect(
-    () => () => {
-      requestSequenceRef.current += 1;
-    },
-    [],
-  );
 
   const refreshRestrictions = () => {
     actionRef.current?.reload();
@@ -80,10 +72,7 @@ export default function LoginRestrictionsTab() {
         message.warning("限制已自然过期或已被处理");
       }
     } catch (error) {
-      if (
-        error instanceof LoginRestrictionReleaseError &&
-        error.kind === LoginRestrictionReleaseErrorKind.LoginStateUnavailable
-      ) {
+      if (error instanceof SessionManagementError && error.kind === SessionManagementErrorKind.LoginStateUnavailable) {
         message.error("登录状态服务暂时不可用");
       } else {
         message.error("临时登录限制解除失败");
@@ -110,7 +99,6 @@ export default function LoginRestrictionsTab() {
       title: "用户",
       key: "user",
       width: 160,
-      search: false,
       render: (_, restriction) => (
         <UserSummary
           accountStatus={restriction.user.accountStatus}
@@ -123,28 +111,24 @@ export default function LoginRestrictionsTab() {
       title: "限制原因",
       dataIndex: "cause",
       width: 180,
-      search: false,
       render: () => "登录失败次数过多",
     },
     {
       title: "最后触发方式",
       dataIndex: "triggerMethod",
       width: 150,
-      search: false,
       render: (_, restriction) => triggerMethodDisplay[restriction.triggerMethod],
     },
     {
       title: "自动解除时间",
       dataIndex: "restrictedUntil",
       width: 180,
-      search: false,
       render: (_, restriction) => new Date(restriction.restrictedUntil).toLocaleString(),
     },
     {
       title: "剩余时间",
       dataIndex: "remainingSeconds",
       width: 140,
-      search: false,
       render: (_, restriction) => (
         <RemainingTime
           key={`${restriction.restrictedUntil}:${restriction.remainingSeconds}`}
@@ -157,7 +141,6 @@ export default function LoginRestrictionsTab() {
       fixed: "right",
       key: "actions",
       width: 120,
-      search: false,
       render: (_, restriction) => (
         <Button
           type="link"
@@ -182,7 +165,7 @@ export default function LoginRestrictionsTab() {
           showIcon
           type="error"
           message={
-            loadError === LoginRestrictionListErrorKind.LoginStateUnavailable
+            loadError === SessionManagementErrorKind.LoginStateUnavailable
               ? "登录状态服务暂时不可用"
               : "临时登录限制加载失败"
           }
@@ -211,7 +194,7 @@ export default function LoginRestrictionsTab() {
                 value: filterUserId,
                 onChange: (userId) => {
                   if (userId === filterUserId) return;
-                  requestSequenceRef.current += 1;
+                  tableRequests.invalidate();
                   resetTableToFirstPage(actionRef);
                   setFilterUserId(userId);
                 },
@@ -232,7 +215,7 @@ export default function LoginRestrictionsTab() {
           showSizeChanger: true,
         }}
         request={async (params) => {
-          const sequence = ++requestSequenceRef.current;
+          const request = tableRequests.start();
           const {
             current = 1,
             pageSize = 20,
@@ -250,7 +233,7 @@ export default function LoginRestrictionsTab() {
               pageNum: current,
               pageSize,
             });
-            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
+            if (!request.isCurrent()) return { data: [], total: 0, success: false };
             setLoadError(null);
             setRestrictionRows(response.result);
             const fallback = resolveEmptyPageFallback({
@@ -269,9 +252,9 @@ export default function LoginRestrictionsTab() {
               success: true,
             };
           } catch (error) {
-            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
+            if (!request.isCurrent()) return { data: [], total: 0, success: false };
             setLoadError(
-              error instanceof LoginRestrictionListError ? error.kind : LoginRestrictionListErrorKind.RequestFailed,
+              error instanceof SessionManagementError ? error.kind : SessionManagementErrorKind.RequestFailed,
             );
             setRestrictionRows([]);
             return {

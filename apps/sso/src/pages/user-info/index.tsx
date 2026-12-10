@@ -8,7 +8,6 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
-import { useSso } from "@sso/app/session/sso-context";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { mobileSet, passwordChange, sendMobileBindingCode } from "@sso/services/account";
@@ -17,10 +16,11 @@ import { confirmPasswordRule, passwordRule, phoneRule, smsCodeRule } from "@sso/
 import { assignBrowserLocation } from "@sso/utils/navigation";
 import { getQuery, resolveSafeSameOriginRedirect } from "@sso/utils/url";
 import { Alert, Button, Form, Input, message, Spin, Table, Tabs } from "antd";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router";
 import DelegationSettings from "./components/DelegationSettings";
 import TopBar from "./components/TopBar";
+import { useUserInfoSession } from "./hooks/useUserInfoSession";
 import "./index.less";
 import {
   formatProjectionCompany,
@@ -32,17 +32,13 @@ type TabKey = "password" | "mobile";
 
 export default function UserInfoPage() {
   const navigate = useNavigate();
-  const { userInfo, userInfoStatus, loadUserInfo } = useSso();
+  const { userInfo, userInfoStatus, authConfig, loadUserInfo } = useUserInfoSession();
   const [activeKey, setActiveKey] = useState<TabKey>("password");
   const [submitting, setSubmitting] = useState(false);
   const [smsSending, setSmsSending] = useState(false);
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
   const [pwdForm] = Form.useForm();
   const [mobileForm] = Form.useForm();
-
-  useEffect(() => {
-    if (userInfoStatus === "idle") void loadUserInfo();
-  }, [userInfoStatus, loadUserInfo]);
 
   const sendCode = async () => {
     const phoneNumber = mobileForm.getFieldValue("phoneNumber");
@@ -112,7 +108,7 @@ export default function UserInfoPage() {
 
   return (
     <div className="user-info-page">
-      <TopBar />
+      <TopBar userInfo={userInfo} authConfig={authConfig} />
       <main className="user-info-body">
         <section className="profile-hero">
           <Button type="text" className="back-btn" icon={<ArrowLeftOutlined />} onClick={back}>
@@ -139,7 +135,7 @@ export default function UserInfoPage() {
             action={<Button onClick={() => void loadUserInfo()}>重试</Button>}
           />
         )}
-        <Spin spinning={userInfoStatus === "idle" || userInfoStatus === "loading"}>
+        <Spin spinning={userInfoStatus === "loading"}>
           {userInfoStatus === "success" && (
             <div className="info-grid">
               <aside className="profile-panel">

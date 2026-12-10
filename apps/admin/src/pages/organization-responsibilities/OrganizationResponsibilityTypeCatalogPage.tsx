@@ -1,5 +1,6 @@
 import { useAccess } from "@admin/app/access";
 import { useOrganizationResponsibilityTypes } from "@admin/features/organization-responsibility/useOrganizationResponsibilityTypes";
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   createOrganizationResponsibilityType,
   type OrganizationResponsibilityTypeUpdateInput,
@@ -23,7 +24,7 @@ import {
   OrganizationResponsibilityTypeSchema,
 } from "@iam/contracts-core";
 import { Alert, Button, Card, message, Popconfirm, Space, Table, type TableColumnsType, Tag, Typography } from "antd";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 const cardinalityLabels = {
   [OrganizationResponsibilityAssignmentCardinality.Single]: "单人",
@@ -74,14 +75,13 @@ export default function OrganizationResponsibilityTypeCatalogPage() {
   const { canManageOrganizationResponsibilityTypes } = useAccess();
   const { types, loading, error, reload } = useOrganizationResponsibilityTypes();
   const [form, setForm] = useState<TypeForm | null>(null);
-  const [saving, setSaving] = useState(false);
-  const mutationInFlight = useRef(false);
+  const { active: saving, tryAcquire } = useSingleFlight();
   const editing = form?.kind === "edit" ? form.type : null;
 
   async function save(mutation: () => Promise<{ changed: boolean }>, successMessage: string) {
-    if (!canManageOrganizationResponsibilityTypes || mutationInFlight.current) return false;
-    mutationInFlight.current = true;
-    setSaving(true);
+    if (!canManageOrganizationResponsibilityTypes) return false;
+    const release = tryAcquire();
+    if (!release) return false;
     try {
       const { changed } = await mutation();
       if (changed) message.success(successMessage);
@@ -92,8 +92,7 @@ export default function OrganizationResponsibilityTypeCatalogPage() {
       return false;
     } finally {
       await reload();
-      mutationInFlight.current = false;
-      setSaving(false);
+      release();
     }
   }
 

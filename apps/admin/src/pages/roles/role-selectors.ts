@@ -1,8 +1,8 @@
-import { requestEmploymentOptions } from "@admin/features/employment/employment-select-options";
+import { requestEmploymentOptions, searchActivePositions } from "@admin/features/employment/employment-select-options";
 import { type ClientVo, searchClients } from "@admin/services/client";
-import { type PositionVo, searchPositions } from "@admin/services/position";
+import type { PositionVo } from "@admin/services/position";
 import type { RoleAssignmentCreateInput } from "@admin/services/role";
-import { PositionStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
+import { RoleAssignmentTargetType } from "@iam/contracts-core";
 
 type SelectRequestParams = {
   keyWords?: string;
@@ -22,10 +22,6 @@ export const roleAssignmentTargetTypeOptions = [
   { label: "岗位", value: RoleAssignmentTargetType.Position },
   { label: "任职", value: RoleAssignmentTargetType.Employment },
 ];
-
-function keyword(params: SelectRequestParams) {
-  return params.keyWords?.trim() || undefined;
-}
 
 function uniqueOptions<T extends { value: string | number }>(options: T[]) {
   const seen = new Set<string | number>();
@@ -52,8 +48,8 @@ export function formatPositionOption(position: PositionVo) {
   };
 }
 
-export async function requestClientOptions(params: SelectRequestParams, selectedClient?: ClientOptionSource) {
-  const text = keyword(params);
+export async function requestClientOptions({ keyWords }: SelectRequestParams, selectedClient?: ClientOptionSource) {
+  const text = keyWords?.trim();
   const res = await searchClients({
     pageNum: 1,
     pageSize: 20,
@@ -69,16 +65,8 @@ export async function requestClientOptions(params: SelectRequestParams, selected
   );
 }
 
-export async function requestPositionOptions(params: SelectRequestParams) {
-  const text = keyword(params);
-  const res = await searchPositions({
-    pageNum: 1,
-    pageSize: 50,
-    conditions: {
-      fuzzyConditions: text ? { text } : {},
-      exactConditions: { statuses: [PositionStatus.Enable] },
-    },
-  });
+export async function requestPositionOptions({ keyWords }: SelectRequestParams) {
+  const res = await searchActivePositions(keyWords);
   return res.result.map(formatPositionOption);
 }
 

@@ -11,9 +11,12 @@ function navigationEndpoint(value: unknown, origin: string): string | null {
   return isRootRelativeNavigation(path) ? path : null;
 }
 
-export async function fetchAuthenticationConfig(origin = window.location.origin): Promise<AuthConfig | null> {
+export async function fetchAuthenticationConfig(
+  origin = window.location.origin,
+  signal?: AbortSignal,
+): Promise<AuthConfig | null> {
   try {
-    const res = await fetch(WELL_KNOWN_URL, { credentials: "include" });
+    const res = await fetch(WELL_KNOWN_URL, { credentials: "include", signal });
     if (!res.ok) return null;
     const body = await res.json();
     const cfg = body?.data ?? body;

@@ -76,7 +76,7 @@ const frontendDependencies = new Map<string, readonly string[]>([
 ]);
 const frontendAppInterfaces = new Map<string, ReadonlySet<string>>([
   ["@iam/admin", new Set(["app/access.ts", "app/session.ts", "app/route-registry.ts", "app/theme.ts"])],
-  ["@iam/sso", new Set(["app/feedback.ts", "app/session/sso-context.ts"])],
+  ["@iam/sso", new Set(["app/feedback.ts"])],
 ]);
 const frontendNonUiLayers = new Set(["services", "lib", "utils", "hooks", "constants", "types"]);
 

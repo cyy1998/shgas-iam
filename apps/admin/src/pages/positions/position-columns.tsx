@@ -17,17 +17,16 @@ export function createPositionColumns(
   }: ReturnType<typeof usePositionsController>["rowActions"],
 ): ProColumns<PositionVo>[] {
   return [
-    { title: "岗位编码", dataIndex: "posCode", width: 150, search: false },
-    { title: "岗位名称", dataIndex: "posName", width: 180, search: false },
-    { title: "描述", dataIndex: "description", ellipsis: true, search: false },
+    { title: "岗位编码", dataIndex: "posCode", width: 150 },
+    { title: "岗位名称", dataIndex: "posName", width: 180 },
+    { title: "描述", dataIndex: "description", ellipsis: true },
     {
       title: "状态",
       dataIndex: "status",
       width: 80,
-      search: false,
       render: (_, row) => <StatusTag domain="position" status={row.status} />,
     },
-    { title: "雇佣人数", dataIndex: "memberNumber", width: 90, align: "right", search: false },
+    { title: "雇佣人数", dataIndex: "memberNumber", width: 90, align: "right" },
     {
       title: "操作",
       fixed: "right",

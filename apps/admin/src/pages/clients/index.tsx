@@ -1,4 +1,5 @@
 import StatusTag from "@admin/components/StatusTag";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import ClientFormModal from "@admin/pages/clients/components/ClientFormModal";
 import { type ClientSearchParams, type ClientVo, searchClients } from "@admin/services/client";
 import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
@@ -6,48 +7,52 @@ import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { ClientSsoProtocol, type ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Input, message, Select, Tag } from "antd";
-import { useRef, useState } from "react";
+import { type SetStateAction, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
+
+type ClientFilters = { text?: string; status?: ClientStatus; ssoProtocol?: ClientSsoProtocol; ssoEnabled?: boolean };
 
 export default function ClientsPage() {
   const navigate = useNavigate();
   const actionRef = useRef<ActionType>(null);
-  const requestSequence = useRef(0);
+  const tableRequests = useRequestSequence();
   const [createOpen, setCreateOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
-  const [filters, setFilters] = useState<{
-    text?: string;
-    status?: ClientStatus;
-    ssoProtocol?: ClientSsoProtocol;
-    ssoEnabled?: boolean;
-  }>({});
+  const [filterRequest, setFilterRequest] = useState<{ filters: ClientFilters; revision: number }>({
+    filters: {},
+    revision: 0,
+  });
+  const { filters } = filterRequest;
+
+  const applyFilters = (next: SetStateAction<ClientFilters>) => {
+    tableRequests.invalidate();
+    resetTableToFirstPage(actionRef);
+    setFilterRequest(({ filters, revision }) => ({
+      filters: typeof next === "function" ? next(filters) : next,
+      revision: revision + 1,
+    }));
+  };
 
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
 
   const columns: ProColumns<ClientVo>[] = [
-    { title: "应用编码", dataIndex: "clientCode", width: 150, search: false },
-    { title: "应用名称", dataIndex: "clientName", width: 180, search: false },
-    { title: "访问地址", dataIndex: "url", ellipsis: true, search: false },
+    { title: "应用编码", dataIndex: "clientCode", width: 150 },
+    { title: "应用名称", dataIndex: "clientName", width: 180 },
+    { title: "访问地址", dataIndex: "url", ellipsis: true },
     {
       title: "全局状态",
       dataIndex: "status",
       width: 110,
-      valueType: "select",
-      valueEnum: Object.fromEntries(getClientStatusOptions().map((option) => [option.value, { text: option.label }])),
       render: (_, row) => <StatusTag domain="client" status={row.status} />,
     },
     {
       title: "SSO 协议",
       dataIndex: "ssoProtocol",
-      valueType: "select",
-      valueEnum: { [ClientSsoProtocol.Oidc]: "OIDC", [ClientSsoProtocol.CustomSso]: "Custom SSO" },
       render: (_, row) => row.ssoConfig?.protocol ?? "未配置",
     },
     {
       title: "SSO 启用",
       dataIndex: "ssoEnabled",
-      valueType: "select",
-      valueEnum: { true: "已启用", false: "已停用" },
       render: (_, row) => (
         <Tag color={row.ssoEnabled ? "green" : "default"}>{row.ssoEnabled ? "已启用" : "已停用"}</Tag>
       ),
@@ -56,7 +61,6 @@ export default function ClientsPage() {
       title: "创建时间",
       dataIndex: "createTime",
       width: 170,
-      search: false,
       render: (_, row) => new Date(row.createTime).toLocaleString(),
     },
     {
@@ -74,14 +78,14 @@ export default function ClientsPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
-      <ProTable<ClientVo>
+      <ProTable<ClientVo, typeof filterRequest>
         actionRef={actionRef}
         className="iam-admin-list"
         defaultSize="small"
         rowKey="clientCode"
         columns={columns}
         search={false}
-        params={filters}
+        params={filterRequest}
         headerTitle={
           <div className="iam-admin-filters">
             <Input.Search
@@ -92,9 +96,9 @@ export default function ClientsPage() {
               allowClear
               onChange={(event) => {
                 setSearchText(event.target.value);
-                if (!event.target.value) setFilters((current) => ({ ...current, text: undefined }));
+                if (!event.target.value) applyFilters((current) => ({ ...current, text: undefined }));
               }}
-              onSearch={(text) => setFilters((current) => ({ ...current, text: text.trim() || undefined }))}
+              onSearch={(text) => applyFilters((current) => ({ ...current, text: text.trim() || undefined }))}
             />
             <div className="iam-admin-filter-fields">
               <Select
@@ -103,7 +107,7 @@ export default function ClientsPage() {
                 allowClear
                 value={filters.status}
                 options={getClientStatusOptions()}
-                onChange={(status) => setFilters((current) => ({ ...current, status }))}
+                onChange={(status) => applyFilters((current) => ({ ...current, status }))}
               />
               <Select
                 aria-label="SSO 协议"
@@ -114,7 +118,7 @@ export default function ClientsPage() {
                   { value: ClientSsoProtocol.Oidc, label: "OIDC" },
                   { value: ClientSsoProtocol.CustomSso, label: "Custom SSO" },
                 ]}
-                onChange={(ssoProtocol) => setFilters((current) => ({ ...current, ssoProtocol }))}
+                onChange={(ssoProtocol) => applyFilters((current) => ({ ...current, ssoProtocol }))}
               />
               <Select
                 aria-label="SSO 启用"
@@ -126,7 +130,7 @@ export default function ClientsPage() {
                   { value: "false", label: "已停用" },
                 ]}
                 onChange={(value) =>
-                  setFilters((current) => ({
+                  applyFilters((current) => ({
                     ...current,
                     ssoEnabled: value === undefined ? undefined : value === "true",
                   }))
@@ -137,9 +141,8 @@ export default function ClientsPage() {
               <Button
                 type="text"
                 onClick={() => {
-                  resetTableToFirstPage(actionRef);
                   setSearchText("");
-                  setFilters({});
+                  applyFilters({});
                 }}
               >
                 重置
@@ -149,42 +152,35 @@ export default function ClientsPage() {
         }
         scroll={{ x: 1080 }}
         pagination={{ defaultPageSize: 20, hideOnSinglePage: true, showSizeChanger: true }}
-        request={async (params) => {
-          const requestId = ++requestSequence.current;
+        request={async ({ current = 1, pageSize = 20, filters: { text, status, ssoProtocol, ssoEnabled } }) => {
+          const request = tableRequests.start();
+          const isCurrentPageRequest = () => {
+            const page = actionRef.current?.pageInfo;
+            return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
+          };
           try {
-            const { current = 1, pageSize = 20, text: searchText, status, ssoProtocol, ssoEnabled } = params;
-            const text = String(searchText || "");
-            const statusNumber =
-              status === undefined || status === null || status === "" ? undefined : (Number(status) as ClientStatus);
             const query = {
               pageNum: current,
               pageSize,
               conditions: {
                 fuzzyConditions: text ? { text } : {},
                 exactConditions: {
-                  statuses: statusNumber === undefined ? undefined : [statusNumber],
-                  ssoProtocols: ssoProtocol ? [ssoProtocol as ClientSsoProtocol] : undefined,
-                  ssoEnabled: ssoEnabled === undefined || ssoEnabled === "" ? undefined : String(ssoEnabled) === "true",
+                  statuses: status === undefined ? undefined : [status],
+                  ssoProtocols: ssoProtocol ? [ssoProtocol] : undefined,
+                  ssoEnabled,
                 },
               },
             } satisfies ClientSearchParams;
             const data = await searchClients(query);
+            if (!isCurrentPageRequest()) return { success: false };
             const fallback = resolveEmptyPageFallback({
               current,
               pageSize,
               total: data.total,
               itemCount: data.result.length,
             });
-            const action = actionRef.current;
-            if (
-              fallback !== null &&
-              fallback < current &&
-              requestId === requestSequence.current &&
-              action?.setPageInfo &&
-              action.pageInfo?.current === current &&
-              action.pageInfo.pageSize === pageSize
-            ) {
-              action.setPageInfo({ current: fallback });
+            if (fallback !== null && fallback < current) {
+              actionRef.current?.setPageInfo?.({ current: fallback });
               return { success: false };
             }
             return {
@@ -193,6 +189,7 @@ export default function ClientsPage() {
               success: true,
             };
           } catch (err) {
+            if (!isCurrentPageRequest()) return { success: false };
             handleError(err);
             return { data: [], total: 0, success: false };
           }

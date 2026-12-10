@@ -267,7 +267,7 @@ it("submits structured protocol and enable filters and displays only the matchin
   await waitFor(() => expect(last()).toMatchObject({ conditions: { exactConditions: {} } }));
 });
 
-it("returns to page one when the last row disappears or filters are reset", async () => {
+it("returns to page one when the last row disappears or filters change", async () => {
   const apps = Array.from({ length: 21 }, (_, index) => ({
     ...adminClientDetail,
     clientCode: `client-${index + 1}`,
@@ -291,7 +291,15 @@ it("returns to page one when the last row disappears or filters are reset", asyn
   expect(screen.queryByText("应用 21", { exact: true })).not.toBeInTheDocument();
 
   total++;
+  await user.click(screen.getByRole("img", { name: "reload" }));
+  await user.click(await screen.findByRole("button", { name: "页 2" }));
+  await screen.findByText("应用 21", { exact: true });
   await selectAntdOption(screen.getByRole("combobox", { name: "全局状态" }), "维护中");
+  expect(await screen.findByText("应用 1", { exact: true })).toBeVisible();
+  expect(rpc.requests.at(-1)?.input).toMatchObject({
+    pageNum: 1,
+    conditions: { exactConditions: { statuses: [ClientStatus.Maintenance] } },
+  });
   await user.click(await screen.findByRole("button", { name: "页 2" }));
   await screen.findByText("应用 21", { exact: true });
   await user.click(screen.getByRole("button", { name: /重\s*置/ }));

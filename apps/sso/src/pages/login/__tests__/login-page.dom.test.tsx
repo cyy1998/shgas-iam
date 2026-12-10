@@ -148,7 +148,7 @@ it("enters unavailable after a ten second guard timeout without showing login", 
     }),
   );
   try {
-    render(<LoginPage />, { withSso: true });
+    render(<LoginPage />);
 
     expect(screen.getByText("正在检查登录状态…")).toBeInTheDocument();
     await act(async () => {

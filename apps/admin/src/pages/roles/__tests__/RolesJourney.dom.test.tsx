@@ -241,7 +241,7 @@ it("adds a member from page two, retains the rejected cycle draft, then shows th
 
 describe("Role mutations", () => {
   registerRoleMutationFixture();
-  it.each(["delete", "reset"])("returns to page one after %s from page two", async (action) => {
+  it.each(["delete", "reset", "search"])("returns to page one after %s from page two", async (action) => {
     const lastRole = { ...role, id: 2, roleCode: "last", roleName: "末页角色" };
     let deleted = false;
     const rpc = mockAdminRpc({
@@ -269,11 +269,18 @@ describe("Role mutations", () => {
     if (action === "delete") {
       await user.click(screen.getByRole("button", { name: "删除" }));
       await confirmModal(`删除角色 ${lastRole.roleName}？`);
-    } else {
+    } else if (action === "reset") {
       await user.click(screen.getByRole("button", { name: /重\s*置/ }));
+    } else {
+      const search = screen.getByPlaceholderText("搜索角色编码或名称");
+      fill(search, "角色");
+      await user.type(search, "{Enter}");
     }
     expect(await screen.findByText(role.roleName)).toBeVisible();
-    expect(rpc.requests.at(-1)?.input).toMatchObject({ pageNum: 1, conditions: { fuzzyConditions: {} } });
+    expect(rpc.requests.at(-1)?.input).toMatchObject({
+      pageNum: 1,
+      conditions: { fuzzyConditions: action === "search" ? { text: "角色" } : {} },
+    });
   });
 
   it("retries a failed initial role detail read inside the drawer", async () => {

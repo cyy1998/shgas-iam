@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ProxyOptions, type ViteDevServer } from "vite";
-import { normalizeApiPrefix, portalBase } from "./src/constants/paths";
+import { normalizeApiPrefix, portalBase } from "./src/constants/paths.ts";
 
 const publicEnvKeys = [
   "IAM_SSO_WEB_API_PREFIX",

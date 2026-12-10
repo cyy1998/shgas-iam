@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type ProxyOptions } from "vite";
-import { normalizeApiPrefix } from "./src/constants/api-prefix";
+import { normalizeApiPrefix } from "./src/constants/api-prefix.ts";
 
 const browserEnvKeys = [
   "IAM_ADMIN_WEB_API_PREFIX",

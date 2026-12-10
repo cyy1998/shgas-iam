@@ -1,4 +1,3 @@
-import { SsoProvider } from "@sso/app/session/SsoProvider";
 import { portalBase } from "@sso/constants/paths";
 import { type RenderOptions, render as testingLibraryRender } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,21 +6,19 @@ import type { ReactElement, ReactNode } from "react";
 import { BrowserRouter } from "react-router";
 import { domConfig } from "./dom-config";
 
-type SsoRenderOptions = RenderOptions & { withSso?: boolean };
-
-function Providers({ children, withSso }: { children: ReactNode; withSso: boolean }) {
+function Providers({ children }: { children: ReactNode }) {
   return (
     <ConfigProvider {...domConfig}>
-      <BrowserRouter basename={portalBase}>{withSso ? <SsoProvider>{children}</SsoProvider> : children}</BrowserRouter>
+      <BrowserRouter basename={portalBase}>{children}</BrowserRouter>
     </ConfigProvider>
   );
 }
 
-export function render(ui: ReactElement, { withSso = false, ...options }: SsoRenderOptions = {}) {
+export function render(ui: ReactElement, options?: RenderOptions) {
   return {
     user: userEvent.setup({ delay: null }),
     ...testingLibraryRender(ui, {
-      wrapper: ({ children }) => <Providers withSso={withSso}>{children}</Providers>,
+      wrapper: Providers,
       ...options,
     }),
   };

@@ -1,4 +1,5 @@
 import { apiClient } from "@admin/lib/api-client";
+import { readRpcErrorData } from "@admin/lib/rpc-error";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
@@ -59,11 +60,6 @@ export function deleteClient(clientCode: string) {
 }
 
 function isClientNotFoundTransportError(error: unknown) {
-  if (typeof error !== "object" || error === null) return false;
-  const data = (
-    error as {
-      data?: { httpStatus?: unknown; serviceCode?: unknown };
-    }
-  ).data;
+  const data = readRpcErrorData(error);
   return data?.serviceCode === DirectoryErrorCode.ClientNotFound || data?.httpStatus === 404;
 }

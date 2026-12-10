@@ -1,4 +1,3 @@
-import type { WechatQrRequest, WechatQrStatus } from "@iam/contracts-auth";
 import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import type { LoginContinuation } from "@sso/services/login-continuation";
@@ -12,20 +11,13 @@ import {
 } from "@sso/services/wechat-qr";
 import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
 import { Button, QRCode } from "antd";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import type { PasswordLoginValues } from "./PasswordLoginForm";
 import type { SmsLoginValues } from "./SmsLoginForm";
 import { WechatBindingPasswordForm } from "./WechatBindingPasswordForm";
 import { WechatBindingSmsForm } from "./WechatBindingSmsForm";
-
-const statusText: Record<WechatQrStatus, string> = {
-  waiting: "等待手机确认",
-  confirmed: "手机已确认",
-  binding_required: "请验证并绑定企业微信",
-  consumed: "正在检查登录状态",
-  restart: "请重新扫码",
-};
+import { getWechatQrStatusText, initialWechatQrState, wechatQrReducer } from "./wechat-qr-machine";
 
 export function WechatQrLogin({
   active,
@@ -42,14 +34,11 @@ export function WechatQrLogin({
   beginSubmission: () => boolean;
   endSubmission: () => void;
 }) {
-  const [request, setRequest] = useState<WechatQrRequest>();
-  const [status, setStatus] = useState<WechatQrStatus>();
-  const [loading, setLoading] = useState(false);
-  const [startFailed, setStartFailed] = useState(false);
-  const [completionError, setCompletionError] = useState<string>();
-  const [needsNewQr, setNeedsNewQr] = useState(false);
-  const [bindingError, setBindingError] = useState<string>();
-  const [bindingMethod, setBindingMethod] = useState<"password" | "sms">("password");
+  const [state, dispatch] = useReducer(wechatQrReducer, initialWechatQrState);
+  const scan = state.kind === "scan" ? state : undefined;
+  const request = scan?.request;
+  const status = scan?.status;
+  const loading = state.kind === "starting";
   const [sendingSms, setSendingSms] = useState(false);
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
   const { verify, captcha, cancel } = useHumanVerification();
@@ -70,14 +59,7 @@ export function WechatQrLogin({
   const start = useCallback(async () => {
     if (!displayed.current || pending.current || completing.current || sending.current || !beginSubmission()) return;
     attempted.current = true;
-    setLoading(true);
-    setStartFailed(false);
-    setNeedsNewQr(false);
-    setCompletionError(undefined);
-    setBindingError(undefined);
-    setBindingMethod("password");
-    setRequest(undefined);
-    setStatus(undefined);
+    dispatch({ type: "start" });
     const abort = new AbortController();
     pending.current = abort;
     try {
@@ -85,15 +67,14 @@ export function WechatQrLogin({
       if (abort.signal.aborted) return;
       if (result.decision === "continue") {
         onContinue();
+        dispatch({ type: "start-continued" });
         return;
       }
-      setRequest(result);
-      setStatus("waiting");
+      dispatch({ type: "request-created", request: result });
     } catch {
-      if (!abort.signal.aborted) setStartFailed(true);
+      if (!abort.signal.aborted) dispatch({ type: "start-failed" });
     } finally {
       if (pending.current === abort) pending.current = null;
-      if (!abort.signal.aborted) setLoading(false);
       endSubmission();
     }
   }, [beginSubmission, continuation, endSubmission, onContinue]);
@@ -102,7 +83,7 @@ export function WechatQrLogin({
     if (!displayed.current || pending.current || !request || !beginSubmission()) return;
     completing.current = true;
     attemptedCompletion.current = request.requestId;
-    setCompletionError(undefined);
+    dispatch({ type: "completion-feedback" });
     try {
       let result: Awaited<ReturnType<typeof completeWechatQr>>;
       try {
@@ -114,10 +95,13 @@ export function WechatQrLogin({
       }
       if (!displayed.current) return;
       if (result.decision === "continue") onContinue();
-      if (result.decision === "restart") setNeedsNewQr(true);
+      if (result.decision === "restart") dispatch({ type: "renew" });
     } catch (error) {
       if (displayed.current) {
-        setCompletionError(error instanceof ServiceError ? error.message : "暂时无法完成扫码登录，请重试");
+        dispatch({
+          type: "completion-feedback",
+          error: error instanceof ServiceError ? error.message : "暂时无法完成扫码登录，请重试",
+        });
       }
     } finally {
       completing.current = false;
@@ -125,11 +109,19 @@ export function WechatQrLogin({
     }
   }, [beginSubmission, continuation, endSubmission, onContinue, request]);
 
+  async function recoverBindingOutcome(requestId: string) {
+    const recovered = await completeWechatQr(continuation, requestId);
+    if (recovered.decision === "pending") {
+      dispatch({ type: "binding-feedback", error: "暂时无法确认绑定结果，请重试" });
+    }
+    return recovered;
+  }
+
   async function submitBinding(
     operation: (requestId: string) => Promise<Awaited<ReturnType<typeof bindWechatQrPassword>>>,
   ) {
     if (!displayed.current || !request || sending.current || !beginSubmission()) return;
-    setBindingError(undefined);
+    dispatch({ type: "binding-feedback" });
     try {
       let result: Awaited<ReturnType<typeof bindWechatQrPassword>>;
       try {
@@ -137,21 +129,20 @@ export function WechatQrLogin({
       } catch (error) {
         if (error instanceof ServiceError || error instanceof HumanVerificationCancelled || !displayed.current)
           throw error;
-        // Recover the session with the browser's current cookie and QR state.
-        result = await completeWechatQr(continuation, request.requestId);
-        if (result.decision === "pending") {
-          setBindingError("暂时无法确认绑定结果，请重试");
-        }
+        result = await recoverBindingOutcome(request.requestId);
       }
       if (!displayed.current) return;
       if (result.decision === "continue") {
         attemptedCompletion.current = request.requestId;
         onContinue();
       }
-      if (result.decision === "restart") setNeedsNewQr(true);
+      if (result.decision === "restart") dispatch({ type: "renew" });
     } catch (error) {
       if (displayed.current && !(error instanceof HumanVerificationCancelled)) {
-        setBindingError(error instanceof ServiceError ? error.message : "暂时无法验证并绑定企业微信，请重试");
+        dispatch({
+          type: "binding-feedback",
+          error: error instanceof ServiceError ? error.message : "暂时无法验证并绑定企业微信，请重试",
+        });
       }
     } finally {
       endSubmission();
@@ -188,18 +179,21 @@ export function WechatQrLogin({
     if (!displayed.current || !request || sending.current || submitting || isCounting) return;
     sending.current = true;
     setSendingSms(true);
-    setBindingError(undefined);
+    dispatch({ type: "binding-feedback" });
     try {
       const result = await verify("wechatBindingSmsSend", (capToken, imageCaptchaProof) =>
         sendWechatQrSms(continuation, request.requestId, { phoneNumber, capToken, imageCaptchaProof }),
       );
       if (result.decision === "sent") startCountdown(result.retryAfterSeconds);
       if (!displayed.current) return;
-      if (result.decision === "restart") setNeedsNewQr(true);
+      if (result.decision === "restart") dispatch({ type: "renew" });
     } catch (error) {
       restoreCountdown(error);
       if (displayed.current && !(error instanceof HumanVerificationCancelled)) {
-        setBindingError(error instanceof ServiceError ? error.message : "暂时无法确认短信是否已发送，请检查短信");
+        dispatch({
+          type: "binding-feedback",
+          error: error instanceof ServiceError ? error.message : "暂时无法确认短信是否已发送，请检查短信",
+        });
       }
     } finally {
       sending.current = false;
@@ -209,7 +203,7 @@ export function WechatQrLogin({
 
   function clearBindingFeedback() {
     cancel();
-    setBindingError(undefined);
+    dispatch({ type: "binding-feedback" });
   }
 
   useEffect(() => {
@@ -232,7 +226,7 @@ export function WechatQrLogin({
     if (!request) return;
     let current = true;
     const stop = subscribeWechatQr(continuation, request.requestId, (next) => {
-      if (current) setStatus(next);
+      if (current) dispatch({ type: "status-changed", status: next });
     });
     return () => {
       current = false;
@@ -244,27 +238,26 @@ export function WechatQrLogin({
       active &&
       request &&
       !submitting &&
-      !loading &&
       attemptedCompletion.current !== request.requestId &&
       (status === "confirmed" || status === "consumed")
     ) {
       void complete();
     }
-  }, [active, complete, loading, request, status, submitting]);
+  }, [active, complete, request, status, submitting]);
 
   if (!active) return null;
 
   return (
     <div className="wechat-qr-login">
-      {request && status === "waiting" && !needsNewQr && (
+      {state.kind === "scan" && state.status === "waiting" && (
         <>
           <a
             className="wechat-qr-code"
-            href={request.mobileUrl}
+            href={state.request.mobileUrl}
             aria-label="企业微信扫码链接"
             onClick={(event) => event.preventDefault()}
           >
-            <QRCode value={request.mobileUrl} type="svg" size={216} marginSize={4} bordered={false} />
+            <QRCode value={state.request.mobileUrl} type="svg" size={216} marginSize={4} bordered={false} />
           </a>
           <p className="wechat-qr-instructions">
             使用 <strong>企业微信</strong> 扫描二维码
@@ -272,34 +265,26 @@ export function WechatQrLogin({
         </>
       )}
       <p className="wechat-qr-status" role="status">
-        {loading
-          ? "正在生成二维码"
-          : submitting
-            ? "正在完成扫码登录"
-            : startFailed
-              ? "无法生成二维码，请重试"
-              : needsNewQr
-                ? statusText.restart
-                : completionError || (status && statusText[status])}
+        {getWechatQrStatusText(state, submitting)}
       </p>
-      {request && status === "binding_required" && !needsNewQr && (
-        <div className="wechat-qr-binding" key={request.requestId}>
+      {state.kind === "scan" && state.status === "binding_required" && (
+        <div className="wechat-qr-binding" key={state.request.requestId}>
           <p>验证您的 IAM 账号后，将绑定企业微信并继续登录。</p>
           <Button
             type="link"
             disabled={submitting || sendingSms}
             onClick={() => {
-              clearBindingFeedback();
-              setBindingMethod(bindingMethod === "password" ? "sms" : "password");
+              cancel();
+              dispatch({ type: "switch-binding-method" });
             }}
           >
-            {bindingMethod === "password" ? "使用短信验证" : "使用密码验证"}
+            {state.binding.method === "password" ? "使用短信验证" : "使用密码验证"}
           </Button>
-          {bindingMethod === "password" ? (
+          {state.binding.method === "password" ? (
             <WechatBindingPasswordForm
               submitting={submitting}
               captcha={captcha}
-              error={bindingError}
+              error={state.binding.error}
               onChange={clearBindingFeedback}
               onSubmit={bindPassword}
             />
@@ -309,7 +294,7 @@ export function WechatQrLogin({
               sending={sendingSms}
               submitting={submitting}
               captcha={captcha}
-              error={bindingError}
+              error={state.binding.error}
               onChange={clearBindingFeedback}
               onSend={sendSms}
               onSubmit={bindSms}
@@ -317,7 +302,7 @@ export function WechatQrLogin({
           )}
         </div>
       )}
-      {completionError && (
+      {state.kind === "scan" && state.completionError && (
         <Button disabled={loading || submitting} onClick={() => void complete()}>
           重试登录
         </Button>

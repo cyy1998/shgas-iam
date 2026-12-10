@@ -16,7 +16,7 @@ Admin 与 SSO 都从 `src/main.tsx` 启动。它是 `src/` 根目录唯一的 Ty
 
 ### 模块边界
 
-- 页面只能导入同一页面切片内的页面模块。页面和特性可通过公开的应用入口访问会话、权限、主题或反馈。Admin 开放 `app/access.ts`、`app/session.ts`、`app/route-registry.ts` 和 `app/theme.ts`。SSO 开放 `app/feedback.ts` 和 `app/session/sso-context.ts`。
+- 页面只能导入同一页面切片内的页面模块。页面和特性可通过公开的应用入口访问会话、权限、主题或反馈。Admin 开放 `app/access.ts`、`app/session.ts`、`app/route-registry.ts` 和 `app/theme.ts`。SSO 开放 `app/feedback.ts`，个人设置页面负责加载当前用户资料和用于退出登录的认证配置。
 - 跨特性访问或从其他层访问特性时，只能导入特性目录下直接公开的 `.ts` 或 `.tsx` 文件。`features/` 和各特性根目录禁止 `index.ts`、`index.tsx`，公开入口须显式命名导出。
 - `components/` 与 `hooks/` 各自可依赖同层及 `utils/`、`constants/`、`types/`。`services/` 可以调用 `lib/`，页面和特性通过 `services/` 使用请求。`services/`、`lib/`、`utils/`、`hooks/`、`constants/` 和 `types/` 禁止依赖 `antd` 与 `@ant-design/*`。`@trpc/*` 导入限于 Admin 的 `services/` 和 `lib/`。前端生产源码须使用显式静态导入或字面量 `import()`，禁止 `import.meta.glob()` 及导入 `src/` 之外的源码。
 - 内部依赖图须无环，类型导入也计入。完整依赖矩阵与自动检查见[架构守卫](testing.md#架构守卫)。

@@ -1,3 +1,4 @@
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   createCustomAttributeDefinition,
   setCustomAttributeDefinitionEnabled,
@@ -203,9 +204,8 @@ export default function CustomAttributeDefinitionsDrawer({
   const formId = useId();
   const { state, reload } = useCustomAttributeDefinitions(entityType, open);
   const [editing, setEditing] = useState<Editing>();
-  const [saving, setSaving] = useState(false);
+  const { active: saving, tryAcquire } = useSingleFlight();
   const [error, setError] = useState<string>();
-  const savingRef = useRef(false);
   const mountedRef = useRef(false);
   const viewRef = useRef({ entityType, open });
 
@@ -223,15 +223,15 @@ export default function CustomAttributeDefinitionsDrawer({
   }, [entityType, open]);
 
   const cancelEditing = () => {
-    if (savingRef.current) return;
+    if (saving) return;
     setEditing(undefined);
     setError(undefined);
   };
   const save = async (operation: () => Promise<{ changed: boolean }>) => {
     const view = viewRef.current;
-    if (!mountedRef.current || !view.open || view.entityType !== entityType || savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
+    if (!mountedRef.current || !view.open || view.entityType !== entityType) return;
+    const release = tryAcquire();
+    if (!release) return;
     setError(undefined);
     try {
       await operation();
@@ -244,8 +244,7 @@ export default function CustomAttributeDefinitionsDrawer({
         setError(error instanceof Error ? error.message : "操作失败");
       }
     } finally {
-      savingRef.current = false;
-      if (mountedRef.current) setSaving(false);
+      release();
     }
   };
 
@@ -257,7 +256,7 @@ export default function CustomAttributeDefinitionsDrawer({
       classNames={{ body: styles["drawer-body"] }}
       mask={{ closable: !editing && !saving }}
       onClose={() => {
-        if (savingRef.current) return;
+        if (saving) return;
         cancelEditing();
         onClose();
       }}
