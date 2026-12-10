@@ -66,6 +66,7 @@ expect(failure).toBeInstanceOf(ExpectedError);
 `entrypoint-reachability` 守卫用 `bun build --metafile` 分别打包 Auth、SSO、Integration、Admin、Worker、Ops 与 Gateway 的生产入口，检查构建输入以及保留在元数据和 JavaScript 中的外部导入。角色的隔离规则集中声明在 [`scripts/entrypoint-audit.ts`](../../scripts/entrypoint-audit.ts)。用 `bun scripts/entrypoint-audit.ts --build-dir <dir>` 可保留各角色的 bundle、元数据和 SHA-256 清单。
 
 - 后端守卫检查 [核心模块依赖图与 Named Interface](backend-architecture.md#运行时分层与装配)、六个角色的适配器边界、动态加载字面量、显式导出和 UnitOfWork 约定。Role Assignment schema 的使用和导出另受 owner 规则约束。
+- Admin 与 SSO 共用五条生产源码规则。`frontend-module-matrix` 检查目录、层间依赖、页面切片和公开应用入口。`frontend-feature-privacy` 检查 Named Interface、私有目录及通配重导出。`frontend-framework-boundary` 检查 Ant Design 与 Admin tRPC 的依赖边界。`frontend-import-cycle` 报告包含类型导入的内部依赖环。`frontend-page-naming` 要求页面私有目录使用 `components/` 和 `hooks/`。参见[前端模块边界](frontend-architecture.md#模块边界)。
 - Bun 异步断言规则覆盖所有非前端 workspace 的 `src/**/__tests__/**/*.ts`、`test-integration/**/*.ts` 及全部 `e2e/system/src/**/*.ts`。使用 Vitest 的 Admin 和 SSO 不受此规则约束。
 - `e2e/system/src/__tests__/` 仅允许 `managed-iam-input.test.ts` 和 `e2e-stubs-server.test.ts`。运行时接线由 Full-system E2E 验证。
 - Admin 测试使用真实 Ant Design 组件，禁止 `vi.mock("antd")`。

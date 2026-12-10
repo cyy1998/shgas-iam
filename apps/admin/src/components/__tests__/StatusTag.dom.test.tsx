@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "../../test/render";
-import StatusTag from "../components/StatusTag";
+import { render, screen } from "../../../test/render";
+import StatusTag from "../StatusTag";
 
 describe("StatusTag", () => {
   it("renders unknown status fallback", () => {

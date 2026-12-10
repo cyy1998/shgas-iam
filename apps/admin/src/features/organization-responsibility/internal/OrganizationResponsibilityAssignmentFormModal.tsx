@@ -1,5 +1,5 @@
+import { requestEmploymentOptionsWithoutId } from "@admin/features/employment/employment-select-options";
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
-import { requestEmploymentOptionsWithoutId } from "@admin/services/employment-select-options";
 import {
   createOrganizationResponsibilityAssignment,
   type OrganizationResponsibilityAssignmentCreateInput,

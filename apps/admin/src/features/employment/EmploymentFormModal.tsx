@@ -1,6 +1,5 @@
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import { createEmployment } from "@admin/services/employment";
-import { requestActivePositionOptions } from "@admin/services/employment-select-options";
 import { searchUsers } from "@admin/services/user";
 import type { ProFormInstance } from "@ant-design/pro-components";
 import { ModalForm, ProForm, ProFormSelect, ProFormSwitch, ProFormTextArea } from "@ant-design/pro-components";
@@ -8,6 +7,7 @@ import { getEmploymentDate, UserStatus } from "@iam/contracts-core";
 import { Alert, message } from "antd";
 import { useRef } from "react";
 import EmploymentPeriodField, { type EmploymentPeriodValue } from "./EmploymentPeriodField";
+import { requestActivePositionOptions } from "./employment-select-options";
 import { refreshAfterMutation } from "./internal/refresh-after-mutation";
 
 type Props = {

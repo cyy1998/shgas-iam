@@ -1,6 +1,5 @@
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import { type EmploymentDetailVo, transferEmployment } from "@admin/services/employment";
-import { requestActivePositionOptions } from "@admin/services/employment-select-options";
 import { getAdminAuthorizationReasonText } from "@admin/utils/authorization-reason";
 import type { ProFormInstance } from "@ant-design/pro-components";
 import {
@@ -14,6 +13,7 @@ import {
 import { EmploymentDateSchema, getEmploymentDate } from "@iam/contracts-core";
 import { Alert, Descriptions, message } from "antd";
 import { useRef } from "react";
+import { requestActivePositionOptions } from "./employment-select-options";
 import { refreshAfterMutation } from "./internal/refresh-after-mutation";
 
 type EmploymentTransferSource = Pick<

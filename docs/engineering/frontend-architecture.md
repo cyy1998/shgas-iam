@@ -2,11 +2,30 @@
 
 本文说明 Admin 与 SSO 的页面、请求、权限与恢复边界。共享类型与浏览器安全限制见[共享契约与数据库](contracts-and-database.md#公开接口与运行环境)，测试编排见[测试与验证](testing.md#收集与编排)。
 
-## 页面、路由与请求
+## 五层模块结构
 
-- 两个应用均从 `src/main.tsx` 装配 React Router、主题与会话状态；页面私有组件/hook 就近放置，跨页面复用放公共目录。
-- `vite.config.ts` 声明子路径、代理与公开构建变量（Admin 为 `IAM_ADMIN_WEB_*`，SSO 为 `IAM_SSO_WEB_*`），浏览器代码统一在 `src/constants/config.ts` 读取默认值；Custom SSO 预览与类型消费 `@iam/contracts-core/custom-sso-wire`。
-- **请求分层**：页面只消费 app-local `src/services/` 公开的方法与类型，不直接解析传输协议；Admin 在 service 层推断 tRPC 输入输出，SSO 在 service 层处理 REST envelope 与认证跳转（简单调用直接透传，不建无意义包装层）。`src/lib/` 存放客户端实例与核心运行时设施（如 tRPC client、HTTP 封装），`src/utils/` 存放纯辅助函数与浏览器工具；特殊协议 service 可直调 fetch。
+Admin 与 SSO 都从 `src/main.tsx` 启动。它是 `src/` 根目录唯一的 TypeScript 源文件，可以依赖 `app/`、`constants/` 和 `utils/`。
+
+| 层      | 目录                                                  | 职责                                                                                                           |
+| ------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 应用    | `app/`                                                | 路由、外壳、主题、会话和全局反馈。                                                                             |
+| 页面    | `pages/`                                              | 装配路由页面。一个目录或一个顶层页面文件划定一个切片，私有组件和 hook 放在切片内的 `components/` 和 `hooks/`。 |
+| 特性    | `features/<domain>/`                                  | 承载跨页业务交互。直接放在领域目录下的文件提供聚焦的 Named Interface，私有实现放在 `internal/`。               |
+| 共享 UI | `components/`、`hooks/`                               | 放置领域无关的展示组件与通用 React hook。组件与 hook 通过 props 或参数接收业务数据。                           |
+| 基础    | `services/`、`lib/`、`utils/`、`constants/`、`types/` | `services/` 提供请求方法与类型，`lib/` 持有客户端实例与 HTTP 封装，其余目录放置辅助函数、常量和类型。          |
+
+### 模块边界
+
+- 页面只能导入同一页面切片内的页面模块。页面和特性可通过公开的应用入口访问会话、权限、主题或反馈。Admin 开放 `app/access.ts`、`app/session.ts`、`app/route-registry.ts` 和 `app/theme.ts`。SSO 开放 `app/feedback.ts` 和 `app/session/sso-context.ts`。
+- 跨特性访问或从其他层访问特性时，只能导入特性目录下直接公开的 `.ts` 或 `.tsx` 文件。`features/` 和各特性根目录禁止 `index.ts`、`index.tsx`，公开入口须显式命名导出。
+- `components/` 与 `hooks/` 各自可依赖同层及 `utils/`、`constants/`、`types/`。`services/` 可以调用 `lib/`，页面和特性通过 `services/` 使用请求。`services/`、`lib/`、`utils/`、`hooks/`、`constants/` 和 `types/` 禁止依赖 `antd` 与 `@ant-design/*`。Admin 的 `@trpc/*` 导入限于 `services/` 和 `lib/`。
+- 内部依赖图须无环，类型导入也计入。完整依赖矩阵与自动检查见[架构守卫](testing.md#架构守卫)。
+
+### 页面、路由与请求
+
+- Admin 在 `app/route-registry.ts` 定义管理路径与模块 access key。`app/navigation.tsx` 以登记的路径装配懒加载页面、导航菜单及权限过滤。
+- Admin 在 `services/` 推断 tRPC 输入输出。SSO 在 `services/` 处理 REST envelope 与认证跳转。SSO 的 `utils/service-error.ts` 定义服务错误，`app/feedback.ts` 将错误转换为界面反馈，`features/human-verification/` 封装人机校验及图片验证码交互。特殊协议 service 可直调 `fetch`。
+- `vite.config.ts` 声明子路径、代理与公开构建变量。Admin 使用 `IAM_ADMIN_WEB_*`，SSO 使用 `IAM_SSO_WEB_*`。浏览器代码统一在 `src/constants/config.ts` 读取默认值。Custom SSO 预览与类型消费 `@iam/contracts-core/custom-sso-wire`。
 
 ## 浏览器契约
 
@@ -18,7 +37,7 @@ SSO 只依赖 `@iam/contracts-core` 与 `@iam/contracts-auth` 的生产工作区
 
 ### 管理路由与权限
 
-- 新路由登记到 `admin-route-registry`，复用模块 access key 与拒绝路径。模块/集合操作看服务端 `capability`，资源操作看 `allowedActions`，前端不复制角色或组织范围逻辑。
+- 新路由登记到 `app/route-registry.ts`，复用模块 access key 与拒绝路径。模块和集合操作读取服务端 `capability`，资源操作读取 `allowedActions`。角色与组织范围由服务端判定。
 - **权限 fail-closed**：权限未加载或加载失败时不开放受保护操作（服务端仍逐请求授权）。
 - 按操作结果刷新数据与能力。会话批量撤销区分已终止、失败与未知项，重试范围限于原批次的失败和未知项。响应丢失时先重读状态。账号访问由服务端判断。参见 [Admin 写入结果](backend-architecture.md#admin-写入结果与失败恢复)。
 
