@@ -1,11 +1,11 @@
 import { StyleProvider } from "@ant-design/cssinjs";
+import { SsoRoutes } from "@sso/app/SsoRoutes";
+import { ssoTheme } from "@sso/app/theme";
 import { portalBase } from "@sso/constants/paths";
-import { ssoTheme } from "@sso/theme";
 import { restoreLoginRedirectState } from "@sso/utils/url";
 import { ConfigProvider } from "antd";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
-import { SsoRoutes } from "./SsoRoutes";
 import "antd/dist/reset.css";
 
 restoreLoginRedirectState();

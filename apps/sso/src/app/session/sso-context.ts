@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { SsoState } from "./sso";
+import type { SsoState } from "./sso-model";
 
 export const SsoContext = createContext<SsoState | null>(null);
 

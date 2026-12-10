@@ -8,28 +8,28 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { AuthErrorCode } from "@iam/contracts-auth";
+import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
 import logo from "@sso/assets/logo.png";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { APP_TITLE, BRAND_NAME } from "@sso/constants/config";
-import { useHumanVerification } from "@sso/hooks/useHumanVerification";
+import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
-import { HumanVerificationCancelled } from "@sso/lib/human-verification";
-import { ServiceError } from "@sso/lib/request";
 import { mobileSet, sendMobileBindingCode } from "@sso/services/account";
 import { login, mobileLogin } from "@sso/services/auth";
 import { parseLoginContinuation } from "@sso/services/login-continuation";
 import { sendMessage } from "@sso/services/open";
+import { ServiceError } from "@sso/utils/service-error";
 import { Alert, Button, Form, Modal, message, Tabs } from "antd";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { LoginGuardNotice } from "./_components/LoginGuardNotice";
-import { PasswordLoginForm, type PasswordLoginValues } from "./_components/PasswordLoginForm";
-import { SmsLoginForm, type SmsLoginValues } from "./_components/SmsLoginForm";
-import { UnsafeEntryNotice } from "./_components/UnsafeEntryNotice";
-import { WechatQrLogin } from "./_components/WechatQrLogin";
-import { useAuthCapabilities } from "./_hooks/useAuthCapabilities";
-import { useLoginPageGuard } from "./_hooks/useLoginPageGuard";
-import { useLoginRedirect } from "./_hooks/useLoginRedirect";
+import { LoginGuardNotice } from "./components/LoginGuardNotice";
+import { PasswordLoginForm, type PasswordLoginValues } from "./components/PasswordLoginForm";
+import { SmsLoginForm, type SmsLoginValues } from "./components/SmsLoginForm";
+import { UnsafeEntryNotice } from "./components/UnsafeEntryNotice";
+import { WechatQrLogin } from "./components/WechatQrLogin";
+import { useAuthCapabilities } from "./hooks/useAuthCapabilities";
+import { useLoginPageGuard } from "./hooks/useLoginPageGuard";
+import { useLoginRedirect } from "./hooks/useLoginRedirect";
 import "./index.less";
 
 type LoginMode = "PWD" | "SMS" | "BMN";
@@ -73,13 +73,22 @@ export default function LoginPage() {
     redirectAfterLogin();
   }, [redirectAfterLogin]);
 
-  const showLoginFailureModal = (msg: string) => {
-    Modal.error({
-      centered: true,
-      title: "登录失败",
-      content: msg,
-      okText: "确定",
-    });
+  const reportLoginError = (error: unknown, method: "password" | "sms") => {
+    if (
+      error instanceof ServiceError &&
+      (error.code === AuthErrorCode.LoginFailed ||
+        error.code === AuthErrorCode.InvalidLoginCredential ||
+        (method === "sms" && error.code === AuthErrorCode.InvalidVerificationCode))
+    ) {
+      Modal.error({
+        centered: true,
+        title: "登录失败",
+        content: error.message,
+        okText: "确定",
+      });
+    } else {
+      reportServiceError(error);
+    }
   };
 
   const handleForgotPassword = () => {
@@ -96,22 +105,18 @@ export default function LoginPage() {
         username: values.username.trim(),
         password: values.password,
       };
-      const data = await withHumanVerification("passwordLogin", (capToken, imageCaptchaProof) =>
-        login({ ...body, capToken }, { suppressErrorMessage: true, imageCaptchaProof }),
+      const data = await withHumanVerification(
+        "passwordLogin",
+        (capToken, imageCaptchaProof) => login({ ...body, capToken }, { imageCaptchaProof }),
+        (error) => reportLoginError(error, "password"),
       );
       if (!data.isMobileSet) {
         setMode("BMN");
         return;
       }
       continueAfterLogin();
-    } catch (e) {
-      if (e instanceof HumanVerificationCancelled) return;
-      if (!(e instanceof ServiceError)) throw e;
-      if (e.code === AuthErrorCode.LoginFailed || e.code === AuthErrorCode.InvalidLoginCredential) {
-        showLoginFailureModal(e.message);
-      } else {
-        message.error(e.message);
-      }
+    } catch {
+      return;
     } finally {
       endSubmission();
     }
@@ -124,22 +129,14 @@ export default function LoginPage() {
         phoneNumber: values.phoneNumber.trim(),
         code: values.code.trim(),
       };
-      await withHumanVerification("mobileLogin", (capToken, imageCaptchaProof) =>
-        mobileLogin({ ...body, capToken }, { suppressErrorMessage: true, imageCaptchaProof }),
+      await withHumanVerification(
+        "mobileLogin",
+        (capToken, imageCaptchaProof) => mobileLogin({ ...body, capToken }, { imageCaptchaProof }),
+        (error) => reportLoginError(error, "sms"),
       );
       continueAfterLogin();
-    } catch (e) {
-      if (e instanceof HumanVerificationCancelled) return;
-      if (!(e instanceof ServiceError)) throw e;
-      if (
-        e.code === AuthErrorCode.InvalidVerificationCode ||
-        e.code === AuthErrorCode.LoginFailed ||
-        e.code === AuthErrorCode.InvalidLoginCredential
-      ) {
-        showLoginFailureModal(e.message);
-      } else {
-        message.error(e.message);
-      }
+    } catch {
+      return;
     } finally {
       endSubmission();
     }
@@ -153,8 +150,8 @@ export default function LoginPage() {
         code: values.code.trim(),
       });
       continueAfterLogin();
-    } catch (e) {
-      if (!(e instanceof ServiceError)) throw e;
+    } catch (error) {
+      reportSmsSubmissionError(error, "重新获取验证码");
     } finally {
       endSubmission();
     }
@@ -179,13 +176,15 @@ export default function LoginPage() {
         startCountdown(retryAfterSeconds);
         return;
       }
-      const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
-        sendMessage({ phoneNumber, usage: "login", capToken }, imageCaptchaProof),
+      const { retryAfterSeconds } = await withHumanVerification(
+        "sendSmsCode",
+        (capToken, imageCaptchaProof) => sendMessage({ phoneNumber, usage: "login", capToken }, imageCaptchaProof),
+        reportSmsSendError,
       );
       startCountdown(retryAfterSeconds);
-    } catch (e) {
-      restoreCountdown(e);
-      if (!(e instanceof ServiceError || e instanceof HumanVerificationCancelled)) throw e;
+    } catch (error) {
+      restoreCountdown(error);
+      if (mode === "BMN") reportSmsSendError(error);
     } finally {
       setSmsSending(false);
     }

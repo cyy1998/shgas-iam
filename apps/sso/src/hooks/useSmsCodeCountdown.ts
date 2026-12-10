@@ -1,5 +1,5 @@
 import { AuthErrorCode } from "@iam/contracts-auth";
-import { ServiceError } from "@sso/lib/request";
+import { ServiceError } from "@sso/utils/service-error";
 import { useCallback, useEffect, useState } from "react";
 
 const SMS_SOURCE_WAIT_CODES = new Set<string | number>([

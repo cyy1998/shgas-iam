@@ -1,8 +1,8 @@
-import { ClientStatus } from "@iam/contracts-core";
+import { ClientStatus, CommonErrorCode } from "@iam/contracts-core";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
-import { ok } from "~sso/test/mocks/auth";
+import { ok, serviceFailure } from "~sso/test/mocks/auth";
 import { server } from "~sso/test/mocks/server";
 import { screen, waitFor } from "~sso/test/render";
 import { registerSsoAppLifecycle, renderSsoApp } from "~sso/test/render-app";
@@ -48,6 +48,43 @@ it.each(["/portal/home", "http://localhost:3000/portal/home"])(
     expect(assign).toHaveBeenCalledExactlyOnceWith("http://localhost:3000/portal/home");
   },
 );
+
+it.each([
+  {
+    response: () => serviceFailure(503, CommonErrorCode.InternalError, "暂时无法查询业务系统状态"),
+    message: "暂时无法查询业务系统状态",
+  },
+  {
+    response: () => HttpResponse.error(),
+    message: "暂时无法检查维护状态，请重试",
+  },
+  {
+    response: () => new HttpResponse(null, { status: 401, headers: { "forbidden-reason": "maintenance" } }),
+    message: "业务系统维护中，请稍后重试",
+  },
+])("allows another retry after a failed status check ($message)", async ({ response, message }) => {
+  const assign = vi.spyOn(navigation, "assignBrowserLocation").mockImplementation(() => {});
+  let attempts = 0;
+  server.use(
+    http.get("*/api/iam/auth/client/status", () => {
+      attempts++;
+      return attempts === 1 ? response() : ok({ status: ClientStatus.Enable });
+    }),
+  );
+  const { user } = renderSsoApp("/portal/systemMaintenance?client=business&redirectUrl=%2Fportal%2Fhome");
+  const retry = await retryButton();
+
+  await user.click(retry);
+
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(assign).not.toHaveBeenCalled();
+  expect(retry).toBeEnabled();
+
+  await user.click(retry);
+
+  await waitFor(() => expect(assign).toHaveBeenCalledOnce());
+  expect(attempts).toBe(2);
+});
 
 it("preserves the Client from a maintenance response and retries a business URL through authorization", async () => {
   const assign = vi.spyOn(navigation, "assignBrowserLocation").mockImplementation(() => {});

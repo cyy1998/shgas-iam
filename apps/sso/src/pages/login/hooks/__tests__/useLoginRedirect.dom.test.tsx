@@ -1,4 +1,4 @@
-import { useLoginRedirect } from "@sso/pages/login/_hooks/useLoginRedirect";
+import { useLoginRedirect } from "@sso/pages/login/hooks/useLoginRedirect";
 import * as navigation from "@sso/utils/navigation";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "~sso/test/render";

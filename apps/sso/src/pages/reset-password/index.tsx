@@ -7,11 +7,11 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
+import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
-import { useHumanVerification } from "@sso/hooks/useHumanVerification";
+import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
-import { ServiceError } from "@sso/lib/request";
 import { getMaskedMobile, passwordReset, sendMessage } from "@sso/services/open";
 import { confirmPasswordRule, passwordRule } from "@sso/utils/form-check";
 import { getQuery } from "@sso/utils/url";
@@ -79,13 +79,15 @@ export default function ResetPasswordPage() {
     setLoading(true);
     setLookupMissing(false);
     try {
-      const { mobile } = await withHumanVerification("openUserInfoLookup", (capToken, imageCaptchaProof) =>
-        getMaskedMobile({ username, capToken }, imageCaptchaProof),
+      const { mobile } = await withHumanVerification(
+        "openUserInfoLookup",
+        (capToken, imageCaptchaProof) => getMaskedMobile({ username, capToken }, imageCaptchaProof),
+        reportServiceError,
       );
       if (mobile) setAccount({ username, mobile });
       else setLookupMissing(true);
-    } catch (error) {
-      if (!(error instanceof ServiceError)) throw error;
+    } catch {
+      return;
     } finally {
       setLoading(false);
     }
@@ -96,13 +98,15 @@ export default function ResetPasswordPage() {
     const body = { username: account.username, phoneNumber: account.mobile, code, newPassword };
     setLoading(true);
     try {
-      const next = await withHumanVerification("passwordReset", (capToken, imageCaptchaProof) =>
-        passwordReset({ ...body, capToken }, imageCaptchaProof),
+      const next = await withHumanVerification(
+        "passwordReset",
+        (capToken, imageCaptchaProof) => passwordReset({ ...body, capToken }, imageCaptchaProof),
+        (error) => reportSmsSubmissionError(error, "在本页重新获取验证码"),
       );
       setResult(next);
       form2.resetFields();
-    } catch (error) {
-      if (!(error instanceof ServiceError)) throw error;
+    } catch {
+      return;
     } finally {
       setLoading(false);
     }
@@ -112,13 +116,15 @@ export default function ResetPasswordPage() {
     if (!account || isCounting || loading || result) return;
     setLoading(true);
     try {
-      const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
-        sendMessage({ username: account.username, usage: "password_reset", capToken }, imageCaptchaProof),
+      const { retryAfterSeconds } = await withHumanVerification(
+        "sendSmsCode",
+        (capToken, imageCaptchaProof) =>
+          sendMessage({ username: account.username, usage: "password_reset", capToken }, imageCaptchaProof),
+        reportSmsSendError,
       );
       startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);
-      if (!(error instanceof ServiceError)) throw error;
     } finally {
       setLoading(false);
     }

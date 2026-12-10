@@ -1,8 +1,6 @@
 import type { WechatQrRequest, WechatQrStatus } from "@iam/contracts-auth";
-import { useHumanVerification } from "@sso/hooks/useHumanVerification";
+import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
-import { HumanVerificationCancelled } from "@sso/lib/human-verification";
-import { ServiceError } from "@sso/lib/request";
 import type { LoginContinuation } from "@sso/services/login-continuation";
 import {
   bindWechatQrPassword,
@@ -12,6 +10,7 @@ import {
   startWechatQr,
   subscribeWechatQr,
 } from "@sso/services/wechat-qr";
+import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
 import { Button, QRCode } from "antd";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 

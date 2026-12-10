@@ -18,7 +18,6 @@ function requestPersonalDelegation<T>(path: string, init?: RequestInit) {
   return request<T>(`/delegations${path}`, {
     ...init,
     headers: { Client: SSO_CLIENT_CODE },
-    suppressErrorMessage: true,
   });
 }
 

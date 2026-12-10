@@ -2,7 +2,7 @@ import { LoadingOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { APP_TITLE } from "@sso/constants/config";
 import { Button } from "antd";
-import type { LoginPageGuardStatus } from "../_hooks/useLoginPageGuard";
+import type { LoginPageGuardStatus } from "../hooks/useLoginPageGuard";
 
 export function LoginGuardNotice({
   status,

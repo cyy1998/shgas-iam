@@ -1,8 +1,7 @@
 import { AuthErrorCode } from "@iam/contracts-auth";
-import { message } from "antd";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { withHumanVerification } from "../human-verification";
-import { ServiceError } from "../request";
+import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { withHumanVerification } from "../internal/human-verification";
 
 const capSolve = vi.hoisted(() => vi.fn());
 
@@ -17,10 +16,6 @@ vi.mock("cap-widget", () => {
 });
 
 describe("withHumanVerification", () => {
-  beforeEach(() => {
-    vi.spyOn(message, "error").mockImplementation((() => undefined) as never);
-  });
-
   afterEach(() => {
     capSolve.mockReset();
     vi.restoreAllMocks();
@@ -30,7 +25,7 @@ describe("withHumanVerification", () => {
   it("returns the original operation result when no verification is required", async () => {
     const operation = vi.fn().mockResolvedValue("ok");
 
-    await expect(withHumanVerification("passwordLogin", operation)).resolves.toBe("ok");
+    expect(await withHumanVerification("passwordLogin", operation)).toBe("ok");
 
     expect(operation.mock.calls).toEqual([[]]);
     expect(capSolve).not.toHaveBeenCalled();
@@ -43,24 +38,25 @@ describe("withHumanVerification", () => {
       .mockResolvedValueOnce("verified");
     capSolve.mockResolvedValue({ success: true, token: "cap-token" });
 
-    await expect(withHumanVerification("mobileLogin", operation)).resolves.toBe("verified");
+    expect(await withHumanVerification("mobileLogin", operation)).toBe("verified");
 
     expect(operation.mock.calls).toEqual([[], ["cap-token"]]);
     expect(window.CAP_CUSTOM_FETCH).toBeUndefined();
   });
 
-  it("reports Cap failure and throws a service error without retrying", async () => {
+  it("throws a service error without retrying when Cap fails without a ticket", async () => {
     const operation = vi
       .fn()
       .mockRejectedValue(new ServiceError("需要安全校验", AuthErrorCode.HumanVerificationRequired));
     capSolve.mockResolvedValue({ success: false });
 
-    await expect(withHumanVerification("sendSmsCode", operation)).rejects.toMatchObject({
+    const error: unknown = await withHumanVerification("sendSmsCode", operation).catch((error) => error);
+    expect(error).toBeInstanceOf(ServiceError);
+    expect(error).toMatchObject({
       code: AuthErrorCode.HumanVerificationRequired,
       message: "安全校验失败，请重试",
     });
 
-    expect(message.error).toHaveBeenCalledWith("安全校验失败，请重试");
     expect(operation).toHaveBeenCalledTimes(1);
   });
 
@@ -74,7 +70,7 @@ describe("withHumanVerification", () => {
     capSolve.mockResolvedValue({ success: false });
     const promptImageCaptcha = vi.fn().mockResolvedValue("image-proof");
 
-    await expect(withHumanVerification("passwordLogin", operation, { promptImageCaptcha })).resolves.toBe("verified");
+    expect(await withHumanVerification("passwordLogin", operation, { promptImageCaptcha })).toBe("verified");
     expect(promptImageCaptcha).toHaveBeenCalledExactlyOnceWith("ticket");
     expect(operation.mock.calls).toEqual([[], [undefined, "image-proof"]]);
   });
@@ -94,7 +90,7 @@ describe("withHumanVerification", () => {
       await vi.advanceTimersByTimeAsync(9_999);
       expect(promptImageCaptcha).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      await expect(verification).resolves.toBe("verified");
+      expect(await verification).toBe("verified");
       expect(promptImageCaptcha).toHaveBeenCalledExactlyOnceWith("ticket");
       expect(window.CAP_CUSTOM_FETCH).toBeUndefined();
     } finally {
@@ -111,8 +107,11 @@ describe("withHumanVerification", () => {
     capSolve.mockResolvedValue({ success: false });
     const promptImageCaptcha = vi.fn().mockResolvedValue(undefined);
 
-    await expect(withHumanVerification("mobileLogin", operation, { promptImageCaptcha })).rejects.toMatchObject({
-      name: "ServiceError",
+    const error: unknown = await withHumanVerification("mobileLogin", operation, { promptImageCaptcha }).catch(
+      (error) => error,
+    );
+    expect(error).toBeInstanceOf(HumanVerificationCancelled);
+    expect(error).toMatchObject({
       message: "已取消安全校验",
     });
     expect(operation).toHaveBeenCalledTimes(1);

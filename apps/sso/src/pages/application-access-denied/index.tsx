@@ -15,7 +15,7 @@ export default function ApplicationAccessDeniedPage() {
     if (!client.success) return;
 
     const request = new AbortController();
-    void clientStatus({ clientCode: client.data }, { suppressErrorMessage: true, signal: request.signal })
+    void clientStatus({ clientCode: client.data }, { signal: request.signal })
       .then((data) => {
         const name = data?.clientName?.trim();
         if (!request.signal.aborted && data?.clientCode === client.data && name) {

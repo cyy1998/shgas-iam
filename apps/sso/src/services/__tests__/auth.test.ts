@@ -21,7 +21,7 @@ describe("auth service", () => {
   it("posts encrypted password login payload", () => {
     createPasswordLoginCredential.mockReturnValue("credential");
 
-    login({ username: "zhangsan", password: "secret", capToken: "cap-token" }, { suppressErrorMessage: true });
+    login({ username: "zhangsan", password: "secret", capToken: "cap-token" });
 
     expect(createPasswordLoginCredential).toHaveBeenCalledWith({
       username: "zhangsan",
@@ -29,7 +29,6 @@ describe("auth service", () => {
     });
     expect(request).toHaveBeenCalledWith("/auth/login/password", {
       method: "POST",
-      suppressErrorMessage: true,
       body: JSON.stringify({
         credential: "credential",
         capToken: "cap-token",
@@ -42,7 +41,6 @@ describe("auth service", () => {
 
     expect(request).toHaveBeenCalledWith("/auth/login/mobile", {
       method: "POST",
-      suppressErrorMessage: undefined,
       body: JSON.stringify({
         phoneNumber: "13800000000",
         code: "123456",

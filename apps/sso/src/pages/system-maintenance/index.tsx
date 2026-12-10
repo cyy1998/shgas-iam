@@ -1,5 +1,6 @@
 import { ReloadOutlined, ToolOutlined } from "@ant-design/icons";
 import { ClientStatus } from "@iam/contracts-core";
+import { reportServiceError } from "@sso/app/feedback";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { clientStatus } from "@sso/services/open";
 import { assignBrowserLocation } from "@sso/utils/navigation";
@@ -29,6 +30,8 @@ export default function SystemMaintenancePage() {
       if (!data || data.status !== ClientStatus.Maintenance) {
         assignBrowserLocation(target);
       }
+    } catch (error) {
+      reportServiceError(error, "暂时无法检查维护状态，请重试");
     } finally {
       setLoading(false);
     }
@@ -56,6 +59,7 @@ export default function SystemMaintenancePage() {
               icon={<ReloadOutlined />}
               type="primary"
               size="large"
+              loading={loading}
               onClick={handleRetry}
             >
               刷新重试

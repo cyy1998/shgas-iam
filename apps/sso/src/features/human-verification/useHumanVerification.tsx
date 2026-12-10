@@ -1,8 +1,10 @@
-import ImageCaptchaField from "@sso/components/ImageCaptchaField";
-import { HumanVerificationCancelled, withHumanVerification } from "@sso/lib/human-verification";
+import { reportServiceError } from "@sso/app/feedback";
 import type { HumanVerificationAction } from "@sso/types/api";
+import { HumanVerificationCancelled } from "@sso/utils/service-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
+import { CapVerificationFailed, withHumanVerification } from "./internal/human-verification";
+import ImageCaptchaField from "./internal/ImageCaptchaField";
 
 function createLifetime() {
   const controller = typeof AbortController === "function" ? new AbortController() : undefined;
@@ -46,6 +48,7 @@ export function useHumanVerification() {
   async function verify<T>(
     action: HumanVerificationAction,
     operation: (capToken?: string, imageCaptchaProof?: string) => Promise<T>,
+    reportOperationError?: (error: unknown) => void,
   ) {
     if (active.current) throw new HumanVerificationCancelled();
     const lifetime = createLifetime();
@@ -64,6 +67,12 @@ export function useHumanVerification() {
           });
         },
       });
+    } catch (error) {
+      if (!lifetime.isCancelled() && !(error instanceof HumanVerificationCancelled)) {
+        if (error instanceof CapVerificationFailed) reportServiceError(error);
+        else reportOperationError?.(error);
+      }
+      throw error;
     } finally {
       active.current = null;
       setPrompt(undefined);

@@ -17,7 +17,7 @@ it("shows configured links only for the current browser origin", async () => {
       "https://other-entry.example": [{ label: "Other App", url: "https://other-app.example/" }],
     }),
   );
-  const { UnsafeEntryNotice } = await import("../_components/UnsafeEntryNotice");
+  const { UnsafeEntryNotice } = await import("../components/UnsafeEntryNotice");
 
   render(<UnsafeEntryNotice />);
 
@@ -35,7 +35,7 @@ it.each([
   },
 ])("keeps the warning without links when tips are $input", async ({ value }) => {
   vi.stubEnv("IAM_SSO_WEB_UNSAFE_ENTRY_TIPS_JSON", value);
-  const { UnsafeEntryNotice } = await import("../_components/UnsafeEntryNotice");
+  const { UnsafeEntryNotice } = await import("../components/UnsafeEntryNotice");
 
   render(<UnsafeEntryNotice />);
 

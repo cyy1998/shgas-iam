@@ -1,8 +1,7 @@
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { CAP_API_ENDPOINT, CAP_PAKO_URL, CAP_TIMEOUT_MS, CAP_WASM_URL } from "@sso/constants/config";
-import { ServiceError } from "@sso/lib/request";
 import type { HumanVerificationAction } from "@sso/types/api";
-import { message } from "antd";
+import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
 
 type Operation<T> = (capToken?: string, imageCaptchaProof?: string) => Promise<T>;
 
@@ -14,9 +13,9 @@ type HumanVerificationOptions = {
 
 let capQueue = Promise.resolve();
 
-export class HumanVerificationCancelled extends ServiceError {
+export class CapVerificationFailed extends ServiceError {
   constructor() {
-    super("已取消安全校验", AuthErrorCode.HumanVerificationRequired);
+    super("安全校验失败，请重试", AuthErrorCode.HumanVerificationRequired);
   }
 }
 
@@ -96,18 +95,14 @@ export async function withHumanVerification<T>(
   if (isCancelled()) throw new HumanVerificationCancelled();
   try {
     capToken = await solveCap(action, options.signal);
-  } catch (error) {
+  } catch {
     if (isCancelled()) throw new HumanVerificationCancelled();
     if (ticket && options.promptImageCaptcha) {
       const proof = await options.promptImageCaptcha(ticket);
       if (!proof || isCancelled()) throw new HumanVerificationCancelled();
       return await operation(undefined, proof);
     }
-    message.error("安全校验失败，请重试");
-    if (error instanceof ServiceError) {
-      throw error;
-    }
-    throw new ServiceError("安全校验失败，请重试", AuthErrorCode.HumanVerificationRequired);
+    throw new CapVerificationFailed();
   }
   if (isCancelled()) throw new HumanVerificationCancelled();
   return await operation(capToken);

@@ -44,7 +44,6 @@ describe("request retry metadata", () => {
     );
     const failure = await request("/auth/sms/send", {
       method: "POST",
-      suppressErrorMessage: true,
     }).catch((error) => error);
     expect(failure).toMatchObject({
       code: "SMS.COOLDOWN",

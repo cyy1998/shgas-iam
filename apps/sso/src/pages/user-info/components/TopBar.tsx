@@ -1,7 +1,7 @@
 import { LogoutOutlined } from "@ant-design/icons";
+import { useSso } from "@sso/app/session/sso-context";
 import logo from "@sso/assets/logo.png";
 import { APP_TITLE, BRAND_NAME, BRAND_SUBTITLE } from "@sso/constants/config";
-import { useSso } from "@sso/models/sso-context";
 import { assignBrowserLocation } from "@sso/utils/navigation";
 import { buildLogoutUrl } from "@sso/utils/sso";
 import { getQuery } from "@sso/utils/url";

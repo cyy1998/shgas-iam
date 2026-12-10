@@ -2,28 +2,13 @@ import { AuthErrorCode, CONTINUATION_HANDLE_REGEX, IMAGE_CAPTCHA_TICKET_HEADER }
 import { CommonErrorCode, splitFirstPartySsoNavigation } from "@iam/contracts-core";
 import { type ApiEnvelope, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { API_PREFIX, SSO_AUTHORIZE_URL, SSO_CLIENT_CODE } from "@sso/constants/config";
+import { portalBase } from "@sso/constants/paths";
 import { replaceBrowserLocation, replacePortalLocation } from "@sso/utils/navigation";
+import { ServiceError } from "@sso/utils/service-error";
 import { currentSearchParams } from "@sso/utils/url";
-import { message } from "antd";
-
-export class ServiceError extends Error {
-  public code: number | string;
-  constructor(
-    msg: string,
-    code: number | string,
-    public readonly retryAfterSeconds?: number,
-    public readonly imageCaptchaTicket?: string,
-    public readonly httpStatus?: number,
-  ) {
-    super(msg);
-    this.name = "ServiceError";
-    this.code = code;
-  }
-}
 
 type RequestInitExt = RequestInit & {
   skipAuthRedirect?: boolean;
-  suppressErrorMessage?: boolean;
 };
 
 function preserveQuery(): string {
@@ -54,8 +39,12 @@ function gotoLogin() {
   replaceBrowserLocation(`${SSO_AUTHORIZE_URL}?${query}`);
 }
 
-function gotoMaintenance() {
-  replacePortalLocation(`/systemMaintenance${preserveQuery()}`);
+function redirectToMaintenance() {
+  const path = "/systemMaintenance";
+  const currentPath = window.location.pathname.replace(/\/+$/, "");
+  if (currentPath.toLowerCase() === `${portalBase}${path}`.toLowerCase()) return false;
+  replacePortalLocation(`${path}${preserveQuery()}`);
+  return true;
 }
 
 function isCode(body: Pick<ApiEnvelope<unknown>, "code">, code: CommonErrorCode | AuthErrorCode) {
@@ -87,8 +76,8 @@ export async function request<T>(path: string, init: RequestInitExt = {}): Promi
   });
 
   if (res.status === UNAUTHORIZED && res.headers.get("forbidden-reason") === "maintenance") {
-    gotoMaintenance();
-    return new Promise<T>(() => {});
+    if (redirectToMaintenance()) return new Promise<T>(() => {});
+    throw new ServiceError("业务系统维护中，请稍后重试", CommonErrorCode.Maintenance, undefined, undefined, res.status);
   }
 
   if (res.status === UNAUTHORIZED && !init.skipAuthRedirect) {
@@ -98,15 +87,13 @@ export async function request<T>(path: string, init: RequestInitExt = {}): Promi
 
   if (!res.ok) {
     const errorBody = await readEnvelope<T>(res).catch(() => null);
-    if (errorBody && isCode(errorBody, CommonErrorCode.Maintenance)) {
-      gotoMaintenance();
+    if (errorBody && isCode(errorBody, CommonErrorCode.Maintenance) && redirectToMaintenance()) {
       return new Promise<T>(() => {});
     }
     const msg = errorBody?.message || `网络错误 (${res.status})`;
     if (errorBody && isCode(errorBody, AuthErrorCode.HumanVerificationRequired)) {
       throw new ServiceError(msg, errorBody.code, undefined, res.headers.get(IMAGE_CAPTCHA_TICKET_HEADER) ?? undefined);
     }
-    if (!init.suppressErrorMessage) message.error(msg);
     throw new ServiceError(msg, errorBody?.code ?? res.status, readRetryAfter(res), undefined, res.status);
   }
 
@@ -122,7 +109,6 @@ export async function request<T>(path: string, init: RequestInitExt = {}): Promi
     if (isCode(body, AuthErrorCode.HumanVerificationRequired)) {
       throw new ServiceError(msg, body.code, undefined, res.headers.get(IMAGE_CAPTCHA_TICKET_HEADER) ?? undefined);
     }
-    if (!init.suppressErrorMessage) message.error(msg);
     throw new ServiceError(msg, body.code);
   }
 
