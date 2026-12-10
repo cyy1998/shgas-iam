@@ -1,8 +1,10 @@
-import { SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
+import { createSmsCodeRule, strictPhoneRule } from "@sso/utils/form-check";
 import { Button, Form, Input } from "antd";
 import type { ReactNode } from "react";
 import type { SmsLoginValues } from "./SmsLoginForm";
+
+const wechatSmsCodeRule = createSmsCodeRule("请输入 6 位短信验证码");
 
 export function WechatBindingSmsForm({
   countdown,
@@ -34,18 +36,10 @@ export function WechatBindingSmsForm({
       onValuesChange={onChange}
       onFinish={onSubmit}
     >
-      <Form.Item
-        label="IAM 已登记的手机号"
-        name="phoneNumber"
-        rules={[{ required: true, pattern: /^1[3-9]\d{9}$/u, message: "请输入正确的手机号" }]}
-      >
+      <Form.Item label="IAM 已登记的手机号" name="phoneNumber" rules={[strictPhoneRule]}>
         <Input autoComplete="tel" inputMode="tel" disabled={busy} />
       </Form.Item>
-      <Form.Item
-        label="短信验证码"
-        name="code"
-        rules={[{ required: true, pattern: SMS_CODE_REGEX, message: "请输入 6 位短信验证码" }]}
-      >
+      <Form.Item label="短信验证码" name="code" rules={[wechatSmsCodeRule]}>
         <VerificationCodeInput
           format="sms-otp"
           disabled={busy}

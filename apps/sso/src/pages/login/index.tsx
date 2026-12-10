@@ -18,6 +18,7 @@ import { mobileSet, sendMobileBindingCode } from "@sso/services/account";
 import { login, mobileLogin } from "@sso/services/auth";
 import { parseLoginContinuation } from "@sso/services/login-continuation";
 import { sendMessage } from "@sso/services/open";
+import { PHONE_REGEX } from "@sso/utils/form-check";
 import { ServiceError } from "@sso/utils/service-error";
 import { Alert, Button, Form, Modal, message, Tabs } from "antd";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -161,7 +162,7 @@ export default function LoginPage() {
 
   const sendSms = async (phoneNumber?: string) => {
     if (isCounting || submitting || smsSending) return;
-    if (!phoneNumber || !/^1\d{10}$/.test(phoneNumber)) {
+    if (!phoneNumber || !PHONE_REGEX.test(phoneNumber)) {
       message.error("请填写正确的手机号");
       return;
     }

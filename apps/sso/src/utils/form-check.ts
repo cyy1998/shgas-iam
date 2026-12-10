@@ -2,7 +2,13 @@ import { SMS_CODE_REGEX } from "@iam/contracts-auth";
 
 export const PHONE_REGEX = /^1\d{10}$/;
 
-export const smsCodeRule = { required: true, pattern: SMS_CODE_REGEX, message: "请输入 6 位数字验证码" };
+export function createSmsCodeRule(message: string) {
+  return { required: true, pattern: SMS_CODE_REGEX, message };
+}
+
+export const smsCodeRule = createSmsCodeRule("请输入 6 位数字验证码");
+
+export const strictPhoneRule = { required: true, pattern: /^1[3-9]\d{9}$/u, message: "请输入正确的手机号" };
 
 // 至少 8 位、含字母与数字、不含空格
 export const PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d)(?!.*\s).{8,}$/i;

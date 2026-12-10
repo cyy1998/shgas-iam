@@ -1,6 +1,6 @@
 import { LockOutlined, MobileOutlined } from "@ant-design/icons";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
-import { smsCodeRule } from "@sso/utils/form-check";
+import { phoneRule, smsCodeRule } from "@sso/utils/form-check";
 import { Button, Form, Input } from "antd";
 import type { ReactNode } from "react";
 
@@ -38,17 +38,7 @@ export function SmsLoginForm({
 
   return (
     <Form form={form} layout="vertical" onFinish={onSubmit} onValuesChange={onValuesChange} requiredMark={false}>
-      <Form.Item
-        label="手机号"
-        name="phoneNumber"
-        rules={[
-          { required: true, message: "请输入手机号" },
-          {
-            pattern: /^1\d{10}$/,
-            message: "请输入正确的手机号",
-          },
-        ]}
-      >
+      <Form.Item label="手机号" name="phoneNumber" required rules={[phoneRule]}>
         <Input size="large" placeholder="请输入手机号" prefix={<MobileOutlined />} />
       </Form.Item>
       <Form.Item label="验证码" name="code" rules={[smsCodeRule]}>

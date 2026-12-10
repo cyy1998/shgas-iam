@@ -6,14 +6,14 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
+import type { PasswordResetResult } from "@iam/contracts-auth";
 import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { getMaskedMobile, passwordReset, sendMessage } from "@sso/services/open";
-import { confirmPasswordRule, passwordRule } from "@sso/utils/form-check";
+import { confirmPasswordRule, passwordRule, smsCodeRule } from "@sso/utils/form-check";
 import { getQuery } from "@sso/utils/url";
 import { Button, Form, Input, Modal, Spin } from "antd";
 import { useEffect, useState } from "react";
@@ -180,11 +180,7 @@ export default function ResetPasswordPage() {
                   <Form.Item label="绑定手机号">
                     <Input size="large" value={account.mobile} readOnly />
                   </Form.Item>
-                  <Form.Item
-                    label="验证码"
-                    name="code"
-                    rules={[{ required: true, pattern: SMS_CODE_REGEX, message: "请输入 6 位数字验证码" }]}
-                  >
+                  <Form.Item label="验证码" name="code" rules={[smsCodeRule]}>
                     <VerificationCodeInput
                       format="sms-otp"
                       placeholder="请输入验证码"
