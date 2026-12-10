@@ -1,6 +1,7 @@
 import { useAccess } from "@admin/app/access";
 import StatusTag from "@admin/components/StatusTag";
 import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
+import { formatEmploymentOrgPath } from "@admin/features/employment/employment-select-options";
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
@@ -35,11 +36,6 @@ function parseQuery(search: string): PresetFromUrl {
     ...(username ? { username, name: name ?? undefined } : {}),
     ...(Number.isInteger(employmentId) && employmentId > 0 ? { employmentId } : {}),
   };
-}
-
-function formatOrgPath(row: EmploymentVo) {
-  const path = row.organization?.fullOrgPath?.map((node) => node.orgName).join(" / ");
-  return path || row.organization?.assignedOrg?.orgName || "—";
 }
 
 function formatUser(row: EmploymentVo) {
@@ -110,7 +106,7 @@ export default function EmploymentsPage() {
       title: "组织路径",
       dataIndex: ["organization", "assignedOrg", "orgName"],
       width: 260,
-      render: (_, r) => formatOrgPath(r),
+      render: (_, r) => formatEmploymentOrgPath(r.organization),
     },
     {
       title: "岗位",
