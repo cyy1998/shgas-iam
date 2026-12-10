@@ -494,6 +494,37 @@ test("multi-target lockAndPublishMany isolates a retained newer document while p
   ]);
 });
 
+test("multi-target batch build isolates a broken closure while publishing healthy and tombstoned siblings", async () => {
+  await seedOrgTree(harness.db, {
+    id: 1,
+    orgCode: "ROOT",
+    orgName: "Root",
+    children: [{ id: 2, orgCode: "BROKEN", orgName: "Broken" }],
+  });
+  await seedOrganization(harness.db, { id: 3, orgCode: "DELETED", orgName: "Deleted", isDelete: true });
+  await harness.sql`DELETE FROM organization_closure WHERE ancestor_id = 1 AND descendant_id = 2`;
+
+  const { processor, sourceJobs, rebuildJobs } = createOrganizationDocumentTestRuntime(harness.db);
+  await processor.backfillAllOrganizations();
+  for (const payload of sourceJobs) await processor.processOutbox(payload);
+  const outcome = await observePublication(processor.processRebuildBatch(rebuildJobs, 10));
+  expect(outcome.error).toBeInstanceOf(AggregateError);
+
+  const docs =
+    await harness.sql`SELECT organization_id, code, search_visible FROM organization_document ORDER BY organization_id`;
+  const states =
+    await harness.sql`SELECT organization_id, status FROM organization_document_rebuild_state ORDER BY organization_id`;
+  expect([...docs]).toEqual([
+    { organization_id: 1, code: "ROOT", search_visible: true },
+    { organization_id: 3, code: null, search_visible: false },
+  ]);
+  expect([...states]).toEqual([
+    { organization_id: 1, status: "processed" },
+    { organization_id: 2, status: "failed" },
+    { organization_id: 3, status: "processed" },
+  ]);
+});
+
 async function readyWork(lockTimeoutMs?: number) {
   await seedOrganization(harness.db, { id: 1, orgCode: "ROOT", orgName: "Before" });
   const { processor, sourceJobs, rebuildJobs } = createOrganizationDocumentTestRuntime(harness.db, lockTimeoutMs);

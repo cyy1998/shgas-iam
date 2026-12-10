@@ -133,7 +133,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     requests: readonly DocumentRebuildRequest[],
     observedAt: Date,
   ) => Promise<readonly DocumentBuildResult<Document>[]>;
-  publish: (tx: DbTransaction, prepared: PreparedDocumentPublication<Document>) => Promise<void>;
+  publish?: (tx: DbTransaction, prepared: PreparedDocumentPublication<Document>) => Promise<void>;
   publishMany?: (
     tx: DbTransaction,
     prepared: readonly PreparedDocumentPublication<Document>[],
@@ -370,6 +370,8 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
   }
 
   async function publishPrepared(prepared: PreparedDocumentPublication<Document>) {
+    const publish = input.publish;
+    if (!publish) throw new Error("Single document publication requires a publish callback");
     let result: { status: "published" | "stale" };
     try {
       result = await input.db.transaction(async (tx) => {
@@ -383,7 +385,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
           current.token !== prepared.processingToken
         )
           return { status: "stale" as const };
-        await input.publish(tx, prepared);
+        await publish(tx, prepared);
         const processedAt = clock.nowDate();
         await tx.execute(sql`UPDATE ${rebuildState} SET status='processed', processing_token=NULL,
           processing_started_at=NULL, last_error=NULL, processed_at=${processedAt.toISOString()}, updated_at=${processedAt.toISOString()}

@@ -72,77 +72,68 @@ export function createOrganizationDocumentSourceReader(db: DbClient) {
     });
   }
 
-  return {
-    async readDocument(organizationId: number, signal?: AbortSignal): Promise<OrganizationDocument | null> {
+  async function readDocuments(
+    organizationIds: readonly number[],
+    signal?: AbortSignal,
+  ): Promise<Map<number, OrganizationDocumentSourceReadResult>> {
+    signal?.throwIfAborted();
+    const uniqueIds = [...new Set(organizationIds)];
+    const results = new Map<number, OrganizationDocumentSourceReadResult>();
+    if (!uniqueIds.length) return results;
+
+    const targetById = new Map<number, OrganizationRow>();
+    for (let offset = 0; offset < uniqueIds.length; offset += SQL_READ_BATCH_SIZE) {
+      const batch = uniqueIds.slice(offset, offset + SQL_READ_BATCH_SIZE);
+      const rows = await db.select().from(organizations).where(inArray(organizations.id, batch));
       signal?.throwIfAborted();
-      const [target] = await db.select().from(organizations).where(eq(organizations.id, organizationId));
-      signal?.throwIfAborted();
-      if (!target) throw new OrganizationDocumentSourceIntegrityError("Organization Document source is missing");
-      if (target.isDelete) return null;
-      const ancestors = await db
-        .select({ ancestor: organizations, depth: organizationClosures.depth })
+      for (const row of rows) targetById.set(row.id, row);
+    }
+
+    const nonDeletedIds = uniqueIds.filter((id) => {
+      const target = targetById.get(id);
+      return target !== undefined && !target.isDelete;
+    });
+    const ancestorsByDescendantId = new Map<number, OrganizationAncestorRow[]>();
+    for (let offset = 0; offset < nonDeletedIds.length; offset += SQL_READ_BATCH_SIZE) {
+      const batch = nonDeletedIds.slice(offset, offset + SQL_READ_BATCH_SIZE);
+      const rows = await db
+        .select({
+          descendantId: organizationClosures.descendantId,
+          ancestor: organizations,
+          depth: organizationClosures.depth,
+        })
         .from(organizationClosures)
         .leftJoin(organizations, eq(organizationClosures.ancestorId, organizations.id))
-        .where(eq(organizationClosures.descendantId, organizationId))
+        .where(inArray(organizationClosures.descendantId, batch))
         .orderBy(desc(organizationClosures.depth));
       signal?.throwIfAborted();
-      return await assembleDocument(target, ancestors, signal);
+      for (const { descendantId, ancestor, depth } of rows) {
+        const list = ancestorsByDescendantId.get(descendantId);
+        if (list) list.push({ ancestor, depth });
+        else ancestorsByDescendantId.set(descendantId, [{ ancestor, depth }]);
+      }
+    }
+
+    for (const id of uniqueIds) {
+      try {
+        const document = await assembleDocument(targetById.get(id), ancestorsByDescendantId.get(id) ?? [], signal);
+        results.set(id, { status: "built", document });
+      } catch (error) {
+        if (!(error instanceof OrganizationDocumentSourceIntegrityError) && !(error instanceof z.ZodError)) throw error;
+        results.set(id, { status: "failed", error });
+      }
+    }
+    return results;
+  }
+
+  return {
+    async readDocument(organizationId: number, signal?: AbortSignal): Promise<OrganizationDocument | null> {
+      const result = (await readDocuments([organizationId], signal)).get(organizationId);
+      if (!result) throw new OrganizationDocumentSourceIntegrityError("Organization Document source is missing");
+      if (result.status === "failed") throw result.error;
+      return result.document;
     },
-
-    async readDocuments(
-      organizationIds: readonly number[],
-      signal?: AbortSignal,
-    ): Promise<Map<number, OrganizationDocumentSourceReadResult>> {
-      signal?.throwIfAborted();
-      const uniqueIds = [...new Set(organizationIds)];
-      const results = new Map<number, OrganizationDocumentSourceReadResult>();
-      if (!uniqueIds.length) return results;
-
-      const targetById = new Map<number, OrganizationRow>();
-      for (let offset = 0; offset < uniqueIds.length; offset += SQL_READ_BATCH_SIZE) {
-        const batch = uniqueIds.slice(offset, offset + SQL_READ_BATCH_SIZE);
-        const rows = await db.select().from(organizations).where(inArray(organizations.id, batch));
-        signal?.throwIfAborted();
-        for (const row of rows) targetById.set(row.id, row);
-      }
-
-      const nonDeletedIds = uniqueIds.filter((id) => {
-        const target = targetById.get(id);
-        return target !== undefined && !target.isDelete;
-      });
-      const ancestorsByDescendantId = new Map<number, OrganizationAncestorRow[]>();
-      for (let offset = 0; offset < nonDeletedIds.length; offset += SQL_READ_BATCH_SIZE) {
-        const batch = nonDeletedIds.slice(offset, offset + SQL_READ_BATCH_SIZE);
-        const rows = await db
-          .select({
-            descendantId: organizationClosures.descendantId,
-            ancestor: organizations,
-            depth: organizationClosures.depth,
-          })
-          .from(organizationClosures)
-          .leftJoin(organizations, eq(organizationClosures.ancestorId, organizations.id))
-          .where(inArray(organizationClosures.descendantId, batch))
-          .orderBy(desc(organizationClosures.depth));
-        signal?.throwIfAborted();
-        for (const { descendantId, ancestor, depth } of rows) {
-          const list = ancestorsByDescendantId.get(descendantId);
-          if (list) list.push({ ancestor, depth });
-          else ancestorsByDescendantId.set(descendantId, [{ ancestor, depth }]);
-        }
-      }
-
-      for (const id of uniqueIds) {
-        try {
-          const document = await assembleDocument(targetById.get(id), ancestorsByDescendantId.get(id) ?? [], signal);
-          results.set(id, { status: "built", document });
-        } catch (error) {
-          if (!(error instanceof OrganizationDocumentSourceIntegrityError) && !(error instanceof z.ZodError))
-            throw error;
-          results.set(id, { status: "failed", error });
-        }
-      }
-      return results;
-    },
+    readDocuments,
   };
 }
 

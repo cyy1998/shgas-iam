@@ -59,48 +59,6 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
     return organizationDocumentColumns(document === null ? null : parseStoredOrganizationDocument(document));
   }
 
-  async function publishDocuments(tx: DbTransaction, prepared: readonly PreparedDocumentPublication<Publication>[]) {
-    if (!prepared.length) return [];
-    const rows = prepared
-      .map((candidate) => {
-        const { document } = candidate;
-        const values = "values" in document ? document.values : prepareValues(document.document);
-        return {
-          organizationId: candidate.targetId,
-          sourceVersion: candidate.version,
-          schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
-          ...values,
-          rebuiltAt: candidate.rebuiltAt,
-        };
-      })
-      .sort((left, right) => left.organizationId - right.organizationId);
-    const stored = await tx
-      .insert(organizationDocuments)
-      .values(rows)
-      .onConflictDoUpdate({
-        target: organizationDocuments.organizationId,
-        set: {
-          sourceVersion: sql`excluded.source_version`,
-          schemaVersion: sql`excluded.schema_version`,
-          code: sql`excluded.code`,
-          name: sql`excluded.name`,
-          type: sql`excluded.type`,
-          level: sql`excluded.level`,
-          status: sql`excluded.status`,
-          isVirtual: sql`excluded.is_virtual`,
-          isEntity: sql`excluded.is_entity`,
-          path: sql`excluded.path`,
-          customAttributes: sql`excluded.custom_attributes`,
-          pathCodes: sql`excluded.path_codes`,
-          searchVisible: sql`excluded.search_visible`,
-          rebuiltAt: sql`excluded.rebuilt_at`,
-        },
-        setWhere: sql`${organizationDocuments.sourceVersion} <= excluded.source_version`,
-      })
-      .returning({ organizationId: organizationDocuments.organizationId });
-    return stored.map(({ organizationId }) => organizationId);
-  }
-
   async function lockAndPublishDocuments(
     tx: DbTransaction,
     prepared: readonly PreparedDocumentPublication<Publication>[],
@@ -266,11 +224,6 @@ export function createOrganizationDocumentProcessor(input: CreateOrganizationDoc
         }
       });
     },
-    async publish(tx, prepared) {
-      const written = await publishDocuments(tx, [prepared]);
-      if (written.length !== 1) throw new Error("Organization Document publication is older than stored version");
-    },
-    publishMany: publishDocuments,
     lockAndPublishMany: lockAndPublishDocuments,
     publicationPayload: (publication) =>
       "values" in publication ? publication.values : prepareValues(publication.document),

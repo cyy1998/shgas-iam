@@ -316,17 +316,8 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
         }
       });
     },
-    async publish(tx, prepared) {
-      const values = publicationValues(prepared);
-      const written = await input.projection.createRowRepository(tx).upsertPreparedValues([values]);
-      if (written.length !== 1) throw new Error("User Document publication is older than stored version");
-    },
     publicationPayload: (publication) =>
       "values" in publication ? publication.values : userDocumentPublicationValues(publication.document),
-    async publishMany(tx, prepared) {
-      const values = prepared.map(publicationValues);
-      return await input.projection.createRowRepository(tx).upsertPreparedValues(values);
-    },
     lockAndPublishMany: lockAndPublishDocuments,
     jobProducer: {
       enqueueOutboxEntries: input.jobProducer.enqueueOutboxEntries,
