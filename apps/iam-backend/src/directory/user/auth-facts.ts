@@ -47,6 +47,32 @@ export function createAuthUserFacts(db: Database | SqlSession) {
         })) !== undefined
       );
     },
+    async getSelfAccountBySubjectIdentifier(subjectIdentifier: string) {
+      return (
+        (await db.query.users.findFirst({
+          columns: { id: true, username: true, name: true, password: true },
+          where: { subjectIdentifier, status: UserStatus.Enable, isDelete: false },
+        })) ?? null
+      );
+    },
+    async compareAndSetPassword(userId: number, expectedPasswordHash: string, password: string) {
+      return (
+        firstRow(
+          await db
+            .update(users)
+            .set({ password })
+            .where(
+              and(
+                eq(users.id, userId),
+                eq(users.status, UserStatus.Enable),
+                eq(users.isDelete, false),
+                eq(users.password, expectedPasswordHash),
+              ),
+            )
+            .returning({ id: users.id }),
+        ) ?? null
+      );
+    },
     async getPasswordLoginUser(username: string) {
       return (
         (await db.query.users.findFirst({
@@ -158,7 +184,7 @@ export function createAuthUserFacts(db: Database | SqlSession) {
             .update(users)
             .set({ mobile: phoneNumber })
             .where(and(eq(users.id, userId), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
-            .returning(),
+            .returning({ id: users.id }),
         );
       } catch (error) {
         rethrowUserWriteError(error, "mobile");

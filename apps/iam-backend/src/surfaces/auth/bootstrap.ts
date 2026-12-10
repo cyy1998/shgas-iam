@@ -252,6 +252,7 @@ function createAuthApiRoutes(options: {
   });
   const passwordHelper = createUserPasswordHelper(createPasswordHasher(env.passwordHashRounds));
   const user = createUserSelfCommands({
+    auditLogWriter,
     userRepository,
     ...userDocumentQuery,
     consumeBindingCode: userMobileBinding.consumeBindingCode,

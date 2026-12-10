@@ -333,6 +333,54 @@ test("account password changes work with a root Cookie and keep that session usa
   );
 });
 
+test("account password change persists failure audit on wrong old password and serializes concurrent changes via CAS", async () => {
+  const f = await fixture();
+  const root = await f.issueRoot();
+  const headers = f.accountHeaders(root);
+
+  const wrong = await f.post(
+    "/auth/account/password",
+    { oldPassword: "WrongOldPassword-1!", newPassword },
+    { ...headers, "X-Request-ID": "self-password-wrong-old" },
+  );
+  expect(wrong.status).toBe(400);
+
+  const auditsAfterWrong = await f.pg.db.select().from(auditLogs);
+  expect(
+    auditsAfterWrong.filter(({ action, outcome }) => action === "self.password.change" && outcome === "failure"),
+  ).toEqual([
+    expect.objectContaining({
+      sourceApp: "auth-api",
+      actorUserId: f.userId,
+      requestId: "self-password-wrong-old",
+      details: expect.objectContaining({ reason: "invalid_old_password", targetName: "Fixture User" }),
+    }),
+  ]);
+
+  const candidateA = "ConcurrentPass-A1!";
+  const candidateB = "ConcurrentPass-B2!";
+  const [resA, resB] = await Promise.all([
+    f.post("/auth/account/password", { oldPassword: password, newPassword: candidateA }, headers),
+    f.post("/auth/account/password", { oldPassword: password, newPassword: candidateB }, headers),
+  ]);
+  const statuses = [resA.status, resB.status].sort((left, right) => left - right);
+  expect(statuses).toEqual([200, 400]);
+
+  const winnerPassword = resA.status === 200 ? candidateA : candidateB;
+  const loserPassword = resA.status === 200 ? candidateB : candidateA;
+  expect((await f.passwordLogin(winnerPassword)).status).toBe(200);
+  expect((await f.passwordLogin(loserPassword)).status).toBe(400);
+  expect((await f.resolveRoot(root)).status).toBe("resolved");
+
+  const finalAudits = await f.pg.db.select().from(auditLogs);
+  expect(
+    finalAudits.filter(({ action, outcome }) => action === "self.password.change" && outcome === "success"),
+  ).toHaveLength(1);
+  expect(
+    finalAudits.filter(({ action, outcome }) => action === "self.password.change" && outcome === "failure"),
+  ).toHaveLength(2);
+});
+
 test("only the issuing root account can spend a binding code for its phone, once", async () => {
   const f = await fixture();
   const root = await f.issueRoot();
