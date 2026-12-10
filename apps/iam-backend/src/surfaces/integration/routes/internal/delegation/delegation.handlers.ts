@@ -77,6 +77,7 @@ export function createDelegationHandlers(deps: CreateDelegationHandlersDeps) {
         actor: getInternalAuditActor(c),
         requestContext: getApiAuditRequestContext(c),
       },
+      { includeDetail: false },
     );
     return c.json(resp.ok(true), HttpStatusCodes.OK);
   };

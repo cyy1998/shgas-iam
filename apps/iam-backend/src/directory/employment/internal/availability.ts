@@ -52,10 +52,10 @@ interface ChangeEmploymentAvailabilityOptions {
 export interface ChangeEmploymentAvailabilityParticipants {
   employmentStore: Pick<
     EmploymentRepository,
-    "lockEmploymentLifecycleContextById" | "getOpenEmploymentByUserOrgPosId" | "updateEmploymentRecord"
+    "lockEmploymentById" | "getEmploymentParents" | "getOpenEmploymentByUserOrgPosId" | "updateEmploymentRecord"
   >;
   organizationReader: {
-    isOrganizationDescendantOf: (descendantOrgCode: string, ancestorOrgCode: string) => Promise<boolean>;
+    isOrganizationDescendantOf: (descendantOrgId: number, ancestorOrgCode: string) => Promise<boolean>;
   };
   auditLogWriter: AuditLogWriter;
   responsibilityParentLifecycle: {
@@ -100,12 +100,12 @@ export function createChangeEmploymentAvailabilityUseCase(
     const { auditContext, authorization } = options;
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
-      const context = await tx.employmentStore.lockEmploymentLifecycleContextById(input.employmentId);
+      const locked = await tx.employmentStore.lockEmploymentById(input.employmentId);
       const action = input.command === "pause" ? "admin.employment.pause" : "admin.employment.resume";
-      if (context === null) {
+      if (locked === null) {
         throwMissingEmployment({ authorization, operationId: action, resourceIdentifier: input.employmentId });
       }
-      const { employment, organization, position } = context;
+      const employment = locked;
       assertEmploymentMutationScope({
         authorization,
         operationId: action,
@@ -164,11 +164,15 @@ export function createChangeEmploymentAvailabilityUseCase(
       if (employment.status !== EmploymentStatus.Pause) {
         throw new EmploymentNotEditableError("当前任职状态不允许恢复");
       }
+      const { organization, position } = await tx.employmentStore.getEmploymentParents(
+        employment.orgId,
+        employment.posId,
+      );
       assertEnabledEmploymentOrganization(organization);
       assertEnabledEmploymentPosition(position);
       await assertEmploymentOrganizationScope(
         tx.organizationReader,
-        organization.orgCode,
+        organization.id,
         input.expectedAncestorOrgCode,
         "任职组织不属于期望组织范围",
       );

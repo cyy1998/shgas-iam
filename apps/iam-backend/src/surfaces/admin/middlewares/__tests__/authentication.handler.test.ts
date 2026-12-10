@@ -1,8 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { UserDetailDto } from "@backend/directory/user/admin";
 import type { UserSession } from "@backend/identity/session-kernel";
+import type { AdminPermittedActor } from "@backend/identity/session-management/admin";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
   createSubjectAccessOperations,
@@ -14,7 +14,6 @@ import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/
 import { createAdminRootAuthenticationHandlers } from "@backend/surfaces/admin/middlewares/authentication.handler";
 import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/admin/authorization/authorization.adapter";
 import { mountAdminRpc, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
-import { UserStatus, UserType } from "@iam/contracts-core";
 import { Hono } from "hono";
 
 type PrincipalSession = Pick<UserSession, "userSessionId" | "subjectIdentifier" | "subjectContext">;
@@ -35,7 +34,7 @@ function asTestResponse(response: unknown): TestResponse {
 
 function createProtectedApp(options: {
   resolvePrincipalSession: (token: string) => Promise<{ status: string; value?: PrincipalSession }>;
-  getUserDetailBySubjectIdentifierForAdmin: (subjectIdentifier: string) => Promise<UserDetailDto>;
+  getUserDetailBySubjectIdentifierForAdmin: (subjectIdentifier: string) => Promise<AdminPermittedActor>;
   allowedClientCodes?: string[];
   readBarrier?: () => Promise<number>;
 }) {
@@ -246,31 +245,21 @@ function principalSession(overrides: Partial<PrincipalSession> = {}): PrincipalS
   };
 }
 
-function adminUser(overrides: Partial<UserDetailDto> = {}): UserDetailDto {
+function adminUser(overrides: Partial<AdminPermittedActor> = {}): AdminPermittedActor {
   return {
     id: 1,
     username: "admin",
     name: "Admin",
-    userType: UserType.Formal,
-    password: "redacted",
-    mobile: null,
-    wxId: null,
-    status: UserStatus.Enable,
-    orderNum: 0,
-    isDelete: false,
-    createTime: new Date(),
-    updateTime: new Date(),
-    employments: [],
     roles: ["iam:admin"],
-
+    activeEmploymentRoles: [],
     ...overrides,
-  } as UserDetailDto;
+  };
 }
 
 function createPermittedApp(
   options: {
     readBarrier?: () => Promise<number>;
-    loadUser?: (operation: SubjectAccessOperation) => Promise<UserDetailDto>;
+    loadUser?: (operation: SubjectAccessOperation) => Promise<AdminPermittedActor>;
   } = {},
 ) {
   const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
@@ -333,7 +322,7 @@ describe("Admin tRPC operation permission", () => {
         capturedOperation = operation;
         disabled = true;
         operation.requirePermission("00000000-0000-4000-8000-000000000001");
-        return adminUser({ status: UserStatus.Disable, isDelete: true });
+        return adminUser();
       },
     });
     const allowed = await app.request();

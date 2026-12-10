@@ -4,10 +4,9 @@ import { PositionNotFoundError } from "@backend/directory/domain/employment/erro
 import { type PositionFuzzyQueryDto, PositionMemberCountDetailSchema, type PositionSearchResult } from "./admin-schema";
 import type { PositionRepository } from "./internal/postgres";
 
-export function createPositionQueries(deps: {
-  positionRepository: PositionRepository;
-  customAttributeDefinitions: CustomAttributeRepository;
-}) {
+export function createPositionQueries<
+  Repository extends Pick<PositionRepository, "searchPositionsFuzzy" | "getPositionDetailByCode">,
+>(deps: { positionRepository: Repository; customAttributeDefinitions: CustomAttributeRepository }) {
   async function searchPositionsFuzzy(input: PositionFuzzyQueryDto): Promise<PositionSearchResult> {
     return await deps.positionRepository.searchPositionsFuzzy(input);
   }

@@ -15,27 +15,38 @@ import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
 import type { DbTransaction } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
-import type { UserStatus } from "@iam/contracts-core";
+import { EmploymentStatus, isOpenEmploymentStatus, type UserStatus } from "@iam/contracts-core";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { createEmploymentRepository } from "./postgres";
 
 type ResignationTarget = { id: number; username: string; status: UserStatus; isDelete: boolean };
 
+type ResignationOrganization = { organizationId: number; isEnded: boolean };
+
 export async function assertResignationAllowed(
-  reader: Pick<UserFacts, "getOpenEmploymentOrganizationIdsByUserId" | "getEndedEmploymentOrganizationIdsByUserId">,
+  reader: Pick<UserFacts, "getResignationEmploymentOrganizations">,
   user: ResignationTarget,
   authorization?: AdminUserAuthorization,
 ) {
   if (authorization?.kind !== "scoped") return;
-  const [openEmploymentOrganizationIds, endedEmploymentOrganizationIds] = await Promise.all([
-    reader.getOpenEmploymentOrganizationIdsByUserId(user.id),
-    reader.getEndedEmploymentOrganizationIdsByUserId(user.id),
-  ]);
+  assertResignationScope(user, authorization, await reader.getResignationEmploymentOrganizations(user.id));
+}
+
+function assertResignationScope(
+  user: ResignationTarget,
+  authorization: Extract<AdminUserAuthorization, { kind: "scoped" }>,
+  organizations: readonly ResignationOrganization[],
+) {
+  const open = new Set<number>();
+  const ended = new Set<number>();
+  for (const { organizationId, isEnded } of organizations) {
+    (isEnded ? ended : open).add(organizationId);
+  }
   const decision = authorization.getAllowedActions({
     status: user.status,
     isDelete: user.isDelete,
-    openEmploymentOrganizationIds,
-    endedEmploymentOrganizationIds,
+    openEmploymentOrganizationIds: [...open].sort((a, b) => a - b),
+    endedEmploymentOrganizationIds: [...ended].sort((a, b) => a - b),
   }).resign;
   if (!decision.allowed) {
     authorization.denyMutation({
@@ -70,8 +81,19 @@ export async function endEmploymentsForResignation(
   const userFacts = createUserFacts(tx.db);
   const { employmentStore: employments, responsibilityParentLifecycle: responsibilities } = participants;
 
-  await assertResignationAllowed(userFacts, user, authorization);
-  const selectedIds = await employments.getOpenEmploymentIdsByUserId(user.id);
+  let selectedIds: number[];
+  if (authorization?.kind === "scoped") {
+    const rows = await employments.getResignationEmployments(user.id);
+    const open = rows.filter((row) => isOpenEmploymentStatus(row.status));
+    const ended = rows.filter((row) => row.status === EmploymentStatus.Disable);
+    assertResignationScope(user, authorization, [
+      ...open.map(({ organizationId }) => ({ organizationId, isEnded: false })),
+      ...ended.map(({ organizationId }) => ({ organizationId, isEnded: true })),
+    ]);
+    selectedIds = open.map((row) => row.id);
+  } else {
+    selectedIds = await employments.getOpenEmploymentIdsByUserId(user.id);
+  }
   const selectedEmployments = await employments.lockEmploymentsByIds(selectedIds);
   const selectedAssignments = await responsibilities.lockAssignmentsForEmployments({
     employmentIds: selectedIds,

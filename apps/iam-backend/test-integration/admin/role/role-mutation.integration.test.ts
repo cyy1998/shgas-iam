@@ -1022,7 +1022,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       const release = Promise.withResolvers<void>();
       const firstService = createCommand((tx) => ({
         roleRepository: {
-          countAssignmentsByRoleId: pauseAfter(tx.roleRepository.countAssignmentsByRoleId, ready, release.promise),
+          hasAssignments: pauseAfter(tx.roleRepository.hasAssignments, ready, release.promise),
           createAssignment: pauseAfter(tx.roleRepository.createAssignment, ready, release.promise),
         },
       })).service;

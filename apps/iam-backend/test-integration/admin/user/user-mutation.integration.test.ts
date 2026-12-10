@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import {
   createCustomAttributeDefinitionCommands,
   createCustomAttributeDefinitionQueries,
@@ -112,8 +113,7 @@ function createCommand({
     userRepository: repositories.user,
     customAttributeDefinitions: repositories.customAttribute,
     employmentRepository: repositories.employment,
-    roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
-    roleRepository: repositories.role,
+    roleAssignmentResolver: { resolveEffectiveRoleDetails: async () => new Map() },
   });
   return {
     employment: employment.createEmployment,
@@ -130,8 +130,9 @@ function createCommand({
     service: {
       ...queries,
       ...createAdminAccountQueries({
-        getUserDetailForAdmin: queries.getUserDetailForAdmin,
-        getUserBySubjectIdentifierForPermittedAdmin: repositories.user.getUserBySubjectIdentifierForPermittedAdmin,
+        getPermittedAdminActorIdentityBySubjectIdentifier:
+          repositories.user.getPermittedAdminActorIdentityBySubjectIdentifier,
+        roleAssignmentResolver: createRoleAssignmentResolver(getPg().db),
       }),
       ...createAdminUserCommands(
         {
@@ -1517,7 +1518,13 @@ for (const profileState of [
       await operation.acquireForLogin(user.subjectIdentifier);
       return await command.service.getUserDetailForPermittedAdmin(operation, user.subjectIdentifier);
     });
-    expect(detail).toMatchObject({ id: user.id, ...profileState });
+    expect(detail).toEqual({
+      id: user.id,
+      username: user.username,
+      name: user.name,
+      roles: [],
+      activeEmploymentRoles: [],
+    });
     expect(read).toHaveBeenCalledTimes(1);
     expect(command.revokeUserSessions).toHaveBeenCalledTimes(0);
   });

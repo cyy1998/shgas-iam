@@ -64,10 +64,11 @@ function fixture() {
         audit.push(event);
       },
     }),
-    async (_db, _date, phase, afterId = 0) => {
-      const id = (phase === "end" ? [1] : [2, 3]).find((id) => id > afterId);
-      return id === undefined ? [] : [{ id }];
-    },
+    async (_db, _date, phase, afterId = 0) =>
+      (phase === "end" ? [1] : [2, 3])
+        .filter((id) => id > afterId)
+        .slice(0, 100)
+        .map((id) => ({ id })),
   );
   return {
     execute: (signal = new AbortController().signal) => sweep.execute(date, signal),
@@ -111,4 +112,80 @@ test("a stale Beijing date and an aborted sweep both leave work pending", async 
     expect(f.audit).toEqual([]);
     expect(f.invalidations).toEqual([]);
   }
+});
+
+test("stops paging on a short page without an empty tail scan and continues paging after a full 100-row page", async () => {
+  const date = "2026-12-04";
+  const now = new Date("2026-12-04T04:00:00Z");
+  const endIds = Array.from({ length: 101 }, (_, index) => index + 1);
+  const enableIds = [201, 202];
+  const employments = new Map<number, LockedEmployment>([
+    ...endIds.map((id): [number, LockedEmployment] => [
+      id,
+      { id, userId: 1000 + id, isDelete: false, status: EmploymentStatus.Enable, startTime: null, endTime: date },
+    ]),
+    ...enableIds.map((id): [number, LockedEmployment] => [
+      id,
+      { id, userId: 1000 + id, isDelete: false, status: EmploymentStatus.Pending, startTime: date, endTime: null },
+    ]),
+  ]);
+  const calls: Array<{ phase: "end" | "enable"; afterId: number | undefined }> = [];
+  const db = Object.assign(drizzle.mock({ relations }), {
+    rollback(): never {
+      throw new Error("Unexpected explicit rollback");
+    },
+    async setTransaction() {
+      throw new Error("Unexpected transaction configuration");
+    },
+  });
+  const sweep = createSweep(
+    {
+      clock: { nowDate: () => now },
+      logger: {
+        error: () => {
+          throw new Error("Unexpected transition failure");
+        },
+      },
+      uow: createImmediateUnitOfWork({ db, observability: null }),
+      async recordUserDocumentChanges() {},
+    },
+    () => ({
+      async lockEmployment(id) {
+        return employments.get(id) ?? null;
+      },
+      employmentStore: {
+        async updateEmploymentRecord(id, patch) {
+          const current = employments.get(id);
+          if (!current) return null;
+          employments.set(id, { ...current, ...patch });
+          return { id };
+        },
+      },
+      assignments: {
+        async lockAssignmentsForEmployment() {
+          return [];
+        },
+        async updateLockedAssignmentLifecycle() {
+          throw new Error("No assignments were selected");
+        },
+      },
+      async recordAudit() {},
+    }),
+    async (_db, _date, phase, afterId) => {
+      calls.push({ phase, afterId });
+      const ids = phase === "end" ? endIds : enableIds;
+      return ids
+        .filter((id) => afterId === undefined || id > afterId)
+        .slice(0, 100)
+        .map((id) => ({ id }));
+    },
+  );
+
+  const result = await sweep.execute(date, new AbortController().signal);
+  expect(result).toEqual({ ended: 101, enabled: 2, failed: 0 });
+  expect(calls).toEqual([
+    { phase: "end", afterId: undefined },
+    { phase: "end", afterId: 100 },
+    { phase: "enable", afterId: undefined },
+  ]);
 });

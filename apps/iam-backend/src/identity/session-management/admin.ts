@@ -7,6 +7,7 @@ export {
 } from "./admin-commands";
 export {
   type AdminAccountQueries,
+  type AdminPermittedActor,
   type AdminSessionQueries,
   createAdminAccountQueries,
   createAdminSessionInventory,

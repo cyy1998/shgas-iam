@@ -28,7 +28,15 @@ interface UserRequestOptions {
   requestContext?: AuditRequestContext;
 }
 
+export interface SelfPasswordChangeAccount {
+  id: number;
+  username: string;
+  name?: string | null;
+  password: string | null;
+}
+
 export interface UserSelfCommandsDeps {
+  auditLogWriter: AuditLogWriter;
   userRepository: AuthUserFacts;
   getLoginProfileByUserId: (userId: number) => Promise<PublishedUserLoginProfile>;
   getMobileByUsername: (username: string) => Promise<string | null>;
@@ -56,40 +64,56 @@ function bindSelfCommandTransaction(tx: SourceTx) {
 
 export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransaction = bindSelfCommandTransaction) {
   async function setPassword(
-    username: string,
+    target: string | SelfPasswordChangeAccount,
     oldPassword: string,
     newPassword: string,
     options: UserRequestOptions = {},
   ) {
-    return await deps.uow.transaction(
+    const user = typeof target === "string" ? await deps.userRepository.getUserByUsername(target) : target;
+    if (user === null) {
+      throw new UserNotFoundError("用户名不存在");
+    }
+    if (oldPassword === newPassword) {
+      throw new UserPasswordUnchangedError("旧密码与新密码相同");
+    }
+    const isMatch = await deps.passwordHelper.verifyUserPassword(user, oldPassword);
+    if (!isMatch || user.password === null) {
+      await deps.auditLogWriter.recordAuditLog({
+        ...options.requestContext,
+        ...buildSelfPasswordChangeFailureAudit(user),
+      });
+      throw new InvalidOldPasswordError("旧密码错误");
+    }
+    deps.passwordHelper.assertStrongPassword(newPassword);
+    const expectedPasswordHash = user.password;
+    const newPasswordHash = await deps.passwordHelper.hashUserPassword(newPassword);
+    const outcome = await deps.uow.transaction(
       async (tx) => {
         const { userRepository, auditLogWriter } = bindTransaction(tx);
-        const user = await userRepository.getUserByUsername(username);
-        if (user === null) {
-          throw new UserNotFoundError("用户名不存在");
+        const updated = await userRepository.compareAndSetPassword(user.id, expectedPasswordHash, newPasswordHash);
+        if (updated === null) {
+          const current = await userRepository.getActivePasswordHashByUserId(user.id);
+          if (current === null) {
+            throw new UserNotFoundError("用户不存在或未启用");
+          }
+          return "password_changed" as const;
         }
-        if (oldPassword === newPassword) {
-          throw new UserPasswordUnchangedError("旧密码与新密码相同");
-        }
-        const isMatch = await deps.passwordHelper.verifyUserPassword(user, oldPassword);
-        if (!isMatch) {
-          await auditLogWriter.recordAuditLog({
-            ...options.requestContext,
-            ...buildSelfPasswordChangeFailureAudit(user),
-          });
-          throw new InvalidOldPasswordError("旧密码错误");
-        }
-        deps.passwordHelper.assertStrongPassword(newPassword);
-        const newPasswordHash = await deps.passwordHelper.hashUserPassword(newPassword);
-        await userRepository.setPassword(user.id, newPasswordHash);
         await auditLogWriter.recordAuditLog({
           ...options.requestContext,
           ...buildSelfPasswordChangeSuccessAudit(user),
         });
-        return true;
+        return "updated" as const;
       },
       { observability: options.requestContext },
     );
+    if (outcome === "password_changed") {
+      await deps.auditLogWriter.recordAuditLog({
+        ...options.requestContext,
+        ...buildSelfPasswordChangeFailureAudit(user),
+      });
+      throw new InvalidOldPasswordError("旧密码错误");
+    }
+    return true;
   }
 
   async function checkPassword(username: string, inputPassword: string) {
@@ -161,7 +185,7 @@ export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransacti
     setPassword,
     checkPassword,
     getActiveUserById: deps.userRepository.getUserById,
-    getActiveUserBySubjectIdentifier: deps.userRepository.getUserBySubjectIdentifier,
+    getActiveUserBySubjectIdentifier: deps.userRepository.getSelfAccountBySubjectIdentifier,
     getActiveUserByMobile: deps.userRepository.getUserByMobile,
     getActiveUserByUsername: deps.userRepository.getUserByUsername,
     getActiveUserByWxId: deps.userRepository.getUserByWxId,

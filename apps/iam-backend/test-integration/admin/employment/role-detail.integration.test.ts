@@ -242,7 +242,6 @@ function createSubjects() {
   const employmentService = createEmploymentService({
     employmentRepository: repositories.employment,
     roleAssignmentResolver,
-    roleRepository: repositories.role,
   });
   const invalidateSubjectAccess = mock(async () => {});
   const userService = {
@@ -251,7 +250,6 @@ function createSubjects() {
       customAttributeDefinitions: repositories.customAttribute,
       employmentRepository: repositories.employment,
       roleAssignmentResolver,
-      roleRepository: repositories.role,
     }),
     ...createAdminUserCommands({
       ...source,

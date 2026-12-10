@@ -16,3 +16,5 @@ export interface ClientInputDto extends z.infer<typeof ClientInputDtoSchema> {}
 export interface ClientCreateDto extends z.infer<typeof ClientCreateDtoSchema> {}
 export interface ClientUpdateDto extends z.infer<typeof ClientUpdateDtoSchema> {}
 export interface ClientPaginationQueryDto extends z.infer<typeof ClientPaginationQueryDtoSchema> {}
+
+export type ClientWriteTarget = string | Pick<ClientInputDto, "id" | "clientCode">;

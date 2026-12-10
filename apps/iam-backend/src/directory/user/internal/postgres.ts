@@ -5,6 +5,9 @@ import {
   clientDelegations,
   customAttributeDefinitions,
   employments,
+  organizationClosures,
+  organizations,
+  positions,
   users,
   userWechatExternalBindings,
 } from "@backend/platform/db/schema/public";
@@ -13,7 +16,7 @@ import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
 import type { CustomAttributePatch, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import type { SQL } from "drizzle-orm";
-import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, count, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import type { UserPaginationQueryDto, UserUpdateDto } from "./admin-schema";
 import { createUserStore, nextUserAccessVersion, rethrowUserWriteError } from "./records";
 
@@ -28,6 +31,37 @@ const sessionUserColumns = {
 
 export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selectDistinct" | "update" | "insert">) {
   const shared = createUserStore(db);
+  const buildPermittedAdminActorIdentityQuery = () =>
+    db
+      .select({
+        id: users.id,
+        username: users.username,
+        name: users.name,
+        employmentId: employments.id,
+        organizationId: employments.orgId,
+        hasValidCarrier: sql<boolean>`(${organizations.id} is not null and ${organizationClosures.descendantId} is not null and ${positions.id} is not null)`,
+      })
+      .from(users)
+      .leftJoin(
+        employments,
+        and(
+          eq(employments.userId, users.id),
+          sql`${employments.status} = ${sql.raw(String(EmploymentStatus.Enable))} and ${employments.isDelete} = false`,
+        ),
+      )
+      .leftJoin(organizations, and(eq(organizations.id, employments.orgId), sql`${organizations.isDelete} = false`))
+      .leftJoin(
+        organizationClosures,
+        and(
+          eq(organizationClosures.ancestorId, organizations.id),
+          eq(organizationClosures.descendantId, organizations.id),
+          sql`${organizationClosures.depth} = 0`,
+        ),
+      )
+      .leftJoin(positions, eq(positions.id, employments.posId))
+      .where(eq(users.subjectIdentifier, sql.placeholder("subjectIdentifier")))
+      .prepare("iam_admin_actor_identity_by_subject");
+  let permittedAdminActorIdentityQuery: ReturnType<typeof buildPermittedAdminActorIdentityQuery> | undefined;
   async function getEmploymentOrganizationIds(userId: number, statusCondition: SQL) {
     const rows = await db
       .selectDistinct({ organizationId: employments.orgId })
@@ -130,10 +164,35 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
     },
     getOpenEmploymentOrganizationIdsByUserId: (userId: number) =>
       getEmploymentOrganizationIds(userId, inArray(employments.status, OPEN_EMPLOYMENT_STATUSES)),
-    getEndedEmploymentOrganizationIdsByUserId: (userId: number) =>
-      getEmploymentOrganizationIds(userId, eq(employments.status, EmploymentStatus.Disable)),
-    async getUserBySubjectIdentifierForPermittedAdmin(subjectIdentifier: string) {
-      return (await db.query.users.findFirst({ where: { subjectIdentifier } })) ?? null;
+    async getResignationEmploymentOrganizations(userId: number) {
+      const isEnded = sql<boolean>`${employments.status} = ${EmploymentStatus.Disable}`.mapWith(Boolean);
+      return db
+        .selectDistinct({ organizationId: employments.orgId, isEnded })
+        .from(employments)
+        .where(
+          and(
+            eq(employments.userId, userId),
+            eq(employments.isDelete, false),
+            inArray(employments.status, [...OPEN_EMPLOYMENT_STATUSES, EmploymentStatus.Disable]),
+          ),
+        )
+        .orderBy(employments.orgId);
+    },
+    async getPermittedAdminActorIdentityBySubjectIdentifier(subjectIdentifier: string) {
+      permittedAdminActorIdentityQuery ??= buildPermittedAdminActorIdentityQuery();
+      const rows = await permittedAdminActorIdentityQuery.execute({ subjectIdentifier });
+      const [account] = rows;
+      if (account === undefined) return null;
+      return {
+        id: account.id,
+        username: account.username,
+        name: account.name,
+        activeEmployments: rows.flatMap(({ employmentId, organizationId, hasValidCarrier }) =>
+          employmentId === null || organizationId === null
+            ? []
+            : [{ id: employmentId, organizationId, hasValidCarrier }],
+        ),
+      };
     },
     async searchUsersFuzzyPaged(userPaginationQueryDto: UserPaginationQueryDto) {
       const { pageNum, pageSize } = userPaginationQueryDto;
@@ -186,8 +245,18 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
           .returning(),
       );
     },
-    async hasOpenClientDelegationsByUserId(userId: number) {
-      const rows = await db
+    async getDeletionBlockers(userId: number) {
+      const openEmployment = db
+        .select({ id: employments.id })
+        .from(employments)
+        .where(
+          and(
+            eq(employments.userId, userId),
+            eq(employments.isDelete, false),
+            inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
+          ),
+        );
+      const openDelegation = db
         .select({ id: clientDelegations.id })
         .from(clientDelegations)
         .where(
@@ -195,24 +264,15 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
             inArray(clientDelegations.status, [ClientDelegationStatus.Enable, ClientDelegationStatus.Pause]),
             or(eq(clientDelegations.delegatorUserId, userId), eq(clientDelegations.delegateeUserId, userId)),
           ),
-        )
-        .limit(1);
-      return rows.length > 0;
-    },
-    async countOpenEmploymentsByUsername(username: string) {
-      const rows = await db
-        .select({ value: count() })
-        .from(employments)
-        .innerJoin(users, eq(employments.userId, users.id))
-        .where(
-          and(
-            eq(employments.isDelete, false),
-            inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
-            eq(users.username, username),
-            eq(users.isDelete, false),
-          ),
         );
-      return firstRow(rows)?.value ?? 0;
+      const [blockers] = await db
+        .select({
+          hasOpenEmployment: exists(openEmployment).mapWith(Boolean),
+          hasOpenDelegation: exists(openDelegation).mapWith(Boolean),
+        })
+        .from(sql`(select 1) as probe`);
+      if (!blockers) throw new Error("User deletion blockers returned no row");
+      return blockers;
     },
     setUserForAdmin(
       userCreateDto: UserCreateDto & { subjectIdentifier: string; customAttributes?: CustomAttributeValues },

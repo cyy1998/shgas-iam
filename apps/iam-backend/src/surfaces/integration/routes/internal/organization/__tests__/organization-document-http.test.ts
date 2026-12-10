@@ -265,9 +265,8 @@ function createProductionApp(
     auditLogWriter: { recordAuditLog: async () => undefined },
     organizationDocument: query,
     organizationService: {
-      findOrganizationByCode: async () => null,
-      getOrganizationByCode: async () => {
-        throw new Error("DSL must not read source detail");
+      hasEnabledOrganizationByCode: async () => {
+        throw new Error("DSL must not read source organizations");
       },
       setOrganization: async () => true,
       updateOrganization: async () => true,

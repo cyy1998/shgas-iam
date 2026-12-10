@@ -22,6 +22,19 @@ import { attachOrganizationRelations, createOrganizationRecords, loadOrganizatio
 
 export function createOrganizationRepository(db: Database | SqlSession) {
   const records = createOrganizationRecords(db);
+  function openEmploymentsInSubtree(organizationId: number) {
+    return db
+      .select({ id: employments.id })
+      .from(organizationClosures)
+      .innerJoin(employments, eq(employments.orgId, organizationClosures.descendantId))
+      .where(
+        and(
+          eq(organizationClosures.ancestorId, organizationId),
+          eq(employments.isDelete, false),
+          inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
+        ),
+      );
+  }
   return {
     ...records,
     async lockOrganizationByCode(orgCode: string) {
@@ -191,14 +204,22 @@ export function createOrganizationRepository(db: Database | SqlSession) {
         .limit(1);
       return rows.length > 0;
     },
-    async countActiveChildrenByOrgCode(orgCode: string) {
-      const parent = alias(organizations, "child_count_parent");
-      const rows = await db
-        .select({ value: count() })
+    async hasOpenEmploymentsInSubtree(organizationId: number) {
+      return (await openEmploymentsInSubtree(organizationId).limit(1)).length > 0;
+    },
+    async getDeletionBlockers(organizationId: number) {
+      const activeChildren = db
+        .select({ id: organizations.id })
         .from(organizations)
-        .innerJoin(parent, eq(organizations.parentId, parent.id))
-        .where(and(eq(organizations.isDelete, false), eq(parent.orgCode, orgCode), eq(parent.isDelete, false)));
-      return firstRow(rows)?.value ?? 0;
+        .where(and(eq(organizations.parentId, organizationId), eq(organizations.isDelete, false)));
+      const [blockers] = await db
+        .select({
+          hasActiveChildren: exists(activeChildren).mapWith(Boolean),
+          hasOpenEmployments: exists(openEmploymentsInSubtree(organizationId)).mapWith(Boolean),
+        })
+        .from(sql`(select 1) as probe`);
+      if (!blockers) throw new Error("Organization deletion blockers returned no row");
+      return blockers;
     },
     async countOpenEmploymentsByOrgCode(orgCode: string) {
       const ancestor = alias(organizations, "employment_org_count_ancestor");

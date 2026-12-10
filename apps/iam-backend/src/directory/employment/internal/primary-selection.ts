@@ -2,11 +2,11 @@ import { isOpenEmploymentStatus } from "@iam/contracts-core";
 import type { EmploymentRepository } from "./postgres";
 
 export async function lockPrimaryEmploymentSelection(
-  store: Pick<EmploymentRepository, "getOpenPrimaryEmploymentIdsByUserId" | "lockEmploymentsByIds">,
-  { targetId, primaryUserId }: { targetId?: number; primaryUserId?: number },
+  store: Pick<EmploymentRepository, "selectEmploymentAndOpenPrimaryIds" | "lockEmploymentsByIds">,
+  targetId: number,
 ) {
-  const primaryIds = primaryUserId === undefined ? [] : await store.getOpenPrimaryEmploymentIdsByUserId(primaryUserId);
-  return await store.lockEmploymentsByIds(targetId === undefined ? primaryIds : [targetId, ...primaryIds]);
+  const ids = await store.selectEmploymentAndOpenPrimaryIds(targetId);
+  return await store.lockEmploymentsByIds(ids);
 }
 
 export async function clearLockedPrimaryEmployments(

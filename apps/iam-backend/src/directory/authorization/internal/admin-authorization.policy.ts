@@ -24,6 +24,7 @@ import type {
   AdminUserMutationDenial,
 } from "@backend/directory/authorization/internal/admin-user-authorization.type";
 import type {
+  AdminActiveEmploymentRoles,
   HrAdministrationScope,
   HrAdministrationScopeResolver,
 } from "@backend/directory/authorization/internal/hr-administration-scope.resolver";
@@ -55,6 +56,7 @@ export interface AdminAuthorizationActor {
   userId: number;
   username: string;
   roles: readonly string[];
+  activeEmploymentRoles?: readonly AdminActiveEmploymentRoles[];
 }
 
 export interface AdminOperationAuthorization {
@@ -65,6 +67,8 @@ interface AdminOperationAuthorizationInput extends AdminOperationInput {
   actor: AdminAuthorizationActor;
   operationId: string;
 }
+
+type MemoizeHrScope = (loadScope: () => Promise<HrAdministrationScope | null>) => Promise<HrAdministrationScope | null>;
 
 interface AdminAuthorizationLogger {
   warn: (fields: Record<string, unknown>, message: string) => void;
@@ -279,15 +283,18 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     return actor.roles.includes(FULL_ADMIN_ROLE_CODE);
   }
 
+  function resolveActorHrScope(actor: AdminAuthorizationActor) {
+    return deps.hrAdministrationScopeResolver.resolveForActor(actor.userId, {
+      preloadedEmployments: actor.activeEmploymentRoles,
+    });
+  }
+
   async function resolveAuthorizedHrScope(
     actor: AdminAuthorizationActor,
     resolvedScope?: HrAdministrationScope | null,
   ) {
     if (hasFullAdminCapability(actor)) return null;
-    const scope =
-      resolvedScope === undefined
-        ? await deps.hrAdministrationScopeResolver.resolveForActor(actor.userId)
-        : resolvedScope;
+    const scope = resolvedScope === undefined ? await resolveActorHrScope(actor) : resolvedScope;
     if (scope === null) throw new AuthzForbiddenError("无管理端操作权限");
     return scope;
   }
@@ -407,8 +414,11 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
         };
   }
 
-  async function getOrganizationAuthorization(actor: AdminAuthorizationActor): Promise<AdminOrganizationAuthorization> {
-    return createOrganizationAuthorization(actor, await resolveAuthorizedHrScope(actor));
+  async function getOrganizationAuthorization(
+    actor: AdminAuthorizationActor,
+    resolvedScope?: HrAdministrationScope | null,
+  ): Promise<AdminOrganizationAuthorization> {
+    return createOrganizationAuthorization(actor, await resolveAuthorizedHrScope(actor, resolvedScope));
   }
 
   async function getOrganizationResponsibilityAuthorization(
@@ -443,10 +453,10 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     };
   }
 
-  async function evaluateOperation(input: {
-    actor: AdminAuthorizationActor;
-    operationId: AdminOperationId | string;
-  }): Promise<
+  async function evaluateOperation(
+    input: { actor: AdminAuthorizationActor; operationId: AdminOperationId | string },
+    memoizeHrScope?: MemoizeHrScope,
+  ): Promise<
     | {
         decision: typeof allowedDecision;
         authorization: AdminOperationAuthorization;
@@ -466,7 +476,8 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     }
     if (!HR_ADMIN_OPERATION_IDS.has(input.operationId))
       return { decision: actionNotGrantedDecision, authorization: null };
-    const scope = await deps.hrAdministrationScopeResolver.resolveForActor(input.actor.userId);
+    const loadScope = () => resolveActorHrScope(input.actor);
+    const scope = await (memoizeHrScope === undefined ? loadScope() : memoizeHrScope(loadScope));
     return scope === null
       ? { decision: actionNotGrantedDecision, authorization: null }
       : {
@@ -482,7 +493,10 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     return (await evaluateOperation(input)).decision;
   }
 
-  async function getCapabilitySummary(actor: AdminAuthorizationActor): Promise<AdminCapabilitySummary> {
+  async function getCapabilitySummary(
+    actor: AdminAuthorizationActor,
+    resolvedScope?: HrAdministrationScope | null,
+  ): Promise<AdminCapabilitySummary> {
     if (hasFullAdminCapability(actor)) {
       return {
         visibleModules: [...ADMIN_MODULE_CODES],
@@ -501,7 +515,7 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
         },
       };
     }
-    const scope = await deps.hrAdministrationScopeResolver.resolveForActor(actor.userId);
+    const scope = resolvedScope === undefined ? await resolveActorHrScope(actor) : resolvedScope;
     const hasHrCapability = scope !== null;
     return {
       visibleModules: hasHrCapability
@@ -526,9 +540,9 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     };
   }
 
-  async function assertOperationAllowed(input: AdminOperationAuthorizationInput) {
+  async function assertOperationAllowed(input: AdminOperationAuthorizationInput, memoizeHrScope?: MemoizeHrScope) {
     assertOperationInputAllowed(input);
-    const evaluation = await evaluateOperation(input);
+    const evaluation = await evaluateOperation(input, memoizeHrScope);
     if (evaluation.authorization !== null) return evaluation.authorization;
 
     const operation = Object.hasOwn(ADMIN_OPERATION_REGISTRY, input.operationId)

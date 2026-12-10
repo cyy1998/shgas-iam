@@ -171,9 +171,8 @@ async function fixture(options: { capturedExecutionError?: SessionStorageError }
         userRepository: repositories.user,
         customAttributeDefinitions: repositories.customAttribute,
         employmentRepository: repositories.employment,
-        roleRepository: repositories.role,
 
-        roleAssignmentResolver: { resolveEffectiveRoles: async () => new Map() },
+        roleAssignmentResolver: { resolveEffectiveRoleDetails: async () => new Map() },
         passwordHasher: { hashPassword: async (value) => `hash:${value}` },
         random: { uuid: randomUUID, password: async () => "New-Password-183" },
         invalidateSubjectAccess: store.invalidate,

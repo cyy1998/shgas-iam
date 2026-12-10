@@ -41,8 +41,7 @@ export interface CreateOrganizationResponsibilityAssignmentParticipants {
     | "findOpenAssignmentForSlot"
     | "createAssignmentRecord"
     | "isEndpointPairWithinReadScope"
-    | "getEmploymentForResponsibilityById"
-    | "getOrganizationForResponsibilityByCode"
+    | "getAssignmentEndpoints"
     | "lockTypeByCodeForShare"
   >;
   auditLogWriter: AuditLogWriter;
@@ -70,11 +69,10 @@ export function createCreateOrganizationResponsibilityAssignmentUseCase(
     const { auditContext, authorization } = options;
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
-      const employment = await tx.assignmentStore.getEmploymentForResponsibilityById(input.employmentId);
+      const { employment, targetOrganization } = await tx.assignmentStore.getAssignmentEndpoints(input.employmentId, {
+        orgCode: input.targetOrganizationCode,
+      });
       if (employment === null) throw new EmploymentNotFoundError();
-      const targetOrganization = await tx.assignmentStore.getOrganizationForResponsibilityByCode(
-        input.targetOrganizationCode,
-      );
       if (targetOrganization === null) throw new OrganizationNotFoundError();
       const endpointsWithinScope = tx.assignmentStore.isEndpointPairWithinReadScope({
         readScope: authorization.readScope,

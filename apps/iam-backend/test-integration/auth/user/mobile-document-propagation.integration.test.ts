@@ -97,6 +97,7 @@ function makeUserService(smsChallenge: UserMobileBindingDeps["smsChallenge"], re
     checkValidPhoneNumber: () => true,
   });
   return createUserSelfCommands({
+    auditLogWriter,
     userRepository,
     getLoginProfileByUserId: unused,
     getMobileByUsername: unused,

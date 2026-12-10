@@ -1,6 +1,6 @@
 import { defineAdminApiQueryOperation } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import { resolveAdminCapabilitySummaryForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import { z } from "zod";
 
 export function createAdminAuthorizationAdapter() {
@@ -9,8 +9,7 @@ export function createAdminAuthorizationAdapter() {
     input: z.object({}),
 
     handler: async (_input, context) => {
-      const { actor, policy } = getAdminAuthorizationContext(context.hono);
-      return await policy.getCapabilitySummary(actor);
+      return await resolveAdminCapabilitySummaryForContext(context.hono);
     },
   });
 

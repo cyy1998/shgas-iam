@@ -34,10 +34,7 @@ interface ManagePrimaryEmploymentOptions {
 interface ManagePrimaryEmploymentParticipants {
   employmentStore: Pick<
     EmploymentRepository,
-    | "getEmploymentLifecycleContextById"
-    | "getOpenPrimaryEmploymentIdsByUserId"
-    | "lockEmploymentsByIds"
-    | "updateEmploymentRecord"
+    "lockEmploymentById" | "selectEmploymentAndOpenPrimaryIds" | "lockEmploymentsByIds" | "updateEmploymentRecord"
   >;
   auditLogWriter: AuditLogWriter;
 }
@@ -60,15 +57,14 @@ export function createManagePrimaryEmploymentUseCase(
     const operationId = input.command === "set" ? "admin.employment.setPrimary" : "admin.employment.clearPrimary";
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
-      const context = await tx.employmentStore.getEmploymentLifecycleContextById(input.employmentId);
       const target = { authorization, operationId, resourceIdentifier: input.employmentId } as const;
-      if (context === null) throwMissingEmployment(target);
-      const selected = await lockPrimaryEmploymentSelection(tx.employmentStore, {
-        targetId: input.employmentId,
-        primaryUserId: input.command === "set" ? context.employment.userId : undefined,
-      });
-      const employment = selected.find((row) => row.id === input.employmentId);
-      if (employment === undefined || employment.isDelete) throwMissingEmployment(target);
+      const selected =
+        input.command === "set" ? await lockPrimaryEmploymentSelection(tx.employmentStore, input.employmentId) : [];
+      const employment =
+        input.command === "set"
+          ? selected.find((row) => row.id === input.employmentId)
+          : await tx.employmentStore.lockEmploymentById(input.employmentId);
+      if (employment == null || employment.isDelete) throwMissingEmployment(target);
       assertEmploymentMutationScope({ ...target, orgId: employment.orgId });
       if (!isOpenEmploymentStatus(employment.status)) {
         throw new EmploymentNotEditableError("已结束任职不能调整主任职");

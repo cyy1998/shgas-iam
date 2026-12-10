@@ -5,6 +5,7 @@ import {
 } from "@backend/directory/admin/__tests__/source-command-fixture";
 import {
   EmploymentAlreadyExistsError,
+  EmploymentInvalidPeriodError,
   EmploymentNotFoundError,
   EmploymentOrganizationScopeMismatchError,
   PositionNotFoundError,
@@ -14,7 +15,13 @@ import { UserNotFoundError } from "@backend/directory/domain/user";
 import { createTransferEmploymentUseCase } from "@backend/directory/employment/internal/transfer";
 import { OrganizationStatus, PositionStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { employmentOrganization, employmentPosition, employmentRecord, employmentUser } from "./fixture";
+import {
+  employmentFixtureDate,
+  employmentOrganization,
+  employmentPosition,
+  employmentRecord,
+  employmentUser,
+} from "./fixture";
 
 const organization = { ...employmentOrganization, id: 20, orgCode: "DEST" };
 const position = { ...employmentPosition, id: 30, posCode: "DEST-POS" };
@@ -44,6 +51,7 @@ test.each([
   },
   { name: "out-of-scope destination", withinScope: false, expectedError: EmploymentOrganizationScopeMismatchError },
   { name: "duplicate Open Employment", duplicate: true, expectedError: EmploymentAlreadyExistsError },
+  { name: "invalid period", endTime: "2020-01-01", expectedError: EmploymentInvalidPeriodError },
   { name: "legacy tombstone", context: null, expectedError: EmploymentNotFoundError },
   { name: "source missing after locking", locked: [], expectedError: EmploymentNotFoundError },
 ])(
@@ -54,21 +62,23 @@ test.each([
     targetPos = position,
     withinScope = true,
     duplicate = false,
+    endTime,
     context = source,
     locked = [employmentRecord],
     expectedError,
   }) => {
     const useCase = createTransferEmploymentUseCase(
       {
-        clock: { nowDate: unexpectedTestCall },
+        clock: { nowDate: endTime === undefined ? unexpectedTestCall : () => employmentFixtureDate },
         uow: createSourceCommandTestUnitOfWork(),
         recordUserDocumentChanges: unexpectedTestCall,
       },
       () => ({
         employmentStore: {
-          getEmploymentLifecycleContextById: async () => context,
-          lockEmploymentsByIds: async () => [...locked],
-          getOpenPrimaryEmploymentIdsByUserId: unexpectedTestCall,
+          lockEmploymentById: async () => (context === null ? null : (locked[0] ?? null)),
+          lockEmploymentsByIds: unexpectedTestCall,
+          selectEmploymentAndOpenPrimaryIds: unexpectedTestCall,
+          getEmploymentParents: unexpectedTestCall,
           getOpenEmploymentByUserOrgPosId: async (userId, orgId, posId, exceptId) =>
             duplicate && userId === 1 && orgId === 20 && posId === 30 && exceptId === 4
               ? { ...employmentRecord, id: 9, orgId, posId }
@@ -83,7 +93,7 @@ test.each([
         positionReader: { getPositionByCode: async () => targetPos },
         userReader: { getUserByIdForAdmin: async () => user },
         responsibilityParentLifecycle: {
-          lockAssignmentsForEmployment: async () => [],
+          lockAssignmentsForEmployment: unexpectedTestCall,
           endOpenAssignmentsForEmployment: unexpectedTestCall,
         },
         auditLogWriter: { recordAuditLog: unexpectedTestCall },
@@ -97,6 +107,7 @@ test.each([
           newPosCode: "DEST-POS",
           expectedAncestorOrgCode: "COMPANY",
           isPrimary: false,
+          endTime,
         }),
       ),
     ).toBeInstanceOf(expectedError);

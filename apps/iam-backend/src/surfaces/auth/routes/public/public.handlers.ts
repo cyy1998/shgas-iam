@@ -22,7 +22,7 @@ export function createPublicHandlers(deps: CreatePublicHandlersDeps) {
   const passwordChange: PublicRouteHandler<"passwordChange"> = async (c) => {
     const { oldPassword, newPassword } = c.req.valid("json");
     const account = await resolveAccount(c.get("subjectIdentifier"));
-    const data = await deps.userService.setPassword(account.username, oldPassword, newPassword, {
+    const data = await deps.userService.setPassword(account, oldPassword, newPassword, {
       requestContext: getAuditRequestContext(c, "auth-api"),
     });
     return c.json(resp.ok(data), HttpStatusCodes.OK);

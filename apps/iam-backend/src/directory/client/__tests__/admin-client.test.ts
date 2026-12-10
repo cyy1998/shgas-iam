@@ -3,10 +3,14 @@ import {
   createSourceCommandTestUnitOfWork,
   unexpectedTestCall,
 } from "@backend/directory/admin/__tests__/source-command-fixture";
+import { ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
+import { BadRequestError } from "@backend/platform/runtime/errors";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createAdminClientCommands } from "../admin-commands";
 import { createAdminClientQueries } from "../admin-queries";
 import { ClientPaginationQueryDtoSchema } from "../admin-schema";
+import { createClientSsoTestFixture } from "./client-sso-fixture";
 
 const client = {
   id: 1,
@@ -32,14 +36,16 @@ const client = {
 };
 
 function fixture() {
+  const sso = createClientSsoTestFixture();
   const updateClientByCode = mock(async () => ({ ...client, clientSecret: "rotated-secret" }));
   const invalidateUpdatedClient = mock(async () => {});
   const clientRepository = {
     getClientByCode: unexpectedTestCall,
-    getClientById: async () => client,
+    lockClientById: async () => client,
     searchClientsPaged: async () => ({ rows: [client], total: 11 }),
     createClient: unexpectedTestCall,
     getAnyClientByCode: unexpectedTestCall,
+    findAnyClientIdByCode: unexpectedTestCall,
     lockClientByCode: async () => client,
     updateClientByCode,
   };
@@ -51,14 +57,14 @@ function fixture() {
         invalidateClient: unexpectedTestCall,
         invalidateUpdatedClient,
         invalidateRuntimeSnapshot: async () => {},
-        saveClientDetails: unexpectedTestCall,
+        saveClientDetails: sso.service.save,
         deleteClient: unexpectedTestCall,
         uow: createSourceCommandTestUnitOfWork(),
       },
       () => ({ clientRepository, auditService: { recordAuditLog: async () => {} } }),
     ),
   };
-  return { service, updateClientByCode, invalidateUpdatedClient };
+  return { service, sso, updateClientByCode, invalidateUpdatedClient };
 }
 
 test("paginates Client search by total and omits the SSO secret", async () => {
@@ -95,3 +101,20 @@ test("legacy Internal API secret rotation writes only the credential patch", asy
     expect.objectContaining({ clientCode: "portal", clientSecret: "rotated-secret" }),
   );
 });
+
+test.each([
+  { exists: false, clientCode: "renamed", errorType: ClientNotFoundError },
+  { exists: true, clientCode: "renamed", errorType: ClientCodeImmutableError },
+  { exists: true, clientCode: "portal", errorType: BadRequestError },
+])(
+  "prioritizes Client existence and code immutability before an empty ID update ($errorType.name)",
+  async ({ exists, clientCode, errorType }) => {
+    const { service, sso } = fixture();
+    if (!exists) sso.client.lock.mockResolvedValueOnce(null);
+
+    const error = await captureRejection(service.updateClientById({ id: 1, clientCode }));
+    expect(error).toBeInstanceOf(errorType);
+    expect(sso.client.update).not.toHaveBeenCalled();
+    expect(sso.recordAuditLog).not.toHaveBeenCalled();
+  },
+);

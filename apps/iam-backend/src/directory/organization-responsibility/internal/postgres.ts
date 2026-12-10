@@ -36,7 +36,7 @@ import {
   OrganizationResponsibilityAssignmentStatus,
   type OrganizationResponsibilityTypeCode,
 } from "@iam/contracts-core";
-import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 type OrganizationPathNode = OrganizationResponsibilityAssignmentData["targetOrganization"]["fullPath"][number];
@@ -149,6 +149,30 @@ export function createAssignmentStore(db: ResponsibilitySql) {
     );
   }
 
+  const holderColumns = {
+    id: employments.id,
+    organizationId: employments.orgId,
+    userId: employments.userId,
+    status: employments.status,
+    isDelete: employments.isDelete,
+  };
+
+  async function getAssignmentEndpoints(employmentId: number, target: { id: number } | { orgCode: string }) {
+    const [row] = await db
+      .select({
+        employment: holderColumns,
+        targetOrganization: { id: organizations.id, status: organizations.status, isDelete: organizations.isDelete },
+      })
+      .from(sql`(select 1) as probe`)
+      .leftJoin(employments, eq(employments.id, employmentId))
+      .leftJoin(
+        organizations,
+        "id" in target ? eq(organizations.id, target.id) : eq(organizations.orgCode, target.orgCode),
+      );
+    if (!row) throw new Error("Organization Responsibility endpoint lookup returned no row");
+    return row;
+  }
+
   async function findOpenAssignmentForSlot(input: {
     employmentId: number;
     targetOrganizationId: number;
@@ -157,28 +181,46 @@ export function createAssignmentStore(db: ResponsibilitySql) {
     excludeAssignmentId?: number;
     readScope?: OrganizationResponsibilityReadScope;
   }) {
+    const columns = {
+      id: organizationResponsibilityAssignments.id,
+      employmentId: organizationResponsibilityAssignments.employmentId,
+    };
+    const where = and(
+      eq(organizationResponsibilityAssignments.targetOrganizationId, input.targetOrganizationId),
+      eq(organizationResponsibilityAssignments.typeCode, input.typeCode),
+      eq(organizationResponsibilityAssignments.openCardinality, input.assignmentCardinality),
+      input.excludeAssignmentId === undefined
+        ? undefined
+        : ne(organizationResponsibilityAssignments.id, input.excludeAssignmentId),
+      input.assignmentCardinality === OrganizationResponsibilityAssignmentCardinality.Multiple
+        ? eq(organizationResponsibilityAssignments.employmentId, input.employmentId)
+        : undefined,
+    );
+    if (input.readScope?.kind !== "scoped") {
+      const holderExists = exists(
+        db
+          .select({ id: employments.id })
+          .from(employments)
+          .where(eq(employments.id, organizationResponsibilityAssignments.employmentId)),
+      ).mapWith(Boolean);
+      return firstRow(
+        await db
+          .select({
+            ...columns,
+            isManageable: input.readScope === undefined ? sql<boolean>`true` : holderExists,
+          })
+          .from(organizationResponsibilityAssignments)
+          .where(where)
+          .limit(1),
+      );
+    }
+
     const row = firstRow(
       await db
-        .select({
-          id: organizationResponsibilityAssignments.id,
-          employmentId: organizationResponsibilityAssignments.employmentId,
-          holderOrganizationId: employments.orgId,
-        })
+        .select({ ...columns, holderOrganizationId: employments.orgId })
         .from(organizationResponsibilityAssignments)
         .leftJoin(employments, eq(organizationResponsibilityAssignments.employmentId, employments.id))
-        .where(
-          and(
-            eq(organizationResponsibilityAssignments.targetOrganizationId, input.targetOrganizationId),
-            eq(organizationResponsibilityAssignments.typeCode, input.typeCode),
-            eq(organizationResponsibilityAssignments.openCardinality, input.assignmentCardinality),
-            input.excludeAssignmentId === undefined
-              ? undefined
-              : ne(organizationResponsibilityAssignments.id, input.excludeAssignmentId),
-            input.assignmentCardinality === OrganizationResponsibilityAssignmentCardinality.Multiple
-              ? eq(organizationResponsibilityAssignments.employmentId, input.employmentId)
-              : undefined,
-          ),
-        )
+        .where(where)
         .limit(1),
     );
     if (row === null) return null;
@@ -186,14 +228,12 @@ export function createAssignmentStore(db: ResponsibilitySql) {
       id: row.id,
       employmentId: row.employmentId,
       isManageable:
-        input.readScope === undefined
-          ? true
-          : row.holderOrganizationId !== null &&
-            isEndpointPairWithinReadScope({
-              readScope: input.readScope,
-              holderOrganizationId: row.holderOrganizationId,
-              targetOrganizationId: input.targetOrganizationId,
-            }),
+        row.holderOrganizationId !== null &&
+        isEndpointPairWithinReadScope({
+          readScope: input.readScope,
+          holderOrganizationId: row.holderOrganizationId,
+          targetOrganizationId: input.targetOrganizationId,
+        }),
     };
   }
 
@@ -415,36 +455,18 @@ export function createAssignmentStore(db: ResponsibilitySql) {
   return {
     ...assignmentLifecycle,
     ...typeStore,
-    async getEmploymentForResponsibilityById(id: number) {
-      const row = await db
-        .select({
-          id: employments.id,
-          userId: employments.userId,
-          organizationId: employments.orgId,
-          status: employments.status,
-          isDelete: employments.isDelete,
-        })
-        .from(employments)
-        .where(eq(employments.id, id))
-        .limit(1);
-      return firstRow(row) ?? null;
-    },
-    async getOrganizationForResponsibilityByCode(orgCode: string) {
-      const row = await db
-        .select({
-          id: organizations.id,
-          orgCode: organizations.orgCode,
-          status: organizations.status,
-          isDelete: organizations.isDelete,
-        })
-        .from(organizations)
-        .where(eq(organizations.orgCode, orgCode))
-        .limit(1);
-      return firstRow(row) ?? null;
+    getAssignmentEndpoints,
+    async getAssignmentHolder(id: number) {
+      return firstRow(
+        await db
+          .select({ userId: employments.userId, organizationId: employments.orgId })
+          .from(employments)
+          .where(eq(employments.id, id)),
+      );
     },
     findOpenAssignmentForSlot,
     isEndpointPairWithinReadScope,
-    async lockAssignmentLifecycleContextById(id: number, { lockTypeForShare }: { lockTypeForShare: boolean }) {
+    async lockAssignmentForResume(id: number) {
       const selected = firstRow(
         await db
           .select({ typeCode: organizationResponsibilityAssignments.typeCode })
@@ -452,78 +474,10 @@ export function createAssignmentStore(db: ResponsibilitySql) {
           .where(eq(organizationResponsibilityAssignments.id, id)),
       );
       if (selected === null) return null;
-      if (lockTypeForShare) await typeStore.lockTypeByCodeForShare(selected.typeCode);
-      await assignmentLifecycle.lockAssignmentsByIds([id]);
-      const row = firstRow(
-        await db
-          .select({
-            assignmentId: organizationResponsibilityAssignments.id,
-            employmentId: organizationResponsibilityAssignments.employmentId,
-            targetOrganizationId: organizationResponsibilityAssignments.targetOrganizationId,
-            typeCode: organizationResponsibilityAssignments.typeCode,
-            type: {
-              assignmentCardinality: organizationResponsibilityTypes.assignmentCardinality,
-              enabled: organizationResponsibilityTypes.enabled,
-            },
-            assignmentStatus: organizationResponsibilityAssignments.status,
-            startTime: organizationResponsibilityAssignments.startTime,
-            endTime: organizationResponsibilityAssignments.endTime,
-            holderEmploymentId: employments.id,
-            holderUserId: employments.userId,
-            holderOrganizationId: employments.orgId,
-            holderEmploymentStatus: employments.status,
-            holderEmploymentIsDelete: employments.isDelete,
-            targetOrganizationRowId: organizations.id,
-            targetOrganizationStatus: organizations.status,
-            targetOrganizationIsDelete: organizations.isDelete,
-          })
-          .from(organizationResponsibilityAssignments)
-          .leftJoin(
-            organizationResponsibilityTypes,
-            eq(organizationResponsibilityTypes.code, organizationResponsibilityAssignments.typeCode),
-          )
-          .leftJoin(employments, eq(organizationResponsibilityAssignments.employmentId, employments.id))
-          .leftJoin(organizations, eq(organizationResponsibilityAssignments.targetOrganizationId, organizations.id))
-          .where(eq(organizationResponsibilityAssignments.id, id))
-          .limit(1),
-      );
-      if (row === null) return null;
-      return {
-        assignment: {
-          id: row.assignmentId,
-          employmentId: row.employmentId,
-          targetOrganizationId: row.targetOrganizationId,
-          typeCode: row.typeCode,
-          status: row.assignmentStatus,
-          startTime: row.startTime,
-          endTime: row.endTime,
-        },
-        type: row.type,
-        employment:
-          row.holderEmploymentId === null
-            ? null
-            : {
-                userId: requireValue(row.holderUserId, row.assignmentId, "holder User"),
-                organizationId: requireValue(row.holderOrganizationId, row.assignmentId, "holder Organization"),
-                status: requireValue(row.holderEmploymentStatus, row.assignmentId, "holder Employment status"),
-                isDelete: requireValue(
-                  row.holderEmploymentIsDelete,
-                  row.assignmentId,
-                  "holder Employment deletion state",
-                ),
-              },
-        targetOrganization:
-          row.targetOrganizationRowId === null
-            ? null
-            : {
-                status: requireValue(row.targetOrganizationStatus, row.assignmentId, "target Organization status"),
-                isDelete: requireValue(
-                  row.targetOrganizationIsDelete,
-                  row.assignmentId,
-                  "target Organization deletion state",
-                ),
-              },
-      };
+      const type = await typeStore.lockTypeByCodeForShare(selected.typeCode);
+      const [assignment] = await assignmentLifecycle.lockAssignmentsByIds([id]);
+      if (!assignment) throw new Error("Selected Organization Responsibility Assignment disappeared before locking");
+      return { assignment, type };
     },
     async listAssignmentsForAdmin(
       input: {

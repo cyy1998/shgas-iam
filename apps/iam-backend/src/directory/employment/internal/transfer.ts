@@ -58,15 +58,16 @@ export interface TransferEmploymentParticipants {
   employmentStore: Pick<
     EmploymentRepository,
     | "createEmploymentRecord"
-    | "getEmploymentLifecycleContextById"
+    | "lockEmploymentById"
+    | "selectEmploymentAndOpenPrimaryIds"
     | "getOpenEmploymentByUserOrgPosId"
-    | "getOpenPrimaryEmploymentIdsByUserId"
+    | "getEmploymentParents"
     | "lockEmploymentsByIds"
     | "updateEmploymentRecord"
   >;
   organizationReader: {
     getOrganizationByCode: (orgCode: string) => Promise<Organization | null>;
-    isOrganizationDescendantOf: (descendantOrgCode: string, ancestorOrgCode: string) => Promise<boolean>;
+    isOrganizationDescendantOf: (descendantOrgId: number, ancestorOrgCode: string) => Promise<boolean>;
   };
   positionReader: {
     getPositionByCode: (
@@ -117,20 +118,15 @@ export function createTransferEmploymentUseCase(
     const operationId = "admin.employment.transfer";
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
-      const context = await tx.employmentStore.getEmploymentLifecycleContextById(input.employmentId);
       const target = { authorization, operationId, resourceIdentifier: input.employmentId } as const;
-      if (context === null) throwMissingEmployment(target);
-      const selected = await lockPrimaryEmploymentSelection(tx.employmentStore, {
-        targetId: input.employmentId,
-        primaryUserId: input.isPrimary ? context.employment.userId : undefined,
-      });
-      const employment = selected.find((row) => row.id === input.employmentId);
-      if (employment === undefined || employment.isDelete) throwMissingEmployment(target);
+      const selected = input.isPrimary
+        ? await lockPrimaryEmploymentSelection(tx.employmentStore, input.employmentId)
+        : [];
+      const employment = input.isPrimary
+        ? selected.find((row) => row.id === input.employmentId)
+        : await tx.employmentStore.lockEmploymentById(input.employmentId);
+      if (employment == null || employment.isDelete) throwMissingEmployment(target);
       assertEmploymentMutationScope({ ...target, orgId: employment.orgId });
-      const selectedAssignments = await tx.responsibilityParentLifecycle.lockAssignmentsForEmployment({
-        employmentId: employment.id,
-        command: "end",
-      });
       if (!isOpenEmploymentStatus(employment.status)) {
         throw new EmploymentNotEditableError("当前任职状态不允许转岗");
       }
@@ -158,7 +154,7 @@ export function createTransferEmploymentUseCase(
       }
       await assertEmploymentOrganizationScope(
         tx.organizationReader,
-        organization.orgCode,
+        organization.id,
         input.expectedAncestorOrgCode,
         "新任职组织不属于期望组织范围",
       );
@@ -168,6 +164,13 @@ export function createTransferEmploymentUseCase(
         employment.id,
       );
 
+      if (input.endTime != null) {
+        assertValidEmploymentPeriod({ startTime: getEmploymentDate(deps.clock.nowDate()), endTime: input.endTime });
+      }
+      const selectedAssignments = await tx.responsibilityParentLifecycle.lockAssignmentsForEmployment({
+        employmentId: employment.id,
+        command: "end",
+      });
       const transactionTime = deps.clock.nowDate();
       const operationDate = getEmploymentDate(transactionTime);
       const newPeriod = { startTime: operationDate, endTime: input.endTime ?? null };
@@ -202,28 +205,25 @@ export function createTransferEmploymentUseCase(
         status: EmploymentStatus.Enable,
       });
       if (created == null) throw new Error("Employment insert returned no row");
+      const sameOrganization = employment.orgId === organization.id;
+      const samePosition = employment.posId === position.id;
+      const source =
+        sameOrganization && samePosition
+          ? null
+          : await tx.employmentStore.getEmploymentParents(
+              sameOrganization ? null : employment.orgId,
+              samePosition ? null : employment.posId,
+            );
+      const sourceOrganization = sameOrganization ? organization : source?.organization;
+      const sourcePosition = samePosition ? position : source?.position;
       await tx.auditLogWriter.recordAuditLog(
         buildEmploymentAudit(
           "admin.employment.transfer",
           {
             ...employment,
             user: { name: user.name, username: user.username },
-            organization:
-              context.organization == null
-                ? undefined
-                : {
-                    assignedOrg: {
-                      orgCode: context.organization.orgCode,
-                      orgName: context.organization.orgName,
-                    },
-                  },
-            position:
-              context.position == null
-                ? undefined
-                : {
-                    posCode: context.position.posCode,
-                    posName: context.position.posName,
-                  },
+            organization: sourceOrganization ? { assignedOrg: sourceOrganization } : undefined,
+            position: sourcePosition ?? undefined,
           },
           {
             changed: true,

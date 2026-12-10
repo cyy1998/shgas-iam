@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createSourceCommandTestUnitOfWork } from "@backend/directory/admin/__tests__/source-command-fixture";
-import { UserNotFoundError, UserPasswordUnchangedError } from "@backend/directory/domain/user";
+import { InvalidOldPasswordError, UserNotFoundError, UserPasswordUnchangedError } from "@backend/directory/domain/user";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { UserStatus, UserType } from "@iam/contracts-core";
@@ -29,15 +29,23 @@ async function createDeps() {
   };
   const uow = createSourceCommandTestUnitOfWork();
   const facts = await uow.transaction(async (tx) => createAuthUserFacts(tx.db));
+  const outerAuditLog = mock(async () => undefined);
+  const txAuditLog = mock(async () => undefined);
   const tx = {
     userRepository: {
       ...facts,
-      getUserByUsername: async () => user,
-      setMobile: async () => user,
+      getUserByUsername: mock(async () => user),
+      getActivePasswordHashByUserId: mock<() => Promise<{ password: string | null } | null>>(async () => ({
+        password: user.password,
+      })),
+      setMobile: async () => ({ id: user.id }),
+      compareAndSetPassword: mock<
+        (userId: number, expectedPasswordHash: string, password: string) => Promise<{ id: number } | null>
+      >(async (_userId, expectedPasswordHash) => (expectedPasswordHash === user.password ? { id: user.id } : null)),
       setPassword: mock(async (_userId: number, _password: string) => user),
       updateEnabledUserStatus: mock(async () => user),
     },
-    auditLogWriter: { recordAuditLog: async () => undefined },
+    auditLogWriter: { recordAuditLog: txAuditLog },
   };
   const documentQuery = {
     getLoginProfileByUserId: async () => user,
@@ -48,18 +56,22 @@ async function createDeps() {
     getUserById: async () => user,
     findUserIdentityByUsername: mock<() => Promise<{ id: number } | null>>(async () => ({ id: user.id })),
     getUserByMobile: async () => user,
-    getUserByUsername: async () => user,
+    getUserByUsername: mock(async () => user),
     getUserByWxId: async () => user,
     getUserBySubjectIdentifier: async () => user,
+    getSelfAccountBySubjectIdentifier: async () => user,
   };
   const recordChanges = mock(async (_changes: readonly { kind: "user"; userId: number }[]) => undefined);
   const revokeUserSessions = mock(async () => undefined);
   const deps = {
+    auditLogWriter: { recordAuditLog: outerAuditLog },
     consumeBindingCode: async () => undefined,
     passwordHelper: {
       assertStrongPassword() {},
-      hashUserPassword: async (password) => `hashed:${password}`,
-      verifyUserPassword: async (_user, password) => password === "oldPass123",
+      hashUserPassword: mock(async (password: string) => `hashed:${password}`),
+      verifyUserPassword: mock(
+        async (_user: { password: string | null }, password: string) => password === "oldPass123",
+      ),
     },
     invalidateSubjectAccess: mock(async () => undefined),
     revokeUserSessions,
@@ -68,7 +80,17 @@ async function createDeps() {
     userRepository,
     recordUserDocumentChange: async (_tx, change) => await recordChanges([change]),
   } satisfies UserSelfCommandsDeps;
-  return { ...deps, tx, user, documentQuery, userRepository, recordChanges, revokeUserSessions };
+  return {
+    ...deps,
+    tx,
+    user,
+    documentQuery,
+    userRepository,
+    outerAuditLog,
+    txAuditLog,
+    recordChanges,
+    revokeUserSessions,
+  };
 }
 
 describe("createUserSelfCommands", () => {
@@ -104,10 +126,13 @@ describe("createUserSelfCommands", () => {
     const deps = await createDeps();
     deps.user.password = EXISTING_BCRYPT_TS_8_HASH;
     const passwordHelper = createUserPasswordHelper(createPasswordHasher(4));
-    deps.tx.userRepository.setPassword.mockImplementation(async (_userId: number, password: string) => {
-      deps.user.password = password;
-      return deps.user;
-    });
+    deps.tx.userRepository.compareAndSetPassword.mockImplementation(
+      async (_userId: number, expectedHash: string, password: string) => {
+        if (deps.user.password !== expectedHash) return null;
+        deps.user.password = password;
+        return { id: deps.user.id };
+      },
+    );
     const service = createUserSelfCommands({ ...deps, passwordHelper }, () => deps.tx);
 
     expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(true);
@@ -117,13 +142,90 @@ describe("createUserSelfCommands", () => {
     expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(false);
   });
 
-  test("rejects unchanged password with domain bad request error", async () => {
+  test("rejects unchanged password with domain bad request error without entering a transaction", async () => {
     const deps = await createDeps();
-    const service = createUserSelfCommands(deps, () => deps.tx);
+    let txCalls = 0;
+    const uow: UserSelfCommandsDeps["uow"] = {
+      transaction: async (work, options) => {
+        txCalls += 1;
+        return await deps.uow.transaction(work, options);
+      },
+    };
+    const service = createUserSelfCommands({ ...deps, uow }, () => deps.tx);
 
     const failure = await captureRejection(service.setPassword("zhangsan", "oldPass123", "oldPass123"));
     expect(failure).toBeInstanceOf(UserPasswordUnchangedError);
-    expect(deps.tx.userRepository.setPassword).not.toHaveBeenCalled();
+    expect(txCalls).toBe(0);
+    expect(deps.tx.userRepository.compareAndSetPassword).not.toHaveBeenCalled();
+  });
+
+  test("verifies and hashes outside the transaction, reuses preloaded accounts, and records invalid-old-password audit outside tx", async () => {
+    const deps = await createDeps();
+    const events: string[] = [];
+    let txCalls = 0;
+    const uow: UserSelfCommandsDeps["uow"] = {
+      transaction: async (work, options) => {
+        txCalls += 1;
+        events.push("tx.begin");
+        return await deps.uow.transaction(work, options);
+      },
+    };
+    const service = createUserSelfCommands(
+      {
+        ...deps,
+        uow,
+        passwordHelper: {
+          assertStrongPassword() {
+            events.push("assertStrong");
+          },
+          verifyUserPassword: async (_u, pwd) => {
+            events.push("verify");
+            return pwd === "oldPass123";
+          },
+          hashUserPassword: async (pwd) => {
+            events.push("hash");
+            return `hashed:${pwd}`;
+          },
+        },
+      },
+      () => deps.tx,
+    );
+
+    const wrong = await captureRejection(service.setPassword(deps.user, "wrongPass123", "NewSecret123!"));
+    expect(wrong).toBeInstanceOf(InvalidOldPasswordError);
+    expect(txCalls).toBe(0);
+    expect(deps.userRepository.getUserByUsername).not.toHaveBeenCalled();
+    expect(deps.outerAuditLog).toHaveBeenCalledTimes(1);
+    expect(deps.txAuditLog).not.toHaveBeenCalled();
+
+    events.length = 0;
+    expect(await service.setPassword(deps.user, "oldPass123", "NewSecret123!")).toBe(true);
+    expect(events).toEqual(["verify", "assertStrong", "hash", "tx.begin"]);
+    expect(txCalls).toBe(1);
+    expect(deps.userRepository.getUserByUsername).not.toHaveBeenCalled();
+    expect(deps.tx.userRepository.compareAndSetPassword).toHaveBeenCalledWith(
+      1,
+      "hashed:oldPass123",
+      "hashed:NewSecret123!",
+    );
+    expect(deps.txAuditLog).toHaveBeenCalledTimes(1);
+  });
+
+  test("rejects concurrent password change or disable without recording success audit", async () => {
+    const deps = await createDeps();
+    deps.tx.userRepository.compareAndSetPassword.mockResolvedValue(null);
+    const service = createUserSelfCommands(deps, () => deps.tx);
+
+    const racedPassword = await captureRejection(service.setPassword(deps.user, "oldPass123", "NewSecret123!"));
+    expect(racedPassword).toBeInstanceOf(InvalidOldPasswordError);
+    expect(deps.txAuditLog).not.toHaveBeenCalled();
+    expect(deps.outerAuditLog).toHaveBeenCalledTimes(1);
+
+    deps.tx.userRepository.getActivePasswordHashByUserId.mockResolvedValue(null);
+    const disabled = await captureRejection(service.setPassword(deps.user, "oldPass123", "NewSecret123!"));
+    expect(disabled).toBeInstanceOf(UserNotFoundError);
+    expect(deps.txAuditLog).not.toHaveBeenCalled();
+    expect(deps.outerAuditLog).toHaveBeenCalledTimes(1);
   });
 
   test("marks profile dirty when pausing an enabled user", async () => {

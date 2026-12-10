@@ -378,8 +378,8 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       ...tx,
       clientRepository: {
         ...tx.clientRepository,
-        getAnyClientByCode: async (code) => {
-          const current = await tx.clientRepository.getAnyClientByCode(code);
+        findAnyClientIdByCode: async (code) => {
+          const current = await tx.clientRepository.findAnyClientIdByCode(code);
           arrived++;
           if (arrived === 2) gate.resolve();
           await gate.promise;

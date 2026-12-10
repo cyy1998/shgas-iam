@@ -6,7 +6,6 @@ import {
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import {
   ClientCodeExistsError,
-  ClientCodeImmutableError,
   ClientNotFoundError,
   toGenericClientRuntimeDto,
 } from "@backend/directory/domain/client";
@@ -15,7 +14,7 @@ import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { type ClientStatus, GLOBAL_ROLE_NAMESPACE, GLOBAL_ROLE_PREFIX } from "@iam/contracts-core";
 import { toClientAdminDetailDto } from "./admin-schema";
-import type { ClientCreateDto, ClientInputDto, ClientUpdateDto } from "./internal/admin-types";
+import type { ClientCreateDto, ClientInputDto, ClientUpdateDto, ClientWriteTarget } from "./internal/admin-types";
 import { buildAdminClientAudit } from "./internal/audit";
 import {
   type BindAdminClientMutationTarget,
@@ -23,13 +22,7 @@ import {
   createAdminClientMutation,
 } from "./internal/client-mutation";
 import { type ClientRepository, createClientRepository } from "./internal/postgres";
-import type { ClientSsoService } from "./sso-admin";
-
-function assertClientCodeUnchanged(currentClientCode: string, nextClientCode: string | undefined) {
-  if (nextClientCode !== undefined && nextClientCode !== currentClientCode) {
-    throw new ClientCodeImmutableError();
-  }
-}
+import { assertClientCodeUnchanged, type ClientSsoService } from "./sso-admin";
 
 export interface AdminClientCommandDeps extends CreateAdminClientMutationOptions {
   clientRepository: ClientRepository;
@@ -68,7 +61,7 @@ export function createAdminClientCommands(deps: AdminClientCommandDeps, bind = b
       throw new BadRequestError("应用编码不能占用全局角色命名空间");
     }
     return await basicMutation.transaction(async (tx) => {
-      const existing = await tx.clientRepository.getAnyClientByCode(clientDto.clientCode);
+      const existing = await tx.clientRepository.findAnyClientIdByCode(clientDto.clientCode);
       if (existing !== null) throw new ClientCodeExistsError("客户端编码已存在");
 
       return await tx.bindTarget(clientDto.clientCode, async (registerGenericCacheInvalidation) => {
@@ -93,15 +86,21 @@ export function createAdminClientCommands(deps: AdminClientCommandDeps, bind = b
   }
 
   async function updateInternalApiSecret(
-    clientCode: string,
+    target: ClientWriteTarget,
     data: Pick<ClientUpdateDto, "extAttributes"> & { clientSecret: string },
     auditContext?: AdminAuditContext,
+    hasProfilePatch = false,
   ) {
     return await basicMutation.locked(
-      (tx) => tx.clientRepository.lockClientByCode(clientCode),
+      (tx) =>
+        typeof target === "string"
+          ? tx.clientRepository.lockClientByCode(target)
+          : tx.clientRepository.lockClientById(target.id),
       () => new ClientNotFoundError("客户端不存在"),
-      async (tx, existing) =>
-        tx.bindTarget(existing.clientCode, async (registerGenericCacheInvalidation) => {
+      async (tx, existing) => {
+        if (typeof target !== "string") assertClientCodeUnchanged(existing.clientCode, target.clientCode);
+        if (hasProfilePatch) throw new BadRequestError("Internal API 凭据必须独立更新");
+        return await tx.bindTarget(existing.clientCode, async (registerGenericCacheInvalidation) => {
           const changed = data.clientSecret !== existing.clientSecret;
           const client = changed ? await tx.clientRepository.updateClientByCode(existing.clientCode, data) : existing;
           if (client === null) throw new Error("Locked Client update returned no row");
@@ -122,7 +121,8 @@ export function createAdminClientCommands(deps: AdminClientCommandDeps, bind = b
           );
           registerGenericCacheInvalidation(() => deps.invalidateUpdatedClient(parsedExisting, parsedUpdated));
           return { changed, result: null };
-        }),
+        });
+      },
       adminAuditTransactionOptions(auditContext),
     );
   }
@@ -145,11 +145,18 @@ export function createAdminClientCommands(deps: AdminClientCommandDeps, bind = b
   }
 
   async function updateClientById(clientDto: ClientInputDto, auditContext?: AdminAuditContext) {
-    const { id, clientCode, ...data } = clientDto;
-    const existing = await deps.clientRepository.getClientById(id);
-    if (!existing) throw new ClientNotFoundError();
-    assertClientCodeUnchanged(existing.clientCode, clientCode);
-    return await updateClient(existing.clientCode, data, auditContext);
+    const { id, clientCode, clientSecret, extAttributes, ...patch } = clientDto;
+    const target = { id, clientCode };
+    if (clientSecret === undefined) {
+      const result = await deps.saveClientDetails(target, patch, auditContext);
+      return { changed: result.changed, result: null };
+    }
+    return await updateInternalApiSecret(
+      target,
+      { clientSecret, ...(extAttributes === undefined ? {} : { extAttributes }) },
+      auditContext,
+      Object.values(patch).some((value) => value !== undefined),
+    );
   }
 
   async function updateClientStatus(clientCode: string, status: ClientStatus, auditContext?: AdminAuditContext) {

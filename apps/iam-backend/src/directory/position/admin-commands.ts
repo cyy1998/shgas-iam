@@ -117,8 +117,7 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
       const intent = normalizedPatch.status !== undefined;
       if (!changed && !intent) return { changed: false, result: null };
       if (updates.status !== undefined && updates.status !== PositionStatus.Enable) {
-        const employmentCount = await tx.positionRepository.countOpenEmploymentsByPosCode(posCode);
-        if (employmentCount > 0) {
+        if (await tx.positionRepository.hasOpenEmployments(existing.id)) {
           throw new PositionHasEmploymentError();
         }
       }
@@ -160,8 +159,7 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
       const tx = bind(sourceTx, deps);
       const existing = await tx.positionRepository.lockPositionByCode(posCode);
       if (existing === null) throw new PositionNotFoundError();
-      const employmentCount = await tx.positionRepository.countOpenEmploymentsByPosCode(posCode);
-      if (employmentCount > 0) {
+      if (await tx.positionRepository.hasOpenEmployments(existing.id)) {
         throw new PositionHasEmploymentError();
       }
       const deleted = await tx.positionRepository.softDeletePositionByCode(posCode);

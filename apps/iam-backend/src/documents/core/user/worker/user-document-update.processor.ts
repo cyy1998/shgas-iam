@@ -10,6 +10,7 @@ import { inArray, sql } from "drizzle-orm";
 import {
   createDocumentUpdateProcessor,
   type DocumentBuildResult,
+  type DocumentRebuildExtraColumn,
   type DocumentRebuildRequest,
   type DocumentRepairOptions,
   type PreparedDocumentPublication,
@@ -57,11 +58,51 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
   if (!Number.isSafeInteger(input.batchSize) || input.batchSize < 1)
     throw new RangeError("User Document rebuild requires a positive safe batch size");
   const batchSize = Math.min(input.batchSize, MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE);
-  async function enqueueRebuilds(requests: DocumentRebuildRequest[]) {
+  type InMemoryRebuildMetadata = {
+    reason: UserDocumentRebuildReason;
+    requestedAt: Date;
+    requestId?: string;
+    traceId?: string;
+  };
+
+  function rebuildMetadataFromSource(source: UserDocumentOutboxSource) {
+    return {
+      reason: source.reason ?? userDocumentSourceReason(source.change.kind),
+      requestId: source.requestId,
+      traceId: source.traceId,
+    };
+  }
+
+  function rebuildMetadataColumns(metadata: {
+    reason: UserDocumentRebuildReason;
+    requestId?: string;
+    traceId?: string;
+  }): DocumentRebuildExtraColumn[] {
+    return [
+      { column: userDocumentRebuildStates.reasonCodes, value: sql`${JSON.stringify([metadata.reason])}::text::jsonb` },
+      { column: userDocumentRebuildStates.requestId, value: sql`${metadata.requestId ?? null}::varchar` },
+      { column: userDocumentRebuildStates.traceId, value: sql`${metadata.traceId ?? null}::varchar` },
+    ];
+  }
+
+  async function enqueueRebuilds(requests: DocumentRebuildRequest[], metadata?: InMemoryRebuildMetadata) {
     if (!requests.length) return { enqueued: 0 };
+    if (metadata) {
+      const requestedAt = metadata.requestedAt.toISOString();
+      return await input.jobProducer.enqueueRebuildJobs(
+        requests.map(({ targetId, version }) => ({
+          userId: targetId,
+          version,
+          reason: metadata.reason,
+          requestedAt,
+          ...(metadata.requestId ? { requestId: metadata.requestId } : {}),
+          ...(metadata.traceId ? { traceId: metadata.traceId } : {}),
+        })),
+      );
+    }
     const rows = new Map<number, typeof userDocumentRebuildStates.$inferSelect>();
     for (let offset = 0; offset < requests.length; offset += SQL_TARGET_BATCH_SIZE) {
-      const metadata = await input.db
+      const metadataRows = await input.db
         .select()
         .from(userDocumentRebuildStates)
         .where(
@@ -70,14 +111,14 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
             requests.slice(offset, offset + SQL_TARGET_BATCH_SIZE).map(({ targetId }) => targetId),
           ),
         );
-      for (const row of metadata) rows.set(row.userId, row);
+      for (const row of metadataRows) rows.set(row.userId, row);
     }
     return await input.jobProducer.enqueueRebuildJobs(
       requests.map(({ targetId, version }) => {
         const row = rows.get(targetId);
         return {
           userId: targetId,
-          version: version,
+          version,
           reason: row?.reasonCodes[0] ?? UserDocumentRebuildReason.ManualRebuild,
           requestedAt: (row?.dirtyAt ?? input.clock.nowDate()).toISOString(),
           ...(row?.requestId ? { requestId: row.requestId } : {}),
@@ -85,28 +126,6 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
         };
       }),
     );
-  }
-
-  async function recordRebuildMetadata(
-    tx: DbTransaction,
-    requests: readonly DocumentRebuildRequest[],
-    metadata: { reason: UserDocumentRebuildReason; requestId?: string; traceId?: string },
-  ) {
-    for (let offset = 0; offset < requests.length; offset += SQL_TARGET_BATCH_SIZE) {
-      await tx
-        .update(userDocumentRebuildStates)
-        .set({
-          reasonCodes: [metadata.reason],
-          requestId: metadata.requestId ?? null,
-          traceId: metadata.traceId ?? null,
-        })
-        .where(
-          inArray(
-            userDocumentRebuildStates.userId,
-            requests.slice(offset, offset + SQL_TARGET_BATCH_SIZE).map(({ targetId }) => targetId),
-          ),
-        );
-    }
   }
 
   type Publication = { document: TDocument } | { values: UserDocumentPublicationValues };
@@ -133,6 +152,123 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
     return "values" in document ? document.values : prepareValues(document.document, candidate);
   }
 
+  async function lockAndPublishDocuments(
+    tx: DbTransaction,
+    prepared: readonly PreparedDocumentPublication<Publication>[],
+  ) {
+    if (!prepared.length) return { eligibleIds: [], publishedIds: [] };
+    const ids = prepared.map(({ targetId }) => targetId);
+    const payloadRows = prepared.map((candidate) => {
+      const values = publicationValues(candidate);
+      return {
+        user_id: candidate.targetId,
+        version: candidate.version,
+        processing_token: candidate.processingToken,
+        subject_identifier: values.subjectIdentifier,
+        schema_version: values.schemaVersion,
+        published_at: values.publishedAt.toISOString(),
+        search_visible: values.searchVisible,
+        username: values.username,
+        name: values.name,
+        mobile: values.mobile,
+        wx_id: values.wxId,
+        user_type: values.userType,
+        status: values.status,
+        ...(values.customAttributes === null ? {} : { custom_attributes: values.customAttributes }),
+        ...(values.publicEmployments === null ? {} : { public_employments: values.publicEmployments }),
+        ...(values.employmentRoles === null ? {} : { employment_roles: values.employmentRoles }),
+        ...(values.responsibilityTargetOrgAttrs === null
+          ? {}
+          : { responsibility_target_org_attrs: values.responsibilityTargetOrgAttrs }),
+        org_path_codes: values.orgPathCodes,
+        role_keys: values.roleKeys,
+      };
+    });
+    const rows = await tx.execute<{ targetId: number; published: boolean }>(sql`WITH locked AS MATERIALIZED (
+      SELECT ${userDocumentRebuildStates.userId} AS target_id,
+        ${userDocumentRebuildStates.version},
+        ${userDocumentRebuildStates.status},
+        ${userDocumentRebuildStates.processingToken} AS processing_token
+      FROM ${userDocumentRebuildStates}
+      WHERE ${userDocumentRebuildStates.userId} = ANY(${sql.param(ids)}::integer[])
+      ORDER BY ${userDocumentRebuildStates.userId}
+      FOR UPDATE OF ${userDocumentRebuildStates}
+    ), payload AS (
+      SELECT * FROM jsonb_to_recordset(${JSON.stringify(payloadRows)}::text::jsonb) AS v(
+        user_id integer,
+        version bigint,
+        processing_token uuid,
+        subject_identifier uuid,
+        schema_version integer,
+        published_at timestamp,
+        search_visible boolean,
+        username text,
+        name text,
+        mobile text,
+        wx_id text,
+        user_type text,
+        status integer,
+        custom_attributes jsonb,
+        public_employments jsonb,
+        employment_roles jsonb,
+        responsibility_target_org_attrs jsonb,
+        org_path_codes text[],
+        role_keys text[]
+      )
+    ), eligible AS MATERIALIZED (
+      SELECT p.*
+      FROM payload p
+      INNER JOIN locked l
+        ON l.target_id = p.user_id
+        AND l.status = 'processing'
+        AND l.version = p.version
+        AND l.processing_token = p.processing_token
+    ), published AS (
+      INSERT INTO ${userDocuments} (
+        user_id, subject_identifier, schema_version, source_version, published_at, search_visible,
+        username, name, mobile, wx_id, user_type, status,
+        custom_attributes, public_employments, employment_roles, responsibility_target_org_attrs,
+        org_path_codes, role_keys
+      )
+      SELECT
+        user_id, subject_identifier, schema_version, version, published_at, search_visible,
+        username, name, mobile, wx_id, user_type, status,
+        custom_attributes, public_employments, employment_roles, responsibility_target_org_attrs,
+        org_path_codes, role_keys
+      FROM eligible
+      ORDER BY user_id
+      ON CONFLICT (user_id) DO UPDATE SET
+        subject_identifier = excluded.subject_identifier,
+        schema_version = excluded.schema_version,
+        source_version = excluded.source_version,
+        published_at = excluded.published_at,
+        search_visible = excluded.search_visible,
+        username = excluded.username,
+        name = excluded.name,
+        mobile = excluded.mobile,
+        wx_id = excluded.wx_id,
+        user_type = excluded.user_type,
+        status = excluded.status,
+        custom_attributes = excluded.custom_attributes,
+        public_employments = excluded.public_employments,
+        employment_roles = excluded.employment_roles,
+        responsibility_target_org_attrs = excluded.responsibility_target_org_attrs,
+        org_path_codes = excluded.org_path_codes,
+        role_keys = excluded.role_keys,
+        update_time = excluded.published_at
+      WHERE ${userDocuments.sourceVersion} <= excluded.source_version
+      RETURNING user_id
+    )
+    SELECT e.user_id AS "targetId", (p.user_id IS NOT NULL) AS published
+    FROM eligible e
+    LEFT JOIN published p ON p.user_id = e.user_id
+    ORDER BY e.user_id`);
+    return {
+      eligibleIds: rows.map(({ targetId }) => targetId),
+      publishedIds: rows.filter(({ published }) => published).map(({ targetId }) => targetId),
+    };
+  }
+
   const processor = createDocumentUpdateProcessor<UserDocumentOutboxSource, Publication>({
     db: input.db,
     clock: input.clock,
@@ -150,13 +286,7 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
     },
     parseSource: (source) => UserDocumentOutboxSourceSchema.parse(source),
     expand: async (tx, source, observedAt) => await expandUserDocumentSource(tx, source.change, observedAt),
-    async registered(tx, source, requests) {
-      await recordRebuildMetadata(tx, requests, {
-        reason: source.reason ?? userDocumentSourceReason(source.change.kind),
-        requestId: source.requestId,
-        traceId: source.traceId,
-      });
-    },
+    registerExtraColumns: (source) => rebuildMetadataColumns(rebuildMetadataFromSource(source)),
     async build(userId, version) {
       const observedAt = input.clock.nowDate();
       return await input.db.transaction(
@@ -186,18 +316,17 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
         }
       });
     },
-    async publish(tx, prepared) {
-      const values = publicationValues(prepared);
-      const written = await input.projection.createRowRepository(tx).upsertPreparedValues([values]);
-      if (written.length !== 1) throw new Error("User Document publication is older than stored version");
-    },
     publicationPayload: (publication) =>
       "values" in publication ? publication.values : userDocumentPublicationValues(publication.document),
-    async publishMany(tx, prepared) {
-      const values = prepared.map(publicationValues);
-      return await input.projection.createRowRepository(tx).upsertPreparedValues(values);
+    lockAndPublishMany: lockAndPublishDocuments,
+    jobProducer: {
+      enqueueOutboxEntries: input.jobProducer.enqueueOutboxEntries,
+      enqueueRebuilds: async (requests, context) =>
+        await enqueueRebuilds(
+          requests,
+          context ? { ...rebuildMetadataFromSource(context.source), requestedAt: context.observedAt } : undefined,
+        ),
     },
-    jobProducer: { enqueueOutboxEntries: input.jobProducer.enqueueOutboxEntries, enqueueRebuilds },
   });
 
   async function processBatch(payloads: RebuildUserDocumentJobPayload[]) {
@@ -250,11 +379,10 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
         options.signal?.throwIfAborted();
         const ids = await source.scanUserIds({ afterUserId, limit: batchSize });
         if (!ids.length) break;
-        const requests = await input.db.transaction(async (tx) => {
+        const reason = UserDocumentRebuildReason.Backfill;
+        const { requests, observedAt } = await input.db.transaction(async (tx) => {
           const observedAt = input.clock.nowDate();
-          const reason = UserDocumentRebuildReason.Backfill;
-          const requests = await processor.registerRebuilds(tx, ids, observedAt);
-          await recordRebuildMetadata(tx, requests, { reason });
+          const requests = await processor.registerRebuilds(tx, ids, observedAt, rebuildMetadataColumns({ reason }));
           // A backfill already knows the targets. Commit their versions and
           // completed expansion receipts together before waking the worker.
           for (let offset = 0; offset < requests.length; offset += SQL_TARGET_BATCH_SIZE) {
@@ -271,11 +399,11 @@ export function createUserDocumentUpdateProcessor<TDocument extends PublishedUse
             );
           }
           options.signal?.throwIfAborted();
-          return requests;
+          return { requests, observedAt };
         });
         registered += requests.length;
         options.signal?.throwIfAborted();
-        enqueued += (await enqueueRebuilds(requests)).enqueued;
+        enqueued += (await enqueueRebuilds(requests, { reason, requestedAt: observedAt })).enqueued;
         afterUserId = ids.at(-1);
         if (ids.length < batchSize) break;
       }

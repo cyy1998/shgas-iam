@@ -17,8 +17,7 @@ export { createDocumentOutboxWakeUp } from "./outbox-wake-up";
 
 export const DEFAULT_DOCUMENT_PUBLICATION_LOCK_TIMEOUT_MS = 5_000;
 
-// The largest statement binds three parameters per target. Keep every statement
-// well below the driver limit without splitting the transaction or its receipt.
+// Bound target arrays per statement without splitting the transaction or its receipt.
 const SQL_TARGET_BATCH_SIZE = 1_000;
 
 export interface DocumentRebuildRequest {
@@ -38,9 +37,27 @@ export interface DocumentUpdateClock {
   nowDate(): Date;
 }
 
-export interface DocumentUpdateJobs {
+export interface DocumentRebuildEnqueueContext<Source> {
+  readonly source: Source;
+  readonly observedAt: Date;
+}
+
+export interface DocumentRebuildExtraColumn {
+  readonly column: AnyPgColumn;
+  readonly value: SQL;
+}
+
+export interface DocumentLockAndPublishResult {
+  readonly eligibleIds: readonly number[];
+  readonly publishedIds: readonly number[];
+}
+
+export interface DocumentUpdateJobs<Source = unknown> {
   enqueueOutboxEntries(entries: DocumentOutboxJob[]): Promise<{ enqueued: number }>;
-  enqueueRebuilds(requests: DocumentRebuildRequest[]): Promise<{ enqueued: number }>;
+  enqueueRebuilds(
+    requests: DocumentRebuildRequest[],
+    context?: DocumentRebuildEnqueueContext<Source>,
+  ): Promise<{ enqueued: number }>;
 }
 
 export interface DocumentUpdateTables<Source> {
@@ -108,6 +125,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
   tables: DocumentUpdateTables<Source>;
   parseSource: (source: unknown) => Source;
   expand: (tx: DbTransaction, source: Source, observedAt: Date) => Promise<readonly number[]>;
+  registerExtraColumns?: (source: Source) => readonly DocumentRebuildExtraColumn[];
   registered?: (tx: DbTransaction, source: Source, requests: readonly DocumentRebuildRequest[]) => Promise<void>;
   build: (targetId: number, version: string) => Promise<Document>;
   buildMany?: (
@@ -115,14 +133,18 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     requests: readonly DocumentRebuildRequest[],
     observedAt: Date,
   ) => Promise<readonly DocumentBuildResult<Document>[]>;
-  publish: (tx: DbTransaction, prepared: PreparedDocumentPublication<Document>) => Promise<void>;
+  publish?: (tx: DbTransaction, prepared: PreparedDocumentPublication<Document>) => Promise<void>;
   publishMany?: (
     tx: DbTransaction,
     prepared: readonly PreparedDocumentPublication<Document>[],
   ) => Promise<readonly number[]>;
+  lockAndPublishMany?: (
+    tx: DbTransaction,
+    prepared: readonly PreparedDocumentPublication<Document>[],
+  ) => Promise<DocumentLockAndPublishResult>;
   publicationPayload?: (document: Document) => unknown;
   afterPublish?: (prepared: PreparedDocumentPublication<Document>) => Promise<void>;
-  jobProducer: DocumentUpdateJobs;
+  jobProducer: DocumentUpdateJobs<Source>;
   clock?: DocumentUpdateClock;
   lockTimeoutMs?: number;
 }) {
@@ -134,7 +156,12 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
   const targetName = sql.identifier(targetId.name);
   const requestedAtName = sql.identifier(requestedAt.name);
 
-  async function registerRebuilds(tx: DbTransaction, targetIds: readonly number[], observedAt: Date) {
+  async function registerRebuilds(
+    tx: DbTransaction,
+    targetIds: readonly number[],
+    observedAt: Date,
+    extraColumns: readonly DocumentRebuildExtraColumn[] = [],
+  ) {
     const ids = [...new Set(targetIds)].sort((a, b) => a - b);
     for (const id of ids) assertDocumentRebuildRequest({ targetId: id, version: "1" });
     const registered: DocumentRebuildRequest[] = [];
@@ -143,21 +170,40 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
       ? sql`LEFT JOIN ${publication.table} ON ${publication.targetId}=requests.id`
       : sql``;
     const firstVersion = publication ? sql`coalesce(${publication.version}, 0) + 1` : sql`1`;
+    const observedAtIso = observedAt.toISOString();
+    const extraInsertColumns = extraColumns.length
+      ? sql`, ${sql.join(
+          extraColumns.map(({ column }) => sql.identifier(column.name)),
+          sql`, `,
+        )}`
+      : sql.empty();
+    const extraSelectValues = extraColumns.length
+      ? sql`, ${sql.join(
+          extraColumns.map(({ value }) => value),
+          sql`, `,
+        )}`
+      : sql.empty();
+    const extraConflictUpdates = extraColumns.length
+      ? sql`, ${sql.join(
+          extraColumns.map(({ column }) => {
+            const name = sql.identifier(column.name);
+            return sql`${name}=EXCLUDED.${name}`;
+          }),
+          sql`, `,
+        )}`
+      : sql.empty();
     for (let offset = 0; offset < ids.length; offset += SQL_TARGET_BATCH_SIZE) {
       const batch = ids.slice(offset, offset + SQL_TARGET_BATCH_SIZE);
       const rows = await tx.execute<{ targetId: number; version: string }>(sql`INSERT INTO ${rebuildState}
-        (${targetName}, ${requestedAtName}, updated_at, version)
-        SELECT requests.id, ${observedAt.toISOString()}::timestamp, ${observedAt.toISOString()}::timestamp, ${firstVersion}
-        FROM (VALUES ${sql.join(
-          batch.map((id) => sql`(${id}::integer)`),
-          sql`, `,
-        )}) AS requests(id)
+        (${targetName}, ${requestedAtName}, updated_at, version${extraInsertColumns})
+        SELECT requests.id, ${observedAtIso}::timestamp, ${observedAtIso}::timestamp, ${firstVersion}${extraSelectValues}
+        FROM unnest(${sql.param(batch)}::integer[]) AS requests(id)
         ${joinPublication}
         ORDER BY requests.id
         ON CONFLICT (${targetName}) DO UPDATE SET
           version=greatest(${rebuildState}.version+1, EXCLUDED.version), status='pending', processing_token=NULL,
           processing_started_at=NULL, attempts=0, last_error=NULL,
-          ${requestedAtName}=EXCLUDED.${requestedAtName}, processed_at=NULL, updated_at=EXCLUDED.updated_at
+          ${requestedAtName}=EXCLUDED.${requestedAtName}, processed_at=NULL, updated_at=EXCLUDED.updated_at${extraConflictUpdates}
         RETURNING ${targetName} AS "targetId", version::text AS version`);
       registered.push(...rows);
     }
@@ -188,7 +234,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
       await input.jobProducer.enqueueRebuilds(existing.requests.map(assertDocumentRebuildRequest));
       return { status: "replayed" as const };
     }
-    let requests: DocumentRebuildRequest[] | null;
+    let expanded: { requests: DocumentRebuildRequest[]; source: Source; observedAt: Date } | null;
     try {
       const expandTransaction = () =>
         input.db.transaction(
@@ -201,30 +247,33 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
             const observedAt = clock.nowDate();
             const source = input.parseSource(current.source);
             const ids = await input.expand(tx, source, observedAt);
-            const result = await registerRebuilds(tx, ids, observedAt);
+            const result = await registerRebuilds(tx, ids, observedAt, input.registerExtraColumns?.(source));
             await input.registered?.(tx, source, result);
             await tx.execute(sql`UPDATE ${outbox} SET status='processed',
             rebuild_requests=${JSON.stringify(result)}::text::jsonb, processing_token=NULL, processing_started_at=NULL,
             processed_at=${observedAt.toISOString()}, updated_at=${observedAt.toISOString()} WHERE id=${payload.outboxId}`);
-            return result;
+            return { requests: result, source, observedAt };
           },
           { isolationLevel: "repeatable read" },
         );
       try {
-        requests = await expandTransaction();
+        expanded = await expandTransaction();
       } catch (error) {
         // Only a known-aborted derived expansion is retried. Its receipt and all
         // requirements rolled back together; the source mutation is never replayed.
         if (extractPostgresError(error)?.code !== "40001") throw error;
-        requests = await expandTransaction();
+        expanded = await expandTransaction();
       }
     } catch (error) {
       await markOutboxFailed(payload.outboxId, token, error);
       throw error;
     }
-    if (requests === null) return { status: "stale" as const };
-    await input.jobProducer.enqueueRebuilds(requests);
-    return { status: "expanded" as const, registered: requests.length };
+    if (expanded === null) return { status: "stale" as const };
+    await input.jobProducer.enqueueRebuilds(expanded.requests, {
+      source: expanded.source,
+      observedAt: expanded.observedAt,
+    });
+    return { status: "expanded" as const, registered: expanded.requests.length };
   }
 
   async function claimRebuilds(raw: readonly DocumentRebuildRequest[]): Promise<DocumentRebuildClaim[]> {
@@ -250,13 +299,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
         }>(sql`UPDATE ${rebuildState}
           SET status='processing', processing_token=requests.token, processing_started_at=${now},
               attempts=${rebuildState}.attempts+1, last_error=NULL, updated_at=${now}
-          FROM (VALUES ${sql.join(
-            batch.map(
-              (request) =>
-                sql`(${request.targetId}::integer,${request.version}::bigint,${request.processingToken}::uuid)`,
-            ),
-            sql`, `,
-          )}) AS requests(target_id,version,token)
+          FROM ${unnestClaims(batch)}
           WHERE ${targetId}=requests.target_id AND ${rebuildState}.version=requests.version
             AND ${rebuildState}.status IN ('pending','failed')
           RETURNING ${targetId} AS "targetId", ${rebuildState}.version::text AS version,
@@ -274,12 +317,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     await input.db.execute(sql`WITH locked AS MATERIALIZED (
       SELECT ${targetId} AS target_id,${rebuildState}.version,${rebuildState}.processing_token AS token
       FROM ${rebuildState}
-      INNER JOIN (VALUES ${sql.join(
-        claims.map(
-          (claim) => sql`(${claim.targetId}::integer,${claim.version}::bigint,${claim.processingToken}::uuid)`,
-        ),
-        sql`, `,
-      )}) AS requests(target_id,version,token)
+      INNER JOIN ${unnestClaims(claims)}
         ON ${targetId}=requests.target_id AND ${rebuildState}.version=requests.version
           AND ${rebuildState}.processing_token=requests.token
       WHERE ${rebuildState}.status='processing'
@@ -309,12 +347,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
         await input.db.execute(sql`UPDATE ${rebuildState}
           SET status='failed', processing_token=NULL, processing_started_at=NULL,
               last_error=${errorMessage(error)}, updated_at=${clock.nowDate().toISOString()}
-          FROM (VALUES ${sql.join(
-            batch.map(
-              (claim) => sql`(${claim.targetId}::integer,${claim.version}::bigint,${claim.processingToken}::uuid)`,
-            ),
-            sql`, `,
-          )}) AS requests(target_id,version,token)
+          FROM ${unnestClaims(batch)}
           WHERE ${targetId}=requests.target_id AND ${rebuildState}.version=requests.version
             AND ${rebuildState}.status='processing' AND ${rebuildState}.processing_token=requests.token`);
       } catch (failure) {
@@ -337,6 +370,8 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
   }
 
   async function publishPrepared(prepared: PreparedDocumentPublication<Document>) {
+    const publish = input.publish;
+    if (!publish) throw new Error("Single document publication requires a publish callback");
     let result: { status: "published" | "stale" };
     try {
       result = await input.db.transaction(async (tx) => {
@@ -350,7 +385,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
           current.token !== prepared.processingToken
         )
           return { status: "stale" as const };
-        await input.publish(tx, prepared);
+        await publish(tx, prepared);
         const processedAt = clock.nowDate();
         await tx.execute(sql`UPDATE ${rebuildState} SET status='processed', processing_token=NULL,
           processing_started_at=NULL, last_error=NULL, processed_at=${processedAt.toISOString()}, updated_at=${processedAt.toISOString()}
@@ -369,8 +404,8 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     raw: readonly PreparedDocumentPublication<Document>[],
   ): Promise<DocumentBatchPublicationResult<Document>> {
     const publishMany = input.publishMany;
-    if (!publishMany) throw new Error("Document batch publication requires a bulk publisher");
-    const bulkPublisher = publishMany;
+    const lockAndPublishMany = input.lockAndPublishMany;
+    if (!publishMany && !lockAndPublishMany) throw new Error("Document batch publication requires a bulk publisher");
     if (raw.length > SQL_TARGET_BATCH_SIZE) throw new RangeError("Document publication batch exceeds its target limit");
     const identities = new Set<number>();
     for (const prepared of raw) {
@@ -444,52 +479,63 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
               statementTimeoutMs: Math.min(remaining, 15_000),
               lockTimeoutMs: Math.min(remaining, lockTimeoutMs),
             });
-            phase = "lock";
-            const locked = await tx.execute<{
-              targetId: number;
-              version: string;
-              status: string;
-              token: string | null;
-            }>(
-              sql`SELECT ${targetId} AS "targetId",version::text AS version,status,processing_token AS token
-                FROM ${rebuildState}
-                WHERE ${targetId} IN (${sql.join(
-                  group.map((prepared) => sql`${prepared.targetId}`),
-                  sql`, `,
-                )})
-                ORDER BY ${targetId} FOR UPDATE OF ${rebuildState}`,
-            );
-            remainingBudget();
-            const current = new Map(locked.map((row) => [row.targetId, row]));
-            const eligible: PreparedDocumentPublication<Document>[] = [];
-            const stale: PreparedDocumentPublication<Document>[] = [];
-            for (const prepared of group) {
-              const row = current.get(prepared.targetId);
-              if (
-                row?.status === "processing" &&
-                row.version === prepared.version &&
-                row.token === prepared.processingToken
-              )
-                eligible.push(prepared);
-              else stale.push(prepared);
+            let eligible: PreparedDocumentPublication<Document>[];
+            let stale: PreparedDocumentPublication<Document>[];
+            if (lockAndPublishMany) {
+              phase = "publish";
+              const { eligibleIds, publishedIds } = await lockAndPublishMany(tx, group);
+              remainingBudget();
+              const eligibleSet = new Set(eligibleIds);
+              if (eligibleSet.size !== eligibleIds.length) throw new DocumentPublicationCoverageError();
+              eligible = [];
+              stale = [];
+              for (const prepared of group) {
+                if (eligibleSet.has(prepared.targetId)) eligible.push(prepared);
+                else stale.push(prepared);
+              }
+              if (eligible.length !== eligibleSet.size) throw new DocumentPublicationCoverageError();
+              assertPublicationCoverage(eligible, publishedIds);
+            } else {
+              phase = "lock";
+              const locked = await tx.execute<{
+                targetId: number;
+                version: string;
+                status: string;
+                token: string | null;
+              }>(
+                sql`SELECT ${targetId} AS "targetId",version::text AS version,status,processing_token AS token
+                  FROM ${rebuildState}
+                  WHERE ${targetId}=ANY(${sql.param(group.map(({ targetId }) => targetId))}::integer[])
+                  ORDER BY ${targetId} FOR UPDATE OF ${rebuildState}`,
+              );
+              remainingBudget();
+              const current = new Map(locked.map((row) => [row.targetId, row]));
+              eligible = [];
+              stale = [];
+              for (const prepared of group) {
+                const row = current.get(prepared.targetId);
+                if (
+                  row?.status === "processing" &&
+                  row.version === prepared.version &&
+                  row.token === prepared.processingToken
+                )
+                  eligible.push(prepared);
+                else stale.push(prepared);
+              }
+              if (eligible.length && publishMany) {
+                phase = "publish";
+                const published = await publishMany(tx, eligible);
+                remainingBudget();
+                assertPublicationCoverage(eligible, published);
+              }
             }
             if (eligible.length) {
-              phase = "publish";
-              const published = await bulkPublisher(tx, eligible);
-              remainingBudget();
-              assertPublicationCoverage(eligible, published);
               phase = "processed";
               const now = clock.nowDate().toISOString();
               const processed = await tx.execute<{ targetId: number }>(sql`UPDATE ${rebuildState}
                 SET status='processed',processing_token=NULL,processing_started_at=NULL,last_error=NULL,
                     processed_at=${now},updated_at=${now}
-                FROM (VALUES ${sql.join(
-                  eligible.map(
-                    (prepared) =>
-                      sql`(${prepared.targetId}::integer,${prepared.version}::bigint,${prepared.processingToken}::uuid)`,
-                  ),
-                  sql`, `,
-                )}) AS requests(target_id,version,token)
+                FROM ${unnestClaims(eligible)}
                 WHERE ${targetId}=requests.target_id AND ${rebuildState}.version=requests.version
                   AND ${rebuildState}.status='processing' AND ${rebuildState}.processing_token=requests.token
                 RETURNING ${targetId} AS "targetId"`);
@@ -553,34 +599,41 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
       throw new RangeError("Document repair requires a valid staleBefore and positive safe limit");
     options.signal?.throwIfAborted();
     const work = await input.db.transaction(async (tx) => {
-      const entries = await tx.execute<{ outboxId: string }>(sql`SELECT id AS "outboxId" FROM ${outbox}
-        WHERE status IN ('pending','failed') OR (status='processing' AND processing_started_at<${options.staleBefore.toISOString()})
-        ORDER BY created_at, id LIMIT ${options.limit} FOR UPDATE SKIP LOCKED`);
-      const rebuilds = await tx.execute<{ targetId: number; version: string }>(sql`SELECT
-        ${targetId} AS "targetId", version::text AS version FROM ${rebuildState}
-        WHERE status IN ('pending','failed') OR (status='processing' AND processing_started_at<${options.staleBefore.toISOString()})
-        ORDER BY ${requestedAt}, ${targetId} LIMIT ${options.limit} FOR UPDATE SKIP LOCKED`);
       options.signal?.throwIfAborted();
-      const now = clock.nowDate();
-      for (let offset = 0; offset < entries.length; offset += SQL_TARGET_BATCH_SIZE) {
-        const batch = entries.slice(offset, offset + SQL_TARGET_BATCH_SIZE);
-        await tx.execute(sql`UPDATE ${outbox} SET status='pending', processing_token=NULL,
-          processing_started_at=NULL, updated_at=${now.toISOString()}
-          WHERE id IN (${sql.join(
-            batch.map(({ outboxId }) => sql`${outboxId}`),
-            sql`, `,
-          )})`);
-      }
-      for (let offset = 0; offset < rebuilds.length; offset += SQL_TARGET_BATCH_SIZE) {
-        const batch = rebuilds.slice(offset, offset + SQL_TARGET_BATCH_SIZE);
-        await tx.execute(sql`UPDATE ${rebuildState} SET status='pending', processing_token=NULL,
-          processing_started_at=NULL, updated_at=${now.toISOString()}
-          WHERE ${targetId} IN (${sql.join(
-            batch.map(({ targetId: id }) => sql`${id}`),
-            sql`, `,
-          )})`);
-      }
-      return { entries: [...entries], rebuilds: [...rebuilds].map(assertDocumentRebuildRequest) };
+      const staleBefore = options.staleBefore.toISOString();
+      const now = clock.nowDate().toISOString();
+      const entries = await tx.execute<{ outboxId: string; ord: number }>(sql`WITH locked AS MATERIALIZED (
+        SELECT id FROM ${outbox}
+        WHERE status IN ('pending','failed') OR (status='processing' AND processing_started_at<${staleBefore})
+        ORDER BY created_at, id LIMIT ${options.limit} FOR UPDATE SKIP LOCKED
+      ), ordered AS (
+        SELECT id, row_number() OVER () AS ord FROM locked
+      )
+      UPDATE ${outbox} SET status='pending', processing_token=NULL, processing_started_at=NULL, updated_at=${now}
+      FROM ordered WHERE ${outbox}.id=ordered.id
+      RETURNING ${outbox}.id AS "outboxId", ordered.ord::integer AS ord`);
+      options.signal?.throwIfAborted();
+      const rebuilds = await tx.execute<{
+        targetId: number;
+        version: string;
+        ord: number;
+      }>(sql`WITH locked AS MATERIALIZED (
+        SELECT ${targetId} AS target_id FROM ${rebuildState}
+        WHERE status IN ('pending','failed') OR (status='processing' AND processing_started_at<${staleBefore})
+        ORDER BY ${requestedAt}, ${targetId} LIMIT ${options.limit} FOR UPDATE SKIP LOCKED
+      ), ordered AS (
+        SELECT target_id, row_number() OVER () AS ord FROM locked
+      )
+      UPDATE ${rebuildState} SET status='pending', processing_token=NULL, processing_started_at=NULL, updated_at=${now}
+      FROM ordered WHERE ${targetId}=ordered.target_id
+      RETURNING ${targetId} AS "targetId", ${rebuildState}.version::text AS version, ordered.ord::integer AS ord`);
+      options.signal?.throwIfAborted();
+      return {
+        entries: [...entries].sort((left, right) => left.ord - right.ord).map(({ outboxId }) => ({ outboxId })),
+        rebuilds: [...rebuilds]
+          .sort((left, right) => left.ord - right.ord)
+          .map(({ targetId, version }) => assertDocumentRebuildRequest({ targetId, version })),
+      };
     });
     async function wake(
       selected: number,
@@ -634,6 +687,14 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     },
     repairFailedOrStale,
   };
+}
+
+function unnestClaims(claims: readonly DocumentRebuildClaim[]) {
+  return sql`unnest(
+    ${sql.param(claims.map(({ targetId }) => targetId))}::integer[],
+    ${sql.param(claims.map(({ version }) => version))}::bigint[],
+    ${sql.param(claims.map(({ processingToken }) => processingToken))}::uuid[]
+  ) AS requests(target_id,version,token)`;
 }
 
 function errorMessage(error: unknown) {

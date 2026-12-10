@@ -125,6 +125,7 @@ export function createAdminUserCommands<SessionEffect = never>(
     }
     const subjectIdentifier = deps.random.uuid();
     const plainPassword = dto.password ?? (await deps.random.password());
+    const passwordHash = await deps.passwordHasher.hashPassword(plainPassword);
     return await adminMutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps.recordUserDocumentChanges);
       const existing = await tx.userRepository.getAnyUserByUsername(dto.username);
@@ -132,7 +133,6 @@ export function createAdminUserCommands<SessionEffect = never>(
         throw new UsernameAlreadyExistsError("用户名已存在");
       }
       const attributes = await tx.userRepository.prepareCustomAttributeWrite({}, dto.customAttributes);
-      const passwordHash = await deps.passwordHasher.hashPassword(plainPassword);
       const createdUser = await tx.userRepository.setUserForAdmin({
         username: dto.username,
         name: dto.name,
@@ -196,17 +196,15 @@ export function createAdminUserCommands<SessionEffect = never>(
       !Object.values(profilePatch).some((value) => value !== undefined)
     )
       throw new BadRequestError("至少提交一个用户更新字段");
-    const existing =
-      authorization?.kind === "scoped" && data.status !== undefined
-        ? await deps.userRepository.getAnyUserByUsername(username)
-        : await deps.userRepository.getUserByUsernameForAdmin(username);
-    if (existing === null && authorization?.kind !== "scoped") {
-      throw new UserNotFoundError("用户不存在");
-    }
-
-    if (data.status !== undefined) {
+    if (authorization?.kind !== "scoped" || data.status !== undefined) {
+      const existing =
+        authorization?.kind === "scoped"
+          ? await deps.userRepository.getAnyUserByUsername(username)
+          : await deps.userRepository.getUserByUsernameForAdmin(username);
       if (existing === null) throw new UserNotFoundError("用户不存在");
-      await assertUserActionAllowed(deps.userRepository, existing, authorization, authorizationAction);
+      if (data.status !== undefined) {
+        await assertUserActionAllowed(deps.userRepository, existing, authorization, authorizationAction);
+      }
     }
 
     return await withLockedUser(
@@ -329,11 +327,11 @@ export function createAdminUserCommands<SessionEffect = never>(
 
   async function deleteUser(username: string, auditContext?: AdminAuditContext) {
     return await withLockedUser(username, false, auditContext, async (tx, current, afterCommit) => {
-      const openEmployments = await tx.userRepository.countOpenEmploymentsByUsername(username);
-      if (openEmployments > 0) {
+      const { hasOpenEmployment, hasOpenDelegation } = await tx.userRepository.getDeletionBlockers(current.id);
+      if (hasOpenEmployment) {
         throw new UserHasOpenEmploymentError();
       }
-      if (await tx.userRepository.hasOpenClientDelegationsByUserId(current.id)) {
+      if (hasOpenDelegation) {
         throw new UserHasOpenClientDelegationError();
       }
       const deletedUser = await tx.userRepository.softDeleteUserByUsername(username);
@@ -392,7 +390,10 @@ export function createAdminUserCommands<SessionEffect = never>(
         : await deps.userRepository.getUserByUsernameForAdmin(username);
     if (existing === null) throw new UserNotFoundError("用户不存在");
     await requireResetAllowed(deps.userRepository, existing);
+    if (authorization?.kind !== "scoped" && existing.status !== UserStatus.Enable)
+      throw new UserNotFoundError("用户不存在或状态不可用");
     const newPassword = await deps.random.password();
+    const newPasswordHash = await deps.passwordHasher.hashPassword(newPassword);
     let sessions: SessionEffect | undefined;
     const result = await withLockedUser(
       username,
@@ -400,7 +401,6 @@ export function createAdminUserCommands<SessionEffect = never>(
       auditContext,
       async (tx, user, afterCommit) => {
         await requireResetAllowed(tx.userRepository, user);
-        const newPasswordHash = await deps.passwordHasher.hashPassword(newPassword);
         const exceptPrincipalSessionId = currentPrincipalSessionException(user.id, auditContext);
         const revokeAllSessions = exceptPrincipalSessionId === undefined;
         const updatedUser = await tx.userRepository.setPassword(user.id, newPasswordHash, revokeAllSessions);

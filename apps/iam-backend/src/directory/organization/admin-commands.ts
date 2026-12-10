@@ -13,6 +13,7 @@ import type { AdminOrganizationAuthorization } from "@backend/directory/authoriz
 import { createCustomAttributeRepository } from "@backend/directory/custom-attribute/admin-queries";
 import { prepareCustomAttributeWrite } from "@backend/directory/custom-attribute/values";
 import {
+  type Organization,
   OrganizationCodeExistsError,
   OrganizationHasChildrenError,
   OrganizationHasEmploymentError,
@@ -84,11 +85,9 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
       return await mutation.transaction(async (sourceTx) => {
         const tx = bind(sourceTx, deps);
         const newOrg = await tx.organizationRepository.getAnyOrganizationByCode(organizationCreateDto.orgCode);
-        let parentOrg = organizationCreateDto.parentCode
-          ? await tx.organizationRepository.getOrganizationByCode(organizationCreateDto.parentCode)
-          : null;
+        const parentCode = organizationCreateDto.parentCode;
+        let parentOrg: Organization | null = null;
         if (authorization?.kind === "scoped") {
-          const parentCode = organizationCreateDto.parentCode;
           if (typeof parentCode !== "string" || parentCode.length === 0) {
             return authorization.denyMutation({
               operationId: "admin.organization.create",
@@ -96,7 +95,7 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
               reason: "ACTION_NOT_GRANTED",
             });
           }
-          const candidateParent = await tx.organizationRepository.getOrganizationByCodeForAdmin(parentCode);
+          const candidateParent = await tx.organizationRepository.findOrganizationByCodeIncludingDisabled(parentCode);
           if (candidateParent === null || !authorization.organizationIds.includes(candidateParent.id)) {
             authorization.denyMutation({
               operationId: "admin.organization.create",
@@ -117,6 +116,8 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
             });
           }
           parentOrg = candidateParent;
+        } else if (parentCode) {
+          parentOrg = await tx.organizationRepository.findEnabledOrganizationByCode(parentCode);
         }
         if (authorization?.kind === "scoped" && newOrg !== null && !authorization.organizationIds.includes(newOrg.id)) {
           authorization.denyMutation({
@@ -265,8 +266,7 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
         await tx.responsibilityParentLifecycle.assertNoOpenAssignmentsTargetingOrganizationSubtree({
           organizationId: existing.id,
         });
-        const employmentCount = await tx.organizationRepository.countOpenEmploymentsByOrgCode(orgCode);
-        if (employmentCount > 0) {
+        if (await tx.organizationRepository.hasOpenEmploymentsInSubtree(existing.id)) {
           throw new OrganizationHasEmploymentError();
         }
       }
@@ -347,12 +347,13 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
       await tx.responsibilityParentLifecycle.assertNoOpenAssignmentsTargetingOrganizationSubtree({
         organizationId: existing.id,
       });
-      const childrenCount = await tx.organizationRepository.countActiveChildrenByOrgCode(orgCode);
-      if (childrenCount > 0) {
+      const { hasActiveChildren, hasOpenEmployments } = await tx.organizationRepository.getDeletionBlockers(
+        existing.id,
+      );
+      if (hasActiveChildren) {
         throw new OrganizationHasChildrenError();
       }
-      const employmentCount = await tx.organizationRepository.countOpenEmploymentsByOrgCode(orgCode);
-      if (employmentCount > 0) {
+      if (hasOpenEmployments) {
         throw new OrganizationHasEmploymentError();
       }
       const deleted = await tx.organizationRepository.softDeleteOrganizationByCode(orgCode);

@@ -5,12 +5,9 @@ import {
   createResolveClientDelegationsUseCase,
 } from "@backend/directory/delegation/resolve";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
-import {
-  createInternalOrganizationQueries,
-  readEnabledOrganizationByCode,
-} from "@backend/directory/organization/internal-queries";
+import { hasEnabledOrganizationByCode } from "@backend/directory/organization/internal-queries";
 import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
-import { getActivePurveyorContact, resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
+import { resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
 import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import {
   createOrganizationDocumentQueryRepository,
@@ -268,7 +265,6 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     const registerPurveyorContact = createRegisterPurveyorContactUseCase({
       uow,
       uuid: randomUUID,
-      getActiveUserByMobile: (mobile) => getActivePurveyorContact(primary.db, mobile),
       recordAuditLog: auditLogWriter.recordAuditLog,
       recordUserDocumentChanges: userDocuments.recordChanges,
       invalidateSubjectAccess: sessionStack.store.invalidate,
@@ -277,7 +273,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     });
 
     const organizationService = {
-      ...createInternalOrganizationQueries((code) => readEnabledOrganizationByCode(primary.db, code)),
+      hasEnabledOrganizationByCode: (code: string) => hasEnabledOrganizationByCode(primary.db, code),
       ...createInternalOrganizationCommands({
         uow,
         recordOrganizationDocumentChanges: organizationDocuments.recordChanges,

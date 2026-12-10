@@ -98,20 +98,19 @@ export function createPositionRepository(db: Database | SqlSession) {
           .returning(),
       );
     },
-    async countOpenEmploymentsByPosCode(posCode: string) {
+    async hasOpenEmployments(positionId: number) {
       const rows = await db
-        .select({ value: count() })
+        .select({ id: employments.id })
         .from(employments)
-        .innerJoin(positions, eq(employments.posId, positions.id))
         .where(
           and(
             eq(employments.isDelete, false),
             inArray(employments.status, OPEN_EMPLOYMENT_STATUSES),
-            eq(positions.posCode, posCode),
-            eq(positions.isDelete, false),
+            eq(employments.posId, positionId),
           ),
-        );
-      return firstRow(rows)?.value ?? 0;
+        )
+        .limit(1);
+      return rows.length > 0;
     },
   };
 }

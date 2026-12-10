@@ -502,7 +502,6 @@ function createSubject() {
   const service = createEmploymentService({
     employmentRepository: repositories.employment,
     roleAssignmentResolver: createRoleAssignmentResolver(getPg().db),
-    roleRepository: repositories.role,
   });
   const { employment } = createAdminApiCommands({
     source: createTestSourceCommandDependencies({

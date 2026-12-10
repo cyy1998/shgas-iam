@@ -460,6 +460,24 @@ describe("Admin Authorization Policy", () => {
     expect(resolveForActor).toHaveBeenCalledTimes(1);
   });
 
+  test("reuses a resolved HR scope for organization authorization and capability summary", async () => {
+    const resolveForActor = mock(async () => null);
+    const policy = createAdminAuthorizationPolicy({
+      logger: { warn: mock() },
+      hrAdministrationScopeResolver: { resolveForActor },
+    });
+    const hrActor = actor(["iam:hr-admin"]);
+
+    expect(await policy.getOrganizationAuthorization(hrActor, hrScope)).toMatchObject({
+      kind: "scoped",
+      rootOrganizationIds: [10],
+      organizationIds: [10, 11],
+    });
+    expect((await policy.getCapabilitySummary(hrActor, hrScope)).visibleModules).toContain("organization");
+    expect((await policy.getCapabilitySummary(hrActor, null)).visibleModules).toEqual([]);
+    expect(resolveForActor).not.toHaveBeenCalled();
+  });
+
   test("fails closed when the HR role is missing, misbound, disabled, deleted, or has no structural root", async () => {
     const policy = createPolicy(null);
 
@@ -477,10 +495,14 @@ describe("Admin Authorization Policy", () => {
   });
 
   test("preserves full administrator capabilities for a mixed-role actor", async () => {
-    const policy = createPolicy(null);
+    const resolveForActor = mock(async () => null);
+    const policy = createAdminAuthorizationPolicy({
+      logger: { warn: mock() },
+      hrAdministrationScopeResolver: { resolveForActor },
+    });
     const mixedActor = actor(["iam:admin", "iam:hr-admin"]);
 
-    expect((await policy.getCapabilitySummary(mixedActor)).visibleModules).toEqual([...ADMIN_MODULE_CODES]);
+    expect((await policy.getCapabilitySummary(mixedActor, null)).visibleModules).toEqual([...ADMIN_MODULE_CODES]);
     for (const roles of [["iam:admin"], ["iam:admin", "iam:hr-admin"]]) {
       const authorization = await policy.getUserAuthorization(actor(roles));
       for (const status of [UserStatus.Enable, UserStatus.Pause, UserStatus.Disable]) {
@@ -501,11 +523,12 @@ describe("Admin Authorization Policy", () => {
         });
       }
     }
-    expect(await policy.getOrganizationAuthorization(mixedActor)).toMatchObject({
+    expect(await policy.getOrganizationAuthorization(mixedActor, hrScope)).toMatchObject({
       kind: "full",
       rootOrganizationIds: null,
       organizationIds: null,
     });
+    expect(resolveForActor).not.toHaveBeenCalled();
   });
 
   test("denies an unregistered operation even to the canonical full administrator", async () => {

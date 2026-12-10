@@ -10,12 +10,8 @@ import type {
 } from "./assignment-lifecycle";
 
 export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pick<SqlSession, "select" | "update">) {
-  async function lockAssignmentsByIds(
-    ids: readonly number[],
-  ): Promise<OrganizationResponsibilityAssignmentWriteTarget[]> {
-    if (ids.length === 0) return [];
-    const selectedIds = [...new Set(ids)];
-    const rows = await db
+  function selectAssignmentsForUpdate(ids: number[]) {
+    return db
       .select({
         id: organizationResponsibilityAssignments.id,
         employmentId: organizationResponsibilityAssignments.employmentId,
@@ -26,9 +22,17 @@ export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pic
         endTime: organizationResponsibilityAssignments.endTime,
       })
       .from(organizationResponsibilityAssignments)
-      .where(inArray(organizationResponsibilityAssignments.id, selectedIds))
+      .where(inArray(organizationResponsibilityAssignments.id, ids))
       .orderBy(asc(organizationResponsibilityAssignments.id))
       .for("update");
+  }
+
+  async function lockAssignmentsByIds(
+    ids: readonly number[],
+  ): Promise<OrganizationResponsibilityAssignmentWriteTarget[]> {
+    if (ids.length === 0) return [];
+    const selectedIds = [...new Set(ids)];
+    const rows = await selectAssignmentsForUpdate(selectedIds);
     if (rows.length !== selectedIds.length)
       throw new Error("Selected Organization Responsibility Assignment disappeared before locking");
     return rows;
@@ -93,6 +97,9 @@ export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pic
   }
 
   return {
+    async lockAssignmentById(id: number) {
+      return firstRow(await selectAssignmentsForUpdate([id]));
+    },
     lockAssignmentsByIds,
     lockAssignmentsForEmployment,
     lockAssignmentsForEmployments,

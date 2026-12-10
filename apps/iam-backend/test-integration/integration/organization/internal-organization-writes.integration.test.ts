@@ -3,10 +3,7 @@ import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
 import { createOrganizationRecords, type OrganizationRecords } from "@backend/directory/organization/internal/records";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
-import {
-  createInternalOrganizationQueries,
-  readEnabledOrganizationByCode,
-} from "@backend/directory/organization/internal-queries";
+import { hasEnabledOrganizationByCode } from "@backend/directory/organization/internal-queries";
 import {
   createOrganizationDocumentQueryRepository,
   createOrganizationDocumentQueryService,
@@ -98,7 +95,7 @@ function createWriteServices(options: OrganizationAppOptions = {}) {
   const auditLogWriter = createAuditLogWriter({ sourceApp: "iam", auditRepository: createAuditRepository(harness.db) });
   const clock = { nowDate: () => now };
   const organizationService = {
-    ...createInternalOrganizationQueries((code) => readEnabledOrganizationByCode(harness.db, code)),
+    hasEnabledOrganizationByCode: (code: string) => hasEnabledOrganizationByCode(harness.db, code),
     ...createInternalOrganizationCommands(
       {
         uow: createSourceUnitOfWork(harness.db, { warn() {} }),

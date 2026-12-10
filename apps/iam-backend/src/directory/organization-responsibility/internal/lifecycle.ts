@@ -41,15 +41,14 @@ export interface ManageOrganizationResponsibilityAssignmentLifecycleParticipants
     OrganizationResponsibilityRepository,
     | "isEndpointPairWithinReadScope"
     | "findOpenAssignmentForSlot"
-    | "lockAssignmentLifecycleContextById"
+    | "lockAssignmentById"
+    | "lockAssignmentForResume"
+    | "getAssignmentHolder"
+    | "getAssignmentEndpoints"
     | "updateLockedAssignmentLifecycle"
   >;
   auditLogWriter: AuditLogWriter;
 }
-
-export type OrganizationResponsibilityAssignmentLifecycleContext = NonNullable<
-  Awaited<ReturnType<OrganizationResponsibilityRepository["lockAssignmentLifecycleContextById"]>>
->;
 
 export function bindManageOrganizationResponsibilityAssignmentLifecycleParticipants(
   tx: SourceTx,
@@ -74,20 +73,30 @@ export function createManageOrganizationResponsibilityAssignmentLifecycleUseCase
     const { auditContext, authorization } = options;
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx);
-      const context = await tx.assignmentStore.lockAssignmentLifecycleContextById(input.id, {
-        lockTypeForShare: input.command === ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS.Resume,
-      });
-      if (context === null) throw new OrganizationResponsibilityAssignmentNotFoundError();
-      const employment = context.employment;
-      const endpointsWithinScope =
-        authorization.kind === "full" ||
-        (employment !== null &&
-          tx.assignmentStore.isEndpointPairWithinReadScope({
+      const resume = input.command === ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS.Resume;
+      const lockedForResume = resume ? await tx.assignmentStore.lockAssignmentForResume(input.id) : null;
+      const assignment = resume ? lockedForResume?.assignment : await tx.assignmentStore.lockAssignmentById(input.id);
+      if (assignment == null) throw new OrganizationResponsibilityAssignmentNotFoundError();
+
+      const endpoints = resume
+        ? await tx.assignmentStore.getAssignmentEndpoints(assignment.employmentId, {
+            id: assignment.targetOrganizationId,
+          })
+        : null;
+      let employment = resume
+        ? (endpoints?.employment ?? null)
+        : authorization.kind === "scoped"
+          ? await tx.assignmentStore.getAssignmentHolder(assignment.employmentId)
+          : null;
+      if (
+        authorization.kind === "scoped" &&
+        (employment === null ||
+          !tx.assignmentStore.isEndpointPairWithinReadScope({
             readScope: authorization.readScope,
             holderOrganizationId: employment.organizationId,
-            targetOrganizationId: context.assignment.targetOrganizationId,
-          }));
-      if (!endpointsWithinScope) {
+            targetOrganizationId: assignment.targetOrganizationId,
+          }))
+      ) {
         authorization.denyMutation({
           operationId: ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS[input.command],
           resourceIdentifier: "assignment-request",
@@ -97,18 +106,18 @@ export function createManageOrganizationResponsibilityAssignmentLifecycleUseCase
 
       const transition = resolveOrganizationResponsibilityAssignmentTransition({
         command: input.command,
-        status: context.assignment.status,
+        status: assignment.status,
       });
       if (!transition.changed) {
         const state = {
-          status: context.assignment.status,
-          startTime: context.assignment.startTime,
-          endTime: context.assignment.endTime,
+          status: assignment.status,
+          startTime: assignment.startTime,
+          endTime: assignment.endTime,
         };
         await tx.auditLogWriter.recordAuditLog(
           buildOrganizationResponsibilityAssignmentLifecycleAudit({
             action: ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS[input.command],
-            assignment: context.assignment,
+            assignment,
             before: state,
             after: state,
             changed: false,
@@ -118,15 +127,31 @@ export function createManageOrganizationResponsibilityAssignmentLifecycleUseCase
         return { changed: false, result: null };
       }
 
+      if (!resume && authorization.kind === "full") {
+        employment = await tx.assignmentStore.getAssignmentHolder(assignment.employmentId);
+      }
       if (employment === null) throw new OrganizationResponsibilityHolderEmploymentUnavailableError();
-      if (input.command === ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS.Resume) {
-        await assertResumeAvailable(tx, context, authorization);
+      if (lockedForResume !== null && endpoints !== null) {
+        const { type } = lockedForResume;
+        if (!type?.enabled) throw new OrganizationResponsibilityTypeUnavailableError();
+        assertOrganizationResponsibilityAssignmentResumeAvailable({
+          holderEmployment: endpoints.employment,
+          targetOrganization: endpoints.targetOrganization,
+        });
+        await assertAssignmentSlotAvailable(tx.assignmentStore, {
+          employmentId: assignment.employmentId,
+          targetOrganizationId: assignment.targetOrganizationId,
+          typeCode: assignment.typeCode,
+          assignmentCardinality: type.assignmentCardinality,
+          excludeAssignmentId: assignment.id,
+          readScope: authorization.readScope,
+        });
       }
 
       const endTime =
         input.command === ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS.End ? deps.clock.nowDate() : null;
       await tx.assignmentStore.updateLockedAssignmentLifecycle({
-        assignment: context.assignment,
+        assignment,
         status: transition.toStatus,
         endTime,
       });
@@ -134,15 +159,15 @@ export function createManageOrganizationResponsibilityAssignmentLifecycleUseCase
       await tx.auditLogWriter.recordAuditLog(
         buildOrganizationResponsibilityAssignmentLifecycleAudit({
           action: ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS[input.command],
-          assignment: context.assignment,
+          assignment,
           before: {
             status: transition.fromStatus,
-            startTime: context.assignment.startTime,
-            endTime: context.assignment.endTime,
+            startTime: assignment.startTime,
+            endTime: assignment.endTime,
           },
           after: {
             status: transition.toStatus,
-            startTime: context.assignment.startTime,
+            startTime: assignment.startTime,
             endTime,
           },
           auditContext,
@@ -159,27 +184,6 @@ export function createManageOrganizationResponsibilityAssignmentLifecycleUseCase
   }
 
   return { execute };
-}
-
-async function assertResumeAvailable(
-  tx: ManageOrganizationResponsibilityAssignmentLifecycleParticipants,
-  context: OrganizationResponsibilityAssignmentLifecycleContext,
-  authorization: ManageOrganizationResponsibilityAssignmentLifecycleOptions["authorization"],
-) {
-  if (!context.type?.enabled) throw new OrganizationResponsibilityTypeUnavailableError();
-  assertOrganizationResponsibilityAssignmentResumeAvailable({
-    holderEmployment: context.employment,
-    targetOrganization: context.targetOrganization,
-  });
-  const assignment = context.assignment;
-  await assertAssignmentSlotAvailable(tx.assignmentStore, {
-    employmentId: assignment.employmentId,
-    targetOrganizationId: assignment.targetOrganizationId,
-    typeCode: assignment.typeCode,
-    assignmentCardinality: context.type.assignmentCardinality,
-    excludeAssignmentId: assignment.id,
-    readScope: authorization.readScope,
-  });
 }
 
 export type ManageOrganizationResponsibilityAssignmentLifecycleUseCase = ReturnType<
