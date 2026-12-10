@@ -15,7 +15,7 @@ test("loads delegations on tab entry and preserves security drafts across switch
       return HttpResponse.json({ code: 200, data: [] });
     }),
   );
-  const { user } = render(<UserInfoPage />, { withSso: true });
+  const { user } = render(<UserInfoPage />);
   const password = await screen.findByPlaceholderText("请输入当前密码");
   await user.type(password, "unsaved-password");
   expect(searches).toBe(0);

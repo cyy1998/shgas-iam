@@ -31,7 +31,7 @@ describe("SSO loading and recovery", () => {
         }),
       );
 
-      render(<UserInfoPage />, { withSso: true });
+      render(<UserInfoPage />);
 
       expect(await screen.findByRole("alert")).toHaveTextContent("个人信息加载失败");
       expect(screen.queryByRole("button", { name: /保存设置/ })).not.toBeInTheDocument();

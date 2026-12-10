@@ -5,8 +5,8 @@ import { submitSmsCode } from "./submit-sms-code";
 
 const rootSessionHeaders = { Client: SSO_CLIENT_CODE };
 
-export async function getCurrentUserInfo() {
-  const response = await request<unknown>("/sso/user-info");
+export async function getCurrentUserInfo(signal?: AbortSignal) {
+  const response = await request<unknown>("/sso/user-info", { signal });
   return CustomSsoSubjectProjectionSchema.parse(response);
 }
 

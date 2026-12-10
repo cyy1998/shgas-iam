@@ -35,7 +35,7 @@ function smsPath(page: Page) {
 async function openPage(page: Page) {
   if (page === "login" || page === "bmn") {
     window.history.pushState({}, "", `/portal/login?ssoReturn=${"a".repeat(43)}`);
-    const view = render(<LoginPage />, { withSso: true });
+    const view = render(<LoginPage />);
     if (page === "bmn") {
       server.use(http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })));
       fireEvent.change(await screen.findByPlaceholderText("请输入您的工号"), { target: { value: "zhangsan" } });
@@ -56,7 +56,7 @@ async function openPage(page: Page) {
     await screen.findByRole("button", { name: "获取验证码" });
     return view;
   }
-  const view = render(<UserInfoPage />, { withSso: true });
+  const view = render(<UserInfoPage />);
   fireEvent.click(await screen.findByRole("tab", { name: /绑定手机号/ }));
   fireEvent.change(screen.getByPlaceholderText("请输入手机号"), {
     target: { value: "13800000000" },

@@ -1,7 +1,6 @@
 import { APPLICATION_ACCESS_DENIED_ROUTE } from "@iam/contracts-auth";
-import { SsoProvider } from "@sso/app/session/SsoProvider";
 import { lazy, Suspense } from "react";
-import { Navigate, Outlet, Route, Routes } from "react-router";
+import { Navigate, Route, Routes } from "react-router";
 
 const LoginPage = lazy(() => import("@sso/pages/login"));
 const ResetPasswordPage = lazy(() => import("@sso/pages/reset-password"));
@@ -14,19 +13,11 @@ export function SsoRoutes() {
     <Suspense fallback={null}>
       <Routes>
         <Route path={APPLICATION_ACCESS_DENIED_ROUTE} element={<ApplicationAccessDeniedPage />} />
-        <Route
-          element={
-            <SsoProvider>
-              <Outlet />
-            </SsoProvider>
-          }
-        >
-          <Route index element={<Navigate to="/login" replace />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/userInfo" element={<UserInfoPage />} />
-          <Route path="/systemMaintenance" element={<SystemMaintenancePage />} />
-        </Route>
+        <Route index element={<Navigate to="/login" replace />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/userInfo" element={<UserInfoPage />} />
+        <Route path="/systemMaintenance" element={<SystemMaintenancePage />} />
       </Routes>
     </Suspense>
   );

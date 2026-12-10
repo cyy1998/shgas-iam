@@ -1,15 +1,13 @@
 import { LogoutOutlined } from "@ant-design/icons";
-import { useSso } from "@sso/app/session/sso-context";
 import logo from "@sso/assets/logo.png";
 import { APP_TITLE, BRAND_NAME, BRAND_SUBTITLE } from "@sso/constants/config";
+import type { AuthConfig, UserInfo } from "@sso/types/api";
 import { assignBrowserLocation } from "@sso/utils/navigation";
 import { buildLogoutUrl } from "@sso/utils/sso";
 import { getQuery } from "@sso/utils/url";
 import { Avatar, Dropdown, message } from "antd";
 
-export default function TopBar() {
-  const { authConfig, userInfo } = useSso();
-
+export default function TopBar({ userInfo, authConfig }: { userInfo: UserInfo | null; authConfig: AuthConfig | null }) {
   const handleLogout = () => {
     const client = getQuery("client") ?? "";
     const redirectUrl = getQuery("redirectUrl") ?? "";
