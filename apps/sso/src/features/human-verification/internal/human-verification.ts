@@ -13,12 +13,6 @@ type HumanVerificationOptions = {
 
 let capQueue = Promise.resolve();
 
-export class CapVerificationFailed extends ServiceError {
-  constructor() {
-    super("安全校验失败，请重试", AuthErrorCode.HumanVerificationRequired);
-  }
-}
-
 function configureCapAssetUrls() {
   window.CAP_CUSTOM_WASM_URL = CAP_WASM_URL;
   window.CAP_PAKO_URL = CAP_PAKO_URL;
@@ -102,7 +96,7 @@ export async function withHumanVerification<T>(
       if (!proof || isCancelled()) throw new HumanVerificationCancelled();
       return await operation(undefined, proof);
     }
-    throw new CapVerificationFailed();
+    throw new ServiceError("安全校验失败，请重试", AuthErrorCode.HumanVerificationRequired);
   }
   if (isCancelled()) throw new HumanVerificationCancelled();
   return await operation(capToken);

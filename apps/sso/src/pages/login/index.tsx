@@ -105,18 +105,16 @@ export default function LoginPage() {
         username: values.username.trim(),
         password: values.password,
       };
-      const data = await withHumanVerification(
-        "passwordLogin",
-        (capToken, imageCaptchaProof) => login({ ...body, capToken }, { imageCaptchaProof }),
-        (error) => reportLoginError(error, "password"),
+      const data = await withHumanVerification("passwordLogin", (capToken, imageCaptchaProof) =>
+        login({ ...body, capToken }, { imageCaptchaProof }),
       );
       if (!data.isMobileSet) {
         setMode("BMN");
         return;
       }
       continueAfterLogin();
-    } catch {
-      return;
+    } catch (error) {
+      reportLoginError(error, "password");
     } finally {
       endSubmission();
     }
@@ -129,14 +127,12 @@ export default function LoginPage() {
         phoneNumber: values.phoneNumber.trim(),
         code: values.code.trim(),
       };
-      await withHumanVerification(
-        "mobileLogin",
-        (capToken, imageCaptchaProof) => mobileLogin({ ...body, capToken }, { imageCaptchaProof }),
-        (error) => reportLoginError(error, "sms"),
+      await withHumanVerification("mobileLogin", (capToken, imageCaptchaProof) =>
+        mobileLogin({ ...body, capToken }, { imageCaptchaProof }),
       );
       continueAfterLogin();
-    } catch {
-      return;
+    } catch (error) {
+      reportLoginError(error, "sms");
     } finally {
       endSubmission();
     }
@@ -176,15 +172,13 @@ export default function LoginPage() {
         startCountdown(retryAfterSeconds);
         return;
       }
-      const { retryAfterSeconds } = await withHumanVerification(
-        "sendSmsCode",
-        (capToken, imageCaptchaProof) => sendMessage({ phoneNumber, usage: "login", capToken }, imageCaptchaProof),
-        reportSmsSendError,
+      const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
+        sendMessage({ phoneNumber, usage: "login", capToken }, imageCaptchaProof),
       );
       startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);
-      if (mode === "BMN") reportSmsSendError(error);
+      reportSmsSendError(error);
     } finally {
       setSmsSending(false);
     }

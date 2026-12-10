@@ -62,11 +62,11 @@ const browserContracts = new Map<string, ReadonlySet<string>>([
 ]);
 
 const frontendDependencies = new Map<string, readonly string[]>([
-  ["entry", ["app", "constants", "utils"]],
-  ["app", ["app", "pages", "features", "components", "hooks", "services", "utils", "constants", "types"]],
-  ["pages", ["app", "pages", "features", "components", "hooks", "services", "utils", "constants", "types"]],
-  ["features", ["app", "features", "components", "hooks", "services", "utils", "constants", "types"]],
-  ["components", ["components", "utils", "constants", "types"]],
+  ["entry", ["app", "assets", "constants", "utils"]],
+  ["app", ["app", "assets", "pages", "features", "components", "hooks", "services", "utils", "constants", "types"]],
+  ["pages", ["app", "assets", "pages", "features", "components", "hooks", "services", "utils", "constants", "types"]],
+  ["features", ["app", "assets", "features", "components", "hooks", "services", "utils", "constants", "types"]],
+  ["components", ["assets", "components", "utils", "constants", "types"]],
   ["hooks", ["hooks", "utils", "constants", "types"]],
   ["services", ["services", "lib", "utils", "constants", "types"]],
   ["lib", ["lib", "utils", "constants", "types"]],
@@ -256,7 +256,7 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
   for (const workspace of workspaces.filter(hasProtectedSources)) {
     const sourceRoot = `${workspace.directory}/src`;
     const aliases = readWorkspacePathAliases(repoRoot, workspace);
-    const sources = loadWorkspaceSources(repoRoot, sourceRoot);
+    const sources = loadWorkspaceSources(repoRoot, sourceRoot, workspace.iamWorkspace?.kind === "frontend");
     checkUnusedWorkspaceDependencies(sources, workspace, report);
     if (workspace.iamWorkspace?.kind === "frontend") {
       checkBrowserDependencies(sources, workspace, aliases, report);
@@ -385,11 +385,11 @@ function createBackendModuleResolver(workspace: WorkspaceNode, aliases: readonly
   };
 }
 
-function loadWorkspaceSources(repoRoot: string, sourceRoot: string): IndexedFile[] {
+function loadWorkspaceSources(repoRoot: string, sourceRoot: string, includeJs = false): IndexedFile[] {
   const root = join(repoRoot, sourceRoot);
   if (!existsSync(root)) return [];
   const files: string[] = [];
-  const sourceFilePattern = sourceRoot === backendSource ? /\.[cm]?[jt]sx?$/u : /\.(?:ts|tsx|mts)$/u;
+  const sourceFilePattern = includeJs || sourceRoot === backendSource ? /\.[cm]?[jt]sx?$/u : /\.(?:ts|tsx|mts)$/u;
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareText(a.name, b.name))) {
       const fullPath = join(dir, entry.name);
@@ -798,6 +798,102 @@ function frontendLocation(file: string, sourceRoot: string) {
   return { path, parts, layer, slice };
 }
 
+function checkFrontendSourceSyntax(
+  file: string,
+  sourceFile: ts.SourceFile,
+  isFeatureInterface: boolean,
+  report: Report,
+) {
+  const namespaceImports = new Set<string>();
+  if (isFeatureInterface) {
+    for (const statement of sourceFile.statements) {
+      if (
+        ts.isImportDeclaration(statement) &&
+        statement.importClause?.namedBindings &&
+        ts.isNamespaceImport(statement.importClause.namedBindings)
+      ) {
+        namespaceImports.add(statement.importClause.namedBindings.name.text);
+      }
+    }
+  }
+
+  const visit = (node: ts.Node) => {
+    if (isModuleLoad(node)) {
+      const [specifier] = node.arguments;
+      if (!specifier || !ts.isStringLiteralLike(unwrapExpression(specifier))) {
+        report(
+          "frontend-module-matrix",
+          file,
+          lineOf(sourceFile, node),
+          "Use a literal module specifier in import() and require().",
+        );
+      }
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "glob" &&
+      ts.isMetaProperty(node.expression.expression)
+    ) {
+      report(
+        "frontend-module-matrix",
+        file,
+        lineOf(sourceFile, node),
+        "Use explicit static imports instead of import.meta.glob().",
+      );
+    }
+    if (isFeatureInterface && ts.isExportDeclaration(node)) {
+      const reexportsNamespace =
+        !node.exportClause ||
+        ts.isNamespaceExport(node.exportClause) ||
+        (!node.moduleSpecifier &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.some((element) =>
+            namespaceImports.has((element.propertyName ?? element.name).text),
+          ));
+      if (reexportsNamespace) {
+        report(
+          "frontend-feature-privacy",
+          file,
+          lineOf(sourceFile, node),
+          "Use explicit named exports in a feature Named Interface.",
+        );
+      }
+    }
+    if (isFeatureInterface && ts.isExportAssignment(node)) {
+      const exported = unwrapExpression(node.expression);
+      if (ts.isIdentifier(exported) && namespaceImports.has(exported.text)) {
+        report(
+          "frontend-feature-privacy",
+          file,
+          lineOf(sourceFile, node),
+          "Use explicit named exports in a feature Named Interface.",
+        );
+      }
+    }
+    if (
+      isFeatureInterface &&
+      ts.isVariableStatement(node) &&
+      node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) {
+      for (const declaration of node.declarationList.declarations) {
+        if (!declaration.initializer) continue;
+        const exported = unwrapExpression(declaration.initializer);
+        if (ts.isIdentifier(exported) && namespaceImports.has(exported.text)) {
+          report(
+            "frontend-feature-privacy",
+            file,
+            lineOf(sourceFile, declaration),
+            "Use explicit named exports in a feature Named Interface.",
+          );
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+}
+
 function checkModularFrontend(
   sources: readonly IndexedFile[],
   sourceRoot: string,
@@ -808,7 +904,8 @@ function checkModularFrontend(
   const appInterfaces = frontendAppInterfaces.get(workspace.name ?? "");
   const sourceFiles = new Set(sources.map(({ file }) => file));
   const graph = new Map<string, Map<string, number>>();
-  const typeScriptFile = /\.tsx?$/u;
+  const frontendSourceFile = /\.[cm]?[jt]sx?$/u;
+  const barrelFile = /^index\.[cm]?[jt]sx?$/u;
 
   for (const { file, sourceFile, dependencies } of sources) {
     const { layer, parts, slice } = frontendLocation(file, sourceRoot);
@@ -816,7 +913,7 @@ function checkModularFrontend(
     const edges = new Map<string, number>();
     graph.set(file, edges);
 
-    if (!allowedLayers && typeScriptFile.test(file)) {
+    if (!allowedLayers && frontendSourceFile.test(file)) {
       report("frontend-module-matrix", file, 1, "Place frontend source under a known layer or in main.tsx.");
     }
     if (layer === "pages" && parts.slice(1, -1).some((part) => part === "_components" || part === "_hooks")) {
@@ -827,38 +924,56 @@ function checkModularFrontend(
         "Use components/ and hooks/ instead of legacy _components/ or _hooks/ directories.",
       );
     }
-    if (layer === "features" && parts.length <= 3 && /^index\.tsx?$/u.test(posix.basename(file))) {
+    if (layer === "features" && parts.length < 3) {
+      report(
+        "frontend-feature-privacy",
+        file,
+        1,
+        "Place feature modules inside features/<domain>/ instead of directly under features/.",
+      );
+    } else if (layer === "features" && parts.length === 3 && barrelFile.test(posix.basename(file))) {
       report("frontend-feature-privacy", file, 1, "Expose focused Named Interfaces instead of a feature barrel.");
     }
 
+    const isFeatureInterface = layer === "features" && parts.length === 3 && frontendSourceFile.test(file);
+    checkFrontendSourceSyntax(file, sourceFile, isFeatureInterface, report);
+
     for (const { declaration, moduleSpecifier } of dependencies) {
       const line = lineOf(sourceFile, declaration);
-      if (
-        layer === "features" &&
-        parts.length === 3 &&
-        typeScriptFile.test(file) &&
-        ts.isExportDeclaration(declaration) &&
-        (!declaration.exportClause || ts.isNamespaceExport(declaration.exportClause))
-      ) {
-        report("frontend-feature-privacy", file, line, "Use explicit named exports in a feature Named Interface.");
-      }
-
       const pkg = modulePackageName(moduleSpecifier);
       if (layer !== undefined && frontendNonUiLayers.has(layer) && (pkg === "antd" || pkg.startsWith("@ant-design/"))) {
         report("frontend-framework-boundary", file, line, `Keep "${moduleSpecifier}" in a UI layer.`);
       }
-      if (workspace.name === "@iam/admin" && pkg.startsWith("@trpc/") && layer !== "services" && layer !== "lib") {
-        report("frontend-framework-boundary", file, line, `Use services/ or lib/ to import "${moduleSpecifier}".`);
+      if (pkg.startsWith("@trpc/") && !(workspace.name === "@iam/admin" && (layer === "services" || layer === "lib"))) {
+        report(
+          "frontend-framework-boundary",
+          file,
+          line,
+          `Use Admin services/ or lib/ to import "${moduleSpecifier}".`,
+        );
       }
 
-      const candidate = isRelative(moduleSpecifier)
-        ? posix.join(posix.dirname(file), moduleSpecifier)
-        : resolveAliasTarget(workspace, moduleSpecifier, aliases);
-      const targetFile = candidate === undefined ? undefined : resolveSourceFile(candidate, sourceFiles);
-      if (targetFile === undefined) continue;
-      if (!edges.has(targetFile)) edges.set(targetFile, line);
+      const cleanSpecifier = moduleSpecifier.split(/[?#]/u, 1)[0] ?? moduleSpecifier;
+      const candidate = isRelative(cleanSpecifier)
+        ? posix.join(posix.dirname(file), cleanSpecifier)
+        : resolveAliasTarget(workspace, cleanSpecifier, aliases);
+      if (candidate === undefined) continue;
+      if (!isAtOrBelow(candidate, sourceRoot)) {
+        report(
+          "frontend-module-matrix",
+          file,
+          line,
+          `Keep frontend production imports inside "${sourceRoot}": "${moduleSpecifier}".`,
+        );
+        continue;
+      }
 
-      const target = frontendLocation(targetFile, sourceRoot);
+      const targetFile = resolveSourceFile(candidate, sourceFiles);
+      if (targetFile !== undefined && !edges.has(targetFile)) edges.set(targetFile, line);
+
+      const resolvedPath = targetFile ?? candidate;
+      const target = frontendLocation(resolvedPath, sourceRoot);
+
       if (allowedLayers && (target.layer === undefined || !allowedLayers.includes(target.layer))) {
         report("frontend-module-matrix", file, line, `Invalid frontend layer dependency: "${moduleSpecifier}".`);
       } else if (layer === "pages" && target.layer === "pages" && slice !== target.slice) {
@@ -879,9 +994,8 @@ function checkModularFrontend(
       const sameFeature = layer === "features" && slice === target.slice;
       if (
         target.layer === "features" &&
-        target.parts.length >= 3 &&
         !sameFeature &&
-        (target.parts.length !== 3 || !typeScriptFile.test(targetFile))
+        (target.parts.length !== 3 || targetFile === undefined || !frontendSourceFile.test(targetFile))
       ) {
         report(
           "frontend-feature-privacy",
@@ -911,16 +1025,15 @@ function checkFrontendImportCycles(
   }
 
   for (const start of importers.keys()) {
-    // Every cycle starts at its smallest path. Follow only files that can return to that start.
     const canReachStart = new Set([start]);
-    const collectImporters = (file: string) => {
+    const collectCycleCandidatesFromStart = (file: string) => {
       for (const importer of importers.get(file) ?? []) {
         if (compareText(importer, start) < 0 || canReachStart.has(importer)) continue;
         canReachStart.add(importer);
-        collectImporters(importer);
+        collectCycleCandidatesFromStart(importer);
       }
     };
-    collectImporters(start);
+    collectCycleCandidatesFromStart(start);
 
     const path = new Set<string>();
     const visit = (file: string) => {

@@ -39,12 +39,13 @@ function gotoLogin() {
   replaceBrowserLocation(`${SSO_AUTHORIZE_URL}?${query}`);
 }
 
-function redirectToMaintenance() {
-  const path = "/systemMaintenance";
+function isOnMaintenancePage() {
   const currentPath = window.location.pathname.replace(/\/+$/, "");
-  if (currentPath.toLowerCase() === `${portalBase}${path}`.toLowerCase()) return false;
-  replacePortalLocation(`${path}${preserveQuery()}`);
-  return true;
+  return currentPath.toLowerCase() === `${portalBase}/systemMaintenance`.toLowerCase();
+}
+
+function gotoMaintenance() {
+  replacePortalLocation(`/systemMaintenance${preserveQuery()}`);
 }
 
 function isCode(body: Pick<ApiEnvelope<unknown>, "code">, code: CommonErrorCode | AuthErrorCode) {
@@ -76,8 +77,17 @@ export async function request<T>(path: string, init: RequestInitExt = {}): Promi
   });
 
   if (res.status === UNAUTHORIZED && res.headers.get("forbidden-reason") === "maintenance") {
-    if (redirectToMaintenance()) return new Promise<T>(() => {});
-    throw new ServiceError("业务系统维护中，请稍后重试", CommonErrorCode.Maintenance, undefined, undefined, res.status);
+    if (isOnMaintenancePage()) {
+      throw new ServiceError(
+        "业务系统维护中，请稍后重试",
+        CommonErrorCode.Maintenance,
+        undefined,
+        undefined,
+        res.status,
+      );
+    }
+    gotoMaintenance();
+    return new Promise<T>(() => {});
   }
 
   if (res.status === UNAUTHORIZED && !init.skipAuthRedirect) {
@@ -87,7 +97,8 @@ export async function request<T>(path: string, init: RequestInitExt = {}): Promi
 
   if (!res.ok) {
     const errorBody = await readEnvelope<T>(res).catch(() => null);
-    if (errorBody && isCode(errorBody, CommonErrorCode.Maintenance) && redirectToMaintenance()) {
+    if (errorBody && isCode(errorBody, CommonErrorCode.Maintenance) && !isOnMaintenancePage()) {
+      gotoMaintenance();
       return new Promise<T>(() => {});
     }
     const msg = errorBody?.message || `网络错误 (${res.status})`;

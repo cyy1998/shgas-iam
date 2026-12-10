@@ -79,15 +79,13 @@ export default function ResetPasswordPage() {
     setLoading(true);
     setLookupMissing(false);
     try {
-      const { mobile } = await withHumanVerification(
-        "openUserInfoLookup",
-        (capToken, imageCaptchaProof) => getMaskedMobile({ username, capToken }, imageCaptchaProof),
-        reportServiceError,
+      const { mobile } = await withHumanVerification("openUserInfoLookup", (capToken, imageCaptchaProof) =>
+        getMaskedMobile({ username, capToken }, imageCaptchaProof),
       );
       if (mobile) setAccount({ username, mobile });
       else setLookupMissing(true);
-    } catch {
-      return;
+    } catch (error) {
+      reportServiceError(error);
     } finally {
       setLoading(false);
     }
@@ -98,15 +96,13 @@ export default function ResetPasswordPage() {
     const body = { username: account.username, phoneNumber: account.mobile, code, newPassword };
     setLoading(true);
     try {
-      const next = await withHumanVerification(
-        "passwordReset",
-        (capToken, imageCaptchaProof) => passwordReset({ ...body, capToken }, imageCaptchaProof),
-        (error) => reportSmsSubmissionError(error, "在本页重新获取验证码"),
+      const next = await withHumanVerification("passwordReset", (capToken, imageCaptchaProof) =>
+        passwordReset({ ...body, capToken }, imageCaptchaProof),
       );
       setResult(next);
       form2.resetFields();
-    } catch {
-      return;
+    } catch (error) {
+      reportSmsSubmissionError(error, "在本页重新获取验证码");
     } finally {
       setLoading(false);
     }
@@ -116,15 +112,13 @@ export default function ResetPasswordPage() {
     if (!account || isCounting || loading || result) return;
     setLoading(true);
     try {
-      const { retryAfterSeconds } = await withHumanVerification(
-        "sendSmsCode",
-        (capToken, imageCaptchaProof) =>
-          sendMessage({ username: account.username, usage: "password_reset", capToken }, imageCaptchaProof),
-        reportSmsSendError,
+      const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
+        sendMessage({ username: account.username, usage: "password_reset", capToken }, imageCaptchaProof),
       );
       startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);
+      reportSmsSendError(error);
     } finally {
       setLoading(false);
     }

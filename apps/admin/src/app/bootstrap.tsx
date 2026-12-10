@@ -1,6 +1,6 @@
 import "antd/dist/reset.css";
 import "dayjs/locale/zh-cn";
-import "../global.less";
+import "./global.less";
 import { ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import dayjs from "dayjs";
