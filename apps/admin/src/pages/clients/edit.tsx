@@ -1,8 +1,5 @@
 import StatusTag from "@admin/components/StatusTag";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
-import { ClientAdmissionSettings } from "@admin/pages/clients/ClientAdmissionSettings";
-import { ClientSsoSettings } from "@admin/pages/clients/ClientSsoPage";
-import BasicSettings from "@admin/pages/clients/components/BasicSettings";
 import { ClientDetailError, ClientDetailErrorKind, type ClientDetailVo, getClient } from "@admin/services/client";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
@@ -10,7 +7,10 @@ import { Alert, Button, Card, Result, Space, Tabs, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
-import { useClientDraftGuard } from "./useClientDraftGuard";
+import BasicSettings from "./components/BasicSettings";
+import { ClientAdmissionSettings } from "./components/ClientAdmissionSettings";
+import { ClientSsoSettings } from "./components/ClientSsoSettings";
+import { useClientSectionDraft } from "./hooks/useClientSectionDraft";
 
 type ClientSection = "basic" | "sso" | "admission";
 
@@ -39,8 +39,6 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
   const [loadState, setLoadState] = useState<LoadState>({
     status: "loading",
   });
-  const [dirty, setDirty] = useState(false);
-  const [discardRevision, setDiscardRevision] = useState(0);
   const [refreshState, setRefreshState] = useState<"idle" | "refreshing" | "error" | "retrying">("idle");
   const deleted = useRef(false);
   const mounted = useRef(false);
@@ -98,11 +96,7 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
     }
   }, [clientCode, location.search, navigate]);
 
-  const shouldBlock = useCallback(() => dirty && !deleted.current, [dirty]);
-  useClientDraftGuard(shouldBlock, () => {
-    setDirty(false);
-    setDiscardRevision((current) => current + 1);
-  });
+  const { setDirty, discardRevision } = useClientSectionDraft(deleted);
 
   const goToSection = (nextSection: ClientSection) => {
     if (nextSection === section) return;
@@ -214,7 +208,13 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
           {
             key: "sso",
             label: "SSO 配置",
-            children: <ClientSsoSettings key={`${clientCode}:${discardRevision}`} onDirtyChange={setDirty} />,
+            children: (
+              <ClientSsoSettings
+                key={`${clientCode}:${discardRevision}`}
+                clientCode={clientCode}
+                onDirtyChange={setDirty}
+              />
+            ),
           },
           {
             key: "admission",

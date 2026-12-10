@@ -6,7 +6,6 @@ import {
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { Button, Input, InputNumber, Select, Typography } from "antd";
 import { useEffect, useId, useState } from "react";
-import styles from "./ClientAdmissionSettings.module.less";
 import {
   type ConditionDraft,
   type ConditionKind,
@@ -14,8 +13,9 @@ import {
   draftValue,
   fieldDraft,
   operators,
-} from "./client-admission-draft";
-import type { ConditionField, ConditionScope, ConditionValue } from "./client-admission-fields";
+} from "../client-admission-draft";
+import type { ConditionField, ConditionScope, ConditionValue } from "../client-admission-fields";
+import styles from "./ClientAdmissionSettings.module.less";
 
 const groupKinds: { label: string; value: ConditionKind }[] = [
   { label: "字段比较", value: "field" },
