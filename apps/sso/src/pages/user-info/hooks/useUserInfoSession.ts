@@ -1,3 +1,4 @@
+import { useRequestSequence } from "@sso/hooks/useRequestSequence";
 import { getCurrentUserInfo } from "@sso/services/account";
 import { fetchAuthenticationConfig } from "@sso/services/authentication-config";
 import type { AuthConfig, UserInfo } from "@sso/types/api";
@@ -8,22 +9,22 @@ export function useUserInfoSession() {
   const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
   const [userInfoStatus, setUserInfoStatus] = useState<"loading" | "success" | "error">("loading");
   const session = useRef<AbortController | null>(null);
-  const userInfoVersion = useRef(0);
+  const userInfoRequests = useRequestSequence();
 
   const loadUserInfo = useCallback(async () => {
     const signal = session.current?.signal;
     if (!signal || signal.aborted) return;
-    const version = ++userInfoVersion.current;
+    const { isCurrent } = userInfoRequests.start();
     setUserInfoStatus("loading");
     try {
       const info = await getCurrentUserInfo(signal);
-      if (signal.aborted || version !== userInfoVersion.current) return;
+      if (!isCurrent()) return;
       setUserInfo(info);
       setUserInfoStatus("success");
     } catch {
-      if (!signal.aborted && version === userInfoVersion.current) setUserInfoStatus("error");
+      if (isCurrent()) setUserInfoStatus("error");
     }
-  }, []);
+  }, [userInfoRequests]);
 
   useEffect(() => {
     const controller = new AbortController();

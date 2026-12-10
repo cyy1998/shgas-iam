@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
-import baseConfig, { domTestOptions } from "./vitest.shared";
+import baseConfig, { domTestOptions } from "./vitest.shared.ts";
 
 const sharedExclude = baseConfig.test?.exclude ?? [];
 const domPattern = "src/**/__tests__/**/*.dom.test.{ts,tsx}";

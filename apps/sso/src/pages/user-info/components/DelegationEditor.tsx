@@ -1,3 +1,4 @@
+import { useRequestSequence } from "@sso/hooks/useRequestSequence";
 import {
   createPersonalDelegation,
   type DelegationClientChoice,
@@ -38,7 +39,9 @@ export default function DelegationEditor({
   const [ready, setReady] = useState(Boolean(record));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const searches = useRef({ clients: 0, users: 0, organizations: 0 });
+  const clientSearch = useRequestSequence();
+  const userSearch = useRequestSequence();
+  const organizationSearch = useRequestSequence();
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -61,23 +64,17 @@ export default function DelegationEditor({
       active.current = false;
     };
   }, [record]);
-  async function search(kind: keyof typeof searches.current, value: string) {
-    const version = ++searches.current[kind];
+  async function search<T>(
+    sequence: ReturnType<typeof useRequestSequence>,
+    load: () => Promise<T[]>,
+    setOptions: (options: T[]) => void,
+  ) {
+    const { isCurrent } = sequence.start();
     try {
-      if (kind === "clients") {
-        const result = await getDelegationClients(value);
-        if (active.current && version === searches.current[kind]) setClients(result);
-      }
-      if (kind === "users") {
-        const result = await getDelegationUsers(value);
-        if (active.current && version === searches.current[kind]) setUsers(result);
-      }
-      if (kind === "organizations") {
-        const result = await getDelegationOrganizations(value);
-        if (active.current && version === searches.current[kind]) setOrganizations(result);
-      }
+      const options = await load();
+      if (isCurrent()) setOptions(options);
     } catch (failure) {
-      if (active.current) setError(failure instanceof Error ? failure.message : "选择列表加载失败");
+      if (isCurrent()) setError(failure instanceof Error ? failure.message : "选择列表加载失败");
     }
   }
   async function submit(values: Values) {
@@ -143,7 +140,7 @@ export default function DelegationEditor({
               <Select
                 showSearch
                 filterOption={false}
-                onSearch={(value) => void search("clients", value)}
+                onSearch={(value) => void search(clientSearch, () => getDelegationClients(value), setClients)}
                 loading={!ready}
                 options={clients.map((client) => ({
                   value: client.id,
@@ -155,7 +152,7 @@ export default function DelegationEditor({
               <Select
                 showSearch
                 filterOption={false}
-                onSearch={(value) => void search("users", value)}
+                onSearch={(value) => void search(userSearch, () => getDelegationUsers(value), setUsers)}
                 loading={!ready}
                 options={users.map((user) => ({ value: user.username, label: `${user.name}（${user.username}）` }))}
               />
@@ -169,7 +166,9 @@ export default function DelegationEditor({
               <Select
                 showSearch
                 filterOption={false}
-                onSearch={(value) => void search("organizations", value)}
+                onSearch={(value) =>
+                  void search(organizationSearch, () => getDelegationOrganizations(value), setOrganizations)
+                }
                 loading={!ready}
                 options={organizations.map((org) => ({
                   value: org.orgCode,
