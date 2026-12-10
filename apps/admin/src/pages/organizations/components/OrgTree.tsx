@@ -1,5 +1,5 @@
+import { adminTheme } from "@admin/app/theme";
 import type { OrganizationChildrenPage, OrganizationTreeNode } from "@admin/services/organization";
-import { adminTheme } from "@admin/theme";
 import { getOrganizationStatusOptions } from "@iam/contracts-core";
 import { Alert, Badge, Button, Empty, message, Spin, Tree } from "antd";
 import type { DataNode } from "antd/es/tree";

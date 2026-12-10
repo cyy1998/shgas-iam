@@ -37,6 +37,8 @@ export const ADMIN_MANAGEMENT_ROUTE_REGISTRY = {
 
 export type AdminManagementPath = keyof typeof ADMIN_MANAGEMENT_ROUTE_REGISTRY;
 
+export const adminManagementPaths = Object.keys(ADMIN_MANAGEMENT_ROUTE_REGISTRY) as AdminManagementPath[];
+
 export function getAdminRouteAccess(path: AdminManagementPath) {
   return ADMIN_MODULE_ACCESS_KEYS[ADMIN_MANAGEMENT_ROUTE_REGISTRY[path]];
 }

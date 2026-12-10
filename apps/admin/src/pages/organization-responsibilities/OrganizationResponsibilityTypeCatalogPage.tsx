@@ -1,4 +1,4 @@
-import { useAccess } from "@admin/admin-access";
+import { useAccess } from "@admin/app/access";
 import { useOrganizationResponsibilityTypes } from "@admin/components/organization-responsibility/useOrganizationResponsibilityTypes";
 import {
   createOrganizationResponsibilityType,

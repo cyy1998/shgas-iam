@@ -1,4 +1,4 @@
-import { useAccess } from "@admin/admin-access";
+import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";

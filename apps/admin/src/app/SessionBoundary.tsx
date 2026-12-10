@@ -1,15 +1,14 @@
 import { Button, Result } from "antd";
 import { useMemo } from "react";
 import { Navigate, Outlet, useNavigate, useRevalidator } from "react-router";
-import access from "./access";
-import { AdminAccessContext, useAccess } from "./admin-access";
-import { type AdminManagementPath, getAdminRouteAccess } from "./admin-route-registry";
-import { useAdminSession } from "./admin-session";
+import { AdminAccessContext, createAdminAccess, useAccess } from "./access";
+import { type AdminManagementPath, getAdminRouteAccess } from "./route-registry";
+import { useAdminSession } from "./session";
 
 export function AdminSessionBoundary() {
   const { capabilities, userLoadFailed } = useAdminSession();
   const { revalidate, state } = useRevalidator();
-  const permissions = useMemo(() => access({ capabilities }), [capabilities]);
+  const permissions = useMemo(() => createAdminAccess({ capabilities }), [capabilities]);
   if (userLoadFailed) {
     return (
       <Result

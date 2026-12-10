@@ -1,4 +1,4 @@
-import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
+import { getAdminAuthorizationReasonText } from "@admin/utils/authorization-reason";
 import type { AdminAuthorizationDecision } from "@iam/contracts-directory";
 import type { ButtonProps } from "antd";
 import { Button, Tooltip } from "antd";

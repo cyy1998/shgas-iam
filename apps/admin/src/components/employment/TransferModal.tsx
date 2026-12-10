@@ -1,7 +1,7 @@
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
-import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
 import { type EmploymentDetailVo, transferEmployment } from "@admin/services/employment";
 import { requestActivePositionOptions } from "@admin/services/employment-select-options";
+import { getAdminAuthorizationReasonText } from "@admin/utils/authorization-reason";
 import type { ProFormInstance } from "@ant-design/pro-components";
 import {
   ModalForm,

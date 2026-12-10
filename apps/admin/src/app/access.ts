@@ -1,7 +1,8 @@
 import type { AdminCapabilitySummary, AdminModuleCode } from "@iam/contracts-directory";
-import { ADMIN_MODULE_ACCESS_KEYS } from "./admin-route-registry";
+import { createContext, useContext } from "react";
+import { ADMIN_MODULE_ACCESS_KEYS } from "./route-registry";
 
-export default function access(initialState: { capabilities?: AdminCapabilitySummary }) {
+export function createAdminAccess(initialState: { capabilities?: AdminCapabilitySummary }) {
   const capabilities = initialState?.capabilities;
   const visibleModules = new Set(capabilities?.visibleModules ?? []);
 
@@ -25,4 +26,10 @@ export default function access(initialState: { capabilities?: AdminCapabilitySum
     canChangePositionStatus: capabilities?.collectionActions.position.changeStatus.allowed ?? false,
     canDeletePosition: capabilities?.collectionActions.position.delete.allowed ?? false,
   };
+}
+
+export const AdminAccessContext = createContext(createAdminAccess({}));
+
+export function useAccess() {
+  return useContext(AdminAccessContext);
 }

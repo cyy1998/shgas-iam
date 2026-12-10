@@ -1,4 +1,4 @@
-import { useAccess } from "@admin/admin-access";
+import { useAccess } from "@admin/app/access";
 import CustomAttributeDefinitionsDrawer from "@admin/components/custom-attributes/CustomAttributeDefinitionsDrawer";
 import CustomAttributeDetails from "@admin/components/custom-attributes/CustomAttributeDetails";
 import StatusTag from "@admin/components/StatusTag";

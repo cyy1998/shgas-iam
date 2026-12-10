@@ -1,5 +1,4 @@
-import access from "@admin/access";
-import { AdminAccessContext } from "@admin/admin-access";
+import { AdminAccessContext, createAdminAccess } from "@admin/app/access";
 import { type RenderOptions, render as testingLibraryRender } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConfigProvider } from "antd";
@@ -8,9 +7,9 @@ import { createMemoryRouter, type RouteObject, RouterProvider } from "react-rout
 import { domConfig } from "./dom-config";
 import { adminCapabilitySummary } from "./mocks/fixtures";
 
-type AdminAccess = ReturnType<typeof access>;
-const fullAdminAccess = access({ capabilities: adminCapabilitySummary });
-const deniedAccess = access({});
+type AdminAccess = ReturnType<typeof createAdminAccess>;
+const fullAdminAccess = createAdminAccess({ capabilities: adminCapabilitySummary });
+const deniedAccess = createAdminAccess({});
 
 let testAccess = fullAdminAccess;
 

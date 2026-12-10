@@ -1,4 +1,4 @@
-import { useAdminSession } from "@admin/admin-session";
+import { useAdminSession } from "@admin/app/session";
 import { logout } from "@admin/utils/auth";
 import { Button, Result } from "antd";
 import { useNavigate } from "react-router";

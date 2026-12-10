@@ -1,4 +1,4 @@
-import { useAccess } from "@admin/admin-access";
+import { useAccess } from "@admin/app/access";
 import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
 import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
 import StatusTag from "@admin/components/StatusTag";

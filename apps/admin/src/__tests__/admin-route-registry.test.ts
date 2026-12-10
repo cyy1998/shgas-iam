@@ -1,16 +1,16 @@
 import type { RouteObject } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { adminCapabilitySummary, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
-import access from "../access";
+import { createAdminAccess } from "../app/access";
 import {
   ADMIN_MANAGEMENT_ROUTE_REGISTRY,
   type AdminManagementPath,
   getAdminRouteAccess,
   HR_MANUAL_PATH,
-} from "../admin-route-registry";
-import { adminRoutes } from "../routes";
+} from "../app/route-registry";
+import { adminRoutes } from "../app/routes";
 
-vi.mock("../AdminLayout", () => ({ default: () => null }));
+vi.mock("../app/shell/AdminLayout", () => ({ default: () => null }));
 
 function flatten(routes: RouteObject[]): RouteObject[] {
   return routes.flatMap((route) => [route, ...flatten(route.children ?? [])]);
@@ -28,7 +28,7 @@ describe("Admin route registry", () => {
   });
 
   it("applies scoped module capabilities and distinguishes assignment creation from type management", () => {
-    const permissions = access({ capabilities: hrAdminCapabilitySummary });
+    const permissions = createAdminAccess({ capabilities: hrAdminCapabilitySummary });
     const routePermissions = new Map(Object.entries(permissions));
     const allowedPaths = new Set([
       "/users",
@@ -58,11 +58,13 @@ describe("Admin route registry", () => {
   });
 
   it("denies every protected route and collection action before capabilities are available", () => {
-    const permissions = access({});
+    const permissions = createAdminAccess({});
     expect(Object.values(permissions).every((allowed) => allowed === false)).toBe(true);
   });
 
   it("opens the system configuration route when its module is visible", () => {
-    expect(access({ capabilities: adminCapabilitySummary })[getAdminRouteAccess("/system-config")]).toBe(true);
+    expect(createAdminAccess({ capabilities: adminCapabilitySummary })[getAdminRouteAccess("/system-config")]).toBe(
+      true,
+    );
   });
 });

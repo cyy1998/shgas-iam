@@ -1,8 +1,8 @@
 import CustomAttributeFields from "@admin/components/custom-attributes/CustomAttributeFields";
 import { getCustomAttributeFormPatch } from "@admin/components/custom-attributes/custom-attribute-form";
 import { useCustomAttributeDefinitions } from "@admin/components/custom-attributes/useCustomAttributeDefinitions";
-import { getAdminAuthorizationReasonText } from "@admin/services/authorization";
 import { createOrganization, type OrganizationDetailVo, updateOrganization } from "@admin/services/organization";
+import { getAdminAuthorizationReasonText } from "@admin/utils/authorization-reason";
 import { ModalForm, ProFormSelect, ProFormText } from "@ant-design/pro-components";
 import { getOrganizationStatusOptions, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { Alert, Button, Form, message } from "antd";

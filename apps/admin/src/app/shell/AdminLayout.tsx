@@ -1,59 +1,14 @@
 import brandLogo from "@admin/assets/logo.png";
-import AvatarDropdown from "@admin/components/RightContent/AvatarDropdown";
 import { APP_TITLE, BRAND_NAME } from "@admin/constants/config";
-import {
-  ApartmentOutlined,
-  AppstoreOutlined,
-  ClusterOutlined,
-  FileSearchOutlined,
-  HistoryOutlined,
-  ProfileOutlined,
-  QuestionCircleOutlined,
-  SafetyOutlined,
-  SettingOutlined,
-  SolutionOutlined,
-  SwapOutlined,
-  TeamOutlined,
-} from "@ant-design/icons";
-import { type MenuDataItem, ProLayout } from "@ant-design/pro-components";
+import { QuestionCircleOutlined } from "@ant-design/icons";
+import { ProLayout } from "@ant-design/pro-components";
 import { isValidElement, useMemo } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
-import { useAccess } from "./admin-access";
-import { type AdminManagementPath, getAdminRouteAccess, HR_MANUAL_PATH } from "./admin-route-registry";
-import { useAdminSession } from "./admin-session";
-
-type MenuRoute = MenuDataItem & {
-  path: AdminManagementPath;
-  children?: MenuRoute[];
-};
-
-const menu: MenuRoute[] = [
-  { path: "/users", name: "用户管理", icon: <TeamOutlined /> },
-  { path: "/organizations", name: "组织管理", icon: <ApartmentOutlined /> },
-  {
-    path: "/organization-responsibilities",
-    name: "组织责任",
-    icon: <ClusterOutlined />,
-    children: [
-      { path: "/organization-responsibilities/assignments", name: "责任任命" },
-      { path: "/organization-responsibilities/types", name: "责任类型目录" },
-    ],
-  },
-  { path: "/positions", name: "职位管理", icon: <SolutionOutlined /> },
-  { path: "/employments", name: "雇佣关系", icon: <ProfileOutlined /> },
-  { path: "/clients", name: "应用管理", icon: <AppstoreOutlined /> },
-  { path: "/roles", name: "角色管理", icon: <SafetyOutlined /> },
-  { path: "/sessions", name: "会话管理", icon: <HistoryOutlined /> },
-  { path: "/delegations", name: "委托管理", icon: <SwapOutlined /> },
-  { path: "/audit-logs", name: "审计日志", icon: <FileSearchOutlined /> },
-  { path: "/system-config", name: "系统配置", icon: <SettingOutlined /> },
-];
-
-function visibleMenu(items: MenuRoute[], access: ReturnType<typeof useAccess>): MenuDataItem[] {
-  return items
-    .filter((item) => access[getAdminRouteAccess(item.path)])
-    .map((item) => ({ ...item, children: item.children && visibleMenu(item.children, access) }));
-}
+import { useAccess } from "../access";
+import { buildAdminMenu } from "../navigation";
+import { HR_MANUAL_PATH } from "../route-registry";
+import { useAdminSession } from "../session";
+import AvatarDropdown from "./AvatarDropdown";
 
 function Brand() {
   return (
@@ -75,7 +30,7 @@ export default function AdminLayout() {
   const username = currentUser?.username ?? "";
   const name = currentUser?.name || username;
   const displayName = username && name ? `${name}(${username})` : username;
-  const route = useMemo(() => ({ path: "/", routes: visibleMenu(menu, access) }), [access]);
+  const route = useMemo(() => ({ path: "/", routes: buildAdminMenu(access) }), [access]);
 
   return (
     <ProLayout
