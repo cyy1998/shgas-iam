@@ -1,3 +1,4 @@
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import type { AuditLogSearchConditions, AuditLogVo } from "@admin/services/audit";
 import { searchAuditLogs } from "@admin/services/audit";
 import { resetTableToFirstPage } from "@admin/utils/table-pagination";
@@ -15,11 +16,6 @@ type AuditLogTableRow = AuditLogVo & {
   actions?: string[];
   eventTimeRange?: [string, string];
   targetKeyword?: string;
-};
-
-const outcomeValueEnum: Record<string, { status: string; text: string }> = {
-  success: { text: outcomeLabels.success, status: "Success" },
-  failure: { text: outcomeLabels.failure, status: "Error" },
 };
 
 function formatDate(value: AuditLogVo["eventTime"]) {
@@ -70,7 +66,7 @@ type Props = {
 export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, search = true, size = "small" }: Props) {
   const fixedConditionsKey = JSON.stringify(Object.entries(fixedConditions).sort(([a], [b]) => a.localeCompare(b)));
   const actionRef = useRef<ActionType>(null);
-  const requestSequence = useRef(0);
+  const tableRequests = useRequestSequence();
   const [filters, setFilters] = useState<AuditLogFilterValues>({});
   const filtersKey = JSON.stringify(filters);
   const previousQuery = useRef({ fixedConditionsKey, filtersKey });
@@ -84,17 +80,14 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
       if (previous.fixedConditionsKey !== fixedConditionsKey) setSelectedLog(null);
       previousQuery.current = { fixedConditionsKey, filtersKey };
     }
-    return () => {
-      requestSequence.current += 1;
-    };
-  }, [fixedConditionsKey, filtersKey]);
+    return tableRequests.invalidate;
+  }, [fixedConditionsKey, filtersKey, tableRequests]);
 
   const columns: ProColumns<AuditLogTableRow>[] = [
     {
       title: "动作",
       dataIndex: "action",
       width: 240,
-      search: false,
       render: (_, row) => (
         <Space orientation="vertical" size={0}>
           <Typography.Text>{getActionLabel(row.action)}</Typography.Text>
@@ -108,39 +101,31 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
       title: "结果",
       dataIndex: "outcome",
       width: 90,
-      valueType: "select",
-      valueEnum: outcomeValueEnum,
       render: (_, row) => (
-        <Tag color={row.outcome === "success" ? "green" : "red"}>
-          {outcomeValueEnum[row.outcome]?.text ?? row.outcome}
-        </Tag>
+        <Tag color={row.outcome === "success" ? "green" : "red"}>{outcomeLabels[row.outcome] ?? row.outcome}</Tag>
       ),
     },
     {
       title: "操作者",
       key: "actor",
       width: 180,
-      search: false,
       render: (_, row) => renderActor(row),
     },
     {
       title: "目标对象",
       key: "target",
       width: 180,
-      search: false,
       render: (_, row) => renderTarget(row),
     },
     {
       title: "来源",
       dataIndex: "sourceApp",
       width: 110,
-      search: false,
     },
     {
       title: "IP",
       dataIndex: "ip",
       width: 140,
-      search: false,
       render: (_, row) => row.ip ?? "—",
     },
     {
@@ -173,7 +158,6 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
       title: "时间",
       dataIndex: "eventTime",
       width: 170,
-      search: false,
       render: (_, row) => formatDate(row.eventTime),
     },
     {
@@ -204,14 +188,14 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
         options={search ? undefined : false}
         pagination={{ defaultPageSize: pageSize, showSizeChanger: search }}
         request={async (params) => {
-          const sequence = ++requestSequence.current;
+          const request = tableRequests.start();
           try {
             const data = await searchAuditLogs({
               pageNum: params.current ?? 1,
               pageSize: params.pageSize ?? pageSize,
               conditions: buildConditions(params, fixedConditions),
             });
-            if (sequence !== requestSequence.current) return { success: false };
+            if (!request.isCurrent()) return { success: false };
             setLoadError(null);
             return {
               data: data.result,
@@ -219,7 +203,7 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
               success: true,
             };
           } catch (err) {
-            if (sequence !== requestSequence.current) return { success: false };
+            if (!request.isCurrent()) return { success: false };
             setLoadError(err instanceof Error && err.message ? err.message : "加载日志失败");
             return { data: [], total: actionRef.current?.pageInfo?.total };
           }

@@ -1,3 +1,4 @@
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   listSessions,
   SessionListError,
@@ -7,7 +8,7 @@ import {
 import { resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Space } from "antd";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useState } from "react";
 import RevokeButton from "./RevokeButton";
 
 type ClientSessionsTableProps = {
@@ -24,13 +25,7 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
   const [rows, setRows] = useState<SessionListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [canRevoke, setCanRevoke] = useState(false);
-  const requestSequenceRef = useRef(0);
-  useEffect(
-    () => () => {
-      requestSequenceRef.current += 1;
-    },
-    [],
-  );
+  const tableRequests = useRequestSequence();
 
   return (
     <Space orientation="vertical" style={{ width: "100%" }}>
@@ -90,7 +85,7 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
           },
         ]}
         request={async ({ current = 1, pageSize = 20 }) => {
-          const sequence = ++requestSequenceRef.current;
+          const request = tableRequests.start();
           const updateCapability = props.beginCapabilityRead();
           try {
             const response = await listSessions({
@@ -101,7 +96,7 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
               pageNum: current,
               pageSize,
             });
-            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
+            if (!request.isCurrent()) return { data: [], total: 0, success: false };
             setRows(response.result);
             setError(null);
             const allowed = response.allowedActions?.revoke === true;
@@ -123,7 +118,7 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
               success: true,
             };
           } catch (cause) {
-            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
+            if (!request.isCurrent()) return { data: [], total: 0, success: false };
             setRows([]);
             setCanRevoke(false);
             updateCapability(false);

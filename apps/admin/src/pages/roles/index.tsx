@@ -1,5 +1,6 @@
 import StatusTag from "@admin/components/StatusTag";
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import RoleDetailDrawer from "@admin/pages/roles/components/RoleDetailDrawer";
 import RoleFormModal from "@admin/pages/roles/components/RoleFormModal";
 import { requestClientOptions } from "@admin/pages/roles/role-selectors";
@@ -17,21 +18,32 @@ import {
   roleTypeToString,
 } from "@iam/contracts-core";
 import { Button, Dropdown, Input, Modal, message, Select } from "antd";
-import { useRef, useState } from "react";
+import { type SetStateAction, useRef, useState } from "react";
+
+type RoleFilters = { text?: string; clientCode?: string; roleType?: RoleType; status?: RoleStatus };
 
 export default function RolesPage() {
   const actionRef = useRef<ActionType>(undefined);
+  const tableRequests = useRequestSequence();
   const statusLock = useKeyedLock<string>();
   const [formOpen, setFormOpen] = useState(false);
   const [drawerRoleCode, setDrawerRoleCode] = useState<string | null>(null);
   const [drawerEditing, setDrawerEditing] = useState(false);
   const [searchText, setSearchText] = useState("");
-  const [filters, setFilters] = useState<{
-    text?: string;
-    clientCode?: string;
-    roleType?: RoleType;
-    status?: RoleStatus;
-  }>({});
+  const [filterRequest, setFilterRequest] = useState<{ filters: RoleFilters; revision: number }>({
+    filters: {},
+    revision: 0,
+  });
+  const { filters } = filterRequest;
+
+  const applyFilters = (next: SetStateAction<RoleFilters>) => {
+    tableRequests.invalidate();
+    resetTableToFirstPage(actionRef);
+    setFilterRequest(({ filters, revision }) => ({
+      filters: typeof next === "function" ? next(filters) : next,
+      revision: revision + 1,
+    }));
+  };
 
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
 
@@ -78,41 +90,30 @@ export default function RolesPage() {
   };
 
   const columns: ProColumns<RoleVo>[] = [
-    { title: "角色编码", dataIndex: "roleCode", width: 150, search: false },
-    { title: "角色名称", dataIndex: "roleName", width: 160, search: false },
+    { title: "角色编码", dataIndex: "roleCode", width: 150 },
+    { title: "角色名称", dataIndex: "roleName", width: 160 },
     {
       title: "角色形态",
       dataIndex: "roleKind",
       width: 100,
-      search: false,
       renderText: (value: RoleKind) => roleKindToString[value],
     },
     {
       title: "角色归属",
       dataIndex: "roleType",
       width: 100,
-      search: false,
       renderText: (value: RoleType) => roleTypeToString[value],
     },
     {
       title: "所属应用",
       dataIndex: "clientCode",
       width: 180,
-      valueType: "select",
-      request: requestClientOptions,
-      fieldProps: {
-        filterOption: false,
-        placeholder: "输入应用名称或编码搜索",
-        showSearch: true,
-      },
       render: (_, row) => (row.client ? `${row.client.clientName}（${row.client.clientCode}）` : "无"),
     },
     {
       title: "状态",
       dataIndex: "status",
       width: 80,
-      valueType: "select",
-      valueEnum: Object.fromEntries(getRoleStatusOptions().map((o) => [o.value, { text: o.label }])),
       render: (_, row) => <StatusTag domain="role" status={row.status} />,
     },
     {
@@ -120,13 +121,11 @@ export default function RolesPage() {
       dataIndex: "assignmentCount",
       width: 80,
       align: "right",
-      search: false,
     },
     {
       title: "创建时间",
       dataIndex: "createTime",
       width: 170,
-      search: false,
       render: (_, row) => new Date(row.createTime).toLocaleString(),
     },
     {
@@ -182,14 +181,14 @@ export default function RolesPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
-      <ProTable<RoleVo>
+      <ProTable<RoleVo, typeof filterRequest>
         className="iam-admin-list"
         defaultSize="small"
         actionRef={actionRef}
         rowKey="roleCode"
         columns={columns}
         search={false}
-        params={filters}
+        params={filterRequest}
         headerTitle={
           <div className="iam-admin-filters">
             <Input.Search
@@ -200,9 +199,9 @@ export default function RolesPage() {
               allowClear
               onChange={(event) => {
                 setSearchText(event.target.value);
-                if (!event.target.value) setFilters((current) => ({ ...current, text: undefined }));
+                if (!event.target.value) applyFilters((current) => ({ ...current, text: undefined }));
               }}
-              onSearch={(text) => setFilters((current) => ({ ...current, text: text.trim() || undefined }))}
+              onSearch={(text) => applyFilters((current) => ({ ...current, text: text.trim() || undefined }))}
             />
             <div className="iam-admin-filter-fields">
               <ProFormSelect
@@ -216,7 +215,7 @@ export default function RolesPage() {
                   showSearch: true,
                   filterOption: false,
                   value: filters.clientCode,
-                  onChange: (clientCode) => setFilters((current) => ({ ...current, clientCode })),
+                  onChange: (clientCode) => applyFilters((current) => ({ ...current, clientCode })),
                 }}
               />
               <Select
@@ -225,7 +224,7 @@ export default function RolesPage() {
                 allowClear
                 value={filters.roleType}
                 options={roleTypeOptions}
-                onChange={(roleType) => setFilters((current) => ({ ...current, roleType }))}
+                onChange={(roleType) => applyFilters((current) => ({ ...current, roleType }))}
               />
               <Select
                 aria-label="角色状态"
@@ -233,7 +232,7 @@ export default function RolesPage() {
                 allowClear
                 value={filters.status}
                 options={getRoleStatusOptions()}
-                onChange={(status) => setFilters((current) => ({ ...current, status }))}
+                onChange={(status) => applyFilters((current) => ({ ...current, status }))}
               />
             </div>
             {Object.values(filters).some((value) => value !== undefined) && (
@@ -241,8 +240,7 @@ export default function RolesPage() {
                 type="text"
                 onClick={() => {
                   setSearchText("");
-                  resetTableToFirstPage(actionRef);
-                  setFilters({});
+                  applyFilters({});
                 }}
               >
                 重置
@@ -252,44 +250,30 @@ export default function RolesPage() {
         }
         scroll={{ x: 1240 }}
         pagination={{ defaultPageSize: 20, hideOnSinglePage: true, showSizeChanger: true }}
-        request={async (params) => {
+        request={async ({ current = 1, pageSize = 20, filters: { text, clientCode, roleType, status } }) => {
+          const request = tableRequests.start();
+          const isCurrentPageRequest = () => {
+            const page = actionRef.current?.pageInfo;
+            return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
+          };
           try {
-            const {
-              current = 1,
-              pageSize = 20,
-              text,
-              clientCode,
-              roleType,
-              status,
-            } = params as {
-              current?: number;
-              pageSize?: number;
-              text?: string;
-              clientCode?: string;
-              roleType?: RoleType;
-              status?: string | number;
-            };
-            const statusValue = status === undefined ? undefined : (Number(status) as RoleStatus);
             const data = await searchRoles({
               pageNum: current,
               pageSize,
               conditions: {
                 fuzzyConditions: text ? { text } : {},
-                exactConditions: {
-                  clientCode: clientCode || undefined,
-                  roleType,
-                  status: Number.isNaN(statusValue) ? undefined : statusValue,
-                },
+                exactConditions: { clientCode: clientCode || undefined, roleType, status },
               },
             });
+            if (!isCurrentPageRequest()) return { success: false };
             const fallback = resolveEmptyPageFallback({
               current,
               pageSize,
               total: data.total,
               itemCount: data.result.length,
             });
-            if (fallback !== null && fallback < current && actionRef.current?.pageInfo?.current === current) {
-              actionRef.current.setPageInfo?.({ current: fallback, total: data.total });
+            if (fallback !== null && fallback < current) {
+              actionRef.current?.setPageInfo?.({ current: fallback, total: data.total });
               return { data: [], total: data.total, success: false };
             }
             return {
@@ -298,6 +282,7 @@ export default function RolesPage() {
               success: true,
             };
           } catch (err) {
+            if (!isCurrentPageRequest()) return { success: false };
             handleError(err);
             return { data: [], total: 0, success: false };
           }

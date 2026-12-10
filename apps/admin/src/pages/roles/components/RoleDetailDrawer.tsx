@@ -3,6 +3,7 @@ import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import StatusTag from "@admin/components/StatusTag";
 import AuditLogTable from "@admin/features/audit/AuditLogTable";
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { roleAssignmentTargetTypeOptions } from "@admin/pages/roles/role-selectors";
 import {
   deleteRoleAssignment,
@@ -53,7 +54,7 @@ export default function RoleDetailDrawer(props: Props) {
 function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, initialEditing = false }: Props) {
   const { token } = theme.useToken();
   const assignmentActionRef = useRef<ActionType>(undefined);
-  const requestSeqRef = useRef(0);
+  const detailRequests = useRequestSequence();
   const mountedRef = useRef(false);
   const assignmentScopeLock = useKeyedLock<number>();
   const [detail, setDetail] = useState<RoleDetailVo | null>(null);
@@ -69,22 +70,22 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
   const load = useCallback(
     async (refreshFailurePrefix?: string) => {
       if (!open || !roleCode || !mountedRef.current) return;
-      const sequence = ++requestSeqRef.current;
+      const request = detailRequests.start();
       setLoading(true);
       setLoadError(null);
       try {
         const nextDetail = await getRole(roleCode);
-        if (sequence === requestSeqRef.current) setDetail(nextDetail);
+        if (request.isCurrent()) setDetail(nextDetail);
       } catch (error) {
-        if (sequence !== requestSeqRef.current) return;
+        if (!request.isCurrent()) return;
         const description = error instanceof Error ? error.message : "请稍后重试";
         if (refreshFailurePrefix) message.error(`${refreshFailurePrefix}：${description}`);
         else setLoadError(description);
       } finally {
-        if (sequence === requestSeqRef.current) setLoading(false);
+        if (request.isCurrent()) setLoading(false);
       }
     },
-    [open, roleCode],
+    [open, roleCode, detailRequests],
   );
 
   useEffect(() => {
@@ -92,9 +93,9 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
     void load();
     return () => {
       mountedRef.current = false;
-      requestSeqRef.current += 1;
+      detailRequests.invalidate();
     };
-  }, [load]);
+  }, [load, detailRequests]);
 
   const reloadAssignments = () => {
     assignmentActionRef.current?.reload();

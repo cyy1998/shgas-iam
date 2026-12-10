@@ -1,4 +1,6 @@
 import { useAccess } from "@admin/app/access";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   createDelegation,
   type DelegationSearchInput,
@@ -27,7 +29,7 @@ import {
   Tooltip,
 } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import DelegationObjectSelect from "./DelegationObjectSelect";
 import styles from "./DelegationsPage.module.less";
 
@@ -81,17 +83,16 @@ export default function DelegationsPage() {
   const hasFilters = Object.values(filterValues).some((value) => value !== undefined && value !== null && value !== "");
   const [rows, setRows] = useState<DelegationVo[]>([]);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const { active: saving, tryAcquire } = useSingleFlight();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<DelegationVo>();
   const [warning, setWarning] = useState<string>();
   const [error, setError] = useState<string>();
   const [observedAt, setObservedAt] = useState(Date.now());
   const [businessState, setBusinessState] = useState<BusinessState>();
-  const requestSequence = useRef(0);
-  const writeInFlight = useRef(false);
+  const listRequests = useRequestSequence();
   const load = useCallback(async () => {
-    const request = ++requestSequence.current;
+    const request = listRequests.start();
     const values = filterForm.getFieldsValue(true);
     const query: DelegationSearchInput = {
       ...(values.delegator ? { delegatorUsernames: [values.delegator] } : {}),
@@ -117,26 +118,26 @@ export default function DelegationsPage() {
     setError(undefined);
     try {
       const result = await searchDelegations(query);
-      if (request === requestSequence.current) {
+      if (request.isCurrent()) {
         setRows(result);
         setObservedAt(Date.now());
         setBusinessState(values.businessState);
       }
     } catch (failure) {
-      if (request === requestSequence.current) {
+      if (request.isCurrent()) {
         setError(failure instanceof Error ? failure.message : "查询失败");
         setRows([]);
       }
     } finally {
-      if (request === requestSequence.current) setLoading(false);
+      if (request.isCurrent()) setLoading(false);
     }
-  }, [filterForm]);
+  }, [filterForm, listRequests]);
   useEffect(() => {
     void load();
     return () => {
-      requestSequence.current += 1;
+      listRequests.invalidate();
     };
-  }, [load]);
+  }, [load, listRequests]);
   useEffect(() => {
     const timer = window.setInterval(() => setObservedAt(Date.now()), 60_000);
     return () => window.clearInterval(timer);
@@ -153,9 +154,8 @@ export default function DelegationsPage() {
     void load();
   };
   const changeStatus = async (row: DelegationVo, status: ClientDelegationStatus) => {
-    if (writeInFlight.current) return;
-    writeInFlight.current = true;
-    setSaving(true);
+    const release = tryAcquire();
+    if (!release) return;
     try {
       const outcome = await updateDelegation(row.id, { status });
       setWarning(undefined);
@@ -164,8 +164,7 @@ export default function DelegationsPage() {
     } catch (cause) {
       failure(cause);
     } finally {
-      writeInFlight.current = false;
-      setSaving(false);
+      release();
     }
   };
   const edit = (row?: DelegationVo) => {
@@ -180,9 +179,8 @@ export default function DelegationsPage() {
     setOpen(true);
   };
   const submit = async () => {
-    if (saving || writeInFlight.current) return;
-    writeInFlight.current = true;
-    setSaving(true);
+    const release = tryAcquire();
+    if (!release) return;
     try {
       const values = await form.validateFields().catch(() => null);
       if (!values) return;
@@ -215,8 +213,7 @@ export default function DelegationsPage() {
     } catch (cause) {
       failure(cause);
     } finally {
-      writeInFlight.current = false;
-      setSaving(false);
+      release();
     }
   };
   return (

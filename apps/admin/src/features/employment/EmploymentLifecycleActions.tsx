@@ -1,10 +1,10 @@
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import { type EmploymentVo, endEmployment, pauseEmployment, resumeEmployment } from "@admin/services/employment";
 import { EmploymentStatus } from "@iam/contracts-core";
 import type { AdminEmploymentAllowedActions } from "@iam/contracts-directory";
 import type { ButtonProps } from "antd";
 import { Button, Modal, message, Space } from "antd";
-import { useRef, useState } from "react";
 import { refreshAfterMutation } from "./internal/refresh-after-mutation";
 
 type EmploymentLifecycle = Pick<EmploymentVo, "id" | "organization" | "position" | "status">;
@@ -26,8 +26,7 @@ export default function EmploymentLifecycleActions({
   employment,
   onSuccess,
 }: Props) {
-  const resumeInFlight = useRef(false);
-  const [resuming, setResuming] = useState(false);
+  const { active: resuming, tryAcquire } = useSingleFlight();
 
   if (employment.status === EmploymentStatus.Disable) return null;
 
@@ -63,9 +62,8 @@ export default function EmploymentLifecycleActions({
   };
 
   const resume = async () => {
-    if (resumeInFlight.current) return;
-    resumeInFlight.current = true;
-    setResuming(true);
+    const release = tryAcquire();
+    if (!release) return;
     const expectedAncestorOrgCode =
       employment.organization.companyNodes.at(-1)?.orgCode ?? employment.organization.assignedOrg.orgCode;
     try {
@@ -74,8 +72,7 @@ export default function EmploymentLifecycleActions({
         "已按有效期处理恢复，请查看任职状态。责任任命须单独恢复。",
       );
     } finally {
-      resumeInFlight.current = false;
-      setResuming(false);
+      release();
     }
   };
 

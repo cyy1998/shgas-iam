@@ -1,4 +1,5 @@
 import { useOrganizationResponsibilityTypes } from "@admin/features/organization-responsibility/useOrganizationResponsibilityTypes";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   type ClientAdmissionDetail,
   type ClientAdmissionPolicy,
@@ -65,9 +66,9 @@ export function ClientAdmissionSettings({
   const [result, setResult] = useState<ClientAdmissionPreview>();
   const [operationNotice, setOperationNotice] = useState<string>();
   const [invalidCondition, setInvalidCondition] = useState(false);
-  const searchRequest = useRef(0);
+  const userSearchRequests = useRequestSequence();
   const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const loadRequest = useRef(0);
+  const detailRequests = useRequestSequence();
   const mounted = useRef(false);
 
   const receivePolicy = useCallback((value: ClientAdmissionPolicy, preserveDraft: boolean) => {
@@ -82,37 +83,37 @@ export function ClientAdmissionSettings({
   const load = useCallback(
     async (preserveDraft = false) => {
       if (!mounted.current) return;
-      const request = ++loadRequest.current;
+      const request = detailRequests.start();
       setAllowedActions(undefined);
       try {
         const detail = await clientAdmissionService.detail(clientCode);
-        if (request !== loadRequest.current) return;
+        if (!request.isCurrent()) return;
         receivePolicy(detail, preserveDraft);
         setAllowedActions(detail.allowedActions);
         setLoadFailed(false);
       } catch {
-        if (request === loadRequest.current) setLoadFailed(true);
+        if (request.isCurrent()) setLoadFailed(true);
       }
     },
-    [clientCode, receivePolicy],
+    [clientCode, detailRequests, receivePolicy],
   );
   useEffect(() => {
     mounted.current = true;
     void load();
     return () => {
       mounted.current = false;
-      loadRequest.current++;
-      searchRequest.current++;
+      detailRequests.invalidate();
+      userSearchRequests.invalidate();
       clearTimeout(searchTimer.current);
     };
-  }, [load]);
+  }, [load, detailRequests, userSearchRequests]);
 
   const filter = writeFilter(draft, userScope);
   const dirty = filter === undefined ? draft !== savedDraft : JSON.stringify(filter) !== JSON.stringify(policy?.filter);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   function findUsers(text: string) {
-    const request = ++searchRequest.current;
+    const request = userSearchRequests.start();
     clearTimeout(searchTimer.current);
     const keyword = text.trim();
     setSearchKeyword(keyword);
@@ -128,12 +129,12 @@ export function ClientAdmissionSettings({
           pageSize: 20,
           conditions: { fuzzyConditions: { text: keyword }, exactConditions: {} },
         });
-        if (request !== searchRequest.current) return;
+        if (!request.isCurrent()) return;
         setOptions(response.result.map(({ id, username, name }) => ({ value: id, label: `${name} (${username})` })));
       } catch {
-        if (request === searchRequest.current) message.error("用户搜索失败，请重试。");
+        if (request.isCurrent()) message.error("用户搜索失败，请重试。");
       } finally {
-        if (request === searchRequest.current) setSearching(false);
+        if (request.isCurrent()) setSearching(false);
       }
     }, 300);
   }

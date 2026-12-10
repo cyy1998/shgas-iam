@@ -1,3 +1,4 @@
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import ClientSessionsTable from "@admin/pages/sessions/components/ClientSessionsTable";
 import RevokeButton from "@admin/pages/sessions/components/RevokeButton";
 import UserSummary from "@admin/pages/sessions/components/UserSummary";
@@ -73,27 +74,25 @@ function renderOrigin(session: SessionListItem) {
 export default function SessionsPage() {
   const actionRef = useRef<ActionType>(undefined);
   const clientActionRef = useRef<ActionType>(undefined);
-  const requestSequenceRef = useRef(0);
+  const tableRequests = useRequestSequence();
   const [filterUserId, setFilterUserId] = useState<number>();
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<SessionListErrorKindValue | null>(null);
   const [sessionRows, setSessionRows] = useState<SessionListItem[]>([]);
   const [revokingTarget, setRevokingTarget] = useState<string | null>(null);
   const [canRevoke, setCanRevoke] = useState(false);
-  const capabilityRequestRef = useRef(0);
+  const capabilityRequests = useRequestSequence();
   const beginCapabilityRead = useCallback(() => {
-    const sequence = ++capabilityRequestRef.current;
+    const request = capabilityRequests.start();
     return (allowed: boolean) => {
-      if (sequence === capabilityRequestRef.current) setCanRevoke(allowed);
+      if (request.isCurrent()) setCanRevoke(allowed);
     };
-  }, []);
+  }, [capabilityRequests]);
   const [unfinished, setUnfinished] = useState<NonNullable<SessionRevokeResult["result"]["batch"]>["unfinished"]>([]);
   const refreshTimerRef = useRef<number | null>(null);
 
   useEffect(
     () => () => {
-      requestSequenceRef.current += 1;
-      capabilityRequestRef.current += 1;
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
@@ -222,7 +221,6 @@ export default function SessionsPage() {
       title: "用户",
       key: "user",
       width: 160,
-      search: false,
       render: (_, session) => (
         <UserSummary
           accountStatus={session.user.accountStatus}
@@ -235,35 +233,30 @@ export default function SessionsPage() {
       title: "登录方式",
       dataIndex: "authMethods",
       width: 110,
-      search: false,
       render: (_, session) => session.authMethods.map((method) => authMethodDisplay[method]).join("、"),
     },
     {
       title: "登录时间",
       dataIndex: "authTime",
       width: 180,
-      search: false,
       render: (_, session) => new Date(session.authTime).toLocaleString(),
     },
     {
       title: "过期时间",
       dataIndex: "expiresAt",
       width: 180,
-      search: false,
       render: (_, session) => new Date(session.expiresAt).toLocaleString(),
     },
     {
       title: "登录来源",
       key: "origin",
       width: 220,
-      search: false,
       render: (_, session) => renderOrigin(session),
     },
     {
       title: "标记",
       key: "flags",
       width: 150,
-      search: false,
       render: (_, session) => (
         <Space wrap>
           {session.isCurrentSession ? <Tag>当前会话</Tag> : null}
@@ -276,7 +269,6 @@ export default function SessionsPage() {
       fixed: "right",
       key: "actions",
       width: 160,
-      search: false,
       render: (_, session) => (
         <Space orientation="vertical" align="start" size={0}>
           <Button
@@ -374,7 +366,7 @@ export default function SessionsPage() {
                 value: filterUserId,
                 onChange: (userId) => {
                   if (userId === filterUserId) return;
-                  requestSequenceRef.current += 1;
+                  tableRequests.invalidate();
                   resetTableToFirstPage(actionRef);
                   setFilterUserId(userId);
                 },
@@ -412,7 +404,7 @@ export default function SessionsPage() {
           showSizeChanger: true,
         }}
         request={async (params) => {
-          const sequence = ++requestSequenceRef.current;
+          const request = tableRequests.start();
           const updateCapability = beginCapabilityRead();
           const {
             current = 1,
@@ -432,7 +424,7 @@ export default function SessionsPage() {
               pageNum: current,
               pageSize,
             });
-            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
+            if (!request.isCurrent()) return { data: [], total: 0, success: false };
             setLoadError(null);
             updateCapability(response.allowedActions?.revoke === true);
             setSessionRows(response.result);
@@ -452,7 +444,7 @@ export default function SessionsPage() {
               success: true,
             };
           } catch (error) {
-            if (sequence !== requestSequenceRef.current) return { data: [], total: 0, success: false };
+            if (!request.isCurrent()) return { data: [], total: 0, success: false };
             updateCapability(false);
             setLoadError(error instanceof SessionListError ? error.kind : SessionListErrorKind.RequestFailed);
             setSessionRows([]);

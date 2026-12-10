@@ -1,3 +1,4 @@
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   type DelegationSelectorInput,
   selectDelegationClients,
@@ -27,11 +28,11 @@ export default function DelegationObjectSelect({
   const [options, setOptions] = useState<{ value: string | number; label: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const sequence = useRef(0);
+  const optionRequests = useRequestSequence();
   const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const load = useCallback(
     async (search?: string) => {
-      const request = ++sequence.current;
+      const request = optionRequests.start();
       setLoading(true);
       setFailed(false);
       try {
@@ -50,25 +51,25 @@ export default function DelegationObjectSelect({
                   value: row.orgCode,
                   label: `${row.orgName}（${row.orgCode}）`,
                 }));
-        if (request === sequence.current) setOptions(result);
+        if (request.isCurrent()) setOptions(result);
       } catch {
-        if (request === sequence.current) {
+        if (request.isCurrent()) {
           setOptions([]);
           setFailed(true);
         }
       } finally {
-        if (request === sequence.current) setLoading(false);
+        if (request.isCurrent()) setLoading(false);
       }
     },
-    [kind, purpose],
+    [kind, optionRequests, purpose],
   );
   useEffect(() => {
     void load();
     return () => {
-      sequence.current += 1;
+      optionRequests.invalidate();
       clearTimeout(searchTimer.current);
     };
-  }, [load]);
+  }, [load, optionRequests]);
   return (
     <Select
       id={id}
@@ -80,7 +81,7 @@ export default function DelegationObjectSelect({
       showSearch={{
         filterOption: false,
         onSearch: (text) => {
-          sequence.current += 1;
+          optionRequests.invalidate();
           clearTimeout(searchTimer.current);
           setLoading(true);
           searchTimer.current = setTimeout(() => void load(text), 300);

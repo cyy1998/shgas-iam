@@ -1,13 +1,13 @@
 import { globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
-import baseConfig, { domTestOptions } from "./vitest.shared";
+import baseConfig, { domTestOptions } from "./vitest.shared.ts";
 
 const sharedExclude = baseConfig.test?.exclude ?? [];
 const domPattern = "src/**/__tests__/**/*.dom.test.{ts,tsx}";
 const isolatedDomPattern = /\bvi\.(?:mock|doMock|stubEnv|stubGlobal|resetModules)\s*\(/;
-const isolatedDomFiles = globSync(domPattern, { cwd: __dirname }).filter((file) =>
-  isolatedDomPattern.test(readFileSync(resolve(__dirname, file), "utf8")),
+const isolatedDomFiles = globSync(domPattern, { cwd: import.meta.dirname }).filter((file) =>
+  isolatedDomPattern.test(readFileSync(resolve(import.meta.dirname, file), "utf8")),
 );
 
 export default defineConfig({

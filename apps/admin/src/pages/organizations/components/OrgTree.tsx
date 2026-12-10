@@ -1,5 +1,7 @@
 import { adminTheme } from "@admin/app/theme";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import type { OrganizationChildrenPage, OrganizationTreeNode } from "@admin/services/organization";
+import type { RequestToken } from "@admin/utils/request-sequence";
 import { getOrganizationStatusOptions } from "@iam/contracts-core";
 import { Alert, Badge, Button, Empty, message, Spin, Tree } from "antd";
 import type { DataNode } from "antd/es/tree";
@@ -85,7 +87,8 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
   const [levels, setLevels] = useState<ReadonlyMap<string | null, Level>>(() => new Map());
   const levelsRef = useRef(levels);
   const previousLevelsRef = useRef(levels);
-  const generationRef = useRef(0);
+  const treeRequests = useRequestSequence();
+  const currentGeneration = useRef<RequestToken>(undefined);
   const lastReloadSeqRef = useRef<number | null>(null);
   const pendingPages = useRef(new Map<string, Promise<Level | undefined>>());
   const [loading, setLoading] = useState(true);
@@ -94,8 +97,8 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
   const [loadingMoreKeys, setLoadingMoreKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const loadPage = useCallback(
-    async (parentOrgCode: string | null, pageNum: number, generation: number) => {
-      if (generation !== generationRef.current) return;
+    async (parentOrgCode: string | null, pageNum: number, generation: RequestToken) => {
+      if (!generation.isCurrent()) return;
       const level = levelsRef.current.get(parentOrgCode);
       if (level && level.pageNum >= pageNum) return level;
       const key = loadMoreKey(parentOrgCode, pageNum);
@@ -103,7 +106,7 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
       if (pending) return pending;
 
       const request = loadChildrenPage(parentOrgCode, pageNum).then((page) => {
-        if (generation !== generationRef.current) return;
+        if (!generation.isCurrent()) return;
         const next = appendPageAt(levelsRef.current.get(parentOrgCode), page);
         levelsRef.current = new Map(levelsRef.current).set(parentOrgCode, next);
         setLevels(levelsRef.current);
@@ -113,14 +116,14 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
       try {
         return await request;
       } finally {
-        if (generation === generationRef.current) pendingPages.current.delete(key);
+        if (generation.isCurrent()) pendingPages.current.delete(key);
       }
     },
     [loadChildrenPage],
   );
 
   const restoreLevel = useCallback(
-    async (parentOrgCode: string | null, generation: number) => {
+    async (parentOrgCode: string | null, generation: RequestToken) => {
       const lastPage = previousLevelsRef.current.get(parentOrgCode)?.pageNum ?? 1;
       let level = await loadPage(parentOrgCode, 1, generation);
       while (level && level.remaining > 0 && level.pageNum < lastPage) {
@@ -131,7 +134,8 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
   );
 
   const reloadRoots = useCallback(async () => {
-    const generation = ++generationRef.current;
+    const generation = treeRequests.start();
+    currentGeneration.current = generation;
     if (levelsRef.current.size > 0) previousLevelsRef.current = levelsRef.current;
     levelsRef.current = new Map();
     pendingPages.current.clear();
@@ -142,14 +146,14 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
     try {
       await restoreLevel(null, generation);
     } catch (err) {
-      if (generation !== generationRef.current) return;
+      if (!generation.isCurrent()) return;
       const error = err instanceof Error ? err.message : "加载组织树失败";
       setRootError(error);
       message.error(error);
     } finally {
-      if (generation === generationRef.current) setLoading(false);
+      if (generation.isCurrent()) setLoading(false);
     }
-  }, [restoreLevel]);
+  }, [restoreLevel, treeRequests]);
 
   useEffect(() => {
     if (lastReloadSeqRef.current === reloadSeq) return;
@@ -157,15 +161,16 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
     void reloadRoots();
     return () => {
       lastReloadSeqRef.current = null;
-      generationRef.current += 1;
+      treeRequests.invalidate();
     };
-  }, [reloadRoots, reloadSeq]);
+  }, [reloadRoots, reloadSeq, treeRequests]);
 
   useEffect(() => {
     if (loading || rootError || !selectedPath?.length) return;
-    const generation = generationRef.current;
+    const generation = currentGeneration.current;
+    if (!generation) return;
     let cancelled = false;
-    const isCurrent = () => !cancelled && generation === generationRef.current;
+    const isCurrent = () => !cancelled && generation.isCurrent();
 
     const findInLevel = async (parent: string | null, codes: readonly string[]) => {
       let level = levelsRef.current.get(parent) ?? (await loadPage(parent, 1, generation));
@@ -200,27 +205,29 @@ export default function OrgTree({ loadChildrenPage, selectedKey, selectedPath, o
 
   const onLoadData = async ({ item }: TreeDataNode) => {
     if (item.kind !== "organization") return;
-    const generation = generationRef.current;
+    const generation = currentGeneration.current;
+    if (!generation) return;
     try {
       await restoreLevel(item.orgCode, generation);
     } catch (err) {
-      if (generation !== generationRef.current) return;
+      if (!generation.isCurrent()) return;
       setExpandedKeys((keys) => keys.filter((key) => key !== item.orgCode));
       message.error(err instanceof Error ? err.message : "加载下级组织失败");
     }
   };
 
   const handleLoadMore = async (parentOrgCode: string | null, nextPage: number) => {
-    const generation = generationRef.current;
+    const generation = currentGeneration.current;
+    if (!generation) return;
     const key = loadMoreKey(parentOrgCode, nextPage);
     if (pendingPages.current.has(key)) return;
     setLoadingMoreKeys((keys) => new Set(keys).add(key));
     try {
       await loadPage(parentOrgCode, nextPage, generation);
     } catch (err) {
-      if (generation === generationRef.current) message.error(err instanceof Error ? err.message : "加载更多组织失败");
+      if (generation.isCurrent()) message.error(err instanceof Error ? err.message : "加载更多组织失败");
     } finally {
-      if (generation === generationRef.current) {
+      if (generation.isCurrent()) {
         setLoadingMoreKeys((keys) => {
           const next = new Set(keys);
           next.delete(key);

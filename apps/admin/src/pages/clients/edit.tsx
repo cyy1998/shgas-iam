@@ -1,4 +1,5 @@
 import StatusTag from "@admin/components/StatusTag";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { ClientAdmissionSettings } from "@admin/pages/clients/ClientAdmissionSettings";
 import { ClientSsoSettings } from "@admin/pages/clients/ClientSsoPage";
 import BasicSettings from "@admin/pages/clients/components/BasicSettings";
@@ -43,41 +44,41 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
   const [refreshState, setRefreshState] = useState<"idle" | "refreshing" | "error" | "retrying">("idle");
   const deleted = useRef(false);
   const mounted = useRef(false);
-  const requestSeqRef = useRef(0);
+  const clientRequests = useRequestSequence();
 
   const loadClient = useCallback(async () => {
     if (!mounted.current) return;
-    const requestId = ++requestSeqRef.current;
+    const request = clientRequests.start();
     setLoadState({ status: "loading" });
     setRefreshState("idle");
     try {
       const client = await getClient(clientCode);
-      if (requestId !== requestSeqRef.current) return;
+      if (!request.isCurrent()) return;
       setLoadState({ status: "ready", client });
     } catch (error) {
-      if (requestId !== requestSeqRef.current) return;
+      if (!request.isCurrent()) return;
       setLoadState({
         status:
           error instanceof ClientDetailError && error.kind === ClientDetailErrorKind.NotFound ? "not-found" : "error",
       });
     }
-  }, [clientCode]);
+  }, [clientCode, clientRequests]);
 
   const refreshClient = useCallback(
     async (retry = false) => {
       if (!mounted.current) return;
-      const requestId = ++requestSeqRef.current;
+      const request = clientRequests.start();
       setRefreshState(retry ? "retrying" : "refreshing");
       try {
         const client = await getClient(clientCode);
-        if (requestId !== requestSeqRef.current) return;
+        if (!request.isCurrent()) return;
         setLoadState({ status: "ready", client });
         setRefreshState("idle");
       } catch {
-        if (requestId === requestSeqRef.current) setRefreshState("error");
+        if (request.isCurrent()) setRefreshState("error");
       }
     },
-    [clientCode],
+    [clientCode, clientRequests],
   );
 
   useEffect(() => {
@@ -86,9 +87,9 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
     void loadClient();
     return () => {
       mounted.current = false;
-      requestSeqRef.current += 1;
+      clientRequests.invalidate();
     };
-  }, [loadClient]);
+  }, [loadClient, clientRequests]);
 
   useEffect(() => {
     const requested = new URLSearchParams(location.search).get("section");

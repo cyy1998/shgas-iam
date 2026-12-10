@@ -105,51 +105,35 @@ export default function EmploymentsPage() {
       dataIndex: "userText",
       render: (_, r) => formatUser(r),
       width: 160,
-      fieldProps: { placeholder: "工号或姓名", maxLength: 128 },
-    },
-    {
-      title: "组织",
-      dataIndex: "organizationOrgCode",
-      hideInTable: true,
-      formItemRender: () => <OrganizationTreeSelector placeholder="请选择组织范围" />,
     },
     {
       title: "组织路径",
       dataIndex: ["organization", "assignedOrg", "orgName"],
       width: 260,
-      search: false,
       render: (_, r) => formatOrgPath(r),
     },
     {
       title: "岗位",
       dataIndex: ["position", "posName"],
       width: 140,
-      search: false,
       render: (_, r) => formatPosition(r),
     },
     {
       title: "主岗",
       dataIndex: "isPrimary",
       width: 80,
-      valueEnum: {
-        true: { text: "是" },
-        false: { text: "否" },
-      },
       render: (_, r) => (r.isPrimary ? <Tag>主岗</Tag> : null),
     },
     {
       title: "状态",
       dataIndex: "status",
       width: 100,
-      valueType: "select",
-      valueEnum: Object.fromEntries(getEmploymentStatusOptions().map((o) => [o.value, { text: o.label }])),
       render: (_, r) => <StatusTag domain="employment" status={r.status} />,
     },
     {
       title: "任职有效期",
       dataIndex: "startTime",
       width: 200,
-      search: false,
       render: (_, r) => (
         <span>
           {r.startTime ?? "—"}

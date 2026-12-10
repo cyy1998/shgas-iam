@@ -1,4 +1,5 @@
-import { useKeyedLock } from "@admin/hooks/useKeyedLock";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   type ClientSsoDetail,
   ClientSsoMutationRejectedError,
@@ -57,12 +58,11 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   const dirtyFieldsRef = useRef<Set<keyof FormValues> | null>(null);
   if (dirtyFieldsRef.current === null) dirtyFieldsRef.current = new Set();
   const dirtyFields = dirtyFieldsRef.current;
-  const operationLock = useKeyedLock<"sso-operation">();
-  const busy = operationLock.isLocked("sso-operation");
+  const { active: busy, tryAcquire } = useSingleFlight();
   const [refreshing, setRefreshing] = useState(false);
   const [secret, setSecret] = useState<ClientSsoSecret>();
-  const secretRequestRef = useRef(0);
-  const detailRequestRef = useRef(0);
+  const secretRequests = useRequestSequence();
+  const detailRequests = useRequestSequence();
   const mounted = useRef(false);
   const [form] = Form.useForm<FormValues>();
   const protocol = Form.useWatch("protocol", form);
@@ -72,13 +72,13 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   const refresh = useCallback(
     async (savedFields: (keyof FormValues)[] = []) => {
       if (!mounted.current) return;
-      const requestId = ++detailRequestRef.current;
-      secretRequestRef.current += 1;
+      const request = detailRequests.start();
+      secretRequests.invalidate();
       setSecret(undefined);
       setRefreshing(true);
       try {
         const value = await clientSsoService.detail(clientCode);
-        if (requestId !== detailRequestRef.current) return;
+        if (!request.isCurrent()) return;
         setClient(value);
         for (const field of savedFields) dirtyFields.delete(field);
         setDirty(dirtyFields.size > 0);
@@ -103,22 +103,22 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         for (const field of dirtyFields) delete refreshed[field];
         form.setFieldsValue(refreshed);
       } catch {
-        if (requestId === detailRequestRef.current) setError(true);
+        if (request.isCurrent()) setError(true);
       } finally {
-        if (requestId === detailRequestRef.current) setRefreshing(false);
+        if (request.isCurrent()) setRefreshing(false);
       }
     },
-    [clientCode, dirtyFields, form],
+    [clientCode, detailRequests, dirtyFields, form, secretRequests],
   );
   useEffect(() => {
     mounted.current = true;
     void refresh();
     return () => {
       mounted.current = false;
-      detailRequestRef.current += 1;
-      secretRequestRef.current += 1;
+      detailRequests.invalidate();
+      secretRequests.invalidate();
     };
-  }, [refresh]);
+  }, [refresh, detailRequests, secretRequests]);
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
@@ -127,7 +127,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
     savedFields: (keyof FormValues)[] = [],
   ) {
     if (refreshing || !mounted.current) return;
-    const release = operationLock.tryAcquire("sso-operation");
+    const release = tryAcquire();
     if (!release) return;
     setSecret(undefined);
     setOperationNotice(undefined);
@@ -151,18 +151,18 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
 
   async function readSecret() {
     if (refreshing || !mounted.current) return;
-    const release = operationLock.tryAcquire("sso-operation");
+    const release = tryAcquire();
     if (!release) return;
-    const requestId = ++secretRequestRef.current;
+    const request = secretRequests.start();
     setSecret(undefined);
     setOperationNotice(undefined);
     try {
       const current = await clientSsoService.readSecret(clientCode);
-      if (requestId !== secretRequestRef.current) return;
+      if (!request.isCurrent()) return;
       setSecret(current);
       message.success(current ? "已审计并读取当前 Secret" : "当前没有 SSO Secret");
     } catch (failure) {
-      if (requestId !== secretRequestRef.current) return;
+      if (!request.isCurrent()) return;
       setOperationNotice(
         failure instanceof ClientSsoSecretReadError ? failure.message : "当前 Secret 未取得，请主动重新读取。",
       );

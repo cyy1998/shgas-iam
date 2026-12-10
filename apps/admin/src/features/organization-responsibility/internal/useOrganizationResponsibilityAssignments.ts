@@ -1,4 +1,5 @@
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   endOrganizationResponsibilityAssignment,
   getOrganizationResponsibilityAssignment,
@@ -74,12 +75,11 @@ export function useOrganizationResponsibilityAssignments(host: AssignmentHost) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detail, setDetail] = useState<OrganizationResponsibilityAssignmentView | null>(null);
-  const [lifecycleLoading, setLifecycleLoading] = useState(false);
+  const { active: lifecycleLoading, tryAcquire } = useSingleFlight();
   const [auditRevision, setAuditRevision] = useState(0);
   const listRequests = useRequestSequence();
   const detailRequests = useRequestSequence();
   const activeDetailIdRef = useRef<number | null>(null);
-  const lifecycleInFlightRef = useRef(false);
 
   const loadPage = useCallback(
     async (
@@ -247,11 +247,11 @@ export function useOrganizationResponsibilityAssignments(host: AssignmentHost) {
   };
 
   const runLifecycleCommand = async (command: OrganizationResponsibilityAssignmentLifecycleCommand) => {
-    if (detail === null || detail.id !== activeDetailIdRef.current || lifecycleInFlightRef.current) return;
+    if (detail === null || detail.id !== activeDetailIdRef.current) return;
+    const release = tryAcquire();
+    if (!release) return;
     const assignmentId = detail.id;
     const handler = lifecycleCommandHandlers[command];
-    lifecycleInFlightRef.current = true;
-    setLifecycleLoading(true);
     try {
       const outcome = await handler.mutate({ id: assignmentId });
       if (outcome.changed) message.success(handler.successMessage);
@@ -266,8 +266,7 @@ export function useOrganizationResponsibilityAssignments(host: AssignmentHost) {
           ? loadDetail(assignmentId, { allowOutOfScope: true, preserveCurrent: true })
           : undefined,
       ]);
-      lifecycleInFlightRef.current = false;
-      setLifecycleLoading(false);
+      release();
     }
   };
 

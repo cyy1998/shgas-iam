@@ -27,8 +27,8 @@ export const domTestOptions = {
 export default defineConfig({
   resolve: {
     alias: {
-      "@admin": resolve(__dirname, "src"),
-      "~admin": __dirname,
+      "@admin": resolve(import.meta.dirname, "src"),
+      "~admin": import.meta.dirname,
     },
   },
   test: {

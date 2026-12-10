@@ -11,6 +11,7 @@ import EmploymentPrimaryActions from "@admin/features/employment/EmploymentPrima
 import TransferModal from "@admin/features/employment/TransferModal";
 import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import { resignUser } from "@admin/services/employment";
 import {
   deleteUser,
@@ -90,8 +91,7 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
   const [loadError, setLoadError] = useState<{ title: string; description: string }>();
   const detailRequests = useRequestSequence();
   const mountedRef = useRef(false);
-  const statusInFlight = useRef(false);
-  const [changingStatus, setChangingStatus] = useState(false);
+  const { active: changingStatus, tryAcquire } = useSingleFlight();
   const [employmentFormOpen, setEmploymentFormOpen] = useState(false);
   const [transferEmployment, setTransferEmployment] = useState<EmploymentRow | null>(null);
   const [showEndedEmployments, setShowEndedEmployments] = useState(false);
@@ -254,9 +254,9 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
   };
 
   const onStatusChange = async (status: UserStatus) => {
-    if (!detail || statusInFlight.current) return;
-    statusInFlight.current = true;
-    setChangingStatus(true);
+    if (!detail) return;
+    const release = tryAcquire();
+    if (!release) return;
     try {
       try {
         const outcome = await updateUserStatus(detail.username, status);
@@ -268,8 +268,7 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
       }
       await refresh();
     } finally {
-      statusInFlight.current = false;
-      if (mountedRef.current) setChangingStatus(false);
+      release();
     }
   };
 

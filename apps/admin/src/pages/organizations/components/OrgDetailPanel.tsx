@@ -3,6 +3,7 @@ import AuthorizationActionButton from "@admin/components/AuthorizationActionButt
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
 import StatusTag from "@admin/components/StatusTag";
 import CustomAttributeDetails from "@admin/features/custom-attributes/CustomAttributeDetails";
+import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   deleteOrganization,
   type OrganizationChildrenPage,
@@ -14,7 +15,6 @@ import { LoadingOutlined } from "@ant-design/icons";
 import { getOrganizationStatusOptions, OrganizationStatus } from "@iam/contracts-core";
 import { Alert, Button, Empty, Modal, message, Space, Spin, Table, Tabs } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useRef, useState } from "react";
 import styles from "../OrganizationsPage.module.less";
 import OrganizationResponsibilityAssignmentsPanel from "./OrganizationResponsibilityAssignmentsPanel";
 
@@ -71,8 +71,7 @@ export default function OrgDetailPanel({
   onDeleted,
 }: Props) {
   const access = useAccess();
-  const [statusLoading, setStatusLoading] = useState(false);
-  const statusInFlightRef = useRef(false);
+  const { active: statusLoading, tryAcquire } = useSingleFlight();
   if (!detail) {
     return (
       <div style={{ padding: "40px 16px" }}>
@@ -107,11 +106,10 @@ export default function OrgDetailPanel({
   const actionsDisabled = loading || statusLoading || (selectedCode !== undefined && detail.orgCode !== selectedCode);
 
   const onStatusChange = async ({ value: status, label }: ReturnType<typeof getOrganizationStatusOptions>[number]) => {
-    if (actionsDisabled || statusInFlightRef.current) return;
+    if (actionsDisabled) return;
     const mutate = async () => {
-      if (statusInFlightRef.current) return;
-      statusInFlightRef.current = true;
-      setStatusLoading(true);
+      const release = tryAcquire();
+      if (!release) return;
       try {
         const outcome = await updateOrganizationStatus(detail.orgCode, status);
         message.success(outcome.changed ? "状态已更新" : "无需修改");
@@ -119,8 +117,7 @@ export default function OrgDetailPanel({
       } catch (err) {
         handleError(err);
       } finally {
-        statusInFlightRef.current = false;
-        setStatusLoading(false);
+        release();
       }
     };
     if (status === OrganizationStatus.Enable) {
