@@ -1,4 +1,4 @@
-import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
+import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
 import OrganizationResponsibilityAssignmentsPage from "@admin/pages/organization-responsibilities/OrganizationResponsibilityAssignmentsPage";
 import OrganizationResponsibilityTypeCatalogPage from "@admin/pages/organization-responsibilities/OrganizationResponsibilityTypeCatalogPage";
 import {

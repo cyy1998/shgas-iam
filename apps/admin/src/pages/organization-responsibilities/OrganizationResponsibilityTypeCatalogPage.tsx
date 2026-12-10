@@ -1,5 +1,5 @@
-import { useAccess } from "@admin/admin-access";
-import { useOrganizationResponsibilityTypes } from "@admin/components/organization-responsibility/useOrganizationResponsibilityTypes";
+import { useAccess } from "@admin/app/access";
+import { useOrganizationResponsibilityTypes } from "@admin/features/organization-responsibility/useOrganizationResponsibilityTypes";
 import {
   createOrganizationResponsibilityType,
   type OrganizationResponsibilityTypeUpdateInput,

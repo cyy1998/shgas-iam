@@ -1,6 +1,6 @@
-import CustomAttributeFields from "@admin/components/custom-attributes/CustomAttributeFields";
-import { getCustomAttributeFormPatch } from "@admin/components/custom-attributes/custom-attribute-form";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
+import CustomAttributeFields from "@admin/features/custom-attributes/CustomAttributeFields";
+import { getCustomAttributeFormPatch } from "@admin/features/custom-attributes/custom-attribute-form";
 import type { UserDetailVo, updateUser } from "@admin/services/user";
 import { ProForm } from "@ant-design/pro-components";
 import { Button, ConfigProvider, Form, message, Space } from "antd";

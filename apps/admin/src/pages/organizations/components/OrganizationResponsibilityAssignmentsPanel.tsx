@@ -1,4 +1,4 @@
-import OrganizationResponsibilityAssignmentModule from "@admin/components/organization-responsibility/OrganizationResponsibilityAssignmentModule";
+import OrganizationResponsibilityAssignmentModule from "@admin/features/organization-responsibility/OrganizationResponsibilityAssignmentModule";
 
 export default function OrganizationResponsibilityAssignmentsPanel({ orgCode }: { orgCode: string }) {
   return (

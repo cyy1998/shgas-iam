@@ -1,5 +1,5 @@
+import { SsoProvider } from "@sso/app/session/SsoProvider";
 import { portalBase } from "@sso/constants/paths";
-import { SsoProvider } from "@sso/models/sso";
 import { type RenderOptions, render as testingLibraryRender } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConfigProvider } from "antd";

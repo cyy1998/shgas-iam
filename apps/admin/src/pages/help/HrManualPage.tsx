@@ -1,4 +1,4 @@
-import { HR_MANUAL_PATH } from "@admin/admin-route-registry";
+import { HR_MANUAL_PATH } from "@admin/app/route-registry";
 import { ArrowLeftOutlined, ArrowRightOutlined } from "@ant-design/icons";
 import { Image } from "antd";
 import { useEffect, useRef } from "react";

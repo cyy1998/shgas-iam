@@ -1,7 +1,8 @@
-import { useAccess } from "@admin/admin-access";
-import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
-import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
+import { useAccess } from "@admin/app/access";
 import StatusTag from "@admin/components/StatusTag";
+import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
+import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
 import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
@@ -52,14 +53,8 @@ function formatPosition(row: EmploymentVo) {
 export default function EmploymentsPage() {
   const access = useAccess();
   const actionRef = useRef<ActionType>(undefined);
-  const tableRequestIdRef = useRef(0);
+  const tableRequests = useRequestSequence();
 
-  useEffect(
-    () => () => {
-      tableRequestIdRef.current += 1;
-    },
-    [],
-  );
   const [searchText, setSearchText] = useState("");
   const [filterRequest, setFilterRequest] = useState<{ filters: EmploymentFilters; revision: number }>({
     filters: {},
@@ -69,7 +64,7 @@ export default function EmploymentsPage() {
   const [loadError, setLoadError] = useState<string>();
 
   const applyFilters = (next: SetStateAction<EmploymentFilters>) => {
-    tableRequestIdRef.current += 1;
+    tableRequests.invalidate();
     resetTableToFirstPage(actionRef);
     setFilterRequest(({ filters, revision }) => ({
       filters: typeof next === "function" ? next(filters) : next,
@@ -268,10 +263,10 @@ export default function EmploymentsPage() {
           pageSize = 20,
           filters: { userText: text, status, isPrimary, organizationOrgCode },
         }) => {
-          const requestId = ++tableRequestIdRef.current;
-          const isLatestRequest = () => {
+          const request = tableRequests.start();
+          const isCurrentPageRequest = () => {
             const page = actionRef.current?.pageInfo;
-            return requestId === tableRequestIdRef.current && page?.current === current && page.pageSize === pageSize;
+            return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
           };
           try {
             const data = await searchEmployments({
@@ -288,7 +283,7 @@ export default function EmploymentsPage() {
                 },
               },
             });
-            if (!isLatestRequest()) return { success: false };
+            if (!isCurrentPageRequest()) return { success: false };
             const lastPage = resolveEmptyPageFallback({
               current,
               pageSize,
@@ -306,7 +301,7 @@ export default function EmploymentsPage() {
               success: true,
             };
           } catch (err) {
-            if (!isLatestRequest()) return { success: false };
+            if (!isCurrentPageRequest()) return { success: false };
             setLoadError(err instanceof Error ? err.message : "请稍后重试");
             return { data: [], total: 0, success: false };
           }

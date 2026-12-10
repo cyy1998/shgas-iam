@@ -1,4 +1,4 @@
-import { adminRoutes } from "@admin/routes";
+import { adminRoutes } from "@admin/app/routes";
 import { restoreLoginRedirectState } from "@admin/utils/auth";
 import { cleanup, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

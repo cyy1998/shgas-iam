@@ -1,15 +1,16 @@
-import { useAccess } from "@admin/admin-access";
+import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
-import EmploymentLifecycleActions from "@admin/components/employment/EmploymentLifecycleActions";
-import EmploymentPrimaryActions from "@admin/components/employment/EmploymentPrimaryActions";
-import TransferModal from "@admin/components/employment/TransferModal";
-import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import StatusTag from "@admin/components/StatusTag";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
+import EmploymentLifecycleActions from "@admin/features/employment/EmploymentLifecycleActions";
+import EmploymentPrimaryActions from "@admin/features/employment/EmploymentPrimaryActions";
+import TransferModal from "@admin/features/employment/TransferModal";
+import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { resignUser } from "@admin/services/employment";
 import {
   deleteUser,
@@ -87,7 +88,7 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
   const [detail, setDetail] = useState<UserDetailVo | null>(null);
   const [loading, setLoading] = useState(open && username !== null);
   const [loadError, setLoadError] = useState<{ title: string; description: string }>();
-  const detailRequestIdRef = useRef(0);
+  const detailRequests = useRequestSequence();
   const mountedRef = useRef(false);
   const statusInFlight = useRef(false);
   const [changingStatus, setChangingStatus] = useState(false);
@@ -156,11 +157,11 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
   const loadDetail = useCallback(
     async (errorTitle = "用户详情加载失败") => {
       if (!open || !username || !mountedRef.current) return;
-      const requestId = ++detailRequestIdRef.current;
+      const request = detailRequests.start();
       setLoading(true);
       try {
         const nextDetail = await getUser(username);
-        if (requestId !== detailRequestIdRef.current) return;
+        if (!request.isCurrent()) return;
         setDetail(nextDetail);
         setLoadError(undefined);
         if (!nextDetail.allowedActions.editProfile.allowed) {
@@ -168,14 +169,14 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
           setProfileDirty(false);
         }
       } catch (error) {
-        if (requestId === detailRequestIdRef.current) {
+        if (request.isCurrent()) {
           setLoadError({ title: errorTitle, description: error instanceof Error ? error.message : "请稍后重试" });
         }
       } finally {
-        if (requestId === detailRequestIdRef.current) setLoading(false);
+        if (request.isCurrent()) setLoading(false);
       }
     },
-    [open, username],
+    [detailRequests, open, username],
   );
 
   useEffect(() => {
@@ -183,9 +184,9 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
     void loadDetail();
     return () => {
       mountedRef.current = false;
-      detailRequestIdRef.current += 1;
+      detailRequests.invalidate();
     };
-  }, [loadDetail]);
+  }, [detailRequests, loadDetail]);
 
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
 

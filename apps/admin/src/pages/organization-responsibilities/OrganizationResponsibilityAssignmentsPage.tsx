@@ -1,6 +1,6 @@
 import OrganizationResponsibilityAssignmentModule, {
   type OrganizationResponsibilityAssignmentState,
-} from "@admin/components/organization-responsibility/OrganizationResponsibilityAssignmentModule";
+} from "@admin/features/organization-responsibility/OrganizationResponsibilityAssignmentModule";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLES } from "@admin/services/organization-responsibility";
 import { PageContainer } from "@ant-design/pro-components";
 import { OrganizationResponsibilityTypeCodeSchema } from "@iam/contracts-core";

@@ -186,7 +186,7 @@ it("resets pagination on controls and discards detail from a former host", async
   await act(async () => pending.resolve(assignment));
   expect(await screen.findByText("无符合条件的责任任命")).toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(lastQuery()).toEqual({ ...query, targetOrganizationCode: "OPS" });
+  await waitFor(() => expect(lastQuery()).toEqual({ ...query, targetOrganizationCode: "OPS" }));
 });
 
 it("keeps a closed drawer closed when a lifecycle command finishes", async () => {

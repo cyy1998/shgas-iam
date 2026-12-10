@@ -7,11 +7,11 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
+import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
-import { useHumanVerification } from "@sso/hooks/useHumanVerification";
+import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
-import { ServiceError } from "@sso/lib/request";
 import { getMaskedMobile, passwordReset, sendMessage } from "@sso/services/open";
 import { confirmPasswordRule, passwordRule } from "@sso/utils/form-check";
 import { getQuery } from "@sso/utils/url";
@@ -85,7 +85,7 @@ export default function ResetPasswordPage() {
       if (mobile) setAccount({ username, mobile });
       else setLookupMissing(true);
     } catch (error) {
-      if (!(error instanceof ServiceError)) throw error;
+      reportServiceError(error);
     } finally {
       setLoading(false);
     }
@@ -102,7 +102,7 @@ export default function ResetPasswordPage() {
       setResult(next);
       form2.resetFields();
     } catch (error) {
-      if (!(error instanceof ServiceError)) throw error;
+      reportSmsSubmissionError(error, "在本页重新获取验证码");
     } finally {
       setLoading(false);
     }
@@ -118,7 +118,7 @@ export default function ResetPasswordPage() {
       startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);
-      if (!(error instanceof ServiceError)) throw error;
+      reportSmsSendError(error);
     } finally {
       setLoading(false);
     }

@@ -1,9 +1,9 @@
 import { PasswordResetResultSchema, type PublicSmsUsage, SmsSendResultSchema } from "@iam/contracts-auth";
 import { CommonErrorCode } from "@iam/contracts-core";
-import { request, ServiceError } from "@sso/lib/request";
+import { request } from "@sso/lib/request";
 import type { ClientStatusResult, MaskedMobile } from "@sso/types/api";
+import { ServiceError } from "@sso/utils/service-error";
 import { toQueryString } from "@sso/utils/url";
-import { message } from "antd";
 import { imageCaptchaProofOptions } from "./image-captcha";
 import { submitSmsCode } from "./submit-sms-code";
 
@@ -18,26 +18,21 @@ export async function sendMessage(
   });
   const parsed = SmsSendResultSchema.safeParse(data);
   if (parsed.success) return parsed.data;
-  const failure = new ServiceError("短信发送结果暂时无法确认，请检查短信", CommonErrorCode.InternalError);
-  message.error(failure.message);
-  throw failure;
+  throw new ServiceError("短信发送结果暂时无法确认，请检查短信", CommonErrorCode.InternalError);
 }
 
 export function passwordReset(
   body: { username: string; phoneNumber?: string; code: string; newPassword: string; capToken?: string },
   imageCaptchaProof?: string,
 ) {
-  return submitSmsCode("/auth/recovery/password-reset", body, "在本页重新获取验证码", {
+  return submitSmsCode("/auth/recovery/password-reset", body, {
     imageCaptchaProof,
     skipAuthRedirect: true,
     parseData: PasswordResetResultSchema.parse,
   });
 }
 
-export function clientStatus(
-  { clientCode }: { clientCode: string },
-  options?: { suppressErrorMessage?: boolean; signal?: AbortSignal },
-) {
+export function clientStatus({ clientCode }: { clientCode: string }, options?: { signal?: AbortSignal }) {
   const query = toQueryString({ clientCode });
   return request<ClientStatusResult>(`/auth/client/status?${query}`, {
     skipAuthRedirect: true,

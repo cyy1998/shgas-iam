@@ -1,3 +1,4 @@
+import { useKeyedLock } from "@admin/hooks/useKeyedLock";
 import {
   type ClientSsoDetail,
   ClientSsoMutationRejectedError,
@@ -53,8 +54,11 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
   const [error, setError] = useState(false);
   const [operationNotice, setOperationNotice] = useState<string>();
   const [dirty, setDirty] = useState(false);
-  const dirtyFieldsRef = useRef(new Set<keyof FormValues>());
-  const [busy, setBusy] = useState(false);
+  const dirtyFieldsRef = useRef<Set<keyof FormValues> | null>(null);
+  if (dirtyFieldsRef.current === null) dirtyFieldsRef.current = new Set();
+  const dirtyFields = dirtyFieldsRef.current;
+  const operationLock = useKeyedLock<"sso-operation">();
+  const busy = operationLock.isLocked("sso-operation");
   const [refreshing, setRefreshing] = useState(false);
   const [secret, setSecret] = useState<ClientSsoSecret>();
   const secretRequestRef = useRef(0);
@@ -76,8 +80,8 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         const value = await clientSsoService.detail(clientCode);
         if (requestId !== detailRequestRef.current) return;
         setClient(value);
-        for (const field of savedFields) dirtyFieldsRef.current.delete(field);
-        setDirty(dirtyFieldsRef.current.size > 0);
+        for (const field of savedFields) dirtyFields.delete(field);
+        setDirty(dirtyFields.size > 0);
         setError(false);
         const config = value.ssoConfig;
         const refreshed: Partial<FormValues> = {
@@ -96,7 +100,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
           subjectClaims:
             config?.protocol === ClientSsoProtocol.CustomSso ? config.subjectClaims : ["subjectIdentifier"],
         };
-        for (const field of dirtyFieldsRef.current) delete refreshed[field];
+        for (const field of dirtyFields) delete refreshed[field];
         form.setFieldsValue(refreshed);
       } catch {
         if (requestId === detailRequestRef.current) setError(true);
@@ -104,7 +108,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         if (requestId === detailRequestRef.current) setRefreshing(false);
       }
     },
-    [clientCode, form],
+    [clientCode, dirtyFields, form],
   );
   useEffect(() => {
     mounted.current = true;
@@ -122,8 +126,9 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
     operation: () => ReturnType<typeof clientSsoService.save>,
     savedFields: (keyof FormValues)[] = [],
   ) {
-    if (busy || refreshing || !mounted.current) return;
-    setBusy(true);
+    if (refreshing || !mounted.current) return;
+    const release = operationLock.tryAcquire("sso-operation");
+    if (!release) return;
     setSecret(undefined);
     setOperationNotice(undefined);
     try {
@@ -140,13 +145,15 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
       );
       await refresh();
     } finally {
-      if (mounted.current) setBusy(false);
+      release();
     }
   }
 
   async function readSecret() {
+    if (refreshing || !mounted.current) return;
+    const release = operationLock.tryAcquire("sso-operation");
+    if (!release) return;
     const requestId = ++secretRequestRef.current;
-    setBusy(true);
     setSecret(undefined);
     setOperationNotice(undefined);
     try {
@@ -160,7 +167,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
         failure instanceof ClientSsoSecretReadError ? failure.message : "当前 Secret 未取得，请主动重新读取。",
       );
     } finally {
-      if (requestId === secretRequestRef.current) setBusy(false);
+      release();
     }
   }
 
@@ -257,7 +264,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
               layout="vertical"
               disabled={busy || error || !client.allowedActions.selectProtocol}
               onValuesChange={(changed: Partial<FormValues>) => {
-                for (const field of Object.keys(changed) as (keyof FormValues)[]) dirtyFieldsRef.current.add(field);
+                for (const field of Object.keys(changed) as (keyof FormValues)[]) dirtyFields.add(field);
                 setDirty(true);
               }}
             >

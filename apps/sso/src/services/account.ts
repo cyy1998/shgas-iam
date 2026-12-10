@@ -6,7 +6,7 @@ import { submitSmsCode } from "./submit-sms-code";
 const rootSessionHeaders = { Client: SSO_CLIENT_CODE };
 
 export async function getCurrentUserInfo() {
-  const response = await request<unknown>("/sso/user-info", { suppressErrorMessage: true });
+  const response = await request<unknown>("/sso/user-info");
   return CustomSsoSubjectProjectionSchema.parse(response);
 }
 
@@ -18,7 +18,7 @@ export function passwordChange(body: { oldPassword: string; newPassword: string 
 }
 
 export function mobileSet(body: { phoneNumber: string; code: string }) {
-  return submitSmsCode("/auth/account/mobile", body, "重新获取验证码", { headers: rootSessionHeaders });
+  return submitSmsCode("/auth/account/mobile", body, { headers: rootSessionHeaders });
 }
 
 export function sendMobileBindingCode(phoneNumber: string) {

@@ -7,10 +7,10 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
+import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
+import { useSso } from "@sso/app/session/sso-context";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
-import { ServiceError } from "@sso/lib/request";
-import { useSso } from "@sso/models/sso-context";
 import { mobileSet, passwordChange, sendMobileBindingCode } from "@sso/services/account";
 import type { Employment } from "@sso/types/api";
 import { confirmPasswordRule, passwordRule, phoneRule, smsCodeRule } from "@sso/utils/form-check";
@@ -19,8 +19,8 @@ import { getQuery, resolveSafeSameOriginRedirect } from "@sso/utils/url";
 import { Alert, Button, Form, Input, message, Spin, Table, Tabs } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import DelegationSettings from "./_components/DelegationSettings";
-import TopBar from "./_components/TopBar";
+import DelegationSettings from "./components/DelegationSettings";
+import TopBar from "./components/TopBar";
 import "./index.less";
 import {
   formatProjectionCompany,
@@ -55,9 +55,9 @@ export default function UserInfoPage() {
       setSmsSending(true);
       const { retryAfterSeconds } = await sendMobileBindingCode(phoneNumber);
       startCountdown(retryAfterSeconds);
-    } catch (e) {
-      restoreCountdown(e);
-      if (!(e instanceof ServiceError)) throw e;
+    } catch (error) {
+      restoreCountdown(error);
+      reportSmsSendError(error);
     } finally {
       setSmsSending(false);
     }
@@ -73,8 +73,8 @@ export default function UserInfoPage() {
       });
       message.success("更换成功！");
       pwdForm.resetFields();
-    } catch (e) {
-      if (!(e instanceof ServiceError)) throw e;
+    } catch (error) {
+      reportServiceError(error);
     } finally {
       setSubmitting(false);
     }
@@ -89,8 +89,8 @@ export default function UserInfoPage() {
       message.success("更换成功！");
       mobileForm.resetFields();
       void loadUserInfo();
-    } catch (e) {
-      if (!(e instanceof ServiceError)) throw e;
+    } catch (error) {
+      reportSmsSubmissionError(error, "重新获取验证码");
     } finally {
       setSubmitting(false);
     }

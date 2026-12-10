@@ -1,4 +1,4 @@
-import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
+import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import {
   normalizeAssignmentCreateInput,
   requestEmploymentOptions,

@@ -1,7 +1,8 @@
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import StatusTag from "@admin/components/StatusTag";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import { useKeyedLock } from "@admin/hooks/useKeyedLock";
 import { roleAssignmentTargetTypeOptions } from "@admin/pages/roles/role-selectors";
 import {
   deleteRoleAssignment,
@@ -54,8 +55,7 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
   const assignmentActionRef = useRef<ActionType>(undefined);
   const requestSeqRef = useRef(0);
   const mountedRef = useRef(false);
-  const togglingAssignmentIdsRef = useRef(new Set<number>());
-  const [togglingAssignmentIds, setTogglingAssignmentIds] = useState<ReadonlySet<number>>(new Set());
+  const assignmentScopeLock = useKeyedLock<number>();
   const [detail, setDetail] = useState<RoleDetailVo | null>(null);
   const [loading, setLoading] = useState(open && roleCode !== null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -146,10 +146,9 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
   };
 
   const onToggleScope = async (row: RoleAssignmentVo) => {
-    const pending = togglingAssignmentIdsRef.current;
-    if (!detail || pending.has(row.id)) return;
-    pending.add(row.id);
-    setTogglingAssignmentIds(new Set(pending));
+    if (!detail) return;
+    const release = assignmentScopeLock.tryAcquire(row.id);
+    if (!release) return;
     try {
       const outcome = await updateRoleAssignmentScope(detail.roleCode, row.id, !row.includeDescendants);
       message.success(outcome.changed ? "作用范围已更新" : "无需修改");
@@ -157,8 +156,7 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
     } catch (err) {
       handleError(err);
     } finally {
-      pending.delete(row.id);
-      setTogglingAssignmentIds(new Set(pending));
+      release();
     }
   };
 
@@ -223,8 +221,8 @@ function RoleDetailDrawerContent({ open, roleCode, onOpenChange, onChanged, init
               key="scope"
               type="link"
               size="small"
-              loading={togglingAssignmentIds.has(row.id)}
-              disabled={togglingAssignmentIds.has(row.id)}
+              loading={assignmentScopeLock.isLocked(row.id)}
+              disabled={assignmentScopeLock.isLocked(row.id)}
               style={{ paddingInline: 0, fontSize: 13, fontWeight: 400 }}
               onClick={() => onToggleScope(row)}
             >

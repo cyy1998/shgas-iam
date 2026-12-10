@@ -1,5 +1,5 @@
 import { ClientDelegationStatus } from "@iam/contracts-core/delegation";
-import DelegationSettings from "@sso/pages/user-info/_components/DelegationSettings";
+import DelegationSettings from "@sso/pages/user-info/components/DelegationSettings";
 import { HttpResponse, http } from "msw";
 import { expect, test } from "vitest";
 import { ok } from "~sso/test/mocks/auth";

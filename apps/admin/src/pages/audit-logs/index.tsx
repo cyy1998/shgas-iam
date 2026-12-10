@@ -1,4 +1,4 @@
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
 import { PageContainer } from "@ant-design/pro-components";
 
 export default function AuditLogsPage() {

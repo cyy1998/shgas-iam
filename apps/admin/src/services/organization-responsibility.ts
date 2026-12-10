@@ -2,6 +2,7 @@ import { apiClient } from "@admin/lib/api-client";
 import { CommonErrorCode } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
+import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 type AdminOrganizationResponsibilityInputs = inferRouterInputs<AppRouter>["admin"]["organizationResponsibility"];
@@ -121,6 +122,10 @@ export function getOrganizationResponsibilityAssignment(
   input: AdminOrganizationResponsibilityInputs["detailAssignment"],
 ) {
   return apiClient.admin.organizationResponsibility.detailAssignment.query(input);
+}
+
+export function isOrganizationResponsibilityAccessLostError(error: unknown): boolean {
+  return error instanceof TRPCClientError && [401, 403, 404].includes(error.data?.httpStatus);
 }
 
 export async function createOrganizationResponsibilityAssignment(

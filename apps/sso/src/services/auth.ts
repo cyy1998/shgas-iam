@@ -9,12 +9,11 @@ export function login(
     password: string;
     capToken?: string;
   },
-  options: { suppressErrorMessage?: boolean; imageCaptchaProof?: string } = {},
+  options: { imageCaptchaProof?: string } = {},
 ) {
   return request<LoginPasswordResult>("/auth/login/password", {
     ...imageCaptchaProofOptions(options.imageCaptchaProof),
     method: "POST",
-    suppressErrorMessage: options.suppressErrorMessage,
     body: JSON.stringify({
       credential: createPasswordLoginCredential({
         username: body.username,
@@ -31,12 +30,11 @@ export function mobileLogin(
     code: string;
     capToken?: string;
   },
-  options: { suppressErrorMessage?: boolean; imageCaptchaProof?: string } = {},
+  options: { imageCaptchaProof?: string } = {},
 ) {
   return request<LoginPasswordResult>("/auth/login/mobile", {
     ...imageCaptchaProofOptions(options.imageCaptchaProof),
     method: "POST",
-    suppressErrorMessage: options.suppressErrorMessage,
     body: JSON.stringify(body),
   });
 }

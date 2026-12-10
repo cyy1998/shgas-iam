@@ -10,7 +10,6 @@ function imageCaptchaRequest<T>(path: "challenge" | "answer", body: object, sign
     method: "POST",
     mode: "same-origin",
     skipAuthRedirect: true,
-    suppressErrorMessage: true,
     body: JSON.stringify(body),
     signal,
   });

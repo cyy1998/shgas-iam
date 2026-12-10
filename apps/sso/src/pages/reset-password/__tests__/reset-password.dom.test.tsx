@@ -193,6 +193,31 @@ it("verifies each recovery operation inline and reports revocation and audit aft
   ]);
 });
 
+it("shows a security verification error and allows another account lookup when Cap fails without a ticket", async () => {
+  const { handlers, capAttempts } = mockImageCaptchaFallback();
+  let lookups = 0;
+  server.use(
+    ...handlers,
+    http.get(lookupPath, () => {
+      lookups++;
+      return lookups === 1
+        ? serviceFailure(400, AuthErrorCode.HumanVerificationRequired, "需要人机校验")
+        : ok({ mobile: "138****0000" });
+    }),
+  );
+  renderSsoApp("/portal/reset-password");
+  await enterUsername();
+
+  expect(await screen.findByText("安全校验失败，请重试")).toBeVisible();
+  expect(screen.getByPlaceholderText("请输入用户名")).toHaveValue("zhangsan");
+  expect(lookups).toBe(1);
+  expect(capAttempts).toEqual([{ method: "POST", action: "openUserInfoLookup" }]);
+
+  next();
+  expect(await screen.findByRole("button", { name: "获取验证码" })).toBeEnabled();
+  expect(lookups).toBe(2);
+});
+
 it("shows the hourly server wait while keeping the reset form available", async () => {
   const message = "短信发送已达到小时上限，请稍后重试";
   server.use(

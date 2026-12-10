@@ -1,13 +1,14 @@
-import { useAccess } from "@admin/admin-access";
+import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import EmploymentLifecycleActions from "@admin/components/employment/EmploymentLifecycleActions";
-import EmploymentPrimaryActions from "@admin/components/employment/EmploymentPrimaryActions";
-import TransferModal from "@admin/components/employment/TransferModal";
-import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import StatusTag from "@admin/components/StatusTag";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import EmploymentLifecycleActions from "@admin/features/employment/EmploymentLifecycleActions";
+import EmploymentPrimaryActions from "@admin/features/employment/EmploymentPrimaryActions";
+import TransferModal from "@admin/features/employment/TransferModal";
+import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   type EmploymentDetailVo,
   type EmploymentUpdateParams,
@@ -78,7 +79,7 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
   const [detail, setDetail] = useState<EmploymentDetailVo | null>(null);
   const [loading, setLoading] = useState(open && employmentId !== null);
   const [loadError, setLoadError] = useState<{ title: string; description: string }>();
-  const detailRequestIdRef = useRef(0);
+  const detailRequests = useRequestSequence();
   const mountedRef = useRef(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -141,11 +142,11 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
   const loadDetail = useCallback(
     async (errorTitle = "雇佣详情加载失败") => {
       if (!open || employmentId === null || !mountedRef.current) return;
-      const requestId = ++detailRequestIdRef.current;
+      const request = detailRequests.start();
       setLoading(true);
       try {
         const nextDetail = await getEmployment(employmentId);
-        if (requestId !== detailRequestIdRef.current) return;
+        if (!request.isCurrent()) return;
         setDetail(nextDetail);
         setLoadError(undefined);
         if (!nextDetail.allowedActions.editPeriod.allowed && !nextDetail.allowedActions.editDescription.allowed) {
@@ -153,14 +154,14 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
           setDirty(false);
         }
       } catch (error) {
-        if (requestId === detailRequestIdRef.current) {
+        if (request.isCurrent()) {
           setLoadError({ title: errorTitle, description: error instanceof Error ? error.message : "请稍后重试" });
         }
       } finally {
-        if (requestId === detailRequestIdRef.current) setLoading(false);
+        if (request.isCurrent()) setLoading(false);
       }
     },
-    [employmentId, open],
+    [detailRequests, employmentId, open],
   );
 
   useEffect(() => {
@@ -168,9 +169,9 @@ function EmploymentDetailDrawerContent({ open, employmentId, onClose, onChanged 
     void loadDetail();
     return () => {
       mountedRef.current = false;
-      detailRequestIdRef.current += 1;
+      detailRequests.invalidate();
     };
-  }, [loadDetail]);
+  }, [detailRequests, loadDetail]);
 
   const refresh = async (errorTitle = "操作已完成，但详情刷新失败") => {
     await loadDetail(errorTitle);
