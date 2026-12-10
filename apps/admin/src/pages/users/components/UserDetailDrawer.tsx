@@ -1,15 +1,15 @@
 import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
-import EmploymentLifecycleActions from "@admin/components/employment/EmploymentLifecycleActions";
-import EmploymentPrimaryActions from "@admin/components/employment/EmploymentPrimaryActions";
-import TransferModal from "@admin/components/employment/TransferModal";
-import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import StatusTag from "@admin/components/StatusTag";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
+import EmploymentLifecycleActions from "@admin/features/employment/EmploymentLifecycleActions";
+import EmploymentPrimaryActions from "@admin/features/employment/EmploymentPrimaryActions";
+import TransferModal from "@admin/features/employment/TransferModal";
+import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
 import { resignUser } from "@admin/services/employment";
 import {
   deleteUser,

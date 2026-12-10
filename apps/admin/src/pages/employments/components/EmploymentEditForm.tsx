@@ -1,5 +1,5 @@
 import styles from "@admin/components/detail/DetailDrawer.module.less";
-import EmploymentPeriodField, { type EmploymentPeriodValue } from "@admin/components/employment/EmploymentPeriodField";
+import EmploymentPeriodField, { type EmploymentPeriodValue } from "@admin/features/employment/EmploymentPeriodField";
 import type { EmploymentDetailVo, EmploymentUpdateParams } from "@admin/services/employment";
 import { Button, Form, Input, Space } from "antd";
 import { useState } from "react";

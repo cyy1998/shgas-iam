@@ -1,5 +1,5 @@
-import CustomAttributeDefinitionsDrawer from "@admin/components/custom-attributes/CustomAttributeDefinitionsDrawer";
-import { useCustomAttributeDefinitions } from "@admin/components/custom-attributes/useCustomAttributeDefinitions";
+import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import { useCustomAttributeDefinitions } from "@admin/features/custom-attributes/useCustomAttributeDefinitions";
 import type { CustomAttributeDefinition } from "@iam/contracts-core/custom-attributes";
 import { renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";

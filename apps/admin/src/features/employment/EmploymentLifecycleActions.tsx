@@ -5,7 +5,7 @@ import type { AdminEmploymentAllowedActions } from "@iam/contracts-directory";
 import type { ButtonProps } from "antd";
 import { Button, Modal, message, Space } from "antd";
 import { useRef, useState } from "react";
-import { refreshAfterMutation } from "./refresh-after-mutation";
+import { refreshAfterMutation } from "./internal/refresh-after-mutation";
 
 type EmploymentLifecycle = Pick<EmploymentVo, "id" | "organization" | "position" | "status">;
 

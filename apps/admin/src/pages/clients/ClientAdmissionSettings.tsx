@@ -1,4 +1,4 @@
-import { useOrganizationResponsibilityTypes } from "@admin/components/organization-responsibility/useOrganizationResponsibilityTypes";
+import { useOrganizationResponsibilityTypes } from "@admin/features/organization-responsibility/useOrganizationResponsibilityTypes";
 import {
   type ClientAdmissionDetail,
   type ClientAdmissionPolicy,

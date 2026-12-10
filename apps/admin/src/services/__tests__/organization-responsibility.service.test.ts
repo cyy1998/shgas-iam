@@ -2,6 +2,7 @@ import {
   createOrganizationResponsibilityAssignment,
   createOrganizationResponsibilityType,
   endOrganizationResponsibilityAssignment,
+  isOrganizationResponsibilityAccessLostError,
   OrganizationResponsibilityMutationError,
   OrganizationResponsibilityMutationErrorKind,
   pauseOrganizationResponsibilityAssignment,
@@ -11,6 +12,7 @@ import {
 } from "@admin/services/organization-responsibility";
 import { CommonErrorCode, OrganizationResponsibilityAssignmentCardinality } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
+import { TRPCClientError } from "@trpc/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -38,6 +40,27 @@ vi.mock("@admin/lib/api-client", () => ({
     },
   },
 }));
+
+describe("Organization Responsibility detail access", () => {
+  it.each([
+    [401, true],
+    [403, true],
+    [404, true],
+    [409, false],
+    [500, false],
+  ])("classifies tRPC HTTP status %i", (httpStatus, accessLost) => {
+    const error = new TRPCClientError("Request failed", {
+      result: { error: { message: "Request failed", code: -32000, data: { httpStatus } } },
+    });
+
+    expect(isOrganizationResponsibilityAccessLostError(error)).toBe(accessLost);
+  });
+
+  it("keeps network and unrelated errors distinct from lost access", () => {
+    expect(isOrganizationResponsibilityAccessLostError(new TRPCClientError("Failed to fetch"))).toBe(false);
+    expect(isOrganizationResponsibilityAccessLostError({ data: { httpStatus: 403 } })).toBe(false);
+  });
+});
 
 describe("Organization Responsibility mutation service", () => {
   beforeEach(() => vi.clearAllMocks());

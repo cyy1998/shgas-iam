@@ -1,5 +1,5 @@
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
-import { auditActionOptions } from "@admin/components/audit/auditLogDisplay";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import { auditActionOptions } from "@admin/features/audit/internal/auditLogDisplay";
 import type {
   AuditLogSearchParams,
   AuditLogVo,

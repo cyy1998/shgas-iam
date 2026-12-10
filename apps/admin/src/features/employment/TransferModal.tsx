@@ -1,4 +1,4 @@
-import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
+import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import { type EmploymentDetailVo, transferEmployment } from "@admin/services/employment";
 import { requestActivePositionOptions } from "@admin/services/employment-select-options";
 import { getAdminAuthorizationReasonText } from "@admin/utils/authorization-reason";
@@ -14,7 +14,7 @@ import {
 import { EmploymentDateSchema, getEmploymentDate } from "@iam/contracts-core";
 import { Alert, Descriptions, message } from "antd";
 import { useRef } from "react";
-import { refreshAfterMutation } from "./refresh-after-mutation";
+import { refreshAfterMutation } from "./internal/refresh-after-mutation";
 
 type EmploymentTransferSource = Pick<
   EmploymentDetailVo,

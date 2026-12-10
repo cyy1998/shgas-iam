@@ -1,7 +1,7 @@
 import { useAccess } from "@admin/app/access";
-import EmploymentFormModal from "@admin/components/employment/EmploymentFormModal";
-import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
 import StatusTag from "@admin/components/StatusTag";
+import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
+import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
 import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";

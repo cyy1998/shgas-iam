@@ -1,4 +1,4 @@
-import TransferModal from "@admin/components/employment/TransferModal";
+import TransferModal from "@admin/features/employment/TransferModal";
 import { expect, it, vi } from "vitest";
 import { hrAdminEmploymentDetail } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc } from "~admin/test/mocks/rpc";

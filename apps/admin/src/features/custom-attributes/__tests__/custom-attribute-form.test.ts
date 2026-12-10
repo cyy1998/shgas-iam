@@ -1,4 +1,4 @@
-import { getCustomAttributeFormPatch } from "@admin/components/custom-attributes/custom-attribute-form";
+import { getCustomAttributeFormPatch } from "@admin/features/custom-attributes/custom-attribute-form";
 import type { CustomAttributeDefinition } from "@iam/contracts-core/custom-attributes";
 import { expect, it } from "vitest";
 

@@ -4,7 +4,7 @@ import type {
   CustomAttributeValues,
 } from "@iam/contracts-core/custom-attributes";
 import { useId } from "react";
-import styles from "./CustomAttributes.module.less";
+import styles from "./internal/CustomAttributes.module.less";
 
 function renderValue(definition: CustomAttributeDefinition, value: CustomAttributeValue) {
   if (Array.isArray(value))

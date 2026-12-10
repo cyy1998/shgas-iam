@@ -8,7 +8,7 @@ const createRoleAssignment = vi.hoisted(() => vi.fn());
 const searchPositions = vi.hoisted(() => vi.fn());
 const searchEmployments = vi.hoisted(() => vi.fn());
 
-vi.mock("@admin/components/OrganizationTreeSelector", () => ({
+vi.mock("@admin/features/organization-selector/OrganizationTreeSelector", () => ({
   default: ({
     value,
     onChange,

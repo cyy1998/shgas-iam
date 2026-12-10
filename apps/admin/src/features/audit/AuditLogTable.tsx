@@ -5,10 +5,10 @@ import type { ActionType, ProColumns } from "@ant-design/pro-components";
 import { ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Space, Tag, Typography } from "antd";
 import { useLayoutEffect, useRef, useState } from "react";
-import AuditLogDetailDrawer from "./AuditLogDetailDrawer";
-import AuditLogFilters, { type AuditLogFilterValues } from "./AuditLogFilters";
-import { getActionLabel, getActorDisplay, getTargetDisplay, outcomeLabels } from "./auditLogDisplay";
-import { buildConditions } from "./auditLogTable.helpers";
+import AuditLogDetailDrawer from "./internal/AuditLogDetailDrawer";
+import AuditLogFilters, { type AuditLogFilterValues } from "./internal/AuditLogFilters";
+import { getActionLabel, getActorDisplay, getTargetDisplay, outcomeLabels } from "./internal/auditLogDisplay";
+import { buildConditions } from "./internal/auditLogTable.helpers";
 
 type AuditLogTableRow = AuditLogVo & {
   actorKeyword?: string;

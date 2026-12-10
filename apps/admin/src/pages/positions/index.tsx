@@ -1,7 +1,7 @@
 import { useAccess } from "@admin/app/access";
-import CustomAttributeDefinitionsDrawer from "@admin/components/custom-attributes/CustomAttributeDefinitionsDrawer";
-import CustomAttributeDetails from "@admin/components/custom-attributes/CustomAttributeDetails";
 import StatusTag from "@admin/components/StatusTag";
+import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import CustomAttributeDetails from "@admin/features/custom-attributes/CustomAttributeDetails";
 import PositionFormModal from "@admin/pages/positions/components/PositionFormModal";
 import {
   deletePosition,

@@ -1,4 +1,4 @@
-import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
+import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import { createEmployment } from "@admin/services/employment";
 import { requestActivePositionOptions } from "@admin/services/employment-select-options";
 import { searchUsers } from "@admin/services/user";
@@ -8,7 +8,7 @@ import { getEmploymentDate, UserStatus } from "@iam/contracts-core";
 import { Alert, message } from "antd";
 import { useRef } from "react";
 import EmploymentPeriodField, { type EmploymentPeriodValue } from "./EmploymentPeriodField";
-import { refreshAfterMutation } from "./refresh-after-mutation";
+import { refreshAfterMutation } from "./internal/refresh-after-mutation";
 
 type Props = {
   open: boolean;

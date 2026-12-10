@@ -1,4 +1,4 @@
-import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
+import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import type { OrganizationSelectorNode } from "@admin/services/organization";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { message } from "antd";

@@ -6,7 +6,7 @@ import { Link } from "react-router";
 import {
   formatOrganizationResponsibilityStatus,
   formatOrganizationResponsibilityType,
-} from "./organizationResponsibilityPresentation";
+} from "./internal/organizationResponsibilityPresentation";
 
 const statusColors = {
   [OrganizationResponsibilityAssignmentStatus.Enable]: "green",

@@ -1,7 +1,7 @@
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import StatusTag from "@admin/components/StatusTag";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
 import { roleAssignmentTargetTypeOptions } from "@admin/pages/roles/role-selectors";
 import {
   deleteRoleAssignment,

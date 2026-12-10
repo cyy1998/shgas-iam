@@ -1,11 +1,12 @@
 import { useAccess } from "@admin/app/access";
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import OrganizationTreeSelector from "@admin/components/OrganizationTreeSelector";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import {
   endOrganizationResponsibilityAssignment,
   getOrganizationResponsibilityAssignment,
+  isOrganizationResponsibilityAccessLostError,
   type OrganizationResponsibilityAssignmentLifecycle,
   type OrganizationResponsibilityAssignmentView,
   pauseOrganizationResponsibilityAssignment,
@@ -19,7 +20,6 @@ import {
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS,
   type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
 } from "@iam/contracts-directory";
-import { TRPCClientError } from "@trpc/client";
 import {
   Alert,
   Button,
@@ -36,13 +36,13 @@ import {
   theme,
 } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import OrganizationResponsibilityAssignmentFormModal from "./OrganizationResponsibilityAssignmentFormModal";
-import OrganizationResponsibilityAssignmentLifecycleActions from "./OrganizationResponsibilityAssignmentLifecycleActions";
-import toolbarStyles from "./OrganizationResponsibilityAssignmentToolbar.module.less";
+import OrganizationResponsibilityAssignmentFormModal from "./internal/OrganizationResponsibilityAssignmentFormModal";
+import OrganizationResponsibilityAssignmentLifecycleActions from "./internal/OrganizationResponsibilityAssignmentLifecycleActions";
+import toolbarStyles from "./internal/OrganizationResponsibilityAssignmentToolbar.module.less";
 import {
   formatOrganizationResponsibilityStatus,
   formatOrganizationResponsibilityType,
-} from "./organizationResponsibilityPresentation";
+} from "./internal/organizationResponsibilityPresentation";
 import { useOrganizationResponsibilityTypes } from "./useOrganizationResponsibilityTypes";
 
 const PAGE_SIZE = 20;
@@ -398,7 +398,7 @@ export default function OrganizationResponsibilityAssignmentModule({ host }: { h
         setDetail(nextDetail);
       } catch (error) {
         if (requestId !== detailRequestIdRef.current) return;
-        const accessLost = error instanceof TRPCClientError && [401, 403, 404].includes(error.data?.httpStatus);
+        const accessLost = isOrganizationResponsibilityAccessLostError(error);
         if (!options.preserveCurrent || accessLost) setDetail(null);
         const errorMessage = error instanceof Error ? error.message : "加载责任任命详情失败";
         setDetailError(errorMessage);

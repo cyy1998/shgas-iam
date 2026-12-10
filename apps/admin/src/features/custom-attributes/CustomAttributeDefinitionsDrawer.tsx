@@ -26,7 +26,7 @@ import {
   Typography,
 } from "antd";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import styles from "./CustomAttributes.module.less";
+import styles from "./internal/CustomAttributes.module.less";
 import { useCustomAttributeDefinitions } from "./useCustomAttributeDefinitions";
 
 const valueTypeLabels = {

@@ -1,6 +1,6 @@
 import { useAccess } from "@admin/app/access";
-import CustomAttributeDefinitionsDrawer from "@admin/components/custom-attributes/CustomAttributeDefinitionsDrawer";
 import StatusTag from "@admin/components/StatusTag";
+import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
 import UserDetailDrawer from "@admin/pages/users/components/UserDetailDrawer";
 import UserFormModal from "@admin/pages/users/components/UserFormModal";
 import { searchUsers, type UserVo } from "@admin/services/user";

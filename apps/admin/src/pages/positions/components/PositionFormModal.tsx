@@ -1,6 +1,6 @@
-import CustomAttributeFields from "@admin/components/custom-attributes/CustomAttributeFields";
-import { getCustomAttributeFormPatch } from "@admin/components/custom-attributes/custom-attribute-form";
-import { useCustomAttributeDefinitions } from "@admin/components/custom-attributes/useCustomAttributeDefinitions";
+import CustomAttributeFields from "@admin/features/custom-attributes/CustomAttributeFields";
+import { getCustomAttributeFormPatch } from "@admin/features/custom-attributes/custom-attribute-form";
+import { useCustomAttributeDefinitions } from "@admin/features/custom-attributes/useCustomAttributeDefinitions";
 import { createPosition, type PositionDetailVo, updatePosition } from "@admin/services/position";
 import { ModalForm, ProFormSelect, ProFormText, ProFormTextArea } from "@ant-design/pro-components";
 import { getPositionStatusOptions } from "@iam/contracts-core";

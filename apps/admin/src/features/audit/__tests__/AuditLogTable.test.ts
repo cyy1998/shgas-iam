@@ -1,5 +1,5 @@
-import { getActionLabel } from "@admin/components/audit/auditLogDisplay";
-import { buildConditions } from "@admin/components/audit/auditLogTable.helpers";
+import { getActionLabel } from "@admin/features/audit/internal/auditLogDisplay";
+import { buildConditions } from "@admin/features/audit/internal/auditLogTable.helpers";
 import { describe, expect, it } from "vitest";
 
 describe("AuditLogTable buildConditions", () => {

@@ -4,7 +4,7 @@ import { EmploymentStatus } from "@iam/contracts-core";
 import type { AdminAuthorizationDecision } from "@iam/contracts-directory";
 import type { ButtonProps } from "antd";
 import { Modal, message } from "antd";
-import { refreshAfterMutation } from "./refresh-after-mutation";
+import { refreshAfterMutation } from "./internal/refresh-after-mutation";
 
 type EmploymentPrimary = Pick<EmploymentVo, "id" | "isPrimary" | "position" | "status" | "user">;
 

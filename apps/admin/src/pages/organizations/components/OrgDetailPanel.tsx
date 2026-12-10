@@ -1,8 +1,8 @@
 import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
-import CustomAttributeDetails from "@admin/components/custom-attributes/CustomAttributeDetails";
 import StatusTag from "@admin/components/StatusTag";
+import CustomAttributeDetails from "@admin/features/custom-attributes/CustomAttributeDetails";
 import {
   deleteOrganization,
   type OrganizationChildrenPage,

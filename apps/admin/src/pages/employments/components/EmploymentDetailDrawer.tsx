@@ -1,13 +1,13 @@
 import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
-import AuditLogTable from "@admin/components/audit/AuditLogTable";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import EmploymentLifecycleActions from "@admin/components/employment/EmploymentLifecycleActions";
-import EmploymentPrimaryActions from "@admin/components/employment/EmploymentPrimaryActions";
-import TransferModal from "@admin/components/employment/TransferModal";
-import EmploymentResponsibilitySummary from "@admin/components/organization-responsibility/EmploymentResponsibilitySummary";
 import StatusTag from "@admin/components/StatusTag";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import EmploymentLifecycleActions from "@admin/features/employment/EmploymentLifecycleActions";
+import EmploymentPrimaryActions from "@admin/features/employment/EmploymentPrimaryActions";
+import TransferModal from "@admin/features/employment/TransferModal";
+import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
 import {
   type EmploymentDetailVo,
   type EmploymentUpdateParams,

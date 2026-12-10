@@ -1,5 +1,5 @@
-import CustomAttributeFields from "@admin/components/custom-attributes/CustomAttributeFields";
-import { useCustomAttributeDefinitions } from "@admin/components/custom-attributes/useCustomAttributeDefinitions";
+import CustomAttributeFields from "@admin/features/custom-attributes/CustomAttributeFields";
+import { useCustomAttributeDefinitions } from "@admin/features/custom-attributes/useCustomAttributeDefinitions";
 import { createUser } from "@admin/services/user";
 import { ModalForm, ProFormSelect, ProFormText } from "@ant-design/pro-components";
 import { getUserStatusOptions } from "@iam/contracts-core";
