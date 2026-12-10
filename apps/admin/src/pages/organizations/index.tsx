@@ -1,5 +1,6 @@
 import { useAccess } from "@admin/app/access";
 import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import OrgDetailPanel from "@admin/pages/organizations/components/OrgDetailPanel";
 import OrgFormModal from "@admin/pages/organizations/components/OrgFormModal";
 import OrgSearchPanel from "@admin/pages/organizations/components/OrgSearchPanel";
@@ -43,8 +44,8 @@ export default function OrganizationsPage() {
   const [detailChildrenPage, setDetailChildrenPage] = useState<OrganizationChildrenPage | null>(null);
   const [detailChildrenLoading, setDetailChildrenLoading] = useState(false);
   const childrenPaginationRef = useRef(firstChildrenPage);
-  const detailRequestIdRef = useRef(0);
-  const childrenRequestIdRef = useRef(0);
+  const detailRequests = useRequestSequence();
+  const childrenRequests = useRequestSequence();
 
   const [treeReloadSeq, setTreeReloadSeq] = useState(0);
 
@@ -53,47 +54,51 @@ export default function OrganizationsPage() {
     [],
   );
 
-  const loadDetail = useCallback(async (orgCode: string) => {
-    const requestId = ++detailRequestIdRef.current;
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      const [d, nodes] = await Promise.all([getOrganization(orgCode), getOrganizationSelectorNodes({ orgCode })]);
-      if (requestId !== detailRequestIdRef.current) return;
-      const fullPath = nodes.find((node) => node.orgCode === orgCode)?.fullPath ?? [];
-      setDetailData({ ...d, fullPath });
-      const path = fullPath.map((node) => node.orgCode);
-      setSelectedPath((current) =>
-        current.length === path.length && current.every((code, index) => code === path[index]) ? current : path,
-      );
-    } catch (err) {
-      if (requestId !== detailRequestIdRef.current) return;
-      setDetailData(null);
-      setDetailError(err instanceof Error ? err.message : "加载组织详情失败");
-    } finally {
-      if (requestId === detailRequestIdRef.current) setDetailLoading(false);
-    }
-  }, []);
+  const loadDetail = useCallback(
+    async (orgCode: string) => {
+      const request = detailRequests.start();
+      setDetailLoading(true);
+      setDetailError(null);
+      try {
+        const [d, nodes] = await Promise.all([getOrganization(orgCode), getOrganizationSelectorNodes({ orgCode })]);
+        if (!request.isCurrent()) return;
+        const fullPath = nodes.find((node) => node.orgCode === orgCode)?.fullPath ?? [];
+        setDetailData({ ...d, fullPath });
+        const path = fullPath.map((node) => node.orgCode);
+        setSelectedPath((current) =>
+          current.length === path.length && current.every((code, index) => code === path[index]) ? current : path,
+        );
+      } catch (err) {
+        if (!request.isCurrent()) return;
+        setDetailData(null);
+        setDetailError(err instanceof Error ? err.message : "加载组织详情失败");
+      } finally {
+        if (request.isCurrent()) setDetailLoading(false);
+      }
+    },
+    [detailRequests],
+  );
 
-  const loadDetailChildren = useCallback(async (orgCode: string, pageNum: number, pageSize: number) => {
-    const requestId = ++childrenRequestIdRef.current;
-    setDetailChildrenLoading(true);
-    try {
-      const page = await getOrganizationChildren(orgCode, pageNum, pageSize);
-      if (requestId === childrenRequestIdRef.current) setDetailChildrenPage(page);
-    } catch (err) {
-      if (requestId !== childrenRequestIdRef.current) return;
-      setDetailChildrenPage(null);
-      message.error(err instanceof Error ? err.message : "加载下级组织失败");
-    } finally {
-      if (requestId === childrenRequestIdRef.current) setDetailChildrenLoading(false);
-    }
-  }, []);
+  const loadDetailChildren = useCallback(
+    async (orgCode: string, pageNum: number, pageSize: number) => {
+      const request = childrenRequests.start();
+      setDetailChildrenLoading(true);
+      try {
+        const page = await getOrganizationChildren(orgCode, pageNum, pageSize);
+        if (request.isCurrent()) setDetailChildrenPage(page);
+      } catch (err) {
+        if (!request.isCurrent()) return;
+        setDetailChildrenPage(null);
+        message.error(err instanceof Error ? err.message : "加载下级组织失败");
+      } finally {
+        if (request.isCurrent()) setDetailChildrenLoading(false);
+      }
+    },
+    [childrenRequests],
+  );
 
   useEffect(
     () => () => {
-      detailRequestIdRef.current += 1;
-      childrenRequestIdRef.current += 1;
       selectedCodeRef.current = undefined;
     },
     [],
@@ -139,8 +144,8 @@ export default function OrganizationsPage() {
       refreshAll();
       return;
     }
-    detailRequestIdRef.current += 1;
-    childrenRequestIdRef.current += 1;
+    detailRequests.invalidate();
+    childrenRequests.invalidate();
     selectedCodeRef.current = undefined;
     setDetailData(null);
     setDetailError(null);

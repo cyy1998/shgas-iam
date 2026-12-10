@@ -6,7 +6,7 @@ import {
   type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
 } from "@iam/contracts-directory";
 import { Button, Modal, theme } from "antd";
-import { formatOrganizationResponsibilityType } from "./organizationResponsibilityPresentation";
+import { formatOrganizationResponsibilityType } from "./presentation";
 
 export default function OrganizationResponsibilityAssignmentLifecycleActions({
   loading,

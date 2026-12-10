@@ -1,3 +1,4 @@
+import type { OrganizationResponsibilityAssignmentView } from "@admin/services/organization-responsibility";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 
 const statusNames: Record<OrganizationResponsibilityAssignmentStatus, string> = {
@@ -15,4 +16,20 @@ export function formatOrganizationResponsibilityType(
 
 export function formatOrganizationResponsibilityStatus(status: OrganizationResponsibilityAssignmentStatus) {
   return statusNames[status];
+}
+
+export const organizationResponsibilityStatusColors = {
+  [OrganizationResponsibilityAssignmentStatus.Enable]: "green",
+  [OrganizationResponsibilityAssignmentStatus.Pause]: "gold",
+  [OrganizationResponsibilityAssignmentStatus.Disable]: "default",
+};
+
+export function formatReference(label: string, isDelete: boolean) {
+  return isDelete ? `${label}（已删除）` : label;
+}
+
+export function formatOrganizationPath(
+  path: OrganizationResponsibilityAssignmentView["targetOrganization"]["fullPath"],
+) {
+  return path.map((organization) => formatReference(organization.orgName, organization.isDelete)).join(" / ");
 }

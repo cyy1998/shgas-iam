@@ -1,6 +1,7 @@
 import { useAccess } from "@admin/app/access";
 import StatusTag from "@admin/components/StatusTag";
 import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import UserDetailDrawer from "@admin/pages/users/components/UserDetailDrawer";
 import UserFormModal from "@admin/pages/users/components/UserFormModal";
 import { searchUsers, type UserVo } from "@admin/services/user";
@@ -9,7 +10,7 @@ import { FilterOutlined, PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { getUserStatusOptions, getUserTypeOptions, type UserStatus, type UserType } from "@iam/contracts-core";
 import { Alert, Button, Empty, Grid, Input, Select } from "antd";
-import { type SetStateAction, useEffect, useRef, useState } from "react";
+import { type SetStateAction, useRef, useState } from "react";
 import styles from "./UsersPage.module.less";
 
 type UserFilters = { user?: string; status?: UserStatus; userType?: UserType };
@@ -18,14 +19,8 @@ export default function UsersPage() {
   const access = useAccess();
   const screens = Grid.useBreakpoint();
   const actionRef = useRef<ActionType>(undefined);
-  const tableRequestIdRef = useRef(0);
+  const tableRequests = useRequestSequence();
 
-  useEffect(
-    () => () => {
-      tableRequestIdRef.current += 1;
-    },
-    [],
-  );
   const [createFormOpen, setCreateFormOpen] = useState(false);
   const [definitionsOpen, setDefinitionsOpen] = useState(false);
   const [drawerUsername, setDrawerUsername] = useState<string | null>(null);
@@ -39,7 +34,7 @@ export default function UsersPage() {
   const [loadError, setLoadError] = useState<string>();
 
   const applyFilters = (next: SetStateAction<UserFilters>) => {
-    tableRequestIdRef.current += 1;
+    tableRequests.invalidate();
     resetTableToFirstPage(actionRef);
     setFilterRequest(({ filters, revision }) => ({
       filters: typeof next === "function" ? next(filters) : next,
@@ -213,10 +208,10 @@ export default function UsersPage() {
             ),
           }}
           request={async ({ current = 1, pageSize = 20, filters: { user: text, status, userType } }) => {
-            const requestId = ++tableRequestIdRef.current;
-            const isLatestRequest = () => {
+            const request = tableRequests.start();
+            const isCurrentPageRequest = () => {
               const page = actionRef.current?.pageInfo;
-              return requestId === tableRequestIdRef.current && page?.current === current && page.pageSize === pageSize;
+              return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
             };
             try {
               const data = await searchUsers({
@@ -230,7 +225,7 @@ export default function UsersPage() {
                   },
                 },
               });
-              if (!isLatestRequest()) return { success: false };
+              if (!isCurrentPageRequest()) return { success: false };
               const lastPage = resolveEmptyPageFallback({
                 current,
                 pageSize,
@@ -248,7 +243,7 @@ export default function UsersPage() {
                 success: true,
               };
             } catch (err) {
-              if (!isLatestRequest()) return { success: false };
+              if (!isCurrentPageRequest()) return { success: false };
               setLoadError(err instanceof Error ? err.message : "请稍后重试");
               return { data: [], total: 0, success: false };
             }

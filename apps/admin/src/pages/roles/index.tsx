@@ -1,4 +1,5 @@
 import StatusTag from "@admin/components/StatusTag";
+import { useKeyedLock } from "@admin/hooks/useKeyedLock";
 import RoleDetailDrawer from "@admin/pages/roles/components/RoleDetailDrawer";
 import RoleFormModal from "@admin/pages/roles/components/RoleFormModal";
 import { requestClientOptions } from "@admin/pages/roles/role-selectors";
@@ -20,8 +21,7 @@ import { useRef, useState } from "react";
 
 export default function RolesPage() {
   const actionRef = useRef<ActionType>(undefined);
-  const updatingRoleCodesRef = useRef(new Set<string>());
-  const [updatingRoleCodes, setUpdatingRoleCodes] = useState<ReadonlySet<string>>(new Set());
+  const statusLock = useKeyedLock<string>();
   const [formOpen, setFormOpen] = useState(false);
   const [drawerRoleCode, setDrawerRoleCode] = useState<string | null>(null);
   const [drawerEditing, setDrawerEditing] = useState(false);
@@ -64,10 +64,8 @@ export default function RolesPage() {
   };
 
   const onStatusChange = async (row: RoleVo, status: RoleStatus) => {
-    const pending = updatingRoleCodesRef.current;
-    if (pending.has(row.roleCode)) return;
-    pending.add(row.roleCode);
-    setUpdatingRoleCodes(new Set(pending));
+    const release = statusLock.tryAcquire(row.roleCode);
+    if (!release) return;
     try {
       const outcome = await updateRoleStatus(row.roleCode, status);
       message.success(outcome.changed ? "状态已更新" : "无需修改");
@@ -75,8 +73,7 @@ export default function RolesPage() {
     } catch (err) {
       handleError(err);
     } finally {
-      pending.delete(row.roleCode);
-      setUpdatingRoleCodes(new Set(pending));
+      release();
     }
   };
 
@@ -155,7 +152,7 @@ export default function RolesPage() {
         </Button>,
         <Dropdown
           key="status"
-          disabled={updatingRoleCodes.has(row.roleCode)}
+          disabled={statusLock.isLocked(row.roleCode)}
           menu={{
             items: getRoleStatusOptions()
               .filter((o) => o.value !== row.status)
@@ -170,8 +167,8 @@ export default function RolesPage() {
             type="link"
             size="small"
             style={{ paddingInline: 0 }}
-            loading={updatingRoleCodes.has(row.roleCode)}
-            disabled={updatingRoleCodes.has(row.roleCode)}
+            loading={statusLock.isLocked(row.roleCode)}
+            disabled={statusLock.isLocked(row.roleCode)}
           >
             状态
           </Button>

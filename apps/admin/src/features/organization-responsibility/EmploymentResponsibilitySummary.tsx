@@ -1,18 +1,13 @@
+import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { searchOrganizationResponsibilityAssignments } from "@admin/services/organization-responsibility";
-import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { Button, List, Skeleton, Space, Tag, Typography, theme } from "antd";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
   formatOrganizationResponsibilityStatus,
   formatOrganizationResponsibilityType,
-} from "./internal/organizationResponsibilityPresentation";
-
-const statusColors = {
-  [OrganizationResponsibilityAssignmentStatus.Enable]: "green",
-  [OrganizationResponsibilityAssignmentStatus.Pause]: "gold",
-  [OrganizationResponsibilityAssignmentStatus.Disable]: "default",
-};
+  organizationResponsibilityStatusColors,
+} from "./internal/presentation";
 
 function assignmentPath(employmentId: number, assignmentId?: number) {
   const params = new URLSearchParams({
@@ -39,10 +34,10 @@ function EmploymentSummary({ employmentId, compact = false }: { employmentId: nu
     null,
   );
   const [failed, setFailed] = useState(false);
-  const requestIdRef = useRef(0);
+  const requests = useRequestSequence();
 
   const load = useCallback(async () => {
-    const requestId = ++requestIdRef.current;
+    const request = requests.start();
     setResult(null);
     setFailed(false);
     try {
@@ -51,21 +46,19 @@ function EmploymentSummary({ employmentId, compact = false }: { employmentId: nu
         lifecycle: "open",
         limit: 20,
       });
-      if (requestId === requestIdRef.current) {
+      if (request.isCurrent()) {
         setResult(nextResult);
         setFailed(false);
       }
     } catch {
-      if (requestId === requestIdRef.current) setFailed(true);
+      if (request.isCurrent()) setFailed(true);
     }
-  }, [employmentId]);
+  }, [employmentId, requests]);
 
   useEffect(() => {
     void load();
-    return () => {
-      requestIdRef.current += 1;
-    };
-  }, [load]);
+    return requests.invalidate;
+  }, [load, requests]);
 
   if (!result && !failed) return <Skeleton active title={false} paragraph={{ rows: 1 }} />;
 
@@ -117,7 +110,10 @@ function EmploymentSummary({ employmentId, compact = false }: { employmentId: nu
                 <Typography.Text type="secondary" style={{ fontSize: compact ? 12 : 13 }}>
                   {formatOrganizationResponsibilityType(assignment.type, { includeCode: false })}
                 </Typography.Text>
-                <Tag color={statusColors[assignment.status]} style={{ marginInlineEnd: 0, fontSize: 12 }}>
+                <Tag
+                  color={organizationResponsibilityStatusColors[assignment.status]}
+                  style={{ marginInlineEnd: 0, fontSize: 12 }}
+                >
                   {formatOrganizationResponsibilityStatus(assignment.status)}
                 </Tag>
               </Space>
