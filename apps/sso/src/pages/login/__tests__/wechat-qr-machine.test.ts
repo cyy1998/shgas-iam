@@ -47,8 +47,11 @@ it("keeps completion feedback until retry and gives the restart decision priorit
   const retry = wechatQrReducer(consumed, { type: "completion-feedback" });
   expect(getWechatQrStatusText(retry, false)).toBe("正在检查登录状态");
   const renew = wechatQrReducer(retry, { type: "renew" });
+  expect(renew).toEqual({ kind: "renew" });
   const lateStatus = wechatQrReducer(renew, { type: "status-changed", status: "confirmed" });
+  expect(lateStatus).toEqual({ kind: "renew" });
   expect(getWechatQrStatusText(lateStatus, false)).toBe("请重新扫码");
+  expect(wechatQrReducer(scan, { type: "status-changed", status: "restart" })).toEqual({ kind: "renew" });
 });
 
 it("clears binding feedback on switching methods and starts a new scan with password binding", () => {
@@ -56,15 +59,11 @@ it("clears binding feedback on switching methods and starts a new scan with pass
   const failed = wechatQrReducer(binding, { type: "binding-feedback", error: "账号不可用" });
   const sms = wechatQrReducer(failed, { type: "switch-binding-method" });
   expect(sms).toMatchObject({ binding: { method: "sms", error: undefined } });
-  const sending = wechatQrReducer(sms, { type: "sms-send-started" });
-  expect(sending).toMatchObject({ binding: { sendingSms: true } });
-  const sent = wechatQrReducer(sending, { type: "sms-send-finished" });
-  expect(sent).toMatchObject({ binding: { sendingSms: false } });
 
-  const restarting = wechatQrReducer(sent, { type: "start" });
+  const restarting = wechatQrReducer(sms, { type: "start" });
   const next = wechatQrReducer(restarting, {
     type: "request-created",
     request: { ...request, requestId: "b".repeat(48) },
   });
-  expect(next).toMatchObject({ status: "waiting", binding: { method: "password", sendingSms: false } });
+  expect(next).toMatchObject({ status: "waiting", binding: { method: "password" } });
 });

@@ -10,9 +10,6 @@ export const smsCodeRule = createSmsCodeRule("请输入 6 位数字验证码");
 
 export const strictPhoneRule = { required: true, pattern: /^1[3-9]\d{9}$/u, message: "请输入正确的手机号" };
 
-// 至少 8 位、含字母与数字、不含空格
-export const PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d)(?!.*\s).{8,}$/i;
-
 export const phoneRule = {
   validator: (_rule: unknown, value: string) => {
     if (!value) return Promise.reject(new Error("请输入手机号"));

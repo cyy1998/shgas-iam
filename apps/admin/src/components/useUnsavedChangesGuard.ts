@@ -1,5 +1,5 @@
 import { Modal } from "antd";
-import { useCallback, useEffect, useEffectEvent, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { useBlocker } from "react-router";
 
 export type UnsavedChangesGuardOptions = {
@@ -12,6 +12,8 @@ export type UnsavedChangesGuardOptions = {
   onDiscard?: () => void;
 };
 
+type ConfirmDialog = ReturnType<typeof Modal.confirm>;
+
 export function useUnsavedChangesGuard({
   when,
   busy = false,
@@ -21,48 +23,85 @@ export function useUnsavedChangesGuard({
   cancelText,
   onDiscard,
 }: UnsavedChangesGuardOptions) {
+  const activeRef = useRef(true);
+  const busyRef = useRef(busy);
   const confirmationOpen = useRef(false);
-  const dialogRef = useRef<ReturnType<typeof Modal.confirm>>(undefined);
+  const dialogRef = useRef<ConfirmDialog>(undefined);
+  const hasDynamicWhen = typeof when === "function";
   const isDirty = useCallback(() => (typeof when === "function" ? when() : when), [when]);
   const shouldBlock = useCallback(() => busy || isDirty(), [busy, isDirty]);
   const blocker = useBlocker(shouldBlock);
   const notifyDiscard = useEffectEvent(() => onDiscard?.());
 
-  const confirmDiscard = useCallback(
-    (proceed: () => void, cancel?: () => void) => {
-      if (busy || confirmationOpen.current) {
+  useLayoutEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  const destroyDialog = useCallback(() => {
+    dialogRef.current?.destroy();
+    dialogRef.current = undefined;
+    confirmationOpen.current = false;
+  }, []);
+
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+      destroyDialog();
+    };
+  }, [destroyDialog]);
+
+  const openConfirmDiscard = useCallback(
+    (proceed: () => void, cancel?: () => void): ConfirmDialog | undefined => {
+      if (busyRef.current || confirmationOpen.current) {
         cancel?.();
-        return;
+        return undefined;
       }
       if (!isDirty()) {
         proceed();
-        return;
+        return undefined;
       }
       confirmationOpen.current = true;
-      dialogRef.current = Modal.confirm({
+      const dialog = Modal.confirm({
         title,
         content,
         okText,
         ...(cancelText ? { cancelText } : {}),
         okType: "danger",
         onOk: () => {
+          if (dialogRef.current !== dialog) return;
           confirmationOpen.current = false;
           dialogRef.current = undefined;
+          if (!activeRef.current || busyRef.current) {
+            cancel?.();
+            return;
+          }
           proceed();
           notifyDiscard();
         },
         onCancel: () => {
+          if (dialogRef.current !== dialog) return;
           confirmationOpen.current = false;
           dialogRef.current = undefined;
+          if (!activeRef.current) return;
           cancel?.();
         },
       });
+      dialogRef.current = dialog;
+      return dialog;
     },
-    [busy, cancelText, content, isDirty, okText, title],
+    [cancelText, content, isDirty, okText, title],
+  );
+
+  const confirmDiscard = useCallback(
+    (proceed: () => void, cancel?: () => void) => {
+      openConfirmDiscard(proceed, cancel);
+    },
+    [openConfirmDiscard],
   );
 
   useEffect(() => {
-    if (!shouldBlock()) return;
+    if (!hasDynamicWhen && !shouldBlock()) return;
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (!shouldBlock()) return;
       event.preventDefault();
@@ -70,21 +109,19 @@ export function useUnsavedChangesGuard({
     };
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [shouldBlock]);
+  }, [hasDynamicWhen, shouldBlock]);
 
-  const onBlocked = useEffectEvent((proceed: () => void, reset: () => void) => {
-    confirmDiscard(proceed, reset);
-  });
+  const onBlocked = useEffectEvent((proceed: () => void, reset: () => void) => openConfirmDiscard(proceed, reset));
 
   useEffect(() => {
     if (blocker.state !== "blocked") return;
-    onBlocked(blocker.proceed, blocker.reset);
+    const dialog = onBlocked(blocker.proceed, blocker.reset);
+    if (!dialog) return;
     return () => {
-      dialogRef.current?.destroy();
-      dialogRef.current = undefined;
-      confirmationOpen.current = false;
+      if (dialogRef.current !== dialog) return;
+      destroyDialog();
     };
-  }, [blocker]);
+  }, [blocker, destroyDialog]);
 
   return { confirmDiscard };
 }

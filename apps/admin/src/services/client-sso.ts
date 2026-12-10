@@ -36,10 +36,6 @@ export function getClientSsoDetail(clientCode: string) {
   return client.detail.query({ clientCode });
 }
 
-export function saveClientSso(clientCode: string, data: Inputs["save"]["data"]) {
-  return runClientSsoMutation(() => client.save.mutate({ clientCode, data }));
-}
-
 export function selectClientSsoProtocol(clientCode: string, config: ClientSsoConfig) {
   return runClientSsoMutation(() => client.selectProtocol.mutate({ clientCode, data: { config } }));
 }

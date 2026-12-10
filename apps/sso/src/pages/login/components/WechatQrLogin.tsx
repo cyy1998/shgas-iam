@@ -11,7 +11,7 @@ import {
 } from "@sso/services/wechat-qr";
 import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
 import { Button, QRCode } from "antd";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import type { PasswordLoginValues } from "./PasswordLoginForm";
 import type { SmsLoginValues } from "./SmsLoginForm";
@@ -35,11 +35,11 @@ export function WechatQrLogin({
   endSubmission: () => void;
 }) {
   const [state, dispatch] = useReducer(wechatQrReducer, initialWechatQrState);
-  const scan = "request" in state ? state : undefined;
+  const scan = state.kind === "scan" ? state : undefined;
   const request = scan?.request;
   const status = scan?.status;
   const loading = state.kind === "starting";
-  const sendingSms = scan?.binding.sendingSms ?? false;
+  const [sendingSms, setSendingSms] = useState(false);
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
   const { verify, captcha, cancel } = useHumanVerification();
   const pending = useRef<AbortController | null>(null);
@@ -109,6 +109,14 @@ export function WechatQrLogin({
     }
   }, [beginSubmission, continuation, endSubmission, onContinue, request]);
 
+  async function recoverBindingOutcome(requestId: string) {
+    const recovered = await completeWechatQr(continuation, requestId);
+    if (recovered.decision === "pending") {
+      dispatch({ type: "binding-feedback", error: "暂时无法确认绑定结果，请重试" });
+    }
+    return recovered;
+  }
+
   async function submitBinding(
     operation: (requestId: string) => Promise<Awaited<ReturnType<typeof bindWechatQrPassword>>>,
   ) {
@@ -121,11 +129,7 @@ export function WechatQrLogin({
       } catch (error) {
         if (error instanceof ServiceError || error instanceof HumanVerificationCancelled || !displayed.current)
           throw error;
-        // Recover the session with the browser's current cookie and QR state.
-        result = await completeWechatQr(continuation, request.requestId);
-        if (result.decision === "pending") {
-          dispatch({ type: "binding-feedback", error: "暂时无法确认绑定结果，请重试" });
-        }
+        result = await recoverBindingOutcome(request.requestId);
       }
       if (!displayed.current) return;
       if (result.decision === "continue") {
@@ -174,7 +178,8 @@ export function WechatQrLogin({
   async function sendSms(phoneNumber: string) {
     if (!displayed.current || !request || sending.current || submitting || isCounting) return;
     sending.current = true;
-    dispatch({ type: "sms-send-started" });
+    setSendingSms(true);
+    dispatch({ type: "binding-feedback" });
     try {
       const result = await verify("wechatBindingSmsSend", (capToken, imageCaptchaProof) =>
         sendWechatQrSms(continuation, request.requestId, { phoneNumber, capToken, imageCaptchaProof }),
@@ -192,7 +197,7 @@ export function WechatQrLogin({
       }
     } finally {
       sending.current = false;
-      dispatch({ type: "sms-send-finished" });
+      setSendingSms(false);
     }
   }
 

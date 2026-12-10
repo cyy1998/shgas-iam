@@ -8,7 +8,6 @@ import {
   getClientSsoDetail,
   readClientSsoSecret,
   rotateClientSsoSecret,
-  type saveClientSso,
   selectClientSsoProtocol,
   setClientSsoEnabled,
 } from "@admin/services/client-sso";
@@ -87,10 +86,7 @@ export function ClientSsoSettings({
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  async function run(
-    operation: () => ReturnType<typeof saveClientSso>,
-    savedFields: (keyof ClientSsoFormValues)[] = [],
-  ) {
+  async function run(operation: () => Promise<{ changed: boolean }>, savedFields: (keyof ClientSsoFormValues)[] = []) {
     if (refreshing || !mounted.current) return;
     const release = tryAcquire();
     if (!release) return;

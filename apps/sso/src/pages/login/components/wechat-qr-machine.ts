@@ -4,10 +4,10 @@ type Scan = {
   request: WechatQrRequest;
   status: WechatQrStatus;
   completionError?: string;
-  binding: { method: "password" | "sms"; error?: string; sendingSms: boolean };
+  binding: { method: "password" | "sms"; error?: string };
 };
 
-export type WechatQrState = { kind: "idle" | "starting" | "start-failed" } | (Scan & { kind: "scan" | "renew" });
+export type WechatQrState = { kind: "idle" | "starting" | "start-failed" | "renew" } | (Scan & { kind: "scan" });
 
 type WechatQrAction =
   | { type: "start" }
@@ -18,9 +18,7 @@ type WechatQrAction =
   | { type: "renew" }
   | { type: "completion-feedback"; error?: string }
   | { type: "binding-feedback"; error?: string }
-  | { type: "switch-binding-method" }
-  | { type: "sms-send-started" }
-  | { type: "sms-send-finished" };
+  | { type: "switch-binding-method" };
 
 export const initialWechatQrState: WechatQrState = { kind: "idle" };
 
@@ -37,16 +35,16 @@ export function wechatQrReducer(state: WechatQrState, action: WechatQrAction): W
         kind: "scan",
         request: action.request,
         status: "waiting",
-        binding: { method: "password", sendingSms: false },
+        binding: { method: "password" },
       };
   }
 
-  if (!("request" in state)) return state;
+  if (state.kind !== "scan") return state;
   switch (action.type) {
     case "status-changed":
-      return { ...state, status: action.status };
+      return action.status === "restart" ? { kind: "renew" } : { ...state, status: action.status };
     case "renew":
-      return { ...state, kind: "renew", completionError: undefined };
+      return { kind: "renew" };
     case "completion-feedback":
       return { ...state, completionError: action.error };
     case "binding-feedback":
@@ -60,10 +58,6 @@ export function wechatQrReducer(state: WechatQrState, action: WechatQrAction): W
           method: state.binding.method === "password" ? "sms" : "password",
         },
       };
-    case "sms-send-started":
-      return { ...state, binding: { ...state.binding, error: undefined, sendingSms: true } };
-    case "sms-send-finished":
-      return { ...state, binding: { ...state.binding, sendingSms: false } };
   }
 }
 

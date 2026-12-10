@@ -310,3 +310,66 @@ it("checks a lost completion response once and keeps a pending scan on the same 
   expect(complete).toHaveBeenCalledTimes(2);
   expect(replace).not.toHaveBeenCalled();
 });
+
+it("closes the event stream and ignores late confirmations after binding requests a restart", async () => {
+  const complete = vi.fn(() => ok({ decision: "continue" }));
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  server.use(
+    http.post(`*${basePath}`, () => scan()),
+    http.post(`*${basePath}/${requestId}/bind/password`, () => ok({ decision: "restart" })),
+    http.post(`*${basePath}/${requestId}/complete`, complete),
+  );
+  const { sources } = await startQr();
+  await waitFor(() => expect(sources).toHaveLength(1));
+  await act(async () => sources[0].emit({ status: "binding_required" }));
+  fireEvent.change(screen.getByLabelText("工号 / 账号"), { target: { value: "zhangsan" } });
+  fireEvent.change(screen.getByLabelText("登录密码"), { target: { value: "secret123" } });
+  fireEvent.click(screen.getByRole("button", { name: "验证并绑定企业微信" }));
+
+  expect(await screen.findByText("请重新扫码")).toBeVisible();
+  expect(sources[0].readyState).toBe(2);
+
+  await act(async () => sources[0].emit({ status: "confirmed" }));
+  expect(complete).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it("keeps QR regeneration disabled until an in-flight binding SMS send finishes after restart", async () => {
+  const nextId = "f".repeat(48);
+  const { promise: smsStarted, resolve: markSmsStarted } = Promise.withResolvers<void>();
+  const { promise: pendingSms, resolve: finishSms } = Promise.withResolvers<void>();
+  const start = vi
+    .fn()
+    .mockImplementationOnce(() => scan())
+    .mockImplementationOnce(() => scan(nextId));
+  server.use(
+    http.post(`*${basePath}`, start),
+    http.post(`*${basePath}/${requestId}/bind/sms/send`, async () => {
+      markSmsStarted();
+      await pendingSms;
+      return ok({ decision: "restart" });
+    }),
+  );
+  const { sources } = await startQr();
+  await waitFor(() => expect(sources).toHaveLength(1));
+  await act(async () => sources[0].emit({ status: "binding_required" }));
+  fireEvent.click(await screen.findByRole("button", { name: "使用短信验证" }));
+  fireEvent.change(screen.getByLabelText("IAM 已登记的手机号"), { target: { value: "13800005558" } });
+  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  await smsStarted;
+
+  const regenerate = screen.getByRole("button", { name: "重新生成二维码" });
+  expect(regenerate).toBeDisabled();
+  await act(async () => sources[0].emit({ status: "restart" }));
+  expect(await screen.findByText("请重新扫码")).toBeVisible();
+  expect(sources[0].readyState).toBe(2);
+  expect(regenerate).toBeDisabled();
+
+  await act(async () => finishSms());
+  await waitFor(() => expect(regenerate).toBeEnabled());
+
+  fireEvent.click(regenerate);
+  const refreshed = await screen.findByRole("link", { name: "企业微信扫码链接" });
+  expect(refreshed).toHaveAttribute("href", `https://wecom.example.test/scan/${nextId}`);
+  expect(start).toHaveBeenCalledTimes(2);
+});
