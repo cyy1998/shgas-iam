@@ -1,9 +1,9 @@
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   listSessions,
-  SessionListError,
-  SessionListErrorKind,
   type SessionListItem,
+  SessionManagementError,
+  SessionManagementErrorKind,
 } from "@admin/services/session-management";
 import { resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, ProTable } from "@ant-design/pro-components";
@@ -123,7 +123,7 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
             setCanRevoke(false);
             updateCapability(false);
             setError(
-              cause instanceof SessionListError && cause.kind === SessionListErrorKind.LoginStateUnavailable
+              cause instanceof SessionManagementError && cause.kind === SessionManagementErrorKind.LoginStateUnavailable
                 ? "登录状态服务暂时不可用"
                 : "应用会话加载失败",
             );

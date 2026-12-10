@@ -1,7 +1,7 @@
 import { apiClient } from "@admin/lib/api-client";
+import { readTrpcErrorData } from "@admin/lib/rpc-error";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
-import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 const client = apiClient.admin.clientSso;
@@ -24,32 +24,42 @@ async function runClientSsoMutation<T>(operation: () => Promise<T>) {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof TRPCClientError && error.data?.httpStatus >= 400 && error.data?.httpStatus < 500) {
+    const status = readTrpcErrorData(error)?.httpStatus;
+    if (status !== undefined && status >= 400 && status < 500) {
       throw new ClientSsoMutationRejectedError(error);
     }
     throw error;
   }
 }
 
-export const clientSsoService = {
-  rotateSecret: (clientCode: string) => runClientSsoMutation(() => client.rotateSecret.mutate({ clientCode })),
-  readSecret: async (clientCode: string) => {
-    try {
-      return await client.readSecret.mutate({ clientCode });
-    } catch (error) {
-      throw new ClientSsoSecretReadError(
-        error instanceof TRPCClientError &&
-          error.data?.serviceCode === DirectoryErrorCode.AdminClientSecretReadAuditFailed
-          ? "读取审计未确认，未交付 Secret。可主动重新读取当前值。"
-          : "当前 Secret 未取得，可能是响应丢失或权限不足。可核对权限后主动重新读取；不会自动轮换或重试。",
-      );
-    }
-  },
-  detail: (clientCode: string) => client.detail.query({ clientCode }),
-  save: (clientCode: string, data: Inputs["save"]["data"]) =>
-    runClientSsoMutation(() => client.save.mutate({ clientCode, data })),
-  selectProtocol: (clientCode: string, config: ClientSsoConfig) =>
-    runClientSsoMutation(() => client.selectProtocol.mutate({ clientCode, data: { config } })),
-  setEnabled: (clientCode: string, enabled: boolean) =>
-    runClientSsoMutation(() => client.setEnabled.mutate({ clientCode, data: { enabled } })),
-};
+export function getClientSsoDetail(clientCode: string) {
+  return client.detail.query({ clientCode });
+}
+
+export function saveClientSso(clientCode: string, data: Inputs["save"]["data"]) {
+  return runClientSsoMutation(() => client.save.mutate({ clientCode, data }));
+}
+
+export function selectClientSsoProtocol(clientCode: string, config: ClientSsoConfig) {
+  return runClientSsoMutation(() => client.selectProtocol.mutate({ clientCode, data: { config } }));
+}
+
+export function setClientSsoEnabled(clientCode: string, enabled: boolean) {
+  return runClientSsoMutation(() => client.setEnabled.mutate({ clientCode, data: { enabled } }));
+}
+
+export async function readClientSsoSecret(clientCode: string) {
+  try {
+    return await client.readSecret.mutate({ clientCode });
+  } catch (error) {
+    throw new ClientSsoSecretReadError(
+      readTrpcErrorData(error)?.serviceCode === DirectoryErrorCode.AdminClientSecretReadAuditFailed
+        ? "读取审计未确认，未交付 Secret。可主动重新读取当前值。"
+        : "当前 Secret 未取得，可能是响应丢失或权限不足。可核对权限后主动重新读取；不会自动轮换或重试。",
+    );
+  }
+}
+
+export function rotateClientSsoSecret(clientCode: string) {
+  return runClientSsoMutation(() => client.rotateSecret.mutate({ clientCode }));
+}

@@ -5,7 +5,12 @@ import {
   ClientSsoMutationRejectedError,
   type ClientSsoSecret,
   ClientSsoSecretReadError,
-  clientSsoService,
+  getClientSsoDetail,
+  readClientSsoSecret,
+  rotateClientSsoSecret,
+  type saveClientSso,
+  selectClientSsoProtocol,
+  setClientSsoEnabled,
 } from "@admin/services/client-sso";
 import { copyTextToClipboard } from "@admin/utils/clipboard";
 import {
@@ -77,7 +82,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
       setSecret(undefined);
       setRefreshing(true);
       try {
-        const value = await clientSsoService.detail(clientCode);
+        const value = await getClientSsoDetail(clientCode);
         if (!request.isCurrent()) return;
         setClient(value);
         for (const field of savedFields) dirtyFields.delete(field);
@@ -122,10 +127,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  async function run(
-    operation: () => ReturnType<typeof clientSsoService.save>,
-    savedFields: (keyof FormValues)[] = [],
-  ) {
+  async function run(operation: () => ReturnType<typeof saveClientSso>, savedFields: (keyof FormValues)[] = []) {
     if (refreshing || !mounted.current) return;
     const release = tryAcquire();
     if (!release) return;
@@ -157,7 +159,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
     setSecret(undefined);
     setOperationNotice(undefined);
     try {
-      const current = await clientSsoService.readSecret(clientCode);
+      const current = await readClientSsoSecret(clientCode);
       if (!request.isCurrent()) return;
       setSecret(current);
       message.success(current ? "已审计并读取当前 Secret" : "当前没有 SSO Secret");
@@ -201,7 +203,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
       return;
     }
     void run(
-      () => clientSsoService.selectProtocol(clientCode, parsed.data),
+      () => selectClientSsoProtocol(clientCode, parsed.data),
       [
         "protocol",
         "clientType",
@@ -372,7 +374,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
                   <span>
                     <Button
                       disabled={actionsDisabled || Boolean(enabledHint)}
-                      onClick={() => void run(() => clientSsoService.setEnabled(clientCode, !client.ssoEnabled))}
+                      onClick={() => void run(() => setClientSsoEnabled(clientCode, !client.ssoEnabled))}
                     >
                       {client.ssoEnabled ? "停用 SSO" : "启用 SSO"}
                     </Button>
@@ -390,7 +392,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
                       okType: "danger",
                       onOk: () =>
                         run(
-                          () => clientSsoService.selectProtocol(clientCode, null),
+                          () => selectClientSsoProtocol(clientCode, null),
                           Object.keys(form.getFieldsValue(true)) as (keyof FormValues)[],
                         ),
                     });
@@ -415,7 +417,7 @@ export function ClientSsoSettings({ onDirtyChange }: { onDirtyChange: (dirty: bo
                           okText: "确认轮换",
                           cancelText: "取消",
                           okType: "danger",
-                          onOk: () => run(() => clientSsoService.rotateSecret(clientCode)),
+                          onOk: () => run(() => rotateClientSsoSecret(clientCode)),
                         })
                       }
                     >

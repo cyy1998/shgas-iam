@@ -1,6 +1,6 @@
 import { apiClient } from "@admin/lib/api-client";
+import { readTrpcErrorData } from "@admin/lib/rpc-error";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
-import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 type Inputs = inferRouterInputs<AppRouter>["admin"]["delegation"];
@@ -21,8 +21,8 @@ async function write<T>(operation: () => Promise<T>) {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof TRPCClientError && [400, 401, 403, 404, 409, 422].includes(error.data?.httpStatus))
-      throw error;
+    const status = readTrpcErrorData(error)?.httpStatus;
+    if (status !== undefined && [400, 401, 403, 404, 409, 422].includes(status)) throw error;
     throw new DelegationWriteUnconfirmedError(error);
   }
 }

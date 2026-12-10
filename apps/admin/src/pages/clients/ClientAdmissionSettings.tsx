@@ -5,7 +5,10 @@ import {
   type ClientAdmissionPolicy,
   type ClientAdmissionPreview,
   classifyAdmissionFailure,
-  clientAdmissionService,
+  getClientAdmissionDetail,
+  previewClientAdmission,
+  saveClientAdmission,
+  setClientAdmissionEnabled,
 } from "@admin/services/client-admission";
 import { searchUsers } from "@admin/services/user";
 import {
@@ -86,7 +89,7 @@ export function ClientAdmissionSettings({
       const request = detailRequests.start();
       setAllowedActions(undefined);
       try {
-        const detail = await clientAdmissionService.detail(clientCode);
+        const detail = await getClientAdmissionDetail(clientCode);
         if (!request.isCurrent()) return;
         receivePolicy(detail, preserveDraft);
         setAllowedActions(detail.allowedActions);
@@ -162,7 +165,7 @@ export function ClientAdmissionSettings({
   function save() {
     if (!allowedActions?.save || filter === undefined) return;
     return mutate("save", async () => {
-      const saved = await clientAdmissionService.save(clientCode, filter);
+      const saved = await saveClientAdmission(clientCode, filter);
       receivePolicy(saved.result, false);
       setResult(undefined);
       message.success(saved.changed ? "准入条件已保存" : "准入条件无需修改");
@@ -172,7 +175,7 @@ export function ClientAdmissionSettings({
   function setEnabled(enabled: boolean) {
     if (!allowedActions?.setEnabled) return;
     return mutate("setEnabled", async () => {
-      const updated = await clientAdmissionService.setEnabled(clientCode, enabled);
+      const updated = await setClientAdmissionEnabled(clientCode, enabled);
       setResult(undefined);
       const status = updated.result.enabled ? "已开启" : "已关闭";
       message.success(updated.changed ? `准入策略${status}` : `准入策略当前${status}`);
@@ -185,7 +188,7 @@ export function ClientAdmissionSettings({
     setResult(undefined);
     setOperationNotice(undefined);
     try {
-      const tested = await clientAdmissionService.preview(clientCode, {
+      const tested = await previewClientAdmission(clientCode, {
         userId: selectedUser.value,
         filter,
       });

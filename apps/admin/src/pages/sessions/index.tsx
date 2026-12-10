@@ -7,12 +7,10 @@ import { formatSessionUser, requestUserOptions } from "@admin/pages/sessions/ses
 import {
   listSessions,
   revokeSessions,
-  SessionListError,
-  SessionListErrorKind,
-  type SessionListErrorKindValue,
   type SessionListItem,
-  SessionRevokeError,
-  SessionRevokeErrorKind,
+  SessionManagementError,
+  SessionManagementErrorKind,
+  type SessionManagementErrorKindValue,
   type SessionRevokeInput,
   type SessionRevokeResult,
 } from "@admin/services/session-management";
@@ -77,7 +75,7 @@ export default function SessionsPage() {
   const tableRequests = useRequestSequence();
   const [filterUserId, setFilterUserId] = useState<number>();
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<SessionListErrorKindValue | null>(null);
+  const [loadError, setLoadError] = useState<SessionManagementErrorKindValue | null>(null);
   const [sessionRows, setSessionRows] = useState<SessionListItem[]>([]);
   const [revokingTarget, setRevokingTarget] = useState<string | null>(null);
   const [canRevoke, setCanRevoke] = useState(false);
@@ -144,11 +142,12 @@ export default function SessionsPage() {
         message.info(detail);
       }
     } catch (error) {
-      if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.CurrentSessionProtected) {
+      const kind = error instanceof SessionManagementError ? error.kind : undefined;
+      if (kind === SessionManagementErrorKind.CurrentSessionProtected) {
         message.error("当前管理会话受保护，未执行下线");
-      } else if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.LoginStateUnavailable) {
+      } else if (kind === SessionManagementErrorKind.LoginStateUnavailable) {
         message.error("登录状态服务暂时不可用");
-      } else if (error instanceof SessionRevokeError && error.kind === SessionRevokeErrorKind.RequestFailed) {
+      } else if (kind === SessionManagementErrorKind.RequestFailed) {
         message.warning("会话下线结果未确认，请核对最新会话状态后再决定是否重新操作");
         beginCapabilityRead()(false);
         scheduleRefreshSessions();
@@ -339,7 +338,9 @@ export default function SessionsPage() {
           showIcon
           type="error"
           message={
-            loadError === SessionListErrorKind.LoginStateUnavailable ? "登录状态服务暂时不可用" : "会话记录加载失败"
+            loadError === SessionManagementErrorKind.LoginStateUnavailable
+              ? "登录状态服务暂时不可用"
+              : "会话记录加载失败"
           }
           description="请稍后手动刷新。"
         />
@@ -446,7 +447,9 @@ export default function SessionsPage() {
           } catch (error) {
             if (!request.isCurrent()) return { data: [], total: 0, success: false };
             updateCapability(false);
-            setLoadError(error instanceof SessionListError ? error.kind : SessionListErrorKind.RequestFailed);
+            setLoadError(
+              error instanceof SessionManagementError ? error.kind : SessionManagementErrorKind.RequestFailed,
+            );
             setSessionRows([]);
             return {
               data: [],

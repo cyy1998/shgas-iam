@@ -1,8 +1,8 @@
 import { apiClient } from "@admin/lib/api-client";
+import { readRpcErrorData, readTrpcErrorData } from "@admin/lib/rpc-error";
 import { CommonErrorCode } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
-import { TRPCClientError } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 type AdminOrganizationResponsibilityInputs = inferRouterInputs<AppRouter>["admin"]["organizationResponsibility"];
@@ -49,13 +49,11 @@ async function runOrganizationResponsibilityTypeMutation<T>(mutation: () => Prom
   try {
     return await mutation();
   } catch (error) {
-    const data = getTransportErrorData(error);
+    const data = readRpcErrorData(error);
     const code = data?.serviceCode;
     const fallback = data?.httpStatus === 409 ? "责任类型操作冲突，请刷新目录后重试" : "责任类型操作失败，请稍后重试";
     throw new Error(
-      typeof code === "string" && Object.hasOwn(typeMutationErrorMessages, code)
-        ? typeMutationErrorMessages[code]
-        : fallback,
+      code !== undefined && Object.hasOwn(typeMutationErrorMessages, code) ? typeMutationErrorMessages[code] : fallback,
       { cause: error },
     );
   }
@@ -125,7 +123,8 @@ export function getOrganizationResponsibilityAssignment(
 }
 
 export function isOrganizationResponsibilityAccessLostError(error: unknown): boolean {
-  return error instanceof TRPCClientError && [401, 403, 404].includes(error.data?.httpStatus);
+  const status = readTrpcErrorData(error)?.httpStatus;
+  return status !== undefined && [401, 403, 404].includes(status);
 }
 
 export async function createOrganizationResponsibilityAssignment(
@@ -171,7 +170,7 @@ async function runOrganizationResponsibilityMutation<T>(mutation: () => Promise<
 function toOrganizationResponsibilityMutationErrorKind(
   error: unknown,
 ): OrganizationResponsibilityMutationErrorKindValue {
-  const data = getTransportErrorData(error);
+  const data = readRpcErrorData(error);
   const serviceCode = data?.serviceCode;
   if (serviceCode === CommonErrorCode.ValidationFailed) return OrganizationResponsibilityMutationErrorKind.Validation;
   if (
@@ -202,16 +201,6 @@ function toOrganizationResponsibilityMutationErrorKind(
   return data === undefined
     ? OrganizationResponsibilityMutationErrorKind.Network
     : OrganizationResponsibilityMutationErrorKind.Internal;
-}
-
-function getTransportErrorData(error: unknown) {
-  if (typeof error !== "object" || error === null || !("data" in error)) return undefined;
-  const { data } = error;
-  if (typeof data !== "object" || data === null) return undefined;
-  return {
-    serviceCode: "serviceCode" in data ? data.serviceCode : undefined,
-    httpStatus: "httpStatus" in data ? data.httpStatus : undefined,
-  };
 }
 
 function getOrganizationResponsibilityMutationErrorMessage(kind: OrganizationResponsibilityMutationErrorKindValue) {

@@ -2,14 +2,12 @@ import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import UserSummary from "@admin/pages/sessions/components/UserSummary";
 import { formatSessionUser, requestUserOptions } from "@admin/pages/sessions/session-selectors";
 import {
-  LoginRestrictionListError,
-  LoginRestrictionListErrorKind,
-  type LoginRestrictionListErrorKindValue,
   type LoginRestrictionListItem,
-  LoginRestrictionReleaseError,
-  LoginRestrictionReleaseErrorKind,
   listLoginRestrictions,
   releaseLoginRestriction,
+  SessionManagementError,
+  SessionManagementErrorKind,
+  type SessionManagementErrorKindValue,
 } from "@admin/services/session-management";
 import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
@@ -53,7 +51,7 @@ export default function LoginRestrictionsTab() {
   const tableRequests = useRequestSequence();
   const releasingUserIdRef = useRef<number | null>(null);
   const [filterUserId, setFilterUserId] = useState<number>();
-  const [loadError, setLoadError] = useState<LoginRestrictionListErrorKindValue | null>(null);
+  const [loadError, setLoadError] = useState<SessionManagementErrorKindValue | null>(null);
   const [restrictionRows, setRestrictionRows] = useState<LoginRestrictionListItem[]>([]);
   const [releasingUserId, setReleasingUserId] = useState<number | null>(null);
 
@@ -74,10 +72,7 @@ export default function LoginRestrictionsTab() {
         message.warning("限制已自然过期或已被处理");
       }
     } catch (error) {
-      if (
-        error instanceof LoginRestrictionReleaseError &&
-        error.kind === LoginRestrictionReleaseErrorKind.LoginStateUnavailable
-      ) {
+      if (error instanceof SessionManagementError && error.kind === SessionManagementErrorKind.LoginStateUnavailable) {
         message.error("登录状态服务暂时不可用");
       } else {
         message.error("临时登录限制解除失败");
@@ -170,7 +165,7 @@ export default function LoginRestrictionsTab() {
           showIcon
           type="error"
           message={
-            loadError === LoginRestrictionListErrorKind.LoginStateUnavailable
+            loadError === SessionManagementErrorKind.LoginStateUnavailable
               ? "登录状态服务暂时不可用"
               : "临时登录限制加载失败"
           }
@@ -259,7 +254,7 @@ export default function LoginRestrictionsTab() {
           } catch (error) {
             if (!request.isCurrent()) return { data: [], total: 0, success: false };
             setLoadError(
-              error instanceof LoginRestrictionListError ? error.kind : LoginRestrictionListErrorKind.RequestFailed,
+              error instanceof SessionManagementError ? error.kind : SessionManagementErrorKind.RequestFailed,
             );
             setRestrictionRows([]);
             return {
