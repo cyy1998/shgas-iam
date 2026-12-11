@@ -432,9 +432,12 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
     if (failure === "missing")
       code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
     if (failure === "expired") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
+    let firstAccessToken: string | undefined;
     if (failure === "replay") {
       const first = await exchange(f, entry, code);
       expect(first.status).toBe(200);
+      const firstValue: OidcTokenResponse = await first.json();
+      firstAccessToken = firstValue.access_token;
     }
     if (failure.startsWith("consume-")) f.oidcState.failNext("takeCode", failure === "consume-after");
     const signatures = f.state.signatures;
@@ -458,15 +461,17 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
       const valid = await exchange(f, entry, issued.code, {}, confidential ? { Authorization: basic(f.clientId) } : {});
       expect(valid.status).toBe(200);
     } else {
-      const effect = failure === "replay" ? { kind: "replay_token_revoked", status: "removed" } : { kind: "none" };
       expect(f.reports.at(-1)).toMatchObject({
         consumption: failure.startsWith("consume-")
           ? "unknown"
           : ["missing", "replay"].includes(failure)
             ? "missing"
             : "consumed",
-        effect,
+        effect: { kind: "none" },
       });
+      if (firstAccessToken !== undefined) {
+        expect((await use(f, entry, firstAccessToken)).status).toBe(200);
+      }
       expect(inspected.record?.state).toBe("active");
       const rootResult = await root(f);
       expect(rootResult.status).toBe("resolved");
