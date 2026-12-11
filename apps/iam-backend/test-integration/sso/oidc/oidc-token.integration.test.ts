@@ -583,7 +583,7 @@ test("OIDC validates token parameters and grant type before parsing Code or loca
         });
         for (const [parameters, error, description] of [
           [{ grant_type: "" }, "invalid_request", "grant_type is required"],
-          [{ grant_type: "refresh_token" }, "unsupported_grant_type", "Only authorization_code is supported"],
+          [{ grant_type: "client_credentials" }, "unsupported_grant_type", "Grant type is not supported"],
         ] as const) {
           const response = await f.exchange(code, parameters);
           expect(response.status).toBe(400);

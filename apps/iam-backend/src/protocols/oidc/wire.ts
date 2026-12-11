@@ -22,6 +22,7 @@ export const OidcTokenResponseSchema = z
     expires_in: z.number().int().positive(),
     id_token: z.string(),
     scope: z.string(),
+    refresh_token: z.string().optional(),
   })
   .strict();
 export type OidcTokenResponse = z.infer<typeof OidcTokenResponseSchema>;

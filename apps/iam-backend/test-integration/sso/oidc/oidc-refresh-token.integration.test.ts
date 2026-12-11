@@ -1,0 +1,482 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
+import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
+import { createSubjectAccessStore } from "@backend/identity/subject-access";
+import { clients, users } from "@backend/platform/db/schema/public";
+import {
+  createOidcClientAuthRateLimiter,
+  createOidcSigningKeys,
+  createOidcTokens,
+  OidcExchangeFailure,
+  type OidcTokenResponse,
+  OidcTokenResponseSchema,
+} from "@backend/protocols/oidc/sso";
+import {
+  ClientSsoProtocol,
+  ClientStatus,
+  OidcClientType,
+  OidcScope,
+  OidcTokenEndpointAuthMethod,
+  UserStatus,
+} from "@iam/contracts-core";
+import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { eq, sql } from "drizzle-orm";
+import { expireRedisKey, ssoSigningKeyJson } from "../support/sso-testkit";
+import { createBrowserRequest, createOidcRpFixture } from "./oidc-rp.fixture";
+
+const redisHarness = createExclusiveRedisTestHarness();
+const redirectUri = "https://rp.example/callback";
+const origin = new URL(redirectUri).origin;
+const verifier = "v".repeat(43);
+const challenge = createHash("sha256").update(verifier).digest("base64url");
+let fixture: Awaited<ReturnType<typeof createOidcRpFixture>>;
+
+beforeAll(async () => {
+  fixture = await createOidcRpFixture(redisHarness, redirectUri, 172_800);
+}, 45_000);
+afterAll(() => redisHarness.reset());
+
+function createTokenOwner(refreshTokenGraceWindowMs: number) {
+  const { db, redis, oidcNamespace, kernel } = fixture;
+  const snapshots = createClientSnapshotRuntime({ db, redis });
+  return createOidcTokens({
+    kernel,
+    clients: snapshots.client,
+    credentials: createClientSecretAuthenticator(snapshots.credential),
+    subjectFacts: createSubjectFactsReader({ db, cache: createSubjectFactsRedisCache(redis) }),
+    signing: createOidcSigningKeys(ssoSigningKeyJson()),
+    redis,
+    namespace: oidcNamespace,
+    tokenTtlSeconds: 3600,
+    refreshTokenGraceWindowMs,
+  });
+}
+
+async function setup(method: OidcTokenEndpointAuthMethod = OidcTokenEndpointAuthMethod.None, refreshEnabled = true) {
+  const identity = await fixture.createIdentity({
+    refreshToken: { enabled: refreshEnabled, accessTokenTtlSeconds: 120, ttlSeconds: 172_800 },
+    confidentialSettings: {
+      tokenEndpointAuthMethod:
+        method === OidcTokenEndpointAuthMethod.ClientSecretPost
+          ? method
+          : OidcTokenEndpointAuthMethod.ClientSecretBasic,
+    },
+  });
+  const clientId = method === OidcTokenEndpointAuthMethod.None ? identity.publicClientId : identity.clientId;
+  const issuer = `${fixture.origins.internal}/oidc`;
+  const peerIssuer = `${fixture.origins.external}/oidc`;
+  const browser = createBrowserRequest();
+  const login = await browser.request(`${fixture.origins.internal}/__fixture/login`, {
+    method: "POST",
+    headers: { "X-Fixture-Login-Key": identity.fixtureLoginKey },
+  });
+  expect(login.status).toBe(200);
+
+  async function authorize(scope = "openid profile phone") {
+    const parameters = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope,
+      nonce: "original-nonce",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    });
+    const response = await browser.request(`${issuer}/auth?${parameters}`);
+    expect(response.status).toBe(303);
+    const location = response.headers.get("Location");
+    if (!location) throw new Error("Expected an authorization redirect");
+    const code = new URL(location).searchParams.get("code");
+    if (!code) throw new Error("Fixture did not issue an authorization code");
+    return code;
+  }
+
+  function exchange(parameters: Record<string, string>, secret = identity.secret, endpointIssuer = issuer) {
+    const form = new URLSearchParams({ client_id: clientId, ...parameters });
+    const headers = new Headers({ "Content-Type": "application/x-www-form-urlencoded", Origin: origin });
+    if (method === OidcTokenEndpointAuthMethod.ClientSecretBasic) {
+      headers.set("Authorization", `Basic ${Buffer.from(`${clientId}:${secret}`).toString("base64")}`);
+    }
+    if (method === OidcTokenEndpointAuthMethod.ClientSecretPost) form.set("client_secret", secret);
+    return fetch(`${endpointIssuer}/token`, { method: "POST", headers, body: form });
+  }
+  const redeem = (code: string) =>
+    exchange({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier });
+  const refresh = (bearer: string, scope?: string, secret?: string, endpointIssuer?: string) =>
+    exchange(
+      { grant_type: "refresh_token", refresh_token: bearer, ...(scope === undefined ? {} : { scope }) },
+      secret,
+      endpointIssuer,
+    );
+  const userInfo = (bearer: string) =>
+    fetch(`${issuer}/me`, { headers: { Authorization: `Bearer ${bearer}`, Origin: origin } });
+
+  async function updateClient(values: Partial<Pick<typeof clients.$inferInsert, "status" | "ssoConfig">>) {
+    await fixture.db.update(clients).set(values).where(eq(clients.clientCode, clientId));
+    await createClientSnapshotRuntime(fixture).invalidateClient(clientId);
+  }
+
+  return { ...identity, clientId, issuer, peerIssuer, browser, authorize, redeem, refresh, userInfo, updateClient };
+}
+
+async function readTokens(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toContain("no-store");
+  return OidcTokenResponseSchema.parse(await response.json());
+}
+
+function refreshBearer(tokens: OidcTokenResponse) {
+  const bearer = tokens.refresh_token;
+  if (!bearer) throw new Error("Expected a Refresh Token");
+  expect(bearer).toMatch(/^or_[\w-]{43}$/u);
+  return bearer;
+}
+
+async function expectError(response: Response, status: number, error: string) {
+  expect(response.status).toBe(status);
+  const body = await response.json();
+  expect(body).toMatchObject({ error });
+  expect(body).not.toHaveProperty("access_token");
+  expect(body).not.toHaveProperty("refresh_token");
+}
+
+function resolve(issuer: string, accessToken: string) {
+  const owner = createTokenOwner(5000);
+  return fixture.operations.run((operation) => owner.forOperation(operation, issuer).resolveAccessToken(accessToken));
+}
+
+test("disabled refresh preserves authorization-code lifetime and rejects refresh", async () => {
+  const f = await setup(OidcTokenEndpointAuthMethod.None, false);
+  const value = await readTokens(await f.redeem(await f.authorize()));
+  expect(value.expires_in).toBe(3600);
+  expect(value).not.toHaveProperty("refresh_token");
+  await expectError(await f.refresh("or_invalid"), 400, "unauthorized_client");
+});
+
+test.each(Object.values(OidcTokenEndpointAuthMethod))(
+  "%s issues and rotates refresh tokens over HTTP",
+  async (method) => {
+    const f = await setup(method);
+    const first = await readTokens(await f.redeem(await f.authorize()));
+    expect(first.expires_in).toBe(120);
+    const initial = await resolve(f.issuer, first.access_token);
+    const secondResponse = await f.refresh(refreshBearer(first));
+    expect(secondResponse.headers.get("Access-Control-Allow-Origin")).toBe(
+      method === OidcTokenEndpointAuthMethod.None ? origin : null,
+    );
+    const second = await readTokens(secondResponse);
+    const renewed = await resolve(f.issuer, second.access_token);
+    const third = await readTokens(await f.refresh(refreshBearer(second)));
+    const latest = await resolve(f.issuer, third.access_token);
+    expect(new Set([refreshBearer(first), refreshBearer(second), refreshBearer(third)]).size).toBe(3);
+    expect(renewed.observation.clientSession.instance).toBe(initial.observation.clientSession.instance);
+    expect(latest.observation.clientSession.instance).toBe(initial.observation.clientSession.instance);
+    expect(renewed.observation.clientSession.expiresAt).toBeGreaterThanOrEqual(
+      initial.observation.clientSession.expiresAt,
+    );
+    expect(latest.observation.clientSession.expiresAt).toBeGreaterThanOrEqual(
+      renewed.observation.clientSession.expiresAt,
+    );
+    expect(latest.observation.clientSession.expiresAt).toBeLessThanOrEqual(initial.observation.userSession.expiresAt);
+    expect((await f.userInfo(third.access_token)).status).toBe(200);
+  },
+);
+
+test("ten concurrent refresh requests get one response and can rotate again", async () => {
+  const f = await setup();
+  const first = await readTokens(await f.redeem(await f.authorize()));
+  const retries = await Promise.all(Array.from({ length: 10 }, () => f.refresh(refreshBearer(first))));
+  const [second, ...duplicates] = await Promise.all(retries.map(readTokens));
+  if (!second) throw new Error("Expected a rotated response");
+  expect(duplicates).toEqual(Array.from({ length: 9 }, () => second));
+  const third = await readTokens(await f.refresh(refreshBearer(second)));
+  expect(refreshBearer(third)).not.toBe(refreshBearer(second));
+});
+
+test.each(["next generation used", "grace expired"])(
+  "replay revokes the current refresh and access tokens when %s",
+  async (reason) => {
+    const f = await setup();
+    const first = await readTokens(await f.redeem(await f.authorize()));
+    const rt1 = refreshBearer(first);
+    const second = await readTokens(await f.refresh(rt1));
+    let current = second;
+    if (reason === "next generation used") {
+      current = await readTokens(await f.refresh(refreshBearer(second)));
+    } else {
+      const digest = createHash("sha256").update(rt1).digest("hex");
+      await expireRedisKey(fixture.redis, `${fixture.oidcNamespace}:oidc:v1:rgrace:${digest}`, 5000);
+    }
+    await expectError(await f.refresh(rt1), 400, "invalid_grant");
+    await expectError(await f.refresh(refreshBearer(current)), 400, "invalid_grant");
+    await expectError(await f.userInfo(current.access_token), 401, "invalid_token");
+  },
+);
+
+test("code replay revokes both the access token it issued and the family's current tokens", async () => {
+  const f = await setup();
+  const code = await f.authorize();
+  const first = await readTokens(await f.redeem(code));
+  const second = await readTokens(await f.refresh(refreshBearer(first)));
+  await expectError(await f.redeem(code), 400, "invalid_grant");
+  await expectError(await f.userInfo(first.access_token), 401, "invalid_token");
+  await expectError(await f.userInfo(second.access_token), 401, "invalid_token");
+  await expectError(await f.refresh(refreshBearer(second)), 400, "invalid_grant");
+});
+
+test("maintenance and confidential auth failures leave refresh available for recovery", async () => {
+  const f = await setup(OidcTokenEndpointAuthMethod.ClientSecretBasic);
+  const bearer = refreshBearer(await readTokens(await f.redeem(await f.authorize())));
+  await f.updateClient({ status: ClientStatus.Maintenance });
+  const maintenance = await f.refresh(bearer);
+  expect(maintenance.headers.get("Retry-After")).toBe("3");
+  await expectError(maintenance, 503, "temporarily_unavailable");
+  await f.updateClient({ status: ClientStatus.Enable });
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await expectError(await f.refresh(bearer, undefined, "wrong-secret"), 401, "invalid_client");
+  }
+  await expectError(await f.refresh(bearer), 429, "invalid_client");
+  const limiter = createOidcClientAuthRateLimiter({ redis: fixture.redis, namespace: fixture.oidcNamespace });
+  await limiter.clear(f.clientId, "127.0.0.1");
+  expect(refreshBearer(await readTokens(await f.refresh(bearer)))).not.toBe(bearer);
+});
+
+test("refresh narrows scope and refuses widening without consuming", async () => {
+  const f = await setup();
+  const first = await readTokens(await f.redeem(await f.authorize("openid profile")));
+  const rt1 = refreshBearer(first);
+  for (const scope of ["", "   ", "profile", "openid profile phone"]) {
+    await expectError(await f.refresh(rt1, scope), 400, "invalid_scope");
+  }
+  const second = await readTokens(await f.refresh(rt1, "openid openid"));
+  expect(second.scope).toBe("openid");
+  const userInfo = await f.userInfo(second.access_token);
+  expect(userInfo.status).toBe(200);
+  expect(await userInfo.json()).toEqual({ sub: f.subjectIdentifier });
+  await expectError(await f.refresh(refreshBearer(second), "openid profile"), 400, "invalid_scope");
+  const third = await readTokens(await f.refresh(refreshBearer(second)));
+  expect(third.scope).toBe("openid");
+});
+
+test("a narrower grace retry cannot claim a response issued for a different scope", async () => {
+  const f = await setup();
+  const rt1 = refreshBearer(await readTokens(await f.redeem(await f.authorize())));
+  const second = await readTokens(await f.refresh(rt1, "openid profile"));
+  await expectError(await f.refresh(rt1, "openid"), 400, "invalid_grant");
+  expect(await readTokens(await f.refresh(rt1, "openid profile"))).toEqual(second);
+  expect((await f.userInfo(second.access_token)).status).toBe(200);
+});
+
+test("omitted scope follows current Client policy and explicit removed scope fails without consuming", async () => {
+  const f = await setup();
+  const rt1 = refreshBearer(await readTokens(await f.redeem(await f.authorize())));
+  await f.updateClient({
+    ssoConfig: {
+      protocol: ClientSsoProtocol.Oidc,
+      clientType: OidcClientType.Public,
+      redirectUris: [redirectUri],
+      postLogoutRedirectUris: [redirectUri],
+      allowedScopes: [OidcScope.OpenId],
+      refreshToken: { enabled: true },
+    },
+  });
+  await expectError(await f.refresh(rt1, "openid profile"), 400, "invalid_scope");
+  const second = await readTokens(await f.refresh(rt1));
+  expect(second.scope).toBe("openid");
+  expect(await (await f.userInfo(second.access_token)).json()).toEqual({ sub: f.subjectIdentifier });
+});
+
+test("refreshed ID token is signed by the issuer and retains authentication claims without nonce", async () => {
+  const f = await setup();
+  const first = await readTokens(await f.redeem(await f.authorize()));
+  const second = await readTokens(await f.refresh(refreshBearer(first), "openid profile"));
+  const { token } = await resolve(f.issuer, second.access_token);
+  const [header, payload, signature] = second.id_token.split(".");
+  const [, originalPayload] = first.id_token.split(".");
+  if (!header || !payload || !signature || !originalPayload) throw new Error("Expected signed ID Tokens");
+  const firstClaims = JSON.parse(Buffer.from(originalPayload, "base64url").toString());
+  const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
+  const { alg, kid } = JSON.parse(Buffer.from(header, "base64url").toString());
+  const response = await fetch(`${f.issuer}/jwks`);
+  expect(response.status).toBe(200);
+  const jwks = (await response.json()) as ReturnType<ReturnType<typeof createOidcSigningKeys>["jwks"]>;
+  const key = jwks.keys.find((entry) => entry.kid === kid);
+  if (!key) throw new Error("No published JWKS key matches the ID Token");
+  expect(alg).toBe("RS256");
+  expect(
+    verify(
+      "RSA-SHA256",
+      Buffer.from(`${header}.${payload}`),
+      createPublicKey({ key, format: "jwk" }),
+      Buffer.from(signature, "base64url"),
+    ),
+  ).toBe(true);
+  expect(firstClaims).toMatchObject({ nonce: "original-nonce", amr: ["pwd"] });
+  expect(claims).toEqual({
+    iss: f.issuer,
+    aud: f.clientId,
+    sub: f.subjectIdentifier,
+    auth_time: firstClaims.auth_time,
+    amr: firstClaims.amr,
+    iat: Math.floor(token.issuedAt / 1000),
+    exp: Math.floor(token.expiresAt / 1000),
+    preferred_username: f.username,
+    name: "Conformance User",
+  });
+});
+
+test.each(["logout", "client session revocation", "disabled user", "access version change"])(
+  "%s denies both active and grace-eligible refresh",
+  async (reason) => {
+    const f = await setup();
+    const first = await readTokens(await f.redeem(await f.authorize()));
+    const second = await readTokens(await f.refresh(refreshBearer(first)));
+    if (reason === "logout") {
+      const confirmation = await f.browser.request(`${f.issuer}/session/end`);
+      expect(confirmation.status).toBe(200);
+      const html = await confirmation.text();
+      const xsrf = /name="xsrf" value="([^"]+)"/u.exec(html)?.[1];
+      if (!xsrf) throw new Error("Expected a logout confirmation token");
+      const logout = await f.browser.request(`${f.issuer}/session/end/confirm`, {
+        method: "POST",
+        body: new URLSearchParams({ xsrf, logout: "yes" }),
+      });
+      expect(logout.status).toBe(303);
+    } else if (reason === "client session revocation") {
+      const owner = createTokenOwner(5000);
+      const result = await fixture.operations.run(async (operation) => {
+        const { observation } = await owner.forOperation(operation, f.issuer).resolveAccessToken(second.access_token);
+        return fixture.kernel.forOperation(operation).revokeObservedClientSession(observation);
+      });
+      expect(result.status).toBe("terminated");
+    } else {
+      await fixture.db
+        .update(users)
+        .set(
+          reason === "disabled user"
+            ? { status: UserStatus.Disable }
+            : { accessVersion: sql`${users.accessVersion} + 1` },
+        )
+        .where(eq(users.subjectIdentifier, f.subjectIdentifier));
+      await createSubjectAccessStore(fixture).invalidate(f.subjectIdentifier);
+    }
+    await expectError(await f.refresh(refreshBearer(first)), 400, "invalid_grant");
+    await expectError(await f.refresh(refreshBearer(second)), 400, "invalid_grant");
+    await expectError(await f.userInfo(second.access_token), 401, "invalid_token");
+  },
+);
+
+test("peer issuer cannot rotate or revoke a refresh family and UserInfo rejects refresh bearers", async () => {
+  const f = await setup();
+  const rt1 = refreshBearer(await readTokens(await f.redeem(await f.authorize())));
+  await expectError(await f.refresh(rt1, undefined, undefined, f.peerIssuer), 400, "invalid_grant");
+  await expectError(await f.userInfo(rt1), 401, "invalid_token");
+  const rt2 = refreshBearer(await readTokens(await f.refresh(rt1)));
+  const rt3 = refreshBearer(await readTokens(await f.refresh(rt2)));
+  await expectError(await f.refresh(rt1, undefined, undefined, f.peerIssuer), 400, "invalid_grant");
+  expect(refreshBearer(await readTokens(await f.refresh(rt3)))).not.toBe(rt3);
+});
+
+test.each([0, 5000])(
+  "delivery failure with %i ms grace compensates or allows exact recovery",
+  async (graceWindowMs) => {
+    const f = await setup();
+    const first = await readTokens(await f.redeem(await f.authorize()));
+    const initial = await resolve(f.issuer, first.access_token);
+    const owner = createTokenOwner(graceWindowMs);
+    const refresh = <T>(refreshToken: string, deliver: (value: OidcTokenResponse) => T) =>
+      fixture.operations.run((operation) =>
+        owner
+          .forOperation(operation, f.issuer)
+          .exchange(
+            { clientId: f.clientId, authentication: "none", grantType: "refresh_token", refreshToken },
+            deliver,
+          ),
+      );
+    let prepared: OidcTokenResponse | undefined;
+    let failure: unknown;
+    try {
+      await refresh(refreshBearer(first), (value) => {
+        prepared = value;
+        throw new Error("Delivery unavailable");
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(OidcExchangeFailure);
+    if (!prepared) throw new Error("Refresh did not reach delivery");
+    if (graceWindowMs > 0) {
+      expect(failure).toMatchObject({ effect: { kind: "refresh_delivery_retriable" } });
+      const recovered = await readTokens(await f.refresh(refreshBearer(first)));
+      expect(recovered).toEqual(prepared);
+      const { observation } = await resolve(f.issuer, recovered.access_token);
+      expect(observation.clientSession.expiresAt).toBe(observation.userSession.expiresAt);
+      expect(observation.clientSession.expiresAt).toBeGreaterThan(initial.observation.clientSession.expiresAt);
+    } else {
+      expect(failure).toMatchObject({ effect: { kind: "refresh_family_compensated", familyStatus: "revoked" } });
+      await expectError(await f.refresh(refreshBearer(prepared)), 400, "invalid_grant");
+      await expectError(await f.userInfo(prepared.access_token), 401, "invalid_token");
+      expect((await f.userInfo(first.access_token)).status).toBe(200);
+    }
+  },
+);
+
+test("duplicate refresh with zero grace revokes the current family", async () => {
+  const f = await setup();
+  const first = await readTokens(await f.redeem(await f.authorize()));
+  const owner = createTokenOwner(0);
+  const refresh = (refreshToken: string) =>
+    fixture.operations.run((operation) =>
+      owner
+        .forOperation(operation, f.issuer)
+        .exchange(
+          { clientId: f.clientId, authentication: "none", grantType: "refresh_token", refreshToken },
+          (value) => value,
+        ),
+    );
+  const second = await refresh(refreshBearer(first));
+  let failure: unknown;
+  try {
+    await refresh(refreshBearer(first));
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toBeInstanceOf(OidcExchangeFailure);
+  expect(failure).toMatchObject({ effect: { kind: "replay_family_revoked", status: "revoked" } });
+  await expectError(await f.refresh(refreshBearer(second)), 400, "invalid_grant");
+  await expectError(await f.userInfo(second.access_token), 401, "invalid_token");
+});
+
+test("authorization code delivery failure compensates both issued tokens", async () => {
+  const f = await setup();
+  const owner = createTokenOwner(5000);
+  const code = await f.authorize();
+  let prepared: OidcTokenResponse | undefined;
+  let failure: unknown;
+  try {
+    await fixture.operations.run((operation) =>
+      owner.forOperation(operation, f.issuer).exchange(
+        {
+          clientId: f.clientId,
+          authentication: "none",
+          grantType: "authorization_code",
+          code,
+          redirectUri,
+          codeVerifier: verifier,
+        },
+        (value) => {
+          prepared = value;
+          throw new Error("Delivery unavailable");
+        },
+      ),
+    );
+  } catch (error) {
+    failure = error;
+  }
+  if (!prepared) throw new Error("Code exchange did not reach delivery");
+  expect(failure).toBeInstanceOf(OidcExchangeFailure);
+  expect(failure).toMatchObject({ effect: { kind: "refresh_family_compensated", familyStatus: "removed" } });
+  await expectError(await f.refresh(refreshBearer(prepared)), 400, "invalid_grant");
+  await expectError(await f.userInfo(prepared.access_token), 401, "invalid_token");
+});
