@@ -204,7 +204,7 @@ it("keeps saved values visible while details refresh and offers a read-only retr
   await refreshing.promise;
   try {
     expect(name).toHaveValue(" 新名称 ");
-    expect(within(save).getByRole("img", { name: "loading" })).toBeVisible();
+    expect(await within(save).findByRole("img", { name: "loading" })).toBeVisible();
     expect(within(saveSecret).queryByRole("img", { name: "loading" })).not.toBeInTheDocument();
     expect(saveSecret).toBeDisabled();
     expect(screen.getByRole("button", { name: "删除应用" })).toBeDisabled();

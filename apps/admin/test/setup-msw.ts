@@ -6,7 +6,7 @@ export function registerMswLifecycle() {
     server.listen({ onUnhandledFrame: "error" });
   });
 
-  aroundEach((runTest) => server.boundary(runTest)());
+  aroundEach((runTest) => runTest().finally(() => server.resetHandlers()));
 
   afterAll(() => {
     server.close();
