@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import * as rp from "openid-client";
-import { createOidcRpFixture } from "./oidc-rp.fixture";
+import { createBrowserRequest, createOidcRpFixture } from "./oidc-rp.fixture";
 
 const redisHarness = createExclusiveRedisTestHarness();
 
@@ -14,22 +14,6 @@ beforeAll(async () => {
 }, 45_000);
 
 afterAll(() => redisHarness.reset());
-
-function createBrowserRequest() {
-  const cookies = new Map<string, string>();
-  async function request(url: string | URL, init: RequestInit = {}) {
-    const headers = new Headers(init.headers);
-    headers.set("Cookie", Array.from(cookies, ([name, value]) => `${name}=${value}`).join("; "));
-    const response = await fetch(url, { ...init, headers, redirect: "manual" });
-    for (const cookie of response.headers.getSetCookie()) {
-      const pair = cookie.split(";", 1)[0]!;
-      const separator = pair.indexOf("=");
-      cookies.set(pair.slice(0, separator), pair.slice(separator + 1));
-    }
-    return response;
-  }
-  return { cookies, request };
-}
 
 const scenarios = [
   ["internal public with logout hint and state", "internal", "public", "normal"],
@@ -63,7 +47,7 @@ test.each(scenarios)(
       expect(metadata).toMatchObject({
         issuer: `${origin}/oidc`,
         authorization_response_iss_parameter_supported: true,
-        grant_types_supported: ["authorization_code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
         claims_supported: [
           "sub",
           "iss",

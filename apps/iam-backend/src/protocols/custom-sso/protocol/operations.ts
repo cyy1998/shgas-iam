@@ -1,6 +1,10 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
+import {
+  type OnlineRefreshIssuanceLifetime,
+  resolveOnlineRefreshLifetimes,
+} from "@backend/identity/refresh-token-family";
 import type { ClientSessionTarget, RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
@@ -9,7 +13,7 @@ import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runti
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import type { SubjectClaimName } from "@iam/contracts-core";
-import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, isClientSsoRefreshTokenEnabled, SubjectClaim } from "@iam/contracts-core";
 import type { CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import { resolveCustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import type { PermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
@@ -20,6 +24,15 @@ import { InvalidSsoClientError } from "../authorization.error";
 import type { CustomSsoAuditPort, CustomSsoLoggerPort } from "../custom-sso.port";
 import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
+import {
+  buildCustomSsoAccessTokenRecord,
+  type CustomSsoRefreshEffect,
+  CustomSsoRefreshFailure,
+  type CustomSsoRefreshOutcome,
+  type CustomSsoRefreshResult,
+  executeCustomSsoRefresh,
+} from "./refresh";
+import { createCustomSsoRefreshTokenState } from "./refresh-token-state";
 import {
   type CustomSsoCodeRecord,
   codeDigest,
@@ -47,8 +60,11 @@ export interface CustomSsoOperationsOptions {
   redis: CustomSsoStateRedis;
   namespace: string;
   tokenTtlSeconds: number;
+  refreshAccessTokenTtlSeconds?: number;
+  refreshTokenTtlSeconds?: number;
+  refreshTokenGraceWindowMs?: number;
   business?: { audit: CustomSsoAuditPort; logger: CustomSsoLoggerPort };
-  /** Maximum wait for each of the two synchronous failure effects; neither is retried. */
+  /** Maximum wait for each synchronous compensation or revocation. */
   failureEffectTimeoutMs?: number;
 }
 export interface CustomSsoExchangeResult {
@@ -56,6 +72,8 @@ export interface CustomSsoExchangeResult {
   ttl: number;
   subject: CustomSsoSubjectProjection;
   state?: string;
+  refreshToken?: string;
+  refreshTtl?: number;
 }
 export type CustomSsoCodeConsumption = "not_attempted" | "consumed" | "missing" | "corrupt" | "unknown";
 
@@ -74,23 +92,35 @@ export class CustomSsoExchangeFailure extends Error {
     super("Custom SSO exchange failed", { cause: failure });
   }
 }
-/** Complete the exchange; delivery runs inside the same failure/revocation boundary. */
+
+export type { CustomSsoRefreshEffect, CustomSsoRefreshOutcome, CustomSsoRefreshResult };
+export { CustomSsoRefreshFailure };
+
 export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
   const tokenTtl = z.number().int().positive().parse(options.tokenTtlSeconds);
+  const defaultRefreshAccessTtl = z
+    .int()
+    .positive()
+    .parse(options.refreshAccessTokenTtlSeconds ?? Math.min(900, tokenTtl));
+  const defaultRefreshTtl = z
+    .int()
+    .positive()
+    .parse(options.refreshTokenTtlSeconds ?? 86_400);
+  const graceWindowMs = options.refreshTokenGraceWindowMs ?? 5_000;
   const failureTimeout = z
     .number()
     .int()
     .min(1)
     .max(5000)
     .parse(options.failureEffectTimeoutMs ?? 1000);
-  async function bounded<T>(effect: () => Promise<T>, fallback: T): Promise<T> {
+  async function bounded<T, const F = T>(effect: () => Promise<T>, fallback: F): Promise<T | F> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         Promise.resolve()
           .then(effect)
           .catch(() => fallback),
-        new Promise<T>((resolve) => {
+        new Promise<F>((resolve) => {
           timer = setTimeout(resolve, failureTimeout, fallback);
         }),
       ]);
@@ -100,6 +130,10 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
   }
   const codes = createCustomSsoState(options.redis, options.namespace);
   const tokens = createCustomSsoTokenState(options.redis, options.namespace);
+  const refreshTokens = createCustomSsoRefreshTokenState(options.redis, options.namespace, {
+    accessTokenKeyPrefix: tokens.keyPrefix,
+    graceWindowMs,
+  });
   return {
     forOperation(operation: SubjectAccessOperation) {
       requireSubjectAccessOperation(operation);
@@ -195,7 +229,19 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             });
           }
           if (taken.kind === "replayed") {
-            const status = await bounded(() => tokens.revokeByDigest(taken.tokenDigest), "unknown");
+            const { tokenDigest: digest, refreshFamilyId } = taken;
+            const [accessStatus, family] = await Promise.all([
+              bounded(() => tokens.revokeByDigest(digest), "unknown"),
+              refreshFamilyId === undefined
+                ? undefined
+                : bounded(() => refreshTokens.revokeFamily(refreshFamilyId), "unknown"),
+            ]);
+            const status =
+              family === "unknown" || accessStatus === "unknown"
+                ? "unknown"
+                : family?.kind === "revoked" && family.revokedCurrentAccess
+                  ? "removed"
+                  : accessStatus;
             throw new CustomSsoExchangeFailure(new BadRequestError("Code 已失效，请重新授权"), "missing", {
               kind: "replay_token_revoked",
               status,
@@ -212,6 +258,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           }
 
           let pendingToken: { bearer: string; record: CustomSsoTokenRecord } | undefined;
+          let pendingFamily: { familyId: string; refreshToken: string } | undefined;
           try {
             if (
               code.clientCode !== input.clientCode ||
@@ -249,28 +296,52 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               claims: config.subjectClaims,
               includeCustomAttributes: true,
             });
-            const lifetime = await sessions.getIssuanceLifetime(access.observation, tokenTtl);
-            if (lifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
+            const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
+            let accessLifetime: OnlineRefreshIssuanceLifetime;
+            let refreshLifetime: OnlineRefreshIssuanceLifetime | undefined;
+            if (refreshEnabled) {
+              const lifetimes = await resolveOnlineRefreshLifetimes(sessions, access.observation, {
+                accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? defaultRefreshAccessTtl,
+                refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? defaultRefreshTtl,
+              });
+              if (!lifetimes) throw new AuthzUnauthorizedError();
+              accessLifetime = lifetimes.access;
+              refreshLifetime = lifetimes.refresh;
+            } else {
+              accessLifetime = await sessions.getIssuanceLifetime(access.observation, tokenTtl);
+              if (accessLifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
+            }
             const bearer = `cs_${randomHandle()}`;
-            const record: CustomSsoTokenRecord = {
-              version: 2,
-              protocol: "custom_sso",
-              tokenId: randomUUID(),
-              clientCode: clientSession.clientId,
-              userSessionId: userSession.userSessionId,
-              clientSessionId: clientSession.clientSessionId,
-              userSessionInstance: userSession.instance,
-              clientSessionInstance: clientSession.instance,
-              issuedAt: lifetime.issuedAt,
-              expiresAt: lifetime.expiresAt,
-            };
+            const record = buildCustomSsoAccessTokenRecord(access.observation, accessLifetime);
             pendingToken = { bearer, record };
             await tokens.save(bearer, record);
-            await codes.saveCodeTombstone(code, tokenDigest(bearer));
+            const digest = tokenDigest(bearer);
+            let refreshFields: Pick<CustomSsoExchangeResult, "refreshToken" | "refreshTtl"> = {};
+            if (refreshLifetime) {
+              const familyId = randomUUID();
+              const refreshToken = refreshTokens.generateBearer();
+              pendingFamily = { familyId, refreshToken };
+              const issued = await refreshTokens.issueFamily({
+                ...pendingFamily,
+                clientId: record.clientCode,
+                userSessionId: record.userSessionId,
+                clientSessionId: record.clientSessionId,
+                userSessionInstance: record.userSessionInstance,
+                clientSessionInstance: record.clientSessionInstance,
+                currentAccessDigest: digest,
+                metadata: {},
+                expiresAt: refreshLifetime.expiresAt,
+                replayRetentionExpiresAt: access.observation.userSession.expiresAt,
+              });
+              if (issued.kind === "expired") throw new AuthzUnauthorizedError();
+              refreshFields = { refreshToken, refreshTtl: refreshLifetime.remainingSeconds };
+            }
+            await codes.saveCodeTombstone(code, digest, pendingFamily?.familyId);
             const result = {
               sid: bearer,
-              ttl: lifetime.remainingSeconds,
+              ttl: accessLifetime.remainingSeconds,
               subject,
+              ...refreshFields,
               ...(code.state === undefined ? {} : { state: code.state }),
             };
             if (options.business) {
@@ -301,8 +372,14 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             let effect: CustomSsoExchangeEffect = { kind: "none" };
             if (pendingToken) {
               const { bearer, record } = pendingToken;
-              const status = await bounded(() => tokens.remove(bearer, record), "unknown");
-              if (status === "unknown") {
+              const family = pendingFamily;
+              const [status, familyStatus] = await Promise.all([
+                bounded(() => tokens.remove(bearer, record), "unknown"),
+                family
+                  ? bounded(() => refreshTokens.compensateIssuedFamily(family.familyId, family.refreshToken), "unknown")
+                  : undefined,
+              ]);
+              if (status === "unknown" || familyStatus === "unknown") {
                 const revocation = await bounded<RevocationResult>(
                   () => sessions.revokeObservedClientSession(located.value),
                   { target: located.value.target, status: "unknown" },
@@ -314,6 +391,31 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
             }
             throw new CustomSsoExchangeFailure(failure, "consumed", effect);
           }
+        },
+        async refresh<T = CustomSsoRefreshResult>(
+          input: {
+            clientCode: string;
+            clientSecret: string;
+            refreshToken: string;
+            invalidParameters?: boolean;
+          },
+          deliver?: (result: CustomSsoRefreshResult) => Promise<T> | T,
+        ): Promise<T | CustomSsoRefreshResult> {
+          return await executeCustomSsoRefresh({
+            input,
+            deliver,
+            credentials: options.credentials,
+            clients: options.clients,
+            sessions,
+            refreshTokens,
+            defaults: {
+              accessTtlSeconds: defaultRefreshAccessTtl,
+              refreshTtlSeconds: defaultRefreshTtl,
+              graceWindowMs,
+            },
+            bounded,
+            permitted,
+          });
         },
         async logout(bearer: string) {
           const token = await tokens.read(bearer);

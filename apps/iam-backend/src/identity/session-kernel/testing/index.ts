@@ -121,6 +121,8 @@ export async function createSessionRedisTestScope(
     };
   }
   return {
+    namespace,
+    redis,
     kernel: createFactory(),
     createFactory,
     createFactoryForOperations<Operation extends object>(assertActive: (operation: Operation) => void) {

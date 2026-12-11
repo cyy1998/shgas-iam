@@ -23,7 +23,7 @@
 
 ## 登录与应用会话
 
-- `UserSession` 到期时间固定，普通访问不延长；`ClientSession` 跨协议可复用，授权时单调延长但不超过所属根期限。
+- `UserSession` 到期时间固定。`ClientSession` 可跨协议复用，在授权和在线 Refresh Token 刷新时单调延长，上限为所属 `UserSession.expiresAt`。
 - OIDC 和 Custom SSO 的 `prompt=login` 或不满足的 `max_age` 可触发重认证，OIDC 也会在 `id_token_hint` 的主体与当前主体不一致时要求登录。同用户且访问上下文相同时，重新认证会原地刷新 `authTime` 和 `amr`，保留 `global_session`、到期时间及其他应用会话。换号会新建根会话、替换 Cookie，并尽力撤销旧根会话。见 [ADR-0013](../adr/0013-guard-login-page-reentry-with-authentication-continuation.md)。
 - 退出单个应用会话不影响根或其他应用；终止 `UserSession` 立即阻断所有关联应用的后续在线访问。
 - 账号暂停、停用或删除后，新操作按账号状态与访问版本拒绝访问。账号事实缓存默认 15 秒，提交后尽力失效。已获许可的在途操作可完成，重新启用账号时旧版本会话仍失效。参见 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md)。

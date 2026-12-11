@@ -1,6 +1,7 @@
 import { beforeEach, expect, spyOn, test } from "bun:test";
 import type { ClientSessionObservation, UserSessionObservation } from "@backend/identity/session-kernel";
 import { SessionObservationRequiredError, SessionStorageError } from "@backend/identity/session-kernel";
+import { createSessionMaintenance, createSessionVerifier } from "@backend/identity/session-kernel/maintenance";
 import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
@@ -224,6 +225,116 @@ test("independent root and client TTLs preserve 24h versus 1h and clip issuance 
   const short = await shortRoot.api.createUserSession(authentication);
   const clipped = await open(shortRoot.api, short.observation);
   expect(clipped.clientSession.expiresAt).toBe(short.observation.userSession.expiresAt);
+});
+
+test("renewing a ClientSession preserves v1 identity and advances its Redis deadline and indexes up to the root", async () => {
+  const { api, root, child } = await fixture();
+  const oldRecord = child.clientSession;
+  const extended = await api.renewClientSession(child, 2400);
+  if (extended.status !== "renewed") throw new Error(`Renewal failed: ${extended.status}`);
+  const deadline = extended.value.observedAt + 2_400_000;
+  expect(deadline).toBeGreaterThan(oldRecord.expiresAt);
+  expect(extended.value.clientSession).toEqual({ ...oldRecord, expiresAt: deadline });
+  expect(extended.value.userSession).toEqual(root.observation.userSession);
+
+  const shorter = await api.renewClientSession(child);
+  expect(shorter).toMatchObject({ status: "renewed", value: { clientSession: { expiresAt: deadline } } });
+  const capped = await api.renewClientSession(extended.value, 7200);
+  if (capped.status !== "renewed") throw new Error(`Renewal failed: ${capped.status}`);
+  const cappedDeadline = root.observation.userSession.expiresAt;
+  expect(capped.value.clientSession.expiresAt).toBe(cappedDeadline);
+
+  const { redis, namespace } = scope;
+  const prefix = `${namespace}:unified:v1:`;
+  const { clientSessionId, userSessionId, clientId } = oldRecord;
+  const indexKeys = [
+    `${prefix}children:${userSessionId}`,
+    `${prefix}client-index:${clientId}`,
+    `${prefix}inventory:clientSession`,
+    `${prefix}subject-clients:${subjectIdentifier}`,
+  ];
+  const scores = await Promise.all(indexKeys.map((key) => redis.zscore(key, clientSessionId)));
+  expect(scores).toEqual(indexKeys.map(() => String(cappedDeadline)));
+  const expiryKeys = [...indexKeys, `${prefix}client:${clientSessionId}`, `${prefix}slot:${userSessionId}:${clientId}`];
+  const expiries = await Promise.all(expiryKeys.map((key) => redis.pexpiretime(key)));
+  expect(expiries).toEqual(expiryKeys.map(() => cappedDeadline));
+
+  const verifier = createSessionVerifier(redis, namespace);
+  const before = await verifier.verify();
+  expect(before.matching).toBe(10);
+  const maintenance = createSessionMaintenance(redis, namespace);
+  let cursor = "0";
+  let removed = 0;
+  do {
+    const page = await maintenance.apply({ cursor, limit: 3 });
+    cursor = page.nextCursor;
+    removed += page.removed;
+    expect(page.unknown).toBe(0);
+  } while (cursor !== "0");
+  expect(removed).toBe(before.matching);
+  const after = await verifier.verify();
+  expect(after).toEqual({ matching: 0 });
+});
+
+test.each(["root", "client"] as const)("renewal rejects a terminated %s session", async (kind) => {
+  const { api, root, child } = await fixture();
+  const stopped =
+    kind === "root"
+      ? await api.revokeObservedUserSession(root.observation)
+      : await api.revokeObservedClientSession(child);
+  expect(stopped.status).toBe("terminated");
+  const renewed = await api.renewClientSession(child, 7200);
+  expect(renewed).toEqual({ status: "terminated" });
+});
+
+test.each(["root", "client"] as const)("renewal rejects an expired %s record that is still stored", async (kind) => {
+  const { api, root, child } = await fixture();
+  const prefix = `${scope.namespace}:unified:v1:`;
+  const digest = await scope.redis.get(`${prefix}user-id:${root.observation.userSession.userSessionId}`);
+  const record = kind === "root" ? root.observation.userSession : child.clientSession;
+  const key = kind === "root" ? `${prefix}user:${digest}` : `${prefix}client:${child.clientSession.clientSessionId}`;
+  const expired = { ...record, createdAt: record.createdAt - 2000, expiresAt: record.createdAt - 1000 };
+  await scope.redis.set(key, JSON.stringify(expired), "KEEPTTL");
+  const renewed = await api.renewClientSession(child, 7200);
+  expect(renewed).toEqual({ status: "expired" });
+});
+
+test("renewal rejects replaced instances and observations from another operation", async () => {
+  const { api, child } = await fixture();
+  const other = operation();
+  const wrongOwner = await captureRejection(other.api.renewClientSession(child));
+  expect(wrongOwner).toBeInstanceOf(SessionObservationRequiredError);
+  const capture = await api.captureSessions({ scope: { userSessionId: child.userSession.userSessionId } });
+  const [captured] = capture.targets;
+  if (!captured) throw new Error("Expected a captured ClientSession");
+  const replacement = await scope.replaceInstance(captured);
+  const result = await api.renewClientSession(child, 7200);
+  expect(result).toEqual({ status: "replaced" });
+  const state = await scope.inspect(captured);
+  expect(state.record).toEqual(replacement);
+});
+
+test("renewal preflights the indexes and leaves a slot owned by another relationship alone", async () => {
+  const { api, child } = await fixture();
+  const { redis, namespace } = scope;
+  const prefix = `${namespace}:unified:v1:`;
+  const { userSessionId, clientId, clientSessionId, expiresAt } = child.clientSession;
+  const indexKey = `${prefix}client-index:${clientId}`;
+  await redis.set(indexKey, "wrong-type", "PXAT", expiresAt);
+  const corrupt = await api.renewClientSession(child, 7200);
+  expect(corrupt).toEqual({ status: "corrupt" });
+  const originalExpiry = await redis.pexpiretime(`${prefix}client:${clientSessionId}`);
+  expect(originalExpiry).toBe(expiresAt);
+
+  await redis.del(indexKey);
+  const slotKey = `${prefix}slot:${userSessionId}:${clientId}`;
+  await redis.set(slotKey, "another-id", "PXAT", expiresAt);
+  const renewed = await api.renewClientSession(child, 7200);
+  expect(renewed.status).toBe("renewed");
+  const retainedSlot = await redis.get(slotKey);
+  const retainedExpiry = await redis.pexpiretime(slotKey);
+  expect(retainedSlot).toBe("another-id");
+  expect(retainedExpiry).toBe(expiresAt);
 });
 
 test("observations reject copies, serialization, cross operation/factory, management DTOs and completed scopes; nested mutation cannot change private facts", async () => {
@@ -467,6 +578,8 @@ test("natural expiry replaces a child but rejects an old root observation", asyn
   expect(fresh.clientSession.clientSessionId).not.toBe(oldChild.clientSession.clientSessionId);
   const oldUse = await shortChild.api.resolveClientSessionForUse(target(oldChild));
   expect(oldUse.status).toBe("missing");
+  const oldRenewal = await shortChild.api.renewClientSession(oldChild, 7200);
+  expect(oldRenewal.status).toBe("missing");
 
   const byBearer = await shortRoot.api.resolveUserSession(expiringRoot.bearer);
   const byId = await shortRoot.api.resolveUserSessionById(expiringRoot.observation.userSession.userSessionId);

@@ -269,6 +269,44 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
   expect(rpc.collectMutationRequests()).toHaveLength(1);
 });
 
+it("preserves Refresh Token configuration when saving another protocol field", async () => {
+  const refreshToken = { enabled: true, accessTokenTtlSeconds: 60, ttlSeconds: 120 };
+  const current: ClientSsoDetail = {
+    ...initial,
+    ssoConfig: {
+      protocol: ClientSsoProtocol.CustomSso,
+      callbackEndpoints: ["https://business.example/cb"],
+      validRedirectUrls: ["https://business.example/*"],
+      subjectClaims: ["subjectIdentifier"],
+      refreshToken,
+    },
+  };
+  const rpc = mockAdminRpc({
+    "admin.clientSso.detail": () => current,
+    "admin.clientSso.selectProtocol": ({ data }) => ({ changed: true, result: { ...current, ssoConfig: data.config } }),
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const { user } = openSso();
+  await user.type(await screen.findByLabelText("回调地址"), "https://business.example/new{Enter}");
+  await user.click(saveButton());
+  await waitFor(() =>
+    expect(rpc.collectMutationRequests()).toMatchObject([
+      {
+        procedure: "admin.clientSso.selectProtocol",
+        input: {
+          clientCode,
+          data: {
+            config: {
+              callbackEndpoints: ["https://business.example/cb", "https://business.example/new"],
+              refreshToken,
+            },
+          },
+        },
+      },
+    ]),
+  );
+});
+
 it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
   "preserves drafts through refresh and blocks other actions and navigation at %s",
   async (entry) => {
@@ -357,4 +395,71 @@ it("allows changing SSO state with read-only protocol configuration", async () =
   expect(rpc.collectMutationRequests()).toMatchObject([
     { procedure: "admin.clientSso.setEnabled", input: { clientCode, data: { enabled: true } } },
   ]);
+});
+
+it("configures, reloads, validates, and disables Refresh Token settings from the Admin UI", async () => {
+  let current: ClientSsoDetail = {
+    ...initial,
+    ssoConfig: {
+      protocol: ClientSsoProtocol.Oidc,
+      clientType: OidcClientType.Public,
+      redirectUris: ["https://rp.example/cb"],
+      postLogoutRedirectUris: [],
+      allowedScopes: [OidcScope.OpenId],
+    },
+  };
+  const rpc = mockAdminRpc({
+    "admin.clientSso.detail": () => current,
+    "admin.clientSso.selectProtocol": ({ data }) => {
+      current = { ...current, ssoConfig: data.config };
+      return { changed: true, result: current };
+    },
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const app = openSso();
+
+  const toggle = await screen.findByRole("switch", { name: "启用在线 Refresh Token" });
+  expect(toggle).not.toBeChecked();
+  expect(screen.queryByLabelText("Access Token 有效期（秒）")).not.toBeInTheDocument();
+
+  await app.user.click(toggle);
+  const accessTtlInput = screen.getByLabelText("Access Token 有效期（秒）");
+  const refreshTtlInput = screen.getByLabelText("Refresh Token 有效期（秒）");
+
+  // Rejects accessTokenTtlSeconds > ttlSeconds before calling Admin API.
+  await app.user.type(accessTtlInput, "300");
+  await app.user.type(refreshTtlInput, "120");
+  await app.user.click(saveButton());
+  expect(await screen.findByText("Access Token 有效期不得大于 Refresh Token 有效期")).toBeVisible();
+  expect(rpc.collectMutationRequests()).toEqual([]);
+
+  // Saves valid custom TTLs and hydrates them after reload.
+  await app.user.clear(accessTtlInput);
+  await app.user.type(accessTtlInput, "60");
+  await app.user.click(saveButton());
+  await waitFor(() =>
+    expect(current.ssoConfig).toMatchObject({
+      refreshToken: { enabled: true, accessTokenTtlSeconds: 60, ttlSeconds: 120 },
+    }),
+  );
+
+  app.unmount();
+  const { user } = openSso();
+  expect(await screen.findByRole("switch", { name: "启用在线 Refresh Token" })).toBeChecked();
+  expect(screen.getByLabelText("Access Token 有效期（秒）")).toHaveValue("60");
+  expect(screen.getByLabelText("Refresh Token 有效期（秒）")).toHaveValue("120");
+
+  // Clearing optional TTL inputs falls back to server defaults.
+  await user.clear(screen.getByLabelText("Access Token 有效期（秒）"));
+  await user.clear(screen.getByLabelText("Refresh Token 有效期（秒）"));
+  await user.click(saveButton());
+  await waitFor(() => expect(current.ssoConfig).toMatchObject({ refreshToken: { enabled: true } }));
+  expect(current.ssoConfig?.refreshToken).toEqual({ enabled: true });
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+
+  // Disabling the toggle omits refreshToken from the submitted config.
+  await user.click(screen.getByRole("switch", { name: "启用在线 Refresh Token" }));
+  expect(screen.queryByLabelText("Access Token 有效期（秒）")).not.toBeInTheDocument();
+  await user.click(saveButton());
+  await waitFor(() => expect(current.ssoConfig?.refreshToken).toBeUndefined());
 });

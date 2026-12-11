@@ -24,18 +24,24 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 
 每个业务应用有默认关闭的准入策略（IAM 管理后台沿用管理授权）；关闭保留条件，开启须非空合法表达式。
 
-- **仅作用于新授权**：在签发新登录授权前按合法已发布 User Document 与目标应用的有效 Client Role / Global Role 判定（独立于披露配置），空值原子比较为假、外层 `not` 可为真。**已签发 Code、Token 及既有会话不受策略调整影响。**
+- **仅作用于新授权**：在签发新登录授权前按合法已发布 User Document 与目标应用的有效 Client Role / Global Role 判定（独立于披露配置），空值原子比较为假、外层 `not` 可为真。已签发 Code、Token 及既有会话继续适用原授权，刷新时仍核验当前应用状态、账号访问许可和会话有效性。
 - **拒绝与暂态结果**。明确不匹配时，交互式 Custom SSO 跳至 IAM 无权限页，`prompt=none` 则重定向至已校验的 `redirectUrl`，附带 `error=access_denied` 并回传请求中的 `state`（如有）。交互式 OIDC 返回 `access_denied` 及 `error_uri`，静默 OIDC（`prompt=none`）仅返回协议错误。文档暂不可得或无法可靠判断时返回可重试错误。审计与运行日志均省略条件值与用户属性。
 
 ## OIDC、Custom SSO 与企微扫码续接
 
 - **入口隔离**。多入口部署通过独立配置的 SSO API 实例提供各自的 OIDC issuer。接入方须固定入口。OA 与微信可信登录的源应用和目标应用可不同。
 - **协议重认证**。OIDC 与 Custom SSO 在 `prompt=login` 或 `max_age` 要求更新认证时展示登录表单。OIDC 的 `id_token_hint` 与当前主体不一致时也要求登录。静默请求 `prompt=none` 需要登录时返回 `login_required`，Custom SSO 将错误直接送达 `redirectUrl`。会话更新规则见[登录与应用会话](login-and-session.md#登录与应用会话)。
-- **一次消费与失败补偿**。OIDC 和 Custom SSO 的 Code 均只消费一次。重放时仅尝试撤销该 Code 签发的 Token。只有兑换失败后 Token 补偿结果未知时，IAM 才尝试撤销原 `ClientSession`。Code 已消费或结果未知时，返回应用重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
+- **一次消费与失败补偿**。OIDC 和 Custom SSO 的 Code 均只消费一次。重放时 IAM 尝试撤销该 Code 签发的 Token 及其 Refresh Token 族。只有兑换失败后 Token 补偿结果未知时，IAM 才尝试撤销原 `ClientSession`。Code 已消费或结果未知时，返回应用重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
 - **Custom SSO 回调与兑换**。IAM 从 Client 的 `callbackEndpoints` 选择并绑定回调地址。应用后端或 APISIX 的 `iam-sso-callback` 插件接收 Code，再使用 SSO Secret 调用 `POST /sso/token`。网关插件把会话 Cookie 写入回调所在域。
 - **登录续接**。需要登录时，Custom SSO 将原授权参数保存在服务端，并通过 `/portal/login?ssoReturn=…` 交付一个续接句柄。登录后浏览器访问 `GET /sso/resume?ssoReturn=…` 完成原授权。OIDC 使用 `oidcReturn` 和 `GET /oidc/resume`。
 - **企微扫码续接**。桌面浏览器经同源 `GET /api/iam/auth/capabilities` 确认扫码已启用，再访问 Auth API 的 `/api/iam/auth/wechat-qr*`。桌面请求的续接参数为 `protocol=custom_sso&ssoReturn=…` 或 `protocol=oidc&oidcReturn=…`。SSO API 将配套的 `custom_sso_continuation` 和 `oidc_interaction_binding` Cookie 设为 `Path=/`，浏览器可将 Cookie 发给同源 Auth API。手机访问公网 HTTPS 的 `/sso/wechat-qr/mobile/*`，该入口可与桌面入口共用实例或独立部署。
 - **扫码结果交付**。只有绑定浏览器可领取一次扫码结果。OIDC 完成证明绑定本次扫码认证的根会话，续接期限保持原值。交付完成证明前发生错误时，服务端尝试撤销为本次扫码新建且尚未交付的根会话，已提交的企微绑定仍保留。
+
+## 在线 Refresh Token
+
+OIDC 与 Custom SSO 的 Client 默认关闭刷新。管理员可按 Client 设置 `refreshToken.enabled: true`，并可分别配置访问凭据和 Refresh Token 的 TTL。在线刷新同时受 IAM 根会话与应用会话期限约束。IAM 退出后，后续刷新立即失败。
+
+每次刷新轮换 Refresh Token。同参重试可在短宽限期内取得同一份由 AEAD 认证加密保护的响应，默认窗口为 5 秒。后继令牌一经使用，上一代的宽限立即结束。检测到已消费令牌的重放时，IAM 会撤销其令牌族及当前访问凭据。请求方式见 [OIDC 刷新](../guides/oidc.md#在线刷新)和 [Custom SSO 刷新](../guides/custom-sso.md#在线刷新)。
 
 ## 用户信息共享
 

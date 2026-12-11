@@ -51,6 +51,24 @@ function uniqueNormalizedUrls(values: string[]) {
   return unique(values.map((value) => new URL(value).href));
 }
 
+export const ClientSsoRefreshTokenConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    accessTokenTtlSeconds: z.int().min(1).max(315_360_000).optional(),
+    ttlSeconds: z.int().min(1).max(315_360_000).optional(),
+  })
+  .strict()
+  .superRefine(({ accessTokenTtlSeconds, ttlSeconds }, ctx) => {
+    if (accessTokenTtlSeconds !== undefined && ttlSeconds !== undefined && accessTokenTtlSeconds > ttlSeconds) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["accessTokenTtlSeconds"],
+        message: "Access Token 有效期不得大于 Refresh Token 有效期",
+      });
+    }
+  });
+export type ClientSsoRefreshTokenConfig = z.infer<typeof ClientSsoRefreshTokenConfigSchema>;
+
 export const ClientSsoOidcConfigSchema = z
   .object({
     protocol: z.literal(ClientSsoProtocol.Oidc),
@@ -64,6 +82,7 @@ export const ClientSsoOidcConfigSchema = z
       .refine(unique, "scope 不得重复"),
     tokenEndpointAuthMethod: z.enum(OidcTokenEndpointAuthMethod).optional(),
     pkceRequired: z.boolean().optional(),
+    refreshToken: ClientSsoRefreshTokenConfigSchema.optional(),
   })
   .strict()
   .superRefine((config, ctx) => {
@@ -102,6 +121,7 @@ export const ClientSsoCustomConfigSchema = z
       .min(1)
       .refine((claims) => claims.includes(SubjectClaim.SubjectIdentifier), "必须包含 subjectIdentifier")
       .refine(unique, "claim 不得重复"),
+    refreshToken: ClientSsoRefreshTokenConfigSchema.optional(),
   })
   .strict();
 
@@ -110,6 +130,10 @@ export const ClientSsoConfigSchema = z.discriminatedUnion("protocol", [
   ClientSsoCustomConfigSchema,
 ]);
 export type ClientSsoConfig = z.infer<typeof ClientSsoConfigSchema>;
+
+export function isClientSsoRefreshTokenEnabled(config: ClientSsoConfig): boolean {
+  return config.refreshToken?.enabled === true;
+}
 
 type ClientSsoOidcConfig = z.infer<typeof ClientSsoOidcConfigSchema>;
 

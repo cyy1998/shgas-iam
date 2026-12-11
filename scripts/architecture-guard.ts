@@ -160,6 +160,7 @@ const namedInterfacesByOwner = {
     "credentials/index.ts",
     "login-restriction/login-restriction.ts",
     "login-restriction/redis-login-restriction-store.ts",
+    "refresh-token-family/index.ts",
     "session-kernel/index.ts",
     "session-management/admin.ts",
     "session-management/offline.ts",

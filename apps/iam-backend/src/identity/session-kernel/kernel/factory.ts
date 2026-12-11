@@ -67,6 +67,7 @@ const clientTargetSchema = z
   .strict();
 export type ClientSessionTarget = z.infer<typeof clientTargetSchema>;
 const openSchema = clientSessionSchema.pick({ clientId: true, protocol: true });
+const clientObservationRecordsSchema = z.object({ userSession: userSessionSchema, clientSession: clientSessionSchema });
 
 function snapshot<T>(value: T): T {
   const result: T = structuredClone(value);
@@ -357,15 +358,35 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         const result = await storage.execute({ action: "resolveClient", id, ...target });
         active();
         if (result.status !== "resolved") return failure(result.status);
-        const parsed = z
-          .object({ userSession: userSessionSchema, clientSession: clientSessionSchema })
-          .safeParse(result.value);
+        const parsed = clientObservationRecordsSchema.safeParse(result.value);
         return parsed.success
           ? {
               status: "resolved",
               value: observeClient(parsed.data.userSession, parsed.data.clientSession, result.observedAt),
             }
           : { status: "corrupt" };
+      },
+      async renewClientSession(observation: ClientSessionObservation, ttlSeconds?: number) {
+        const state = requireObservation(observation);
+        if (!state.userSession || !state.clientSession || state.target) throw new SessionObservationRequiredError();
+        const ttl = ttlSchema.parse(ttlSeconds ?? (await options.readSessionTtls()).clientSessionTtlSeconds) * 1000;
+        active();
+        const { clientSessionId: id, instance, userSessionId, clientId } = state.clientSession;
+        const result = await storage.execute({
+          action: "renewClient",
+          target: { id, instance, userSessionId, clientId },
+          ttl,
+        });
+        active();
+        if (result.status === "replaced") return { status: "replaced" as const };
+        if (result.status !== "renewed") return failure(result.status);
+        const parsed = clientObservationRecordsSchema.safeParse(result.value);
+        return parsed.success
+          ? {
+              status: "renewed" as const,
+              value: observeClient(parsed.data.userSession, parsed.data.clientSession, result.observedAt),
+            }
+          : { status: "corrupt" as const };
       },
       /** Reuses an already acquired observation; deliberately performs no new lifecycle read. */
       useObservation(observation: UserSessionObservation | ClientSessionObservation) {

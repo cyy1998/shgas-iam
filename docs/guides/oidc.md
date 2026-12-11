@@ -7,8 +7,8 @@
 Issuer 为以 `/oidc` 结尾的完整 URL（如 `https://iam.example.com/oidc`），通过 `GET {issuer}/.well-known/openid-configuration` 获取 authorization、token、JWKS、UserInfo 与 end-session 端点。
 
 - **固定入口与 Issuer**。内外网可能对应不同 issuer。RP 必须固定 issuer、按完整 issuer 缓存 Discovery 并校验响应中的 `iss`。即使公钥与 `sub` 相同，两个 issuer 的身份仍各自独立。续接、Code、Access Token 与退出必须回到原 issuer。
-- **Discovery 与 JWKS**。Discovery 的 `grant_types_supported` 为 `["authorization_code"]`，`claims_supported` 列出 ID Token 和 UserInfo 支持的声明。Discovery 和 JWKS 均返回 `Cache-Control: public, max-age=300`。
-- **能力范围**：支持 Authorization Code Flow、public `sub`、RS256 ID Token、opaque Access Token、PKCE S256、JSON UserInfo 与 RP-Initiated Logout；**不支持** `refresh_token`、`offline_access`、consent、pairwise `sub`、`claims`、MFA、`request`/`request_uri` 或动态注册。`client_id` 为应用不可变 `clientCode`。
+- **Discovery 与 JWKS**。Discovery 的 `grant_types_supported` 为 `["authorization_code", "refresh_token"]`，`claims_supported` 列出 ID Token 和 UserInfo 支持的声明。Discovery 和 JWKS 均返回 `Cache-Control: public, max-age=300`。
+- **能力范围**：支持 Authorization Code Flow、在线 Refresh Token、public `sub`、RS256 ID Token、opaque Access Token、PKCE S256、JSON UserInfo 与 RP-Initiated Logout。未实现的能力包括 `offline_access`、consent、pairwise `sub`、`claims`、MFA、`request`/`request_uri` 和动态注册。`client_id` 为应用不可变 `clientCode`。
 
 | Client 类型  | Token 端点认证                                                                | PKCE                                       |
 | ------------ | ----------------------------------------------------------------------------- | ------------------------------------------ |
@@ -85,11 +85,27 @@ Authorization: Bearer {access_token}
 - **UserInfo**。`/oidc/me` 按 `token.scope ∩ config.allowedScopes` 读取已发布资料，有效范围仅含 `openid` 时返回 `{ sub }`。需要新 scope 时重新授权。顶层 `iam:custom_attributes` 需要 `profile`，任职中的直属 `organization`、`position` 与责任目标 `targetOrganization` 的 `customAttributes` 同时需要 `iam:employments`。属性以编码为键，省略空值与空对象。
 - **ID Token**。签发时固定 `iss`、`aud`、`sub`、`iat`、`exp` 与 `auth_time`。根会话记录了认证方式时，`amr` 为认证方式的数组。`nonce` 和资料声明取决于授权请求与实际披露范围。重新授权和重认证均不延长旧 Token 的有效期。
 
+## 在线刷新
+
+为 Client 开启 `refreshToken.enabled` 后，Code 兑换会返回 `refresh_token`。向同一 issuer 的 Token 端点发送 form 请求，沿用登记的 Client 认证方式。以下请求适用于 Public Client。
+
+```http
+POST {token_endpoint}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=refresh_token&client_id={client_id}&refresh_token={refresh_token}&scope=openid
+```
+
+- **Scope**。省略 `scope` 时继承该授权最初授予的范围与 Client 当前允许范围的交集。显式填写时须包含 `openid`，且只能选取该交集内的 scope，否则返回 `invalid_scope`。单次刷新缩小 Access Token 的 scope 不会永久缩减 Refresh Token 原本获授的 scope（参见 [RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)），如需超出原授权的新 scope 仍须重新授权。
+- **响应**。成功后用响应中的新 `refresh_token` 替换旧值。IAM 按刷新后的 scope 签发 Access Token 和 RS256 ID Token。ID Token 保留 `iss`、`aud` 和 `sub`，使用新 `iat`，省略 `nonce`，`auth_time` 与 `amr` 保留原授权的认证时间与方式。使用 JWKS 验证签名并核对 issuer、audience 和期限。参见 [OIDC Core 12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse)。
+- **重试与重放**。默认 5 秒内（且不超过新 Access Token 过期时间）可用上一代令牌按相同 scope 重试并取得原响应，前提是后继令牌尚未使用。超出宽限或在后继令牌使用后再提交已消费的令牌，IAM 返回 `invalid_grant` 并尝试撤销整个令牌族与当前 Access Token。未绑定发送者的 Public Client 共用该可配置宽限以规避多标签页并发误杀；如需严格零宽限重放检测，可将 `IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS` 设为 `0`。根会话失效后须重新登录。
+- **暂态失败**。维护期间返回 `503`（`temporarily_unavailable`）与 `Retry-After`，令牌保持原有效期。Confidential Client 的刷新与 Code 兑换共用 Client/IP 认证失败配额，达到限制时刷新返回 `429`（`invalid_client`）。等待限制窗口结束再提交仍有效的令牌。
+
 ## HTTP、CORS 与兑换失败
 
 - **端点约束**。Token 错误返回标准 OAuth JSON 并带 `Cache-Control: no-store`。Basic 认证收到 `401` 时附 `WWW-Authenticate`。`503` 附 `Retry-After`。UserInfo 支持 `GET` 和 `POST`。凭据通过 `Authorization: Bearer` 或 `POST` form 的单个 `access_token` 发送，每次请求只使用一种方式。query 中的 `access_token` 会被拒绝。Client 维护中 UserInfo 返回 `503`（`temporarily_unavailable`）并保留会话，Discovery、JWKS 与 IAM 退出仍可用。
 - **CORS 行为**。授权端点通过浏览器导航访问。Discovery 和 JWKS 回显 `Origin`。Token 仅对 Public Client 已登记的 HTTP(S) 回调 origin 返回 `Access-Control-Allow-Origin`。UserInfo 对两类 Client 均按 Token 所属应用当前登记的 HTTP(S) 回调 origin 放行。实际请求来自未登记 origin 时仍按协议处理，响应省略 `Access-Control-Allow-Origin`，浏览器据此限制跨域读取。Token 与 UserInfo 的预检返回 `204`，实际响应仍检查 Client 和 origin。
-- **兑换失败**。Public 与 Confidential Client 使用相同规则。认证、维护状态和请求参数格式在消费前检查。Code 消费后若校验失败，须重新授权。检测到重放时，IAM 仅尝试撤销该 Code 签发的 Access Token。保存或交付 Token 失败时，IAM 尝试删除该枚 Token，只有补偿结果未知时才有界尝试撤销原 `ClientSession`。兑换结果未知时，弃用旧 Code 并重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
+- **兑换失败**。Public 与 Confidential Client 使用相同规则。认证、维护状态和请求参数格式在消费前检查。Code 消费后若校验失败，须重新授权。检测到 Code 重放时，IAM 尝试撤销该 Code 签发的 Access Token 及其 Refresh Token 族。保存或交付 Token 失败时，IAM 尝试清理此次签发的凭据，只有补偿结果未知时才有界尝试撤销原 `ClientSession`。兑换结果未知时，弃用旧 Code 并重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
 
 ## 退出确认与取消
 

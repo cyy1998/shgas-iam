@@ -22,13 +22,18 @@ const entries = ["internal", "external"] as const;
 type Entry = (typeof entries)[number];
 type IdentityOptions = {
   publicClientAdmissionFilter?: Record<string, unknown>;
+  refreshToken?: ClientSsoConfig["refreshToken"];
   confidentialSettings?: Pick<
     Extract<ClientSsoConfig, { protocol: ClientSsoProtocol.Oidc }>,
     "tokenEndpointAuthMethod" | "pkceRequired"
   >;
 };
 
-export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof useSsoRedis>>, redirectUri: string) {
+export async function createOidcRpFixture(
+  apiRedis: ReturnType<ReturnType<typeof useSsoRedis>>,
+  redirectUri: string,
+  sessionTtlSeconds = 86_400,
+) {
   const redisUrl = apiRedis.url;
   const resources = createTestResourceCleanupStack();
   try {
@@ -38,18 +43,22 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
     resources.registerCleanup(redisScope.close);
     const redis = redisScope.clients.session;
     const namespace = `oidc-rp:${randomUUID()}`;
+    const oidcNamespace = `${namespace}:oidc`;
     const secret = "rp-synthetic-secret-for-local-testing";
     const kernel = createSessionKernel<SubjectAccessOperation>({
       redis,
       namespace,
-      readSessionTtls: async () => ({ userSessionTtlSeconds: 86400, clientSessionTtlSeconds: 86400 }),
+      readSessionTtls: async () => ({
+        userSessionTtlSeconds: sessionTtlSeconds,
+        clientSessionTtlSeconds: sessionTtlSeconds,
+      }),
       assertOperationActive: requireSubjectAccessOperation,
     });
     const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: pg.db, redis }));
     const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
     const fixtureIdentities = new Map<string, string>();
     let nextMobileSuffix = 1;
-    async function seedIdentity(confidentialSettings: IdentityOptions["confidentialSettings"]) {
+    async function seedIdentity({ confidentialSettings, refreshToken }: IdentityOptions) {
       const subjectIdentifier = randomUUID();
       const username = `oidc-${randomUUID()}`;
       const clientId = `oidc-${randomUUID()}`;
@@ -68,6 +77,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
           redirectUris: [redirectUri],
           postLogoutRedirectUris: [redirectUri],
           allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.Phone],
+          refreshToken,
           ...(code === publicClientId ? {} : confidentialSettings),
         };
         await sql`INSERT INTO client (client_code, client_name, client_secret, status, is_delete, ext_attributes, sso_enabled, sso_config, sso_secret, sso_credential_id, sso_secret_updated_at) VALUES (${code}, 'Conformance synthetic client', ${`internal-${code}`}, 1, FALSE, '{}'::jsonb, TRUE, ${JSON.stringify(config)}::text::jsonb, ${code === publicClientId ? null : secret}, ${code === publicClientId ? null : randomUUID()}, ${code === publicClientId ? null : new Date().toISOString()})`;
@@ -117,7 +127,7 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
             IAM_SSO_API_DATABASE_URL: pg.databaseUrl,
             IAM_SSO_API_REDIS_URL: redisUrl,
             IAM_SSO_API_SESSION_KERNEL_NAMESPACE: namespace,
-            IAM_SSO_API_OIDC_NAMESPACE: `${namespace}:oidc`,
+            IAM_SSO_API_OIDC_NAMESPACE: oidcNamespace,
             IAM_SSO_API_LOG_LEVEL: "silent",
             IAM_SSO_API_LOGIN_ENDPOINT: "/login",
           },
@@ -128,8 +138,14 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
     apiRedis.registerStopExecutor(resources.close);
     return {
       origins,
-      async createIdentity({ publicClientAdmissionFilter, confidentialSettings }: IdentityOptions = {}) {
-        const identity = await seedIdentity(confidentialSettings);
+      db: pg.db,
+      redis,
+      oidcNamespace,
+      kernel,
+      operations,
+      async createIdentity(options: IdentityOptions = {}) {
+        const { publicClientAdmissionFilter } = options;
+        const identity = await seedIdentity(options);
         if (publicClientAdmissionFilter) {
           await pg.db
             .update(clients)
@@ -142,4 +158,20 @@ export async function createOidcRpFixture(apiRedis: ReturnType<ReturnType<typeof
   } catch (error) {
     return await resources.cleanupAfterFailure(error);
   }
+}
+
+export function createBrowserRequest() {
+  const cookies = new Map<string, string>();
+  async function request(url: string | URL, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    headers.set("Cookie", Array.from(cookies, ([name, value]) => `${name}=${value}`).join("; "));
+    const response = await fetch(url, { ...init, headers, redirect: "manual" });
+    for (const cookie of response.headers.getSetCookie()) {
+      const pair = cookie.split(";", 1)[0] ?? "";
+      const separator = pair.indexOf("=");
+      cookies.set(pair.slice(0, separator), pair.slice(separator + 1));
+    }
+    return response;
+  }
+  return { cookies, request };
 }

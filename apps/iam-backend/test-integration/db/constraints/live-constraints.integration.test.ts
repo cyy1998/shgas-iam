@@ -248,6 +248,71 @@ test("accepts explicit Custom SSO callback endpoints and enforces the storage sh
   expect(stored?.sso_config).toEqual(config);
 });
 
+test("enforces refreshToken shape and TTL bounds inside client_sso_config_check", async () => {
+  const { sql } = harness();
+  const oidcBase = {
+    protocol: "oidc",
+    clientType: "confidential",
+    redirectUris: ["https://rp.example/callback"],
+    postLogoutRedirectUris: [],
+    allowedScopes: ["openid"],
+  };
+  const customBase = {
+    protocol: "custom-sso",
+    callbackEndpoints: ["https://rp.example/callback"],
+    validRedirectUrls: ["https://rp.example/*"],
+    subjectClaims: ["subjectIdentifier"],
+  };
+
+  await sql`
+    INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
+    VALUES ('rt-client', 'RT', 'fixture-secret', '{}', true, ${JSON.stringify({
+      ...oidcBase,
+      refreshToken: { enabled: true, accessTokenTtlSeconds: 900, ttlSeconds: 86_400 },
+    })}::text::jsonb)
+  `;
+
+  await sql`
+    UPDATE client
+    SET sso_config = ${JSON.stringify({
+      ...customBase,
+      refreshToken: { enabled: true, ttlSeconds: 3600 },
+    })}::text::jsonb
+    WHERE client_code = 'rt-client'
+  `;
+
+  await sql`
+    UPDATE client
+    SET sso_config = '{"protocol":"custom-sso","callbackEndpoints":["https://rp.example/callback"],"validRedirectUrls":["https://rp.example/*"],"subjectClaims":["subjectIdentifier"],"refreshToken":{"enabled":true,"accessTokenTtlSeconds":60.0,"ttlSeconds":3600.0}}'::jsonb
+    WHERE client_code = 'rt-client'
+  `;
+
+  for (const badRefresh of [
+    null,
+    true,
+    {},
+    { enabled: "true" },
+    { enabled: true, extra: 1 },
+    { enabled: true, accessTokenTtlSeconds: 0 },
+    { enabled: true, accessTokenTtlSeconds: -10 },
+    { enabled: true, accessTokenTtlSeconds: 1.5 },
+    { enabled: true, accessTokenTtlSeconds: "900" },
+    { enabled: true, accessTokenTtlSeconds: 315_360_001 },
+    { enabled: true, ttlSeconds: 0 },
+    { enabled: true, ttlSeconds: 315_360_001 },
+    { enabled: true, accessTokenTtlSeconds: 3600, ttlSeconds: 900 },
+  ]) {
+    for (const base of [oidcBase, customBase]) {
+      const failure = await captureRejection(sql`
+        UPDATE client
+        SET sso_config = ${JSON.stringify({ ...base, refreshToken: badRefresh })}::text::jsonb
+        WHERE client_code = 'rt-client'
+      `);
+      expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: "client_sso_config_check" });
+    }
+  }
+});
+
 test("responsibility indexes cover every target organization", async () => {
   const { sql } = harness();
   const indexes = await sql`

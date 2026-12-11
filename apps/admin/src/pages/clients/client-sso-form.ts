@@ -20,6 +20,9 @@ export type ClientSsoFormValues = {
   callbackEndpoints: string[];
   validRedirectUrls: string[];
   subjectClaims: string[];
+  refreshTokenEnabled: boolean;
+  refreshTokenAccessTtlSeconds: number | null;
+  refreshTokenTtlSeconds: number | null;
 };
 
 export function readClientSsoForm(config: ClientSsoDetail["ssoConfig"]): Partial<ClientSsoFormValues> {
@@ -37,10 +40,24 @@ export function readClientSsoForm(config: ClientSsoDetail["ssoConfig"]): Partial
     callbackEndpoints: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackEndpoints : [],
     validRedirectUrls: config?.protocol === ClientSsoProtocol.CustomSso ? config.validRedirectUrls : [],
     subjectClaims: config?.protocol === ClientSsoProtocol.CustomSso ? config.subjectClaims : ["subjectIdentifier"],
+    refreshTokenEnabled: config?.refreshToken?.enabled === true,
+    refreshTokenAccessTtlSeconds: config?.refreshToken?.accessTokenTtlSeconds ?? null,
+    refreshTokenTtlSeconds: config?.refreshToken?.ttlSeconds ?? null,
   };
 }
 
 export function parseClientSsoForm(values: ClientSsoFormValues) {
+  const refreshTokenConfig = values.refreshTokenEnabled
+    ? {
+        refreshToken: {
+          enabled: true as const,
+          ...(values.refreshTokenAccessTtlSeconds == null
+            ? {}
+            : { accessTokenTtlSeconds: values.refreshTokenAccessTtlSeconds }),
+          ...(values.refreshTokenTtlSeconds == null ? {} : { ttlSeconds: values.refreshTokenTtlSeconds }),
+        },
+      }
+    : {};
   return ClientSsoConfigSchema.safeParse(
     values.protocol === ClientSsoProtocol.Oidc
       ? {
@@ -52,12 +69,14 @@ export function parseClientSsoForm(values: ClientSsoFormValues) {
           ...(values.clientType === OidcClientType.Confidential
             ? { tokenEndpointAuthMethod: values.tokenEndpointAuthMethod, pkceRequired: values.pkceRequired }
             : {}),
+          ...refreshTokenConfig,
         }
       : {
           protocol: values.protocol,
           callbackEndpoints: values.callbackEndpoints,
           validRedirectUrls: values.validRedirectUrls,
           subjectClaims: values.subjectClaims,
+          ...refreshTokenConfig,
         },
   );
 }

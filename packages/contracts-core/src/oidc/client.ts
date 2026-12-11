@@ -26,7 +26,7 @@ export const OIDC_SUPPORTED_SCOPES = [
 ] as const;
 
 export const OIDC_FIXED_PROTOCOL_CAPABILITIES = {
-  grantTypes: ["authorization_code"],
+  grantTypes: ["authorization_code", "refresh_token"],
   responseTypes: ["code"],
   codeChallengeMethods: ["S256"],
   subjectTypes: ["public"],

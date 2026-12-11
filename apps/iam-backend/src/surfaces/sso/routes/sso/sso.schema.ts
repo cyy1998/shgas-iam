@@ -27,6 +27,7 @@ export const SSOMetaInfoSchema = z
         "Third-party OA endpoint composed from IAM_SSO_API_SSO_ORIGIN and IAM_SSO_API_THIRDPARTY_OA_ENDPOINT.",
       example: "https://iam.example.com/sso/thirdparty/oa",
     }),
+    tokenRefreshEndpoint: z.url().optional(),
   })
   .openapi("SSOMetaInfo");
 
@@ -36,6 +37,18 @@ export const SsoTokenResultSchema = z
     ttl: z.number().int().positive(),
     subject: CustomSsoSubjectProjectionSchema,
     state: z.string().optional(),
+    refreshToken: z.string().min(1).optional(),
+    refreshTtl: z.number().int().positive().optional(),
   })
   .strict()
   .openapi("SsoTokenResult");
+
+export const SsoTokenRefreshResultSchema = z
+  .object({
+    sid: z.string().min(1),
+    ttl: z.number().int().positive(),
+    refreshToken: z.string().min(1),
+    refreshTtl: z.number().int().positive(),
+  })
+  .strict()
+  .openapi("SsoTokenRefreshResult");

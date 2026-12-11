@@ -56,7 +56,7 @@ export const clients = snakeCase.table(
       sql`(${table.ssoConfig} IS NULL OR (
     jsonb_typeof(${table.ssoConfig}) = 'object' AND (
       (${table.ssoConfig}->>'protocol' = 'oidc'
-        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes','tokenEndpointAuthMethod','pkceRequired']) = '{}'::jsonb
+        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes','tokenEndpointAuthMethod','pkceRequired','refreshToken']) = '{}'::jsonb
         AND ${table.ssoConfig}->>'clientType' IN ('public','confidential')
         AND (NOT (${table.ssoConfig} ? 'tokenEndpointAuthMethod')
           OR (${table.ssoConfig}->>'clientType' = 'public' AND ${table.ssoConfig}->>'tokenEndpointAuthMethod' = 'none')
@@ -71,7 +71,7 @@ export const clients = snakeCase.table(
         AND jsonb_typeof(${table.ssoConfig}->'allowedScopes') = 'array'
         AND ${table.ssoConfig}->'allowedScopes' @> '["openid"]'::jsonb)
       OR (${table.ssoConfig}->>'protocol' = 'custom-sso'
-        AND (${table.ssoConfig} - ARRAY['protocol','callbackEndpoints','validRedirectUrls','subjectClaims']) = '{}'::jsonb
+        AND (${table.ssoConfig} - ARRAY['protocol','callbackEndpoints','validRedirectUrls','subjectClaims','refreshToken']) = '{}'::jsonb
         AND jsonb_typeof(${table.ssoConfig}->'callbackEndpoints') = 'array'
         AND jsonb_array_length(${table.ssoConfig}->'callbackEndpoints') > 0
         AND NOT jsonb_path_exists(${table.ssoConfig}->'callbackEndpoints', '$[*] ? (@.type() != "string" || !(@ like_regex "^https?://[^[:space:]#*]+$"))')
@@ -80,6 +80,32 @@ export const clients = snakeCase.table(
         AND jsonb_typeof(${table.ssoConfig}->'subjectClaims') = 'array'
         AND ${table.ssoConfig}->'subjectClaims' @> '["subjectIdentifier"]'::jsonb)
     )
+    AND (NOT (${table.ssoConfig} ? 'refreshToken')
+      OR (jsonb_typeof(${table.ssoConfig}->'refreshToken') = 'object'
+        AND ((${table.ssoConfig}->'refreshToken') - ARRAY['enabled','accessTokenTtlSeconds','ttlSeconds']) = '{}'::jsonb
+        AND jsonb_typeof(${table.ssoConfig}->'refreshToken'->'enabled') = 'boolean'
+        AND (NOT ((${table.ssoConfig}->'refreshToken') ? 'accessTokenTtlSeconds')
+          OR CASE
+            WHEN jsonb_typeof(${table.ssoConfig}->'refreshToken'->'accessTokenTtlSeconds') = 'number'
+            THEN trunc((${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric) = (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric
+              AND (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric BETWEEN 1 AND 315360000
+            ELSE false
+          END)
+        AND (NOT ((${table.ssoConfig}->'refreshToken') ? 'ttlSeconds')
+          OR CASE
+            WHEN jsonb_typeof(${table.ssoConfig}->'refreshToken'->'ttlSeconds') = 'number'
+            THEN trunc((${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric) = (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric
+              AND (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric BETWEEN 1 AND 315360000
+            ELSE false
+          END)
+        AND CASE
+          WHEN (${table.ssoConfig}->'refreshToken') ? 'accessTokenTtlSeconds'
+            AND (${table.ssoConfig}->'refreshToken') ? 'ttlSeconds'
+            AND jsonb_typeof(${table.ssoConfig}->'refreshToken'->'accessTokenTtlSeconds') = 'number'
+            AND jsonb_typeof(${table.ssoConfig}->'refreshToken'->'ttlSeconds') = 'number'
+          THEN (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric <= (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric
+          ELSE NOT ((${table.ssoConfig}->'refreshToken') ? 'accessTokenTtlSeconds' AND (${table.ssoConfig}->'refreshToken') ? 'ttlSeconds')
+        END))
   )) IS TRUE`,
     ),
   ],

@@ -1362,6 +1362,8 @@ type Shape207 = { fuzzyConditions: Shape208; exactConditions: Shape209 };
 
 type Shape206 = { conditions: Shape207; pageNum?: undefined | number; pageSize?: undefined | number };
 
+type Shape213 = { enabled: false | true; accessTokenTtlSeconds?: undefined | number; ttlSeconds?: undefined | number };
+
 type Shape212 = {
   protocol: ClientSsoProtocol.Oidc;
   clientType: OidcClientType.Public | OidcClientType.Confidential;
@@ -1376,9 +1378,10 @@ type Shape212 = {
     | OidcTokenEndpointAuthMethod.ClientSecretBasic
     | OidcTokenEndpointAuthMethod.ClientSecretPost;
   pkceRequired?: undefined | false | true;
+  refreshToken?: undefined | Shape213;
 };
 
-type Shape213 = {
+type Shape214 = {
   protocol: ClientSsoProtocol.CustomSso;
   callbackEndpoints: Array<string>;
   validRedirectUrls: Array<string>;
@@ -1390,6 +1393,7 @@ type Shape213 = {
     | "profile:employments"
     | "iam:authorization"
   >;
+  refreshToken?: undefined | Shape213;
 };
 
 type Shape211 = {
@@ -1404,16 +1408,16 @@ type Shape211 = {
   createTime: Date;
   updateTime: Date;
   ssoEnabled: false | true;
-  ssoConfig: null | Shape212 | Shape213;
+  ssoConfig: null | Shape212 | Shape214;
   hasSsoSecret: false | true;
   extAttributes: Shape25;
 };
 
 type Shape210 = { result: Array<Shape211>; total: number; pageNum: number; pageSize: number; pages: number };
 
-type Shape214 = { clientCode: string };
+type Shape215 = { clientCode: string };
 
-type Shape215 = {
+type Shape216 = {
   clientCode: string;
   status: ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   clientName: string;
@@ -1423,9 +1427,9 @@ type Shape215 = {
   extAttributes?: undefined | Shape25;
 };
 
-type Shape216 = { changed: false | true; result: Shape211 };
+type Shape217 = { changed: false | true; result: Shape211 };
 
-type Shape218 = {
+type Shape219 = {
   status?: undefined | ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   description?: undefined | null | string;
   clientName?: undefined | string;
@@ -1434,60 +1438,60 @@ type Shape218 = {
   extAttributes?: undefined | Shape25;
 };
 
-type Shape217 = { clientCode: string; data: Shape218 };
+type Shape218 = { clientCode: string; data: Shape219 };
 
-type Shape219 = { clientCode: string; status: ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable };
+type Shape220 = { clientCode: string; status: ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable };
 
-type Shape220 = { clientCode: string };
+type Shape221 = { clientCode: string };
 
-type Shape221 = { changed: false | true; result: null };
+type Shape222 = { changed: false | true; result: null };
 
-type Shape222 = { clientCode: string };
+type Shape223 = { clientCode: string };
 
-type Shape224 = { save: false | true; preview: false | true; setEnabled: false | true };
+type Shape225 = { save: false | true; preview: false | true; setEnabled: false | true };
 
-type Shape225 = { field: "username"; op: "eq"; value: string };
+type Shape226 = { field: "username"; op: "eq"; value: string };
 
-type Shape226 = { field: "username"; op: "in"; value: Array<string> };
+type Shape227 = { field: "username"; op: "in"; value: Array<string> };
 
-type Shape227 = { field: "status"; op: "eq"; value: UserStatus.Enable | UserStatus.Pause | UserStatus.Disable };
+type Shape228 = { field: "status"; op: "eq"; value: UserStatus.Enable | UserStatus.Pause | UserStatus.Disable };
 
-type Shape228 = { field: "status"; op: "in"; value: Array<UserStatus.Enable | UserStatus.Pause | UserStatus.Disable> };
+type Shape229 = { field: "status"; op: "in"; value: Array<UserStatus.Enable | UserStatus.Pause | UserStatus.Disable> };
 
-type Shape229 = { field: "name"; op: "eq"; value: string };
+type Shape230 = { field: "name"; op: "eq"; value: string };
 
-type Shape230 = { field: "name"; op: "in"; value: Array<string> };
+type Shape231 = { field: "name"; op: "in"; value: Array<string> };
 
-type Shape231 = { field: "subjectIdentifier"; op: "eq"; value: string };
+type Shape232 = { field: "subjectIdentifier"; op: "eq"; value: string };
 
-type Shape232 = { field: "subjectIdentifier"; op: "in"; value: Array<string> };
+type Shape233 = { field: "subjectIdentifier"; op: "in"; value: Array<string> };
 
-type Shape233 = { field: "mobile"; op: "eq"; value: string };
+type Shape234 = { field: "mobile"; op: "eq"; value: string };
 
-type Shape234 = { field: "mobile"; op: "in"; value: Array<string> };
+type Shape235 = { field: "mobile"; op: "in"; value: Array<string> };
 
-type Shape235 = { field: "wxId"; op: "eq"; value: string };
+type Shape236 = { field: "wxId"; op: "eq"; value: string };
 
-type Shape236 = { field: "wxId"; op: "in"; value: Array<string> };
+type Shape237 = { field: "wxId"; op: "in"; value: Array<string> };
 
-type Shape237 = { field: "userType"; op: "eq"; value: UserType.Formal | UserType.Informal | UserType.External };
+type Shape238 = { field: "userType"; op: "eq"; value: UserType.Formal | UserType.Informal | UserType.External };
 
-type Shape238 = { field: "userType"; op: "in"; value: Array<UserType.Formal | UserType.Informal | UserType.External> };
-
-type Shape241 = {
-  field: "organization.type";
-  op: "eq";
-  value:
-    | OrganizationType.Company
-    | OrganizationType.Department
-    | OrganizationType.TempDepartment
-    | OrganizationType.Virtual
-    | OrganizationType.External
-    | OrganizationType.IndividualExternal;
-};
+type Shape239 = { field: "userType"; op: "in"; value: Array<UserType.Formal | UserType.Informal | UserType.External> };
 
 type Shape242 = {
   field: "organization.type";
+  op: "eq";
+  value:
+    | OrganizationType.Company
+    | OrganizationType.Department
+    | OrganizationType.TempDepartment
+    | OrganizationType.Virtual
+    | OrganizationType.External
+    | OrganizationType.IndividualExternal;
+};
+
+type Shape243 = {
+  field: "organization.type";
   op: "in";
   value: Array<
     | OrganizationType.Company
@@ -1499,29 +1503,29 @@ type Shape242 = {
   >;
 };
 
-type Shape243 = { field: "organization.code"; op: "eq"; value: string };
+type Shape244 = { field: "organization.code"; op: "eq"; value: string };
 
-type Shape244 = { field: "organization.code"; op: "in"; value: Array<string> };
+type Shape245 = { field: "organization.code"; op: "in"; value: Array<string> };
 
-type Shape245 = { field: "organization.name"; op: "eq"; value: string };
+type Shape246 = { field: "organization.name"; op: "eq"; value: string };
 
-type Shape246 = { field: "organization.name"; op: "in"; value: Array<string> };
+type Shape247 = { field: "organization.name"; op: "in"; value: Array<string> };
 
-type Shape247 = { field: "position.code"; op: "eq"; value: string };
+type Shape248 = { field: "position.code"; op: "eq"; value: string };
 
-type Shape248 = { field: "position.code"; op: "in"; value: Array<string> };
+type Shape249 = { field: "position.code"; op: "in"; value: Array<string> };
 
-type Shape249 = { field: "position.name"; op: "eq"; value: string };
+type Shape250 = { field: "position.name"; op: "eq"; value: string };
 
-type Shape250 = { field: "position.name"; op: "in"; value: Array<string> };
+type Shape251 = { field: "position.name"; op: "in"; value: Array<string> };
 
-type Shape251 = { field: "isPrimary"; op: "eq"; value: false | true };
+type Shape252 = { field: "isPrimary"; op: "eq"; value: false | true };
 
-type Shape252 = { field: "isPrimary"; op: "in"; value: Array<false | true> };
+type Shape253 = { field: "isPrimary"; op: "in"; value: Array<false | true> };
 
-type Shape253 = { field: "roles"; op: "containsAny" | "containsAll"; value: Array<string> };
+type Shape254 = { field: "roles"; op: "containsAny" | "containsAll"; value: Array<string> };
 
-type Shape256 = {
+type Shape257 = {
   field: "type";
   op: "eq";
   value:
@@ -1533,7 +1537,7 @@ type Shape256 = {
     | OrganizationType.IndividualExternal;
 };
 
-type Shape257 = {
+type Shape258 = {
   field: "type";
   op: "in";
   value: Array<
@@ -1546,11 +1550,11 @@ type Shape257 = {
   >;
 };
 
-type Shape258 = { field: "code"; op: "eq"; value: string };
+type Shape259 = { field: "code"; op: "eq"; value: string };
 
-type Shape259 = { field: "code"; op: "in"; value: Array<string> };
+type Shape260 = { field: "code"; op: "in"; value: Array<string> };
 
-type Shape260 = {
+type Shape261 = {
   field: "level";
   op: "eq";
   value:
@@ -1561,7 +1565,7 @@ type Shape260 = {
     | OrganizationLevel.Five;
 };
 
-type Shape261 = {
+type Shape262 = {
   field: "level";
   op: "in";
   value: Array<
@@ -1573,15 +1577,14 @@ type Shape261 = {
   >;
 };
 
-type Shape262 = { field: "distanceToTarget"; op: "eq"; value: number };
+type Shape263 = { field: "distanceToTarget"; op: "eq"; value: number };
 
-type Shape263 = { field: "distanceToTarget"; op: "in"; value: Array<number> };
+type Shape264 = { field: "distanceToTarget"; op: "in"; value: Array<number> };
 
-type Shape266 = {
+type Shape267 = {
   not:
-    | Shape229
     | Shape230
-    | Shape256
+    | Shape231
     | Shape257
     | Shape258
     | Shape259
@@ -1591,32 +1594,32 @@ type Shape266 = {
     | Shape263
     | Shape264
     | Shape265
-    | Shape266;
+    | Shape266
+    | Shape267;
+};
+
+type Shape266 = {
+  or: Array<
+    | Shape230
+    | Shape231
+    | Shape257
+    | Shape258
+    | Shape259
+    | Shape260
+    | Shape261
+    | Shape262
+    | Shape263
+    | Shape264
+    | Shape265
+    | Shape266
+    | Shape267
+  >;
 };
 
 type Shape265 = {
-  or: Array<
-    | Shape229
-    | Shape230
-    | Shape256
-    | Shape257
-    | Shape258
-    | Shape259
-    | Shape260
-    | Shape261
-    | Shape262
-    | Shape263
-    | Shape264
-    | Shape265
-    | Shape266
-  >;
-};
-
-type Shape264 = {
   and: Array<
-    | Shape229
     | Shape230
-    | Shape256
+    | Shape231
     | Shape257
     | Shape258
     | Shape259
@@ -1627,15 +1630,15 @@ type Shape264 = {
     | Shape264
     | Shape265
     | Shape266
+    | Shape267
   >;
 };
 
-type Shape255 = {
+type Shape256 = {
   path: "organization.path";
   where:
-    | Shape229
     | Shape230
-    | Shape256
+    | Shape231
     | Shape257
     | Shape258
     | Shape259
@@ -1645,20 +1648,21 @@ type Shape255 = {
     | Shape263
     | Shape264
     | Shape265
-    | Shape266;
+    | Shape266
+    | Shape267;
 };
 
-type Shape254 = { exists: Shape255 };
+type Shape255 = { exists: Shape256 };
 
-type Shape269 = { field: "type.code"; op: "eq"; value: string };
+type Shape270 = { field: "type.code"; op: "eq"; value: string };
 
-type Shape270 = { field: "type.code"; op: "in"; value: Array<string> };
+type Shape271 = { field: "type.code"; op: "in"; value: Array<string> };
 
-type Shape271 = { field: "type.name"; op: "eq"; value: string };
+type Shape272 = { field: "type.name"; op: "eq"; value: string };
 
-type Shape272 = { field: "type.name"; op: "in"; value: Array<string> };
+type Shape273 = { field: "type.name"; op: "in"; value: Array<string> };
 
-type Shape273 = {
+type Shape274 = {
   field: "targetOrganization.type";
   op: "eq";
   value:
@@ -1670,7 +1674,7 @@ type Shape273 = {
     | OrganizationType.IndividualExternal;
 };
 
-type Shape274 = {
+type Shape275 = {
   field: "targetOrganization.type";
   op: "in";
   value: Array<
@@ -1683,20 +1687,19 @@ type Shape274 = {
   >;
 };
 
-type Shape275 = { field: "targetOrganization.code"; op: "eq"; value: string };
+type Shape276 = { field: "targetOrganization.code"; op: "eq"; value: string };
 
-type Shape276 = { field: "targetOrganization.code"; op: "in"; value: Array<string> };
+type Shape277 = { field: "targetOrganization.code"; op: "in"; value: Array<string> };
 
-type Shape277 = { field: "targetOrganization.name"; op: "eq"; value: string };
+type Shape278 = { field: "targetOrganization.name"; op: "eq"; value: string };
 
-type Shape278 = { field: "targetOrganization.name"; op: "in"; value: Array<string> };
+type Shape279 = { field: "targetOrganization.name"; op: "in"; value: Array<string> };
 
-type Shape280 = {
+type Shape281 = {
   path: "targetOrganization.path";
   where:
-    | Shape229
     | Shape230
-    | Shape256
+    | Shape231
     | Shape257
     | Shape258
     | Shape259
@@ -1706,14 +1709,14 @@ type Shape280 = {
     | Shape263
     | Shape264
     | Shape265
-    | Shape266;
+    | Shape266
+    | Shape267;
 };
 
-type Shape279 = { exists: Shape280 };
+type Shape280 = { exists: Shape281 };
 
-type Shape283 = {
+type Shape284 = {
   not:
-    | Shape269
     | Shape270
     | Shape271
     | Shape272
@@ -1724,33 +1727,33 @@ type Shape283 = {
     | Shape277
     | Shape278
     | Shape279
-    | Shape281
+    | Shape280
     | Shape282
-    | Shape283;
+    | Shape283
+    | Shape284;
+};
+
+type Shape283 = {
+  or: Array<
+    | Shape270
+    | Shape271
+    | Shape272
+    | Shape273
+    | Shape274
+    | Shape275
+    | Shape276
+    | Shape277
+    | Shape278
+    | Shape279
+    | Shape280
+    | Shape282
+    | Shape283
+    | Shape284
+  >;
 };
 
 type Shape282 = {
-  or: Array<
-    | Shape269
-    | Shape270
-    | Shape271
-    | Shape272
-    | Shape273
-    | Shape274
-    | Shape275
-    | Shape276
-    | Shape277
-    | Shape278
-    | Shape279
-    | Shape281
-    | Shape282
-    | Shape283
-  >;
-};
-
-type Shape281 = {
   and: Array<
-    | Shape269
     | Shape270
     | Shape271
     | Shape272
@@ -1761,16 +1764,16 @@ type Shape281 = {
     | Shape277
     | Shape278
     | Shape279
-    | Shape281
+    | Shape280
     | Shape282
     | Shape283
+    | Shape284
   >;
 };
 
-type Shape268 = {
+type Shape269 = {
   path: "responsibilities";
   where:
-    | Shape269
     | Shape270
     | Shape271
     | Shape272
@@ -1781,16 +1784,16 @@ type Shape268 = {
     | Shape277
     | Shape278
     | Shape279
-    | Shape281
+    | Shape280
     | Shape282
-    | Shape283;
+    | Shape283
+    | Shape284;
 };
 
-type Shape267 = { exists: Shape268 };
+type Shape268 = { exists: Shape269 };
 
-type Shape286 = {
+type Shape287 = {
   not:
-    | Shape241
     | Shape242
     | Shape243
     | Shape244
@@ -1804,38 +1807,38 @@ type Shape286 = {
     | Shape252
     | Shape253
     | Shape254
-    | Shape267
-    | Shape284
+    | Shape255
+    | Shape268
     | Shape285
-    | Shape286;
+    | Shape286
+    | Shape287;
+};
+
+type Shape286 = {
+  or: Array<
+    | Shape242
+    | Shape243
+    | Shape244
+    | Shape245
+    | Shape246
+    | Shape247
+    | Shape248
+    | Shape249
+    | Shape250
+    | Shape251
+    | Shape252
+    | Shape253
+    | Shape254
+    | Shape255
+    | Shape268
+    | Shape285
+    | Shape286
+    | Shape287
+  >;
 };
 
 type Shape285 = {
-  or: Array<
-    | Shape241
-    | Shape242
-    | Shape243
-    | Shape244
-    | Shape245
-    | Shape246
-    | Shape247
-    | Shape248
-    | Shape249
-    | Shape250
-    | Shape251
-    | Shape252
-    | Shape253
-    | Shape254
-    | Shape267
-    | Shape284
-    | Shape285
-    | Shape286
-  >;
-};
-
-type Shape284 = {
   and: Array<
-    | Shape241
     | Shape242
     | Shape243
     | Shape244
@@ -1849,17 +1852,17 @@ type Shape284 = {
     | Shape252
     | Shape253
     | Shape254
-    | Shape267
-    | Shape284
+    | Shape255
+    | Shape268
     | Shape285
     | Shape286
+    | Shape287
   >;
 };
 
-type Shape240 = {
+type Shape241 = {
   path: "employments";
   where:
-    | Shape241
     | Shape242
     | Shape243
     | Shape244
@@ -1873,17 +1876,17 @@ type Shape240 = {
     | Shape252
     | Shape253
     | Shape254
-    | Shape267
-    | Shape284
+    | Shape255
+    | Shape268
     | Shape285
-    | Shape286;
+    | Shape286
+    | Shape287;
 };
 
-type Shape239 = { exists: Shape240 };
+type Shape240 = { exists: Shape241 };
 
-type Shape289 = {
+type Shape290 = {
   not:
-    | Shape225
     | Shape226
     | Shape227
     | Shape228
@@ -1898,37 +1901,37 @@ type Shape289 = {
     | Shape237
     | Shape238
     | Shape239
-    | Shape287
+    | Shape240
     | Shape288
-    | Shape289;
+    | Shape289
+    | Shape290;
+};
+
+type Shape289 = {
+  or: Array<
+    | Shape226
+    | Shape227
+    | Shape228
+    | Shape229
+    | Shape230
+    | Shape231
+    | Shape232
+    | Shape233
+    | Shape234
+    | Shape235
+    | Shape236
+    | Shape237
+    | Shape238
+    | Shape239
+    | Shape240
+    | Shape288
+    | Shape289
+    | Shape290
+  >;
 };
 
 type Shape288 = {
-  or: Array<
-    | Shape225
-    | Shape226
-    | Shape227
-    | Shape228
-    | Shape229
-    | Shape230
-    | Shape231
-    | Shape232
-    | Shape233
-    | Shape234
-    | Shape235
-    | Shape236
-    | Shape237
-    | Shape238
-    | Shape239
-    | Shape287
-    | Shape288
-    | Shape289
-  >;
-};
-
-type Shape287 = {
   and: Array<
-    | Shape225
     | Shape226
     | Shape227
     | Shape228
@@ -1943,18 +1946,18 @@ type Shape287 = {
     | Shape237
     | Shape238
     | Shape239
-    | Shape287
+    | Shape240
     | Shape288
     | Shape289
+    | Shape290
   >;
 };
 
-type Shape223 = {
-  allowedActions: Shape224;
+type Shape224 = {
+  allowedActions: Shape225;
   enabled: false | true;
   filter:
     | null
-    | Shape225
     | Shape226
     | Shape227
     | Shape228
@@ -1969,19 +1972,19 @@ type Shape223 = {
     | Shape237
     | Shape238
     | Shape239
-    | Shape287
+    | Shape240
     | Shape288
-    | Shape289;
+    | Shape289
+    | Shape290;
 };
 
-type Shape291 = { filter: unknown };
+type Shape292 = { filter: unknown };
 
-type Shape290 = { clientCode: string; data: Shape291 };
+type Shape291 = { clientCode: string; data: Shape292 };
 
-type Shape293 = {
+type Shape294 = {
   enabled: false | true;
   filter:
-    | Shape225
     | Shape226
     | Shape227
     | Shape228
@@ -1996,34 +1999,35 @@ type Shape293 = {
     | Shape237
     | Shape238
     | Shape239
-    | Shape287
+    | Shape240
     | Shape288
-    | Shape289;
+    | Shape289
+    | Shape290;
 };
 
-type Shape292 = { changed: false | true; result: Shape293 };
+type Shape293 = { changed: false | true; result: Shape294 };
 
-type Shape295 = { enabled: false | true };
+type Shape296 = { enabled: false | true };
 
-type Shape294 = { clientCode: string; data: Shape295 };
+type Shape295 = { clientCode: string; data: Shape296 };
 
-type Shape297 = { enabled: false | true };
+type Shape298 = { enabled: false | true };
 
-type Shape296 = { changed: false | true; result: Shape297 };
+type Shape297 = { changed: false | true; result: Shape298 };
 
-type Shape299 = { filter: unknown; userId: number };
+type Shape300 = { filter: unknown; userId: number };
 
-type Shape298 = { clientCode: string; data: Shape299 };
+type Shape299 = { clientCode: string; data: Shape300 };
 
-type Shape300 = { status: "match" | "unavailable" | "no-match" };
+type Shape301 = { status: "match" | "unavailable" | "no-match" };
 
-type Shape301 = { status: "unavailable" };
+type Shape302 = { status: "unavailable" };
 
-type Shape302 = { clientCode: string };
+type Shape303 = { clientCode: string };
 
-type Shape303 = { changed: false | true; result: null };
+type Shape304 = { changed: false | true; result: null };
 
-type Shape305 = {
+type Shape306 = {
   save: false | true;
   selectProtocol: false | true;
   setEnabled: false | true;
@@ -2031,45 +2035,47 @@ type Shape305 = {
   readSecret: false | true;
 };
 
-type Shape304 = {
+type Shape305 = {
   id: number;
   clientCode: string;
   status: ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   clientName: string;
   isDelete: false | true;
   ssoEnabled: false | true;
-  ssoConfig: null | Shape212 | Shape213;
+  ssoConfig: null | Shape212 | Shape214;
   url: null | string;
   description: null | string;
   hasSsoSecret: false | true;
-  allowedActions: Shape305;
+  allowedActions: Shape306;
 };
 
-type Shape307 = {
+type Shape308 = {
   status?: undefined | ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   description?: undefined | null | string;
   url?: undefined | null | string;
   clientName?: undefined | string;
 };
 
-type Shape306 = { clientCode: string; data: Shape307 };
+type Shape307 = { clientCode: string; data: Shape308 };
 
-type Shape309 = {
+type Shape310 = {
   id: number;
   clientCode: string;
   status: ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   clientName: string;
   isDelete: false | true;
   ssoEnabled: false | true;
-  ssoConfig: null | Shape212 | Shape213;
+  ssoConfig: null | Shape212 | Shape214;
   url: null | string;
   description: null | string;
   hasSsoSecret: false | true;
 };
 
-type Shape308 = { changed: false | true; result: Shape309 };
+type Shape309 = { changed: false | true; result: Shape310 };
 
-type Shape312 = {
+type Shape314 = { enabled: false | true; accessTokenTtlSeconds?: undefined | number; ttlSeconds?: undefined | number };
+
+type Shape313 = {
   protocol: ClientSsoProtocol.Oidc;
   clientType: OidcClientType.Public | OidcClientType.Confidential;
   redirectUris: Array<string>;
@@ -2083,9 +2089,10 @@ type Shape312 = {
     | OidcTokenEndpointAuthMethod.ClientSecretBasic
     | OidcTokenEndpointAuthMethod.ClientSecretPost;
   pkceRequired?: undefined | false | true;
+  refreshToken?: undefined | Shape314;
 };
 
-type Shape313 = {
+type Shape315 = {
   protocol: ClientSsoProtocol.CustomSso;
   callbackEndpoints: Array<string>;
   validRedirectUrls: Array<string>;
@@ -2097,67 +2104,50 @@ type Shape313 = {
     | "profile:employments"
     | "iam:authorization"
   >;
+  refreshToken?: undefined | Shape314;
 };
 
-type Shape311 = { config: null | Shape312 | Shape313 };
+type Shape312 = { config: null | Shape313 | Shape315 };
 
-type Shape310 = { clientCode: string; data: Shape311 };
+type Shape311 = { clientCode: string; data: Shape312 };
 
-type Shape315 = { enabled: false | true };
+type Shape317 = { enabled: false | true };
 
-type Shape314 = { clientCode: string; data: Shape315 };
+type Shape316 = { clientCode: string; data: Shape317 };
 
-type Shape316 = { secret: string; credentialId: string; updatedAt: string };
+type Shape318 = { secret: string; credentialId: string; updatedAt: string };
 
-type Shape317 = { entityType: "user" | "organization" | "position" };
+type Shape319 = { entityType: "user" | "organization" | "position" };
 
-type Shape319 = { code: string; displayName: string; enabled: false | true };
+type Shape321 = { code: string; displayName: string; enabled: false | true };
 
-type Shape318 = {
+type Shape320 = {
   code: string;
   entityType: "user" | "organization" | "position";
   valueType: "number" | "boolean" | "date" | "text" | "single_select" | "text_list";
   displayName: string;
   description?: undefined | null | string;
   orderNum?: undefined | number;
-  options?: undefined | Array<Shape319>;
+  options?: undefined | Array<Shape321>;
 };
 
-type Shape320 = { changed: false | true; result: Shape49 };
+type Shape322 = { changed: false | true; result: Shape49 };
 
-type Shape322 = {
+type Shape324 = {
   description?: undefined | null | string;
-  options?: undefined | Array<Shape319>;
+  options?: undefined | Array<Shape321>;
   displayName?: undefined | string;
   orderNum?: undefined | number;
 };
 
-type Shape321 = { code: string; entityType: "user" | "organization" | "position"; patch: Shape322 };
+type Shape323 = { code: string; entityType: "user" | "organization" | "position"; patch: Shape324 };
 
-type Shape323 = { code: string; entityType: "user" | "organization" | "position"; enabled: false | true };
+type Shape325 = { code: string; entityType: "user" | "organization" | "position"; enabled: false | true };
 
-type Shape325 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
-
-type Shape324 = {
-  sectionKey: "login_restriction";
-  value: Shape325;
-  defaultValue: Shape325;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape327 = {
-  ttlSeconds: number;
-  maxAttempts: number;
-  cooldownSeconds: number;
-  hourlyLimit: number;
-  dailyLimit: number;
-  sendIpRateLimit: number;
-  sendIpWindowMs: number;
-};
+type Shape327 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
 
 type Shape326 = {
-  sectionKey: "sms_challenge";
+  sectionKey: "login_restriction";
   value: Shape327;
   defaultValue: Shape327;
   version: number;
@@ -2165,59 +2155,6 @@ type Shape326 = {
 };
 
 type Shape329 = {
-  capEnabled: false | true;
-  imageCaptchaEnabled: false | true;
-  windowSeconds: number;
-  loginFailureThreshold: number;
-  lookupThreshold: number;
-  capChallengeCount: number;
-  capChallengeDifficulty: number;
-  imageCaptchaIpRateLimit: number;
-};
-
-type Shape328 = {
-  sectionKey: "human_verification";
-  value: Shape329;
-  defaultValue: Shape329;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape331 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
-
-type Shape330 = {
-  sectionKey: "session";
-  value: Shape331;
-  defaultValue: Shape331;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape333 = { generatedPasswordLength: number };
-
-type Shape332 = {
-  sectionKey: "account_policy";
-  value: Shape333;
-  defaultValue: Shape333;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape335 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
-
-type Shape334 = {
-  sectionKey: "purveyor_registration";
-  value: Shape335;
-  defaultValue: Shape335;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape337 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
-
-type Shape336 = { sectionKey: "login_restriction"; expectedVersion: number; value: Shape337 };
-
-type Shape339 = {
   ttlSeconds: number;
   maxAttempts: number;
   cooldownSeconds: number;
@@ -2227,9 +2164,15 @@ type Shape339 = {
   sendIpWindowMs: number;
 };
 
-type Shape338 = { sectionKey: "sms_challenge"; expectedVersion: number; value: Shape339 };
+type Shape328 = {
+  sectionKey: "sms_challenge";
+  value: Shape329;
+  defaultValue: Shape329;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape341 = {
+type Shape331 = {
   capEnabled: false | true;
   imageCaptchaEnabled: false | true;
   windowSeconds: number;
@@ -2240,21 +2183,86 @@ type Shape341 = {
   imageCaptchaIpRateLimit: number;
 };
 
-type Shape340 = { sectionKey: "human_verification"; expectedVersion: number; value: Shape341 };
+type Shape330 = {
+  sectionKey: "human_verification";
+  value: Shape331;
+  defaultValue: Shape331;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape343 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
+type Shape333 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
 
-type Shape342 = { sectionKey: "session"; expectedVersion: number; value: Shape343 };
+type Shape332 = {
+  sectionKey: "session";
+  value: Shape333;
+  defaultValue: Shape333;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape345 = { generatedPasswordLength: number };
+type Shape335 = { generatedPasswordLength: number };
 
-type Shape344 = { sectionKey: "account_policy"; expectedVersion: number; value: Shape345 };
+type Shape334 = {
+  sectionKey: "account_policy";
+  value: Shape335;
+  defaultValue: Shape335;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape347 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
+type Shape337 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
 
-type Shape346 = { sectionKey: "purveyor_registration"; expectedVersion: number; value: Shape347 };
+type Shape336 = {
+  sectionKey: "purveyor_registration";
+  value: Shape337;
+  defaultValue: Shape337;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape348 = { changed: false | true; result: Shape324 | Shape326 | Shape328 | Shape330 | Shape332 | Shape334 };
+type Shape339 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
+
+type Shape338 = { sectionKey: "login_restriction"; expectedVersion: number; value: Shape339 };
+
+type Shape341 = {
+  ttlSeconds: number;
+  maxAttempts: number;
+  cooldownSeconds: number;
+  hourlyLimit: number;
+  dailyLimit: number;
+  sendIpRateLimit: number;
+  sendIpWindowMs: number;
+};
+
+type Shape340 = { sectionKey: "sms_challenge"; expectedVersion: number; value: Shape341 };
+
+type Shape343 = {
+  capEnabled: false | true;
+  imageCaptchaEnabled: false | true;
+  windowSeconds: number;
+  loginFailureThreshold: number;
+  lookupThreshold: number;
+  capChallengeCount: number;
+  capChallengeDifficulty: number;
+  imageCaptchaIpRateLimit: number;
+};
+
+type Shape342 = { sectionKey: "human_verification"; expectedVersion: number; value: Shape343 };
+
+type Shape345 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
+
+type Shape344 = { sectionKey: "session"; expectedVersion: number; value: Shape345 };
+
+type Shape347 = { generatedPasswordLength: number };
+
+type Shape346 = { sectionKey: "account_policy"; expectedVersion: number; value: Shape347 };
+
+type Shape349 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
+
+type Shape348 = { sectionKey: "purveyor_registration"; expectedVersion: number; value: Shape349 };
+
+type Shape350 = { changed: false | true; result: Shape326 | Shape328 | Shape330 | Shape332 | Shape334 | Shape336 };
 
 export type AppRouter = TRPCBuiltRouter<
   { ctx: object; meta: object; errorShape: Shape1; transformer: false },
@@ -2698,127 +2706,127 @@ export type AppRouter = TRPCBuiltRouter<
           errorShape: Shape1;
         }>;
         detail: TRPCQueryProcedure<{
-          input: Shape214;
+          input: Shape215;
           output: Shape211;
           meta: object;
           errorShape: Shape1;
         }>;
         create: TRPCMutationProcedure<{
-          input: Shape215;
-          output: Shape216;
+          input: Shape216;
+          output: Shape217;
           meta: object;
           errorShape: Shape1;
         }>;
         update: TRPCMutationProcedure<{
-          input: Shape217;
+          input: Shape218;
           output: Shape58;
           meta: object;
           errorShape: Shape1;
         }>;
         updateStatus: TRPCMutationProcedure<{
-          input: Shape219;
+          input: Shape220;
           output: Shape58;
           meta: object;
           errorShape: Shape1;
         }>;
         delete: TRPCMutationProcedure<{
-          input: Shape220;
-          output: Shape221;
+          input: Shape221;
+          output: Shape222;
           meta: object;
           errorShape: Shape1;
         }>;
       };
       clientAdmission: {
         detail: TRPCQueryProcedure<{
-          input: Shape222;
-          output: Shape223;
+          input: Shape223;
+          output: Shape224;
           meta: object;
           errorShape: Shape1;
         }>;
         save: TRPCMutationProcedure<{
-          input: Shape290;
-          output: Shape292;
+          input: Shape291;
+          output: Shape293;
           meta: object;
           errorShape: Shape1;
         }>;
         setEnabled: TRPCMutationProcedure<{
-          input: Shape294;
-          output: Shape296;
+          input: Shape295;
+          output: Shape297;
           meta: object;
           errorShape: Shape1;
         }>;
         preview: TRPCMutationProcedure<{
-          input: Shape298;
-          output: Shape300 | Shape301;
+          input: Shape299;
+          output: Shape301 | Shape302;
           meta: object;
           errorShape: Shape1;
         }>;
       };
       clientSso: {
         delete: TRPCMutationProcedure<{
-          input: Shape302;
-          output: Shape303;
-          meta: object;
-          errorShape: Shape1;
-        }>;
-        detail: TRPCQueryProcedure<{
-          input: Shape302;
+          input: Shape303;
           output: Shape304;
           meta: object;
           errorShape: Shape1;
         }>;
+        detail: TRPCQueryProcedure<{
+          input: Shape303;
+          output: Shape305;
+          meta: object;
+          errorShape: Shape1;
+        }>;
         save: TRPCMutationProcedure<{
-          input: Shape306;
-          output: Shape308;
+          input: Shape307;
+          output: Shape309;
           meta: object;
           errorShape: Shape1;
         }>;
         selectProtocol: TRPCMutationProcedure<{
-          input: Shape310;
-          output: Shape308;
+          input: Shape311;
+          output: Shape309;
           meta: object;
           errorShape: Shape1;
         }>;
         setEnabled: TRPCMutationProcedure<{
-          input: Shape314;
-          output: Shape308;
+          input: Shape316;
+          output: Shape309;
           meta: object;
           errorShape: Shape1;
         }>;
         rotateSecret: TRPCMutationProcedure<{
-          input: Shape302;
-          output: Shape308;
+          input: Shape303;
+          output: Shape309;
           meta: object;
           errorShape: Shape1;
         }>;
         readSecret: TRPCMutationProcedure<{
-          input: Shape302;
-          output: null | Shape316;
+          input: Shape303;
+          output: null | Shape318;
           meta: object;
           errorShape: Shape1;
         }>;
       };
       customAttribute: {
         list: TRPCQueryProcedure<{
-          input: Shape317;
+          input: Shape319;
           output: Array<Shape49>;
           meta: object;
           errorShape: Shape1;
         }>;
         create: TRPCMutationProcedure<{
-          input: Shape318;
-          output: Shape320;
+          input: Shape320;
+          output: Shape322;
           meta: object;
           errorShape: Shape1;
         }>;
         update: TRPCMutationProcedure<{
-          input: Shape321;
+          input: Shape323;
           output: Shape58;
           meta: object;
           errorShape: Shape1;
         }>;
         setEnabled: TRPCMutationProcedure<{
-          input: Shape323;
+          input: Shape325;
           output: Shape58;
           meta: object;
           errorShape: Shape1;
@@ -2827,13 +2835,13 @@ export type AppRouter = TRPCBuiltRouter<
       systemConfig: {
         list: TRPCQueryProcedure<{
           input: Shape25;
-          output: Array<Shape324 | Shape326 | Shape328 | Shape330 | Shape332 | Shape334>;
+          output: Array<Shape326 | Shape328 | Shape330 | Shape332 | Shape334 | Shape336>;
           meta: object;
           errorShape: Shape1;
         }>;
         update: TRPCMutationProcedure<{
-          input: Shape336 | Shape338 | Shape340 | Shape342 | Shape344 | Shape346;
-          output: Shape348;
+          input: Shape338 | Shape340 | Shape342 | Shape344 | Shape346 | Shape348;
+          output: Shape350;
           meta: object;
           errorShape: Shape1;
         }>;

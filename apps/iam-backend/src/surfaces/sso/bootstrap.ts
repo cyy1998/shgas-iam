@@ -36,6 +36,7 @@ import type {
   CustomSsoClientAuthRateLimiter,
   CustomSsoLoggerPort,
   CustomSsoOperationsOptions,
+  CustomSsoRefreshFailure,
   CustomSsoSubjectDeliveryCapability,
 } from "@backend/protocols/custom-sso/sso";
 import {
@@ -80,6 +81,7 @@ import {
 import * as routes from "@backend/surfaces/sso/routes/sso/sso.routes";
 import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "@backend/surfaces/sso/routes/sso/sso.security";
 import { createTokenHandler } from "@backend/surfaces/sso/routes/sso/token.handler";
+import { registerTokenRefreshRoute } from "@backend/surfaces/sso/routes/sso/token-refresh.handler";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import {
   createPermittedClientSubjectProjectionService,
@@ -161,11 +163,15 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       access: {
         credentials,
         tokenTtlSeconds: env.customSso.tokenTtlSeconds,
+        refreshAccessTokenTtlSeconds: env.customSso.refreshAccessTokenTtlSeconds,
+        refreshTokenTtlSeconds: env.customSso.refreshTokenTtlSeconds,
+        refreshTokenGraceWindowMs: env.customSso.refreshTokenGraceWindowMs,
         failureEffectTimeoutMs: env.failureEffectTimeoutMs,
         business: { audit, logger },
       },
       endpoints: {
         authorizationEndpoint: env.sso.authorizationEndpoint,
+        tokenRefreshEndpoint: env.sso.tokenRefreshEndpoint,
         logoutEndpoint: env.sso.logoutEndpoint,
         thirdPartyOAEndpoint: env.sso.thirdPartyOAEndpoint,
         ssoOrigin: env.sso.origin,
@@ -201,6 +207,9 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
         credentials,
         signing,
         tokenTtlSeconds: env.oidc.tokenTtlSeconds,
+        refreshAccessTokenTtlSeconds: env.oidc.refreshAccessTokenTtlSeconds,
+        refreshTokenTtlSeconds: env.oidc.refreshTokenTtlSeconds,
+        refreshTokenGraceWindowMs: env.oidc.refreshTokenGraceWindowMs,
         failureEffectTimeoutMs: env.failureEffectTimeoutMs,
       },
       logout: { verification: signing, confirmationTtlSeconds: env.oidc.logoutConfirmationTtlSeconds },
@@ -237,7 +246,16 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
 
 export interface OidcCompositionOptions {
   authorization: OidcAuthorizationOptions;
-  tokens?: Pick<OidcTokenOptions, "credentials" | "signing" | "tokenTtlSeconds" | "failureEffectTimeoutMs">;
+  tokens?: Pick<
+    OidcTokenOptions,
+    | "credentials"
+    | "signing"
+    | "tokenTtlSeconds"
+    | "refreshAccessTokenTtlSeconds"
+    | "refreshTokenTtlSeconds"
+    | "refreshTokenGraceWindowMs"
+    | "failureEffectTimeoutMs"
+  >;
   logout: { verification: OidcHintVerificationPort; confirmationTtlSeconds: number };
   subjectFacts: OidcTokenOptions["subjectFacts"];
   operations: ReturnType<typeof createSubjectAccessOperations>;
@@ -322,7 +340,16 @@ export function createOidcComposition(options: OidcCompositionOptions) {
 
 export interface CustomSsoCompositionOptions {
   authorization: Omit<CustomSsoAuthorizationOptions, "redirectUrls">;
-  access: Pick<CustomSsoOperationsOptions, "credentials" | "tokenTtlSeconds" | "failureEffectTimeoutMs" | "business">;
+  access: Pick<
+    CustomSsoOperationsOptions,
+    | "credentials"
+    | "tokenTtlSeconds"
+    | "refreshAccessTokenTtlSeconds"
+    | "refreshTokenTtlSeconds"
+    | "refreshTokenGraceWindowMs"
+    | "failureEffectTimeoutMs"
+    | "business"
+  >;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   operations: ReturnType<typeof createSubjectAccessOperations>;
   logger: Pick<CustomSsoLoggerPort, "warn">;
@@ -403,15 +430,18 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   );
   // Protocol authentication and location precede form validation.
   router.openAPIRegistry.registerPath(routes.token);
+  const tokenRoutes = {
+    custom: customAccess,
+    operations,
+    retryAfterSeconds,
+    clientAuthRateLimiter: options.clientAuthRateLimiter,
+    trustProxy: options.trustProxy,
+  };
   router.post(
     routes.token.path,
     sensitiveNoStore,
     createTokenHandler({
-      custom: customAccess,
-      operations,
-      retryAfterSeconds,
-      clientAuthRateLimiter: options.clientAuthRateLimiter,
-      trustProxy: options.trustProxy,
+      ...tokenRoutes,
       reportExchangeFailure: ({ consumption, failure, effect }, request) =>
         options.logger.warn(
           {
@@ -432,6 +462,28 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
         ),
     }),
   );
+  registerTokenRefreshRoute(router, {
+    ...tokenRoutes,
+    reportRefreshFailure: ({ outcome, failure, effect }: CustomSsoRefreshFailure, request) =>
+      options.logger.warn(
+        {
+          ...request,
+          event: "custom_sso_refresh_failed",
+          outcome,
+          failure:
+            failure instanceof CustomError ||
+            failure instanceof SubjectAccessDisabledError ||
+            failure instanceof SubjectAccessUnavailableError
+              ? failure.code
+              : failure instanceof CustomSsoStateUnavailableError
+                ? `state_${failure.outcome}`
+                : "unavailable",
+          effect:
+            effect.kind === "client_session_revoked" ? { kind: effect.kind, status: effect.revocation.status } : effect,
+        },
+        "Custom SSO refresh failure effect",
+      ),
+  });
   deliveryRouter.openapi(
     routes.authz,
     createLocalSessionAuthzHandler({

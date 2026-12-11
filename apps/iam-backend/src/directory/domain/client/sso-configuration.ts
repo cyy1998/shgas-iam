@@ -20,6 +20,18 @@ export const ValidatedClientSsoConfigSchema = ClientSsoConfigSchema.superRefine(
 
 export function normalizeClientSsoConfig(input: ClientSsoConfig): ClientSsoConfig {
   const config = ValidatedClientSsoConfigSchema.parse(input);
+  const refresh = config.refreshToken;
+  const refreshTokenConfig = refresh?.enabled
+    ? {
+        refreshToken: {
+          enabled: true,
+          ...(refresh.accessTokenTtlSeconds === undefined
+            ? {}
+            : { accessTokenTtlSeconds: refresh.accessTokenTtlSeconds }),
+          ...(refresh.ttlSeconds === undefined ? {} : { ttlSeconds: refresh.ttlSeconds }),
+        },
+      }
+    : {};
   if (config.protocol === ClientSsoProtocol.Oidc) {
     const authMethod = getClientSsoTokenEndpointAuthMethod(config);
     return {
@@ -30,6 +42,7 @@ export function normalizeClientSsoConfig(input: ClientSsoConfig): ClientSsoConfi
       allowedScopes: [...config.allowedScopes].sort(),
       ...(authMethod === OidcTokenEndpointAuthMethod.ClientSecretPost ? { tokenEndpointAuthMethod: authMethod } : {}),
       ...(isClientSsoPkceRequired(config) ? {} : { pkceRequired: false }),
+      ...refreshTokenConfig,
     };
   }
   return {
@@ -37,5 +50,6 @@ export function normalizeClientSsoConfig(input: ClientSsoConfig): ClientSsoConfi
     callbackEndpoints: config.callbackEndpoints.map((endpoint) => new URL(endpoint).href).sort(),
     validRedirectUrls: [...config.validRedirectUrls].sort(),
     subjectClaims: [...config.subjectClaims].sort(),
+    ...refreshTokenConfig,
   };
 }

@@ -71,6 +71,21 @@ test("configuration normalization canonicalizes callback endpoints and sorts end
   });
 });
 
+test.each([oidc, custom])("normalizes Refresh Token configuration for $protocol", (config) => {
+  expect(normalizeClientSsoConfig(config)).not.toHaveProperty("refreshToken");
+  expect(normalizeClientSsoConfig({ ...config, refreshToken: { enabled: false, ttlSeconds: 60 } })).not.toHaveProperty(
+    "refreshToken",
+  );
+  expect(normalizeClientSsoConfig({ ...config, refreshToken: { enabled: true, ttlSeconds: undefined } })).toStrictEqual(
+    {
+      ...config,
+      refreshToken: { enabled: true },
+    },
+  );
+  const refreshToken = { enabled: true, accessTokenTtlSeconds: 60, ttlSeconds: 120 };
+  expect(normalizeClientSsoConfig({ ...config, refreshToken })).toStrictEqual({ ...config, refreshToken });
+});
+
 test("Client runtime mappers remove current plaintext and credential identity", () => {
   const row = {
     id: 1,

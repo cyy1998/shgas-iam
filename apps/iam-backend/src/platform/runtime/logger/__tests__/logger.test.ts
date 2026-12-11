@@ -46,4 +46,39 @@ describe("shared logger policy", () => {
     expect(ssoLogger.level).toBe("error");
     expect(apiLogger).not.toBe(ssoLogger);
   });
+
+  test("redacts Refresh Tokens and nested protocol credentials in Pino output", () => {
+    const records: unknown[] = [];
+    const logger = pino(buildLoggerOptions({ nodeEnv: "test" }), {
+      write(line) {
+        records.push(JSON.parse(line));
+      },
+    });
+    logger.info({
+      refreshToken: "refresh-secret",
+      refresh_token: "refresh-secret",
+      response: {
+        refresh_token: "refresh-secret",
+        access_token: "access-secret",
+        id_token: "id-secret",
+        client_secret: "client-secret",
+        sid: "session-secret",
+        expires_in: 60,
+      },
+    });
+
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      refreshToken: "[REDACTED]",
+      refresh_token: "[REDACTED]",
+      response: {
+        refresh_token: "[REDACTED]",
+        access_token: "[REDACTED]",
+        id_token: "[REDACTED]",
+        client_secret: "[REDACTED]",
+        sid: "[REDACTED]",
+        expires_in: 60,
+      },
+    });
+  });
 });

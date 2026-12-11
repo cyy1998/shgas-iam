@@ -19,7 +19,21 @@ import {
   OidcTokenEndpointAuthMethod,
   SUBJECT_CLAIMS,
 } from "@iam/contracts-core";
-import { Alert, Button, Card, Form, Modal, message, Select, Space, Spin, Switch, Tooltip, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Card,
+  Form,
+  InputNumber,
+  Modal,
+  message,
+  Select,
+  Space,
+  Spin,
+  Switch,
+  Tooltip,
+  Typography,
+} from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "../ClientSettings.module.less";
 import { type ClientSsoFormValues, parseClientSsoForm, readClientSsoForm } from "../client-sso-form";
@@ -48,6 +62,7 @@ export function ClientSsoSettings({
   const protocol = Form.useWatch("protocol", form);
   const clientType = Form.useWatch("clientType", form);
   const pkceRequired = Form.useWatch("pkceRequired", form);
+  const refreshTokenEnabled = Form.useWatch("refreshTokenEnabled", form);
 
   const refresh = useCallback(
     async (savedFields: (keyof ClientSsoFormValues)[] = []) => {
@@ -156,6 +171,9 @@ export function ClientSsoSettings({
         "callbackEndpoints",
         "validRedirectUrls",
         "subjectClaims",
+        "refreshTokenEnabled",
+        "refreshTokenAccessTtlSeconds",
+        "refreshTokenTtlSeconds",
       ],
     );
   }
@@ -302,6 +320,48 @@ export function ClientSsoSettings({
                     />
                   </Form.Item>
                 </>
+              )}
+              {(protocol === ClientSsoProtocol.Oidc || protocol === ClientSsoProtocol.CustomSso) && (
+                <div className={styles["refresh-token-section"]}>
+                  <Form.Item
+                    name="refreshTokenEnabled"
+                    label="启用在线 Refresh Token"
+                    valuePropName="checked"
+                    extra="仅在 IAM 根会话有效期内轮换续期，根会话退出或过期后自动失效。"
+                  >
+                    <Switch />
+                  </Form.Item>
+                  {refreshTokenEnabled && (
+                    <div className={styles["refresh-token-ttls"]}>
+                      <Form.Item
+                        name="refreshTokenAccessTtlSeconds"
+                        label="Access Token 有效期（秒）"
+                        extra="留空使用服务端默认值，不得大于 Refresh Token 有效期。"
+                      >
+                        <InputNumber
+                          min={1}
+                          max={315_360_000}
+                          precision={0}
+                          placeholder="留空使用默认值"
+                          className={styles["ttl-input"]}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name="refreshTokenTtlSeconds"
+                        label="Refresh Token 有效期（秒）"
+                        extra="留空使用服务端默认值，实际期限受 IAM 根会话期限封顶。"
+                      >
+                        <InputNumber
+                          min={1}
+                          max={315_360_000}
+                          precision={0}
+                          placeholder="留空使用默认值"
+                          className={styles["ttl-input"]}
+                        />
+                      </Form.Item>
+                    </div>
+                  )}
+                </div>
               )}
               <Space wrap className={styles["config-actions"]}>
                 <Button
