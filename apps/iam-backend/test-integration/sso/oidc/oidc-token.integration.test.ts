@@ -1002,7 +1002,7 @@ test("Confidential HTTP clear failure compensates the prepared Access Token", as
     const badSecret = await f.exchange(pending.code, {}, { Authorization: f.basic("wrong") });
     expect(badSecret.status).toBe(401);
     const traceId = "1234567890abcdef1234567890abcdef";
-    f.state.failClientAuthClear = true;
+    f.oidcState.failNext("clientAuthClear");
     const failed = await f.exchange(
       pending.code,
       {},

@@ -36,7 +36,9 @@ function issuedCode(result: OidcAuthorizationResult) {
 }
 
 function tokenOwner(
-  overrides: Partial<Pick<OidcTokenOptions, "clients" | "credentials" | "redis" | "clientAuthRateLimit">> = {},
+  overrides: Partial<
+    Pick<OidcTokenOptions, "clients" | "credentials" | "redis" | "clientAuthRateLimit" | "refreshTokenGraceWindowMs">
+  > = {},
 ) {
   return createOidcTokens({
     kernel: f.kernel,
@@ -90,6 +92,7 @@ function confidentialTokens(
     OidcTokenEndpointAuthMethod.None
   > = OidcTokenEndpointAuthMethod.ClientSecretBasic,
   refreshEnabled = false,
+  refreshTokenGraceWindowMs?: number,
 ) {
   let status: ClientStatus = ClientStatus.Enable;
   const acquire = mock(async (requestedClientId: string) => {
@@ -121,6 +124,7 @@ function confidentialTokens(
     credentials: { authenticate },
     redis: { eval: evalRedis },
     clientAuthRateLimit: { limit: 2, windowSeconds: 60 },
+    ...(refreshTokenGraceWindowMs === undefined ? {} : { refreshTokenGraceWindowMs }),
   });
   const key = `${f.state.namespace}:client-auth-failures:${hashFixedWindowKeyParts(clientId, clientIp)}`;
   return {
@@ -303,6 +307,68 @@ test.each([false, true])(
     }
   },
 );
+
+test("refresh rotation and grace delivery each clear the shared Redis failure count", async () => {
+  const tokens = confidentialTokens(OidcTokenEndpointAuthMethod.ClientSecretBasic, true);
+  const initial = await tokens.exchange({ code: issuedCode(await f.authorize(clientId)) });
+  if (!initial.refresh_token) throw new Error("Expected an initial Refresh Token");
+
+  expect(await captureRejection(tokens.exchange({ clientSecret: "wrong" }))).toMatchObject({
+    errorCode: "invalid_client",
+    status: 401,
+  });
+  expect(await tokens.failures()).toBe("1");
+  const rotated = await tokens.exchange({ grantType: "refresh_token", refreshToken: initial.refresh_token });
+  expect(rotated.refresh_token).toBeDefined();
+  expect(rotated.refresh_token).not.toBe(initial.refresh_token);
+  expect(await tokens.failures()).toBeNull();
+
+  expect(
+    await captureRejection(
+      tokens.exchange({ grantType: "refresh_token", refreshToken: initial.refresh_token, clientSecret: "wrong" }),
+    ),
+  ).toMatchObject({ errorCode: "invalid_client", status: 401 });
+  expect(await tokens.failures()).toBe("1");
+  const grace = await tokens.exchange({ grantType: "refresh_token", refreshToken: initial.refresh_token });
+  expect(grace).toEqual(rotated);
+  expect(await tokens.failures()).toBeNull();
+});
+
+test("Redis clientAuthClear outage during zero-grace refresh compensates access and refresh tokens", async () => {
+  const tokens = confidentialTokens(OidcTokenEndpointAuthMethod.ClientSecretBasic, true, 0);
+  const initial = await tokens.exchange({ code: issuedCode(await f.authorize(clientId)) });
+  if (!initial.refresh_token) throw new Error("Expected an initial Refresh Token");
+
+  expect(
+    await captureRejection(
+      tokens.exchange({ grantType: "refresh_token", refreshToken: initial.refresh_token, clientSecret: "wrong" }),
+    ),
+  ).toMatchObject({ errorCode: "invalid_client", status: 401 });
+  expect(await tokens.failures()).toBe("1");
+
+  f.state.failNext("clientAuthClear");
+  let prepared: OidcTokenResponse | undefined;
+  const failure = await captureRejection(
+    tokens.exchange({ grantType: "refresh_token", refreshToken: initial.refresh_token }, async (value) => {
+      prepared = value;
+      expect(await f.state.readToken(value.access_token)).not.toBeNull();
+      return value;
+    }),
+  );
+  expect(failure).toBeInstanceOf(OidcExchangeFailure);
+  expect(failure).toMatchObject({
+    failureCode: "state_unknown",
+    consumption: "consumed",
+    effect: { kind: "refresh_family_compensated", status: "removed", familyStatus: "revoked" },
+  });
+  if (!prepared?.refresh_token) throw new Error("Expected prepared refresh credentials");
+  expect(await f.state.readToken(prepared.access_token)).toBeNull();
+  const followUp = await captureRejection(
+    tokens.exchange({ grantType: "refresh_token", refreshToken: prepared.refresh_token }),
+  );
+  expect(followUp).toMatchObject({ errorCode: "invalid_grant" });
+  expect(await tokens.failures()).toBe("1");
+});
 
 test("exchanges a Code with S256 once and rejects replay of the same grant", async () => {
   const code = issuedCode(await f.authorize(clientId));

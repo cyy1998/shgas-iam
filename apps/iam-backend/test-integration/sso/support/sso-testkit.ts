@@ -428,7 +428,6 @@ export async function oidcFixture(
       factFailure: false,
       signFailure: false,
       signatures: 0,
-      failClientAuthClear: false,
     };
     let client: ClientSnapshotValue = {
       clientCode: clientId,
@@ -562,19 +561,7 @@ export async function oidcFixture(
             throw new Error("OIDC admission is not configured in this fixture");
           },
         },
-        redis: {
-          async eval(script, count, ...args) {
-            if (
-              state.failClientAuthClear &&
-              args[0]?.startsWith(`${oidcState.namespace}:client-auth-failures:`) &&
-              script === "return redis.call('DEL',KEYS[1])"
-            ) {
-              state.failClientAuthClear = false;
-              throw new Error("Injected Client authentication clear failure");
-            }
-            return await oidcState.adapter.eval(script, count, ...args);
-          },
-        },
+        redis: oidcState.adapter,
         namespace: oidcState.namespace,
         codeTtlSeconds: ttl.code,
         continuationTtlSeconds: ttl.continuation,

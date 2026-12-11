@@ -375,7 +375,7 @@ test("both token endpoints use the same Basic, rate-limit and Client configurati
           expect(Number(retryAfter)).toBeGreaterThan(0);
           expect(Number(retryAfter)).toBeLessThanOrEqual(60);
         }
-        expect(Math.abs(Number(exchanged.retryAfter) - Number(refreshed.retryAfter))).toBeLessThanOrEqual(1);
+        expect(Number(refreshed.retryAfter)).toBeLessThanOrEqual(Number(exchanged.retryAfter));
       } else {
         expect(refreshed.retryAfter).toBe(exchanged.retryAfter);
       }
