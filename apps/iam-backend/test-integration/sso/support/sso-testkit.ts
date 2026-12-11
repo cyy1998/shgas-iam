@@ -24,7 +24,7 @@ import { createErrorHandler } from "@backend/platform/http/middlewares/error-han
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
 import { createCustomSsoRedisTestScope } from "@backend/protocols/custom-sso/testing";
 import type { OidcAuthorizationOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
-import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@backend/protocols/oidc/sso";
+import { createOidcSigningKeys } from "@backend/protocols/oidc/sso";
 import { createOidcRedisTestScope, signingKeys } from "@backend/protocols/oidc/testing";
 import {
   type CustomSsoCompositionOptions,
@@ -554,22 +554,6 @@ export async function oidcFixture(
       loginEndpoint: "/portal/login",
       secureCookies,
       trustProxy,
-      clientAuthRateLimiter:
-        clientAuthWindowSeconds === undefined
-          ? undefined
-          : createOidcClientAuthRateLimiter({
-              redis: {
-                async eval(script, count, ...args) {
-                  if (state.failClientAuthClear && script === "return redis.call('DEL',KEYS[1])") {
-                    state.failClientAuthClear = false;
-                    throw new Error("Injected Client authentication clear failure");
-                  }
-                  return await oidcState.adapter.eval(script, count, ...args);
-                },
-              },
-              namespace: oidcState.namespace,
-              windowSeconds: clientAuthWindowSeconds,
-            }),
       authorization: {
         kernel,
         clients,
@@ -578,7 +562,19 @@ export async function oidcFixture(
             throw new Error("OIDC admission is not configured in this fixture");
           },
         },
-        redis: oidcState.adapter,
+        redis: {
+          async eval(script, count, ...args) {
+            if (
+              state.failClientAuthClear &&
+              args[0]?.startsWith(`${oidcState.namespace}:client-auth-failures:`) &&
+              script === "return redis.call('DEL',KEYS[1])"
+            ) {
+              state.failClientAuthClear = false;
+              throw new Error("Injected Client authentication clear failure");
+            }
+            return await oidcState.adapter.eval(script, count, ...args);
+          },
+        },
         namespace: oidcState.namespace,
         codeTtlSeconds: ttl.code,
         continuationTtlSeconds: ttl.continuation,
@@ -588,6 +584,9 @@ export async function oidcFixture(
         ? {
             tokens: {
               credentials,
+              ...(clientAuthWindowSeconds === undefined
+                ? {}
+                : { clientAuthRateLimit: { windowSeconds: clientAuthWindowSeconds } }),
               tokenTtlSeconds,
               failureEffectTimeoutMs: 25,
               signing: {

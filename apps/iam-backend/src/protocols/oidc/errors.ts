@@ -1,6 +1,8 @@
 import type { RevocationResult } from "@backend/identity/session-kernel";
 import type { OidcAuthorizationResponse } from "./wire";
 
+export type OidcProtocolErrorReason = "client_auth_rate_limited";
+
 export class OidcProtocolError extends Error {
   constructor(
     readonly errorCode: string,
@@ -8,6 +10,7 @@ export class OidcProtocolError extends Error {
     readonly status: 400 | 401 | 429 | 503 = 400,
     readonly response?: OidcAuthorizationResponse,
     readonly clearGlobalSessionCookie = false,
+    readonly reason?: OidcProtocolErrorReason,
   ) {
     super(description);
     this.name = "OidcProtocolError";
@@ -34,6 +37,8 @@ export type OidcExchangeEffect =
 
 /** Internal operation evidence; transport keeps the standard OAuth error body. */
 export class OidcExchangeFailure extends Error {
+  readonly failureCode: string;
+
   constructor(
     readonly failure: unknown,
     readonly consumption: OidcCodeConsumption,
@@ -41,6 +46,7 @@ export class OidcExchangeFailure extends Error {
   ) {
     super("OIDC exchange failed", { cause: failure });
     this.name = "OidcExchangeFailure";
+    this.failureCode = classifyOidcFailure(failure);
   }
 }
 
@@ -49,4 +55,10 @@ export class OidcStateUnavailableError extends Error {
     super("OIDC state unavailable");
     this.name = "OidcStateUnavailableError";
   }
+}
+
+function classifyOidcFailure(failure: unknown): string {
+  if (failure instanceof OidcProtocolError) return failure.errorCode;
+  if (failure instanceof OidcStateUnavailableError) return `state_${failure.outcome}`;
+  return "unavailable";
 }

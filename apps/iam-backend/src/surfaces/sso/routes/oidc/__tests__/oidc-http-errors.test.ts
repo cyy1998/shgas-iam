@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
-import { OidcExchangeFailure, OidcProtocolError } from "@backend/protocols/oidc/sso";
+import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "@backend/protocols/oidc/sso";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { Hono } from "hono";
 
@@ -149,6 +149,95 @@ function tokenRoute(exchange: ReturnType<TokenPorts["forOperation"]>["exchange"]
   } satisfies TokenPorts;
 }
 
+test.each([
+  ["authorization_code", 401, 'Basic realm="oidc"'],
+  ["refresh_token", 429, null],
+] as const)("OIDC HTTP reports the client auth rate limit on %s", async (grantType, status, challenge) => {
+  const reports: unknown[] = [];
+  const router = createOidcHttpRouter({
+    ...options,
+    tokens: tokenRoute(async () => {
+      throw new OidcProtocolError(
+        "invalid_client",
+        "Client authentication failed",
+        status,
+        undefined,
+        false,
+        "client_auth_rate_limited",
+      );
+    }),
+    reportProtocolFailure: (failure) => reports.push(failure),
+  });
+  const response = await router.request("/token", {
+    method: "POST",
+    headers: { Authorization: `Basic ${btoa("rp:secret")}`, "X-Forwarded-For": "192.0.2.10" },
+    body: new URLSearchParams({ grant_type: grantType }),
+  });
+  expect(response.status).toBe(status);
+  expect(response.headers.get("WWW-Authenticate")).toBe(challenge);
+  expect(await response.json()).toEqual({ error: "invalid_client", error_description: "Client authentication failed" });
+  expect(reports).toEqual([
+    expect.objectContaining({
+      errorCode: "invalid_client",
+      reason: "client_auth_rate_limited",
+      outcome: "protocol",
+      statusCode: status,
+    }),
+  ]);
+});
+
+test.each(["client_secret_basic", "client_secret_post"] as const)(
+  "OIDC HTTP forwards the client IP and credentials for %s",
+  async (authentication) => {
+    const calls: TokenInput[] = [];
+    const router = createOidcHttpRouter({
+      ...options,
+      tokens: tokenRoute(async (input) => {
+        calls.push(input);
+        throw new OidcProtocolError("invalid_grant", "Authorization grant is invalid");
+      }),
+    });
+    const headers = new Headers({ "X-Forwarded-For": "192.0.2.10, 192.0.2.11" });
+    const body = new URLSearchParams({ client_id: "rp", grant_type: "authorization_code" });
+    if (authentication === "client_secret_basic") headers.set("Authorization", `Basic ${btoa("rp:secret")}`);
+    else body.set("client_secret", "secret");
+    const response = await router.request("/token", { method: "POST", headers, body });
+    expect(response.status).toBe(400);
+    expect(calls).toEqual([
+      expect.objectContaining({ authentication, clientId: "rp", clientSecret: "secret", clientIp: "192.0.2.10" }),
+    ]);
+  },
+);
+
+test("OIDC HTTP rejects confidential auth without a peer IP when proxy headers are untrusted", async () => {
+  const calls: TokenInput[] = [];
+  const router = createOidcHttpRouter({
+    ...options,
+    trustProxy: false,
+    tokens: tokenRoute(async (input) => {
+      calls.push(input);
+      throw new Error("Unexpected exchange");
+    }),
+  });
+  const response = await router.request("/token", {
+    method: "POST",
+    headers: { "X-Forwarded-For": "192.0.2.10" },
+    body: new URLSearchParams({ client_id: "rp", client_secret: "secret", grant_type: "authorization_code" }),
+  });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: "temporarily_unavailable" });
+  expect(calls).toEqual([]);
+});
+
+test.each([
+  [new OidcProtocolError("invalid_grant", "Authorization grant is invalid"), "invalid_grant"],
+  [new OidcStateUnavailableError("corrupt"), "state_corrupt"],
+  [new OidcStateUnavailableError(), "state_unknown"],
+  [new Error("Dependency unavailable"), "unavailable"],
+] as const)("OIDC exchange failure reports %s as %s", (failure, failureCode) => {
+  expect(new OidcExchangeFailure(failure, "consumed", { kind: "none" }).failureCode).toBe(failureCode);
+});
+
 test.each(["scope", "refresh_token"])("OIDC HTTP recognizes a duplicate %s on refresh", async (duplicate) => {
   const router = createOidcHttpRouter({
     ...options,
@@ -173,6 +262,7 @@ test("OIDC HTTP forwards refresh parameters and delivers the rotated token", asy
   const calls: TokenInput[] = [];
   const router = createOidcHttpRouter({
     ...options,
+    trustProxy: false,
     tokens: tokenRoute(async (input, deliver) => {
       calls.push(input);
       input.allowOrigin?.();
@@ -210,6 +300,7 @@ test("OIDC HTTP forwards refresh parameters and delivers the rotated token", asy
       invalidParameters: false,
     }),
   ]);
+  expect(calls[0]).not.toHaveProperty("clientIp");
 });
 
 test("OIDC HTTP returns invalid_grant and reports only the refresh replay effect", async () => {

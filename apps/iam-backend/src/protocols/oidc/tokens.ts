@@ -34,6 +34,7 @@ import {
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
+import { createOidcClientAuthRateLimiter } from "./client-auth-rate-limit";
 import type { OidcExchangeEffect, OidcFamilyRevocationStatus } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import { executeOidcRefreshToken } from "./refresh";
@@ -53,16 +54,29 @@ export interface OidcTokenOptions {
   signing: OidcSigningPort;
   redis: OidcStateRedis;
   namespace: string;
+  clientAuthRateLimit?: { limit?: number; windowSeconds?: number };
   tokenTtlSeconds: number;
   refreshAccessTokenTtlSeconds?: number;
   refreshTokenTtlSeconds?: number;
   refreshTokenGraceWindowMs?: number;
   failureEffectTimeoutMs?: number;
 }
-export interface OidcTokenInput {
+export type OidcTokenClientAuthentication =
+  | {
+      authentication: `${OidcTokenEndpointAuthMethod.None}`;
+      clientSecret?: undefined;
+      clientIp?: string;
+    }
+  | {
+      authentication:
+        | `${OidcTokenEndpointAuthMethod.ClientSecretBasic}`
+        | `${OidcTokenEndpointAuthMethod.ClientSecretPost}`;
+      clientSecret?: string;
+      clientIp: string;
+    };
+
+export type OidcTokenInput = OidcTokenClientAuthentication & {
   clientId: string;
-  authentication: `${OidcTokenEndpointAuthMethod}`;
-  clientSecret?: string;
   code?: string;
   grantType: string;
   refreshToken?: string;
@@ -72,7 +86,7 @@ export interface OidcTokenInput {
   invalidParameters?: boolean;
   origin?: string;
   allowOrigin?: () => void;
-}
+};
 
 function invalidGrant() {
   return new OidcProtocolError("invalid_grant", "Authorization grant is invalid");
@@ -120,6 +134,11 @@ export function createOidcTokens(options: OidcTokenOptions) {
     }
   }
   const codes = createOidcState(options.redis, options.namespace);
+  const clientAuthRateLimiter = createOidcClientAuthRateLimiter({
+    redis: options.redis,
+    namespace: options.namespace,
+    ...options.clientAuthRateLimit,
+  });
   const tokens = createOidcTokenState(options.redis, options.namespace);
   const refreshTokens = createOidcRefreshTokenState(options.redis, options.namespace, tokens.keyPrefix, graceWindowMs);
   const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
@@ -412,37 +431,71 @@ export function createOidcTokens(options: OidcTokenOptions) {
 
       return {
         async exchange<T>(input: OidcTokenInput, deliver: Deliver<T>): Promise<T> {
-          if (!ClientCodeSchema.safeParse(input.clientId).success)
-            throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
-          const snapshot = await options.clients.acquire(input.clientId);
-          if (snapshot.kind !== "present" || snapshot.value.clientCode !== input.clientId)
-            throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
-          // A selected Public OIDC client is the only none exception.
-          // Switching away cannot bypass Secret authentication.
-          const snapshotConfig = snapshot.value.ssoConfig;
-          const publicClient =
-            snapshotConfig?.protocol === ClientSsoProtocol.Oidc && snapshotConfig.clientType === OidcClientType.Public;
-          if (publicClient && matchesRegisteredOidcOrigin(snapshotConfig.redirectUris, input.origin)) {
-            input.allowOrigin?.();
+          if (
+            input.authentication !== OidcTokenEndpointAuthMethod.None &&
+            (await clientAuthRateLimiter.isBlocked(input.clientId, input.clientIp))
+          ) {
+            throw new OidcProtocolError(
+              "invalid_client",
+              "Client authentication failed",
+              input.grantType === "refresh_token" ? 429 : 401,
+              undefined,
+              false,
+              "client_auth_rate_limited",
+            );
           }
-          const requiredMethod =
-            snapshotConfig?.protocol === ClientSsoProtocol.Oidc
-              ? getClientSsoTokenEndpointAuthMethod(snapshotConfig)
-              : OidcTokenEndpointAuthMethod.ClientSecretBasic;
-          if (input.authentication !== requiredMethod) {
-            throw new OidcProtocolError("invalid_client", "Client authentication method is not allowed", 401);
-          }
-          if (!publicClient) {
-            if (!input.clientSecret) throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
-            const authenticated = await options.credentials.authenticate(input.clientId, input.clientSecret);
-            if (!authenticated || authenticated.clientCode !== input.clientId)
+          let client: ClientSnapshotValue;
+          try {
+            if (!ClientCodeSchema.safeParse(input.clientId).success)
               throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
+            const snapshot = await options.clients.acquire(input.clientId);
+            if (snapshot.kind !== "present" || snapshot.value.clientCode !== input.clientId)
+              throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
+            const snapshotConfig = snapshot.value.ssoConfig;
+            const publicClient =
+              snapshotConfig?.protocol === ClientSsoProtocol.Oidc &&
+              snapshotConfig.clientType === OidcClientType.Public;
+            if (publicClient && matchesRegisteredOidcOrigin(snapshotConfig.redirectUris, input.origin)) {
+              input.allowOrigin?.();
+            }
+            const requiredMethod =
+              snapshotConfig?.protocol === ClientSsoProtocol.Oidc
+                ? getClientSsoTokenEndpointAuthMethod(snapshotConfig)
+                : OidcTokenEndpointAuthMethod.ClientSecretBasic;
+            if (input.authentication !== requiredMethod) {
+              throw new OidcProtocolError("invalid_client", "Client authentication method is not allowed", 401);
+            }
+            if (!publicClient) {
+              if (!input.clientSecret)
+                throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
+              const authenticated = await options.credentials.authenticate(input.clientId, input.clientSecret);
+              if (!authenticated || authenticated.clientCode !== input.clientId)
+                throw new OidcProtocolError("invalid_client", "Client authentication failed", 401);
+            }
+            client = snapshot.value;
+          } catch (error) {
+            if (
+              input.authentication !== OidcTokenEndpointAuthMethod.None &&
+              error instanceof OidcProtocolError &&
+              error.errorCode === "invalid_client"
+            ) {
+              await clientAuthRateLimiter.recordFailure(input.clientId, input.clientIp);
+            }
+            throw error;
           }
-          const config = accept(snapshot.value);
+          const config = accept(client);
           if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
           if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
-          if (input.grantType === "authorization_code") return await exchangeCode(input, config, deliver);
-          if (input.grantType === "refresh_token") return await exchangeRefreshToken(input, config, deliver);
+          const deliverAndClear: Deliver<T> =
+            input.authentication === OidcTokenEndpointAuthMethod.None
+              ? deliver
+              : async (response) => {
+                  const delivered = await deliver(response);
+                  await clientAuthRateLimiter.clear(input.clientId, input.clientIp);
+                  return delivered;
+                };
+          if (input.grantType === "authorization_code") return await exchangeCode(input, config, deliverAndClear);
+          if (input.grantType === "refresh_token") return await exchangeRefreshToken(input, config, deliverAndClear);
           throw new OidcProtocolError("unsupported_grant_type", "Grant type is not supported");
         },
         async resolveAccessToken(bearer: string) {

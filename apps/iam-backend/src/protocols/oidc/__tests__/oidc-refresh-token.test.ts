@@ -11,7 +11,12 @@ import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "../errors";
 import { digest, statePrefix } from "../state";
 import { issuer, oidcClients } from "../testing/authorization";
-import { createOidcTokens, type OidcTokenInput, type OidcTokenOptions } from "../tokens";
+import {
+  createOidcTokens,
+  type OidcTokenClientAuthentication,
+  type OidcTokenInput,
+  type OidcTokenOptions,
+} from "../tokens";
 
 const refreshToken = `or_${"q".repeat(43)}`;
 
@@ -23,10 +28,12 @@ function fixture({
   enabled = true,
   status = ClientStatus.Enable,
   redis = { eval: unexpected },
+  clientAuthentication = { authentication: "none" },
 }: {
   enabled?: boolean;
   status?: ClientStatus;
   redis?: OidcTokenOptions["redis"];
+  clientAuthentication?: OidcTokenClientAuthentication;
 } = {}) {
   const operations = createSubjectAccessOperations({ store: { read: unexpected } });
   const kernel = createSessionKernel<SubjectAccessOperation>({
@@ -54,13 +61,16 @@ function fixture({
     namespace: "test",
     tokenTtlSeconds: 300,
   });
-  return async (input: Partial<OidcTokenInput> = {}, selectedIssuer = issuer) => {
+  return async (
+    input: Partial<Omit<OidcTokenInput, keyof OidcTokenClientAuthentication>> = {},
+    selectedIssuer = issuer,
+  ) => {
     try {
       await operations.run((operation) =>
         tokens
           .forOperation(operation, selectedIssuer)
           .exchange(
-            { clientId: "rp", authentication: "none", grantType: "refresh_token", refreshToken, ...input },
+            { clientId: "rp", grantType: "refresh_token", refreshToken, ...input, ...clientAuthentication },
             unexpected,
           ),
       );
@@ -74,7 +84,6 @@ function fixture({
 test.each([
   [{ enabled: false }, {}, "unauthorized_client", 400],
   [{ status: ClientStatus.Maintenance }, { invalidParameters: true }, "temporarily_unavailable", 503],
-  [{}, { authentication: "client_secret_post" }, "invalid_client", 401],
   [{}, { invalidParameters: true }, "invalid_request", 400],
   [{}, { refreshToken: "" }, "invalid_request", 400],
   [{}, { code: "" }, "invalid_request", 400],
@@ -86,6 +95,32 @@ test.each([
   const error = await exchange(input);
   expect(error).toBeInstanceOf(OidcProtocolError);
   expect(error).toMatchObject({ errorCode, status });
+});
+
+test("refresh with Post authentication records a rejected method before consulting refresh state", async () => {
+  const actions: string[] = [];
+  const exchange = fixture({
+    clientAuthentication: { authentication: "client_secret_post", clientIp: "192.0.2.10" },
+    redis: {
+      async eval(script, count, key) {
+        expect(count).toBe(1);
+        expect(key).toStartWith("test:client-auth-failures:");
+        if (script.includes("GET")) {
+          actions.push("check");
+          return "0";
+        }
+        if (script.includes("INCR")) {
+          actions.push("record");
+          return 1;
+        }
+        return unexpected();
+      },
+    },
+  });
+  const error = await exchange();
+  expect(error).toBeInstanceOf(OidcProtocolError);
+  expect(error).toMatchObject({ errorCode: "invalid_client", status: 401 });
+  expect(actions).toEqual(["check", "record"]);
 });
 
 const now = Date.now();
@@ -176,6 +211,7 @@ test("refresh replay reports revocation without including refresh identifiers", 
   expect(error).toBeInstanceOf(OidcExchangeFailure);
   expect(error).toMatchObject({
     failure: { errorCode: "invalid_grant" },
+    failureCode: "invalid_grant",
     consumption: "consumed",
     effect: { kind: "replay_family_revoked", status: "revoked" },
   });

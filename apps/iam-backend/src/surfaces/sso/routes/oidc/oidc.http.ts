@@ -10,9 +10,9 @@ import type {
   OidcAuthorizationResponse,
   OidcAuthorizationResult,
   OidcBrowserInput,
-  OidcClientAuthRateLimiter,
   OidcLogout,
   OidcLogoutEffect,
+  OidcTokenClientAuthentication,
   OidcTokens,
   OidcUserInfo,
 } from "@backend/protocols/oidc/sso";
@@ -36,12 +36,6 @@ import { redactRetiredLoginPath } from "../retired-login-path";
 export interface OidcRequestContext {
   requestId: string;
   traceId: string | null;
-}
-
-class ClientAuthRateLimitedError extends OidcProtocolError {
-  constructor(status: 401 | 429) {
-    super("invalid_client", "Client authentication failed", status);
-  }
 }
 
 function escapeHtml(value: string) {
@@ -92,7 +86,6 @@ export function createOidcHttpRouter(options: {
   tokens?: OidcTokens;
   userInfo?: OidcUserInfo;
   logout?: OidcLogout;
-  clientAuthRateLimiter?: OidcClientAuthRateLimiter;
   trustProxy?: boolean;
   reportProtocolFailure?: (
     failure: OidcRequestContext & {
@@ -220,7 +213,7 @@ export function createOidcHttpRouter(options: {
         errorCode: error.errorCode,
         outcome: error.status >= 500 ? "unavailable" : "protocol",
         path: redactRetiredLoginPath(c.req.path) ?? c.req.path,
-        ...(error instanceof ClientAuthRateLimitedError ? { reason: "client_auth_rate_limited" } : {}),
+        ...(error.reason === undefined ? {} : { reason: error.reason }),
         statusCode: error.status,
       });
       if (error.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
@@ -417,44 +410,28 @@ export function createOidcHttpRouter(options: {
       const invalidParameters = known.some((key) => parameters.getAll(key).length > 1);
       const origin = c.req.header("Origin");
       c.header("Vary", "Origin");
-      const clientAuthIp =
-        authentication !== OidcTokenEndpointAuthMethod.None && options.clientAuthRateLimiter
-          ? requireClientIp(c, options.trustProxy ?? true)
-          : null;
-      if (clientAuthIp !== null && (await options.clientAuthRateLimiter?.isBlocked(clientId, clientAuthIp))) {
-        throw new ClientAuthRateLimitedError(grantType === "refresh_token" ? 429 : 401);
-      }
-      try {
-        const response = await options.operations.run((operation) =>
-          tokens.forOperation(operation, issuer).exchange(
-            {
-              clientId,
-              clientSecret,
-              authentication,
-              code: parameters.get("code") ?? undefined,
-              grantType,
-              refreshToken: parameters.get("refresh_token") ?? undefined,
-              scope: parameters.get("scope") ?? undefined,
-              redirectUri: parameters.get("redirect_uri") ?? undefined,
-              codeVerifier: parameters.get("code_verifier") ?? undefined,
-              invalidParameters,
-              origin,
-              allowOrigin: () => c.header("Access-Control-Allow-Origin", origin),
-            },
-            async (value) => {
-              const response = c.json(OidcTokenResponseSchema.parse(value));
-              if (clientAuthIp !== null) await options.clientAuthRateLimiter?.clear(clientId, clientAuthIp);
-              return response;
-            },
-          ),
-        );
-        return response;
-      } catch (error) {
-        if (clientAuthIp !== null && error instanceof OidcProtocolError && error.errorCode === "invalid_client") {
-          await options.clientAuthRateLimiter?.recordFailure(clientId, clientAuthIp);
-        }
-        throw error;
-      }
+      const clientAuthentication: OidcTokenClientAuthentication =
+        authentication === OidcTokenEndpointAuthMethod.None
+          ? { authentication }
+          : { authentication, clientSecret, clientIp: requireClientIp(c, options.trustProxy ?? true) };
+      return await options.operations.run((operation) =>
+        tokens.forOperation(operation, issuer).exchange(
+          {
+            ...clientAuthentication,
+            clientId,
+            code: parameters.get("code") ?? undefined,
+            grantType,
+            refreshToken: parameters.get("refresh_token") ?? undefined,
+            scope: parameters.get("scope") ?? undefined,
+            redirectUri: parameters.get("redirect_uri") ?? undefined,
+            codeVerifier: parameters.get("code_verifier") ?? undefined,
+            invalidParameters,
+            origin,
+            allowOrigin: () => c.header("Access-Control-Allow-Origin", origin),
+          },
+          (value) => c.json(OidcTokenResponseSchema.parse(value)),
+        ),
+      );
     });
   }
   router.on(["GET", "POST"], "/auth", async (c) => {

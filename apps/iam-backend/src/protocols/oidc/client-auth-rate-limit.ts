@@ -6,7 +6,7 @@ import {
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
 
-/** The first failed Basic authentication starts a fixed window for this Client and IP. */
+/** The first failed Secret authentication starts a fixed window for this Client and IP. */
 export function createOidcClientAuthRateLimiter(options: {
   redis: OidcStateRedis;
   namespace: string;
@@ -36,4 +36,3 @@ export function createOidcClientAuthRateLimiter(options: {
     clear: (clientId: string, ip: string) => counter.clear(key(clientId, ip)),
   };
 }
-export type OidcClientAuthRateLimiter = ReturnType<typeof createOidcClientAuthRateLimiter>;

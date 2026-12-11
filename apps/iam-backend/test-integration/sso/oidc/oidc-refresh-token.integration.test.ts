@@ -4,8 +4,8 @@ import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSubjectAccessStore } from "@backend/identity/subject-access";
 import { clients, users } from "@backend/platform/db/schema/public";
+import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
 import {
-  createOidcClientAuthRateLimiter,
   createOidcSigningKeys,
   createOidcTokens,
   OidcExchangeFailure,
@@ -237,8 +237,11 @@ test("maintenance and confidential auth failures leave refresh available for rec
     await expectError(await f.refresh(bearer, undefined, "wrong-secret"), 401, "invalid_client");
   }
   await expectError(await f.refresh(bearer), 429, "invalid_client");
-  const limiter = createOidcClientAuthRateLimiter({ redis: fixture.redis, namespace: fixture.oidcNamespace });
-  await limiter.clear(f.clientId, "127.0.0.1");
+  await expireRedisKey(
+    fixture.redis,
+    `${fixture.oidcNamespace}:client-auth-failures:${hashFixedWindowKeyParts(f.clientId, "127.0.0.1")}`,
+    60_000,
+  );
   expect(refreshBearer(await readTokens(await f.refresh(bearer)))).not.toBe(bearer);
 });
 

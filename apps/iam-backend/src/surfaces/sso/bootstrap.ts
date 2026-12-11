@@ -40,22 +40,14 @@ import {
   createSsoRedirectUrlValidator,
   shouldPreserveCustomSsoSessionCookie,
 } from "@backend/protocols/custom-sso/sso";
-import type {
-  OidcAuthorizationOptions,
-  OidcClientAuthRateLimiter,
-  OidcHintVerificationPort,
-  OidcTokenOptions,
-} from "@backend/protocols/oidc/sso";
+import type { OidcAuthorizationOptions, OidcHintVerificationPort, OidcTokenOptions } from "@backend/protocols/oidc/sso";
 import {
   createOidcAuthorization,
-  createOidcClientAuthRateLimiter,
   createOidcLogout,
   createOidcSigningKeys,
   createOidcTokens,
   createOidcUserInfo,
-  OidcProtocolError,
   OidcSigningKeyConfigurationError,
-  OidcStateUnavailableError,
 } from "@backend/protocols/oidc/sso";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { documentOidcRoutes } from "@backend/surfaces/sso/routes/oidc/oidc.openapi";
@@ -186,13 +178,9 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       rootSessionCookieSecure: env.sso.cookieSecure,
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
       trustProxy: env.oidc.trustProxy,
-      clientAuthRateLimiter: createOidcClientAuthRateLimiter({
-        redis,
-        namespace: env.oidc.namespace,
-        ...env.clientAuthRateLimit,
-      }),
       tokens: {
         credentials,
+        clientAuthRateLimit: env.clientAuthRateLimit,
         signing,
         tokenTtlSeconds: env.oidc.tokenTtlSeconds,
         refreshAccessTokenTtlSeconds: env.oidc.refreshAccessTokenTtlSeconds,
@@ -237,6 +225,7 @@ export interface OidcCompositionOptions {
   tokens?: Pick<
     OidcTokenOptions,
     | "credentials"
+    | "clientAuthRateLimit"
     | "signing"
     | "tokenTtlSeconds"
     | "refreshAccessTokenTtlSeconds"
@@ -247,7 +236,6 @@ export interface OidcCompositionOptions {
   logout: { verification: OidcHintVerificationPort; confirmationTtlSeconds: number };
   subjectFacts: OidcTokenOptions["subjectFacts"];
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  clientAuthRateLimiter?: OidcClientAuthRateLimiter;
   trustProxy: boolean;
   issuer: string;
   secureCookies: boolean;
@@ -278,7 +266,6 @@ export function createOidcComposition(options: OidcCompositionOptions) {
       userInfo: oidcTokens && createOidcUserInfo({ tokens: oidcTokens, subjectFacts }),
       operations: options.operations,
       trustProxy: options.trustProxy,
-      clientAuthRateLimiter: options.clientAuthRateLimiter,
       issuer: options.issuer,
       secureCookies: options.secureCookies,
       rootSessionCookieSecure: options.rootSessionCookieSecure,
@@ -304,19 +291,14 @@ export function createOidcComposition(options: OidcCompositionOptions) {
           },
           "OIDC logout effect",
         ),
-      reportExchangeFailure: (failure, request) =>
+      reportExchangeFailure: ({ consumption, failureCode, effect }, request) =>
         logger.warn(
           {
             ...request,
             event: "oidc_exchange_failed",
-            consumption: failure.consumption,
-            failure:
-              failure.failure instanceof OidcProtocolError
-                ? failure.failure.errorCode
-                : failure.failure instanceof OidcStateUnavailableError
-                  ? `state_${failure.failure.outcome}`
-                  : "unavailable",
-            effect: failure.effect,
+            consumption,
+            failure: failureCode,
+            effect,
           },
           "OIDC exchange failure effect",
         ),

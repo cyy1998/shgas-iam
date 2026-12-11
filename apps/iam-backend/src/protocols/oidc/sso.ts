@@ -5,7 +5,6 @@ export {
   type OidcAuthorizationResult,
   type OidcBrowserInput,
 } from "./authorization";
-export { createOidcClientAuthRateLimiter, type OidcClientAuthRateLimiter } from "./client-auth-rate-limit";
 export { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 export {
   createOidcLogout,
@@ -18,7 +17,7 @@ export {
   type OidcHintVerificationPort,
   OidcSigningKeyConfigurationError,
 } from "./signing";
-export { createOidcTokens, type OidcTokenOptions, type OidcTokens } from "./tokens";
+export { createOidcTokens, type OidcTokenClientAuthentication, type OidcTokenOptions, type OidcTokens } from "./tokens";
 export { createOidcUserInfo, type OidcUserInfo } from "./userinfo";
 export {
   type OidcAuthorizationResponse,

@@ -1,17 +1,19 @@
-import { beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot";
-import type { OidcAuthorizationResult } from "@backend/protocols/oidc/sso";
+import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
+import type { OidcAuthorizationResult, OidcTokenOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
 import {
   createOidcLogout,
   createOidcSigningKeys,
   createOidcTokens,
   OidcExchangeFailure,
   OidcProtocolError,
+  OidcStateUnavailableError,
 } from "@backend/protocols/oidc/sso";
 import { digest, statePrefix } from "@backend/protocols/oidc/state";
 import { signingKeys } from "@backend/protocols/oidc/testing";
 import { codeVerifier, issuer, oidcClients, redirectUri } from "@backend/protocols/oidc/testing/authorization";
-import { ClientStatus } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
@@ -33,10 +35,12 @@ function issuedCode(result: OidcAuthorizationResult) {
   return result.response.parameters.code;
 }
 
-function tokenFixture() {
-  const tokens = createOidcTokens({
+function tokenOwner(
+  overrides: Partial<Pick<OidcTokenOptions, "clients" | "credentials" | "redis" | "clientAuthRateLimit">> = {},
+) {
+  return createOidcTokens({
     kernel: f.kernel,
-    redis: f.state.redis,
+    redis: f.state.adapter,
     namespace: f.state.namespace,
     tokenTtlSeconds: 180,
     clients: oidcClients(),
@@ -51,7 +55,12 @@ function tokenFixture() {
       },
     },
     signing,
+    ...overrides,
   });
+}
+
+function tokenFixture() {
+  const tokens = tokenOwner();
   return {
     exchange: (code: string, verifier = codeVerifier) =>
       f.operations.run((operation) =>
@@ -71,6 +80,229 @@ function tokenFixture() {
       f.operations.run((operation) => tokens.forOperation(operation, issuer).resolveAccessToken(bearer)),
   };
 }
+
+const clientIp = "192.0.2.10";
+const clientSecret = "current-secret";
+
+function confidentialTokens(
+  authentication: Exclude<
+    OidcTokenEndpointAuthMethod,
+    OidcTokenEndpointAuthMethod.None
+  > = OidcTokenEndpointAuthMethod.ClientSecretBasic,
+  refreshEnabled = false,
+) {
+  let status: ClientStatus = ClientStatus.Enable;
+  const acquire = mock(async (requestedClientId: string) => {
+    const snapshot = await oidcClients(status).acquire(requestedClientId);
+    if (snapshot.kind !== "present" || snapshot.value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) {
+      throw new Error("Expected an OIDC Client");
+    }
+    return {
+      kind: "present" as const,
+      value: {
+        ...snapshot.value,
+        ssoConfig: {
+          ...snapshot.value.ssoConfig,
+          clientType: OidcClientType.Confidential,
+          tokenEndpointAuthMethod: authentication,
+          refreshToken: { enabled: refreshEnabled },
+        },
+      },
+    };
+  });
+  const authenticate = mock(async (clientCode: string, secret: string) =>
+    secret === clientSecret
+      ? { clientCode, credentialId: "b0000000-0000-4000-8000-000000000000", updatedAt: new Date().toISOString() }
+      : null,
+  );
+  const evalRedis = mock(f.state.adapter.eval);
+  const tokens = tokenOwner({
+    clients: { acquire },
+    credentials: { authenticate },
+    redis: { eval: evalRedis },
+    clientAuthRateLimit: { limit: 2, windowSeconds: 60 },
+  });
+  const key = `${f.state.namespace}:client-auth-failures:${hashFixedWindowKeyParts(clientId, clientIp)}`;
+  return {
+    key,
+    acquire,
+    authenticate,
+    evalRedis,
+    setStatus(value: ClientStatus) {
+      status = value;
+    },
+    failures: () => f.state.redis.get(key),
+    exchange: (
+      {
+        code,
+        ...input
+      }: {
+        clientSecret?: string;
+        code?: string;
+        grantType?: string;
+        invalidParameters?: boolean;
+        refreshToken?: string;
+      },
+      deliver: (value: OidcTokenResponse) => OidcTokenResponse | Promise<OidcTokenResponse> = (value) => value,
+    ) =>
+      f.operations.run((operation) =>
+        tokens.forOperation(operation, issuer).exchange(
+          {
+            clientId,
+            clientIp,
+            authentication,
+            clientSecret,
+            grantType: "authorization_code",
+            ...(code === undefined ? {} : { code, redirectUri, codeVerifier }),
+            ...input,
+          },
+          deliver,
+        ),
+      ),
+  };
+}
+
+test.each([OidcTokenEndpointAuthMethod.ClientSecretBasic, OidcTokenEndpointAuthMethod.ClientSecretPost] as const)(
+  "%s checks Redis before authentication and clears failures after delivery",
+  async (authentication) => {
+    const tokens = confidentialTokens(authentication);
+    const code = issuedCode(await f.authorize(clientId));
+    const input = { code, invalidParameters: true };
+    const events: string[] = [];
+    f.state.afterNext("clientAuthCheck", async () => {
+      expect(tokens.acquire).not.toHaveBeenCalled();
+      expect(tokens.authenticate).not.toHaveBeenCalled();
+      events.push("checked");
+      f.state.beforeNext("clientAuthRecord", async () => {
+        expect(tokens.authenticate).toHaveBeenCalledWith(clientId, "wrong");
+        events.push("recorded");
+      });
+    });
+    tokens.setStatus(ClientStatus.Maintenance);
+    const denied = await captureRejection(tokens.exchange({ ...input, clientSecret: "wrong" }));
+    expect(denied).toBeInstanceOf(OidcProtocolError);
+    expect(denied).toMatchObject({ errorCode: "invalid_client", status: 401 });
+    expect(events).toEqual(["checked", "recorded"]);
+    expect(await tokens.failures()).toBe("1");
+
+    const maintenance = await captureRejection(tokens.exchange(input));
+    expect(maintenance).toMatchObject({ errorCode: "temporarily_unavailable", status: 503 });
+    tokens.setStatus(ClientStatus.Disable);
+    const disabled = await captureRejection(tokens.exchange(input));
+    expect(disabled).toMatchObject({ errorCode: "unauthorized_client", status: 400 });
+    tokens.setStatus(ClientStatus.Enable);
+    const invalid = await captureRejection(tokens.exchange(input));
+    expect(invalid).toMatchObject({ errorCode: "invalid_request", status: 400 });
+    expect(await tokens.failures()).toBe("1");
+    expect(await f.state.readCode(clientId, code)).not.toBeNull();
+
+    const delivered = await tokens.exchange({ code }, async (value) => {
+      expect(await tokens.failures()).toBe("1");
+      expect(await f.state.readToken(value.access_token)).not.toBeNull();
+      return value;
+    });
+    expect(delivered.token_type).toBe("Bearer");
+    expect(await tokens.failures()).toBeNull();
+  },
+);
+
+test("the same Redis limit blocks code and refresh exchanges before looking up any Client or grant", async () => {
+  const tokens = confidentialTokens();
+  const code = issuedCode(await f.authorize(clientId));
+  for (const input of [
+    { code, clientSecret: "wrong" },
+    { grantType: "refresh_token", refreshToken: `or_${"r".repeat(43)}`, clientSecret: "wrong" },
+  ]) {
+    const denied = await captureRejection(tokens.exchange(input));
+    expect(denied).toMatchObject({ errorCode: "invalid_client", status: 401 });
+  }
+  expect(await tokens.failures()).toBe("2");
+  tokens.evalRedis.mockClear();
+  tokens.acquire.mockClear();
+  tokens.authenticate.mockClear();
+  for (const [grantType, status] of [
+    ["authorization_code", 401],
+    ["refresh_token", 429],
+  ] as const) {
+    const blocked = await captureRejection(tokens.exchange({ code, grantType, refreshToken: `or_${"r".repeat(43)}` }));
+    expect(blocked).toBeInstanceOf(OidcProtocolError);
+    expect(blocked).toMatchObject({ errorCode: "invalid_client", reason: "client_auth_rate_limited", status });
+  }
+  expect(tokens.acquire).not.toHaveBeenCalled();
+  expect(tokens.authenticate).not.toHaveBeenCalled();
+  expect(tokens.evalRedis.mock.calls.map(([, , key]) => key)).toEqual([tokens.key, tokens.key]);
+  expect(await tokens.failures()).toBe("2");
+  expect(await f.state.readCode(clientId, code)).not.toBeNull();
+});
+
+test.each(["acquire", "authenticate"] as const)(
+  "Client %s storage failure does not count against the Redis limit",
+  async (port) => {
+    const tokens = confidentialTokens();
+    const unavailable = new Error("Client store unavailable");
+    tokens[port].mockRejectedValueOnce(unavailable);
+    expect(await captureRejection(tokens.exchange({ invalidParameters: true }))).toBe(unavailable);
+    expect(await tokens.failures()).toBeNull();
+  },
+);
+
+test.each(["clientAuthCheck", "clientAuthRecord"] as const)(
+  "Redis %s outage stops the exchange before Code consumption",
+  async (action) => {
+    const tokens = confidentialTokens();
+    const code = issuedCode(await f.authorize(clientId));
+    f.state.failNext(action);
+    const failure = await captureRejection(tokens.exchange({ code, clientSecret: "wrong" }));
+    expect(failure).toBeInstanceOf(OidcStateUnavailableError);
+    expect(failure).toMatchObject({ outcome: "unknown" });
+    const authenticationAttempts = action === "clientAuthCheck" ? 0 : 1;
+    expect(tokens.acquire).toHaveBeenCalledTimes(authenticationAttempts);
+    expect(tokens.authenticate).toHaveBeenCalledTimes(authenticationAttempts);
+    expect(await tokens.failures()).toBeNull();
+    expect(await f.state.readCode(clientId, code)).not.toBeNull();
+  },
+);
+
+test.each([false, true])(
+  "Redis clientAuthClear outage compensates delivery (refresh enabled: %s)",
+  async (refreshEnabled) => {
+    const tokens = confidentialTokens(OidcTokenEndpointAuthMethod.ClientSecretBasic, refreshEnabled);
+    const earlier = await tokens.exchange({ code: issuedCode(await f.authorize(clientId)) });
+    const code = issuedCode(await f.authorize(clientId));
+    expect(await captureRejection(tokens.exchange({ code, clientSecret: "wrong" }))).toMatchObject({
+      errorCode: "invalid_client",
+    });
+    f.state.failNext("clientAuthClear");
+    let prepared: OidcTokenResponse | undefined;
+    const failure = await captureRejection(
+      tokens.exchange({ code }, async (value) => {
+        prepared = value;
+        expect(await f.state.readToken(value.access_token)).not.toBeNull();
+        expect(await tokens.failures()).toBe("1");
+        return value;
+      }),
+    );
+    expect(failure).toBeInstanceOf(OidcExchangeFailure);
+    expect(failure).toMatchObject({
+      failureCode: "state_unknown",
+      consumption: "consumed",
+      effect: refreshEnabled
+        ? { kind: "refresh_family_compensated", status: "removed", familyStatus: "removed" }
+        : { kind: "token_compensated", status: "removed" },
+    });
+    if (!prepared) throw new Error("Expected prepared tokens");
+    expect(await f.state.readCode(clientId, code)).toBeNull();
+    expect(await f.state.readToken(prepared.access_token)).toBeNull();
+    expect(await f.state.readToken(earlier.access_token)).not.toBeNull();
+    if (refreshEnabled) {
+      if (!prepared.refresh_token) throw new Error("Expected a prepared Refresh Token");
+      const refresh = await captureRejection(
+        tokens.exchange({ grantType: "refresh_token", refreshToken: prepared.refresh_token }),
+      );
+      expect(refresh).toMatchObject({ errorCode: "invalid_grant" });
+    }
+  },
+);
 
 test("exchanges a Code with S256 once and rejects replay of the same grant", async () => {
   const code = issuedCode(await f.authorize(clientId));
