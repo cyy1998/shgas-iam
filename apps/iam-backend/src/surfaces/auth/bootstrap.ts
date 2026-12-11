@@ -25,7 +25,6 @@ import {
   createSmsChallengeService,
   createSmsClient,
   createSmsSendRateLimit,
-  isValidMobileNumber,
 } from "@backend/identity/authentication/sms-challenge";
 import {
   createWechatClient,
@@ -41,7 +40,6 @@ import {
   createRecoveryRateLimit,
   createRequestPasswordResetCodeUseCase,
   createResetPasswordUseCase,
-  createUserMobileBinding,
   createUserPasswordHelper,
   createUserSelfCommands,
 } from "@backend/identity/credentials";
@@ -243,33 +241,20 @@ function createAuthApiRoutes(options: {
   });
 
   const userDocumentQuery = createUserLoginQuery(db);
-  const userMobileBinding = createUserMobileBinding({
-    isMobileRegisteredByOtherUser: userRepository.isMobileRegisteredByOtherUser,
-    smsChallenge,
-    checkValidPhoneNumber: isValidMobileNumber,
-    redis: smsChallengeRedis,
-    auditLogWriter,
-  });
   const passwordHelper = createUserPasswordHelper(createPasswordHasher(env.passwordHashRounds));
-  const user = createUserSelfCommands({
+  const userSelfCommands = createUserSelfCommands({
     auditLogWriter,
     userRepository,
-    ...userDocumentQuery,
-    consumeBindingCode: userMobileBinding.consumeBindingCode,
+    getMobileByUsername: userDocumentQuery.getMobileByUsername,
+    smsChallenge,
+    redis: smsChallengeRedis,
     passwordHelper,
-    revokeUserSessions: ({ reason, subjectIdentifier, onlyBeforeAccessVersion }) =>
-      sessionRevocation.revokeUserSessions(
-        { subjectId: subjectIdentifier },
-        reason,
-        onlyBeforeAccessVersion === undefined ? undefined : { onlyBeforeAccessVersion },
-      ),
-    invalidateSubjectAccess: subjectAccess.invalidate,
     recordUserDocumentChange: (tx, change) => recordUserDocumentChanges(tx, [change]),
     uow,
   });
 
   const recoveryRateLimit = createRecoveryRateLimit(redis);
-  const resolveBoundAccount = createBoundRecoveryAccountResolver(user.getActiveUserByUsername);
+  const resolveBoundAccount = createBoundRecoveryAccountResolver(userRepository.getUserByUsername);
   const accountRecovery = {
     requestPasswordResetCode: createRequestPasswordResetCodeUseCase({
       auditLogWriter,
@@ -333,17 +318,23 @@ function createAuthApiRoutes(options: {
     humanVerification: capService,
     loginRestriction,
     principalSessions,
-    users: user,
   };
   const authentication = {
-    loginWithMobile: createLoginWithMobileUseCase({ ...protectedLogin, smsChallenge }),
+    loginWithMobile: createLoginWithMobileUseCase({
+      ...protectedLogin,
+      smsChallenge,
+      users: {
+        getActiveUserByMobile: userRepository.getUserByMobile,
+        getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
+      },
+    }),
     loginWithPassword: createLoginWithPasswordUseCase({
       ...protectedLogin,
       verifyUserPassword: passwordHelper.verifyUserPassword,
       users: {
         getActiveUserByUsername: userRepository.getPasswordLoginUser,
         getActivePasswordHashByUserId: userRepository.getActivePasswordHashByUserId,
-        getLoginProfileById: user.getLoginProfileById,
+        getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
       },
     }),
     loginWithOa: createLoginWithOaUseCase({
@@ -354,7 +345,10 @@ function createAuthApiRoutes(options: {
       clock,
       config: { nodeEnv: env.nodeEnv, maxSkewMs: env.oaLoginMaxSkewMs },
       principalSessions,
-      users: user,
+      users: {
+        getActiveUserByUsername: userRepository.getUserByUsername,
+        getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
+      },
     }),
     loginWithWechat: createLoginWithWechatUseCase({
       auditLogWriter,
@@ -365,7 +359,10 @@ function createAuthApiRoutes(options: {
       },
       delay: { wait: sleep },
       principalSessions,
-      users: user,
+      users: {
+        getActiveUserByWxId: userRepository.getUserByWxId,
+        getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
+      },
       wechat,
     }),
   };
@@ -385,7 +382,10 @@ function createAuthApiRoutes(options: {
     humanRiskService,
     smsChallenge,
     smsLogin: smsSendRateLimit,
-    userService: user,
+    userService: {
+      getUserMobileByUsername: userSelfCommands.getUserMobileByUsername,
+      getActiveUserByMobile: userRepository.getUserByMobile,
+    },
   });
 
   const health = createRouter();
@@ -452,8 +452,8 @@ function createAuthApiRoutes(options: {
     }),
   );
   const accountHandlers = createPublicHandlers({
-    userService: user,
-    sendBindingCode: userMobileBinding.sendBindingCode,
+    commands: userSelfCommands,
+    getSelfAccount: userRepository.getSelfAccountBySubjectIdentifier,
   });
   account.openapi(accountRoutes.passwordChange, accountHandlers.passwordChange);
   account.openapi(accountRoutes.mobileSet, accountHandlers.mobileSet);
@@ -531,7 +531,10 @@ function createAuthApiRoutes(options: {
       principalSessions,
       auditLogWriter,
       loginRestriction,
-      users: user,
+      users: {
+        getActiveUserById: userRepository.getUserById,
+        getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
+      },
     });
     const continuation = {
       redis,

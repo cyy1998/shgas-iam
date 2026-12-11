@@ -3,7 +3,6 @@ import {
   InvalidMobileError,
   InvalidOldPasswordError,
   MobileAlreadyExistsError,
-  type PublishedUserLoginProfile,
   UserNotFoundError,
   UserPasswordUnchangedError,
 } from "@backend/directory/domain/user";
@@ -12,6 +11,7 @@ import { type AuthUserFacts, createAuthUserFacts } from "@backend/directory/user
 import {
   buildSmsCodeSendAudit,
   InvalidVerificationCodeError,
+  isValidMobileNumber,
   type SmsChallengeRedisPort,
   type SmsChallengeService,
   SmsCooldownError,
@@ -19,7 +19,6 @@ import {
 } from "@backend/identity/authentication/sms-challenge";
 import { type AuditLogWriter, createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
-import { UserStatus } from "@iam/contracts-core";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import { type UserAuditTarget, userAuditTarget } from "../authentication/internal/user-audit-target";
 import type { UserPasswordHelper } from "./password-hasher";
@@ -38,16 +37,10 @@ export interface SelfPasswordChangeAccount {
 export interface UserSelfCommandsDeps {
   auditLogWriter: AuditLogWriter;
   userRepository: AuthUserFacts;
-  getLoginProfileByUserId: (userId: number) => Promise<PublishedUserLoginProfile>;
   getMobileByUsername: (username: string) => Promise<string | null>;
-  consumeBindingCode: UserMobileBinding["consumeBindingCode"];
+  smsChallenge: SmsChallengeService;
+  redis: SmsChallengeRedisPort;
   passwordHelper: UserPasswordHelper;
-  revokeUserSessions: (input: {
-    subjectIdentifier: string;
-    reason: "user_disabled";
-    onlyBeforeAccessVersion?: number;
-  }) => Promise<unknown>;
-  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   recordUserDocumentChange: (
     tx: SourceTx,
     change: Extract<UserDocumentSourceChange, { kind: "user" }>,
@@ -116,41 +109,9 @@ export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransacti
     return true;
   }
 
-  async function checkPassword(username: string, inputPassword: string) {
-    const user = await deps.userRepository.getUserByUsername(username);
-    if (user === null) {
-      throw new UserNotFoundError("用户不存在");
-    }
-    return await deps.passwordHelper.verifyUserPassword(user, inputPassword);
-  }
-
-  async function pauseEnabledUser(userId: number, options: UserRequestOptions = {}) {
-    return await deps.uow.transaction(
-      async (tx) => {
-        const { userRepository } = bindTransaction(tx);
-        const updatedUser = await userRepository.updateEnabledUserStatus(userId, UserStatus.Pause);
-        if (updatedUser === null) return null;
-
-        await deps.recordUserDocumentChange(tx, { kind: "user", userId });
-        tx.afterCommit.bestEffort("subject_access.invalidate", () =>
-          deps.invalidateSubjectAccess(updatedUser.subjectIdentifier),
-        );
-        tx.afterCommit.bestEffort("session_revoke.user", async () => {
-          await deps.revokeUserSessions({
-            subjectIdentifier: updatedUser.subjectIdentifier,
-            reason: "user_disabled",
-            onlyBeforeAccessVersion: updatedUser.accessVersion,
-          });
-        });
-        return updatedUser;
-      },
-      { observability: options.requestContext },
-    );
-  }
-
   async function setMobile(userId: number, inputPhoneNumber: string, code: string, options: UserRequestOptions = {}) {
     const phoneNumber = inputPhoneNumber.trim();
-    await deps.consumeBindingCode(userId, phoneNumber, code, options);
+    await consumeBindingCode(userId, phoneNumber, code, options);
     await deps.uow.transaction(
       async (tx) => {
         const { userRepository, auditLogWriter } = bindTransaction(tx);
@@ -181,48 +142,9 @@ export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransacti
     }
   }
 
-  return {
-    setPassword,
-    checkPassword,
-    getActiveUserById: deps.userRepository.getUserById,
-    getActiveUserBySubjectIdentifier: deps.userRepository.getSelfAccountBySubjectIdentifier,
-    getActiveUserByMobile: deps.userRepository.getUserByMobile,
-    getActiveUserByUsername: deps.userRepository.getUserByUsername,
-    getActiveUserByWxId: deps.userRepository.getUserByWxId,
-    pauseEnabledUser,
-    setMobile,
-    getLoginProfileById: deps.getLoginProfileByUserId,
-    getUserMobileByUsername,
-  };
-}
-
-export type UserSelfCommands = ReturnType<typeof createUserSelfCommands>;
-
-export interface UserMobileBindingDeps {
-  isMobileRegisteredByOtherUser: AuthUserFacts["isMobileRegisteredByOtherUser"];
-  smsChallenge: SmsChallengeService;
-  checkValidPhoneNumber: (phone: string) => boolean;
-  redis: SmsChallengeRedisPort;
-  auditLogWriter: AuditLogWriter;
-}
-
-const SUBJECT_WINDOW_SECONDS = 600;
-const SUBJECT_SEND_LIMIT = 10;
-const acquireSubjectBudget = `
-local count = tonumber(redis.call("GET", KEYS[1]) or "0")
-if count >= tonumber(ARGV[1]) then
-  return math.max(1, redis.call("TTL", KEYS[1]))
-end
-if redis.call("INCR", KEYS[1]) == 1 then
-  redis.call("EXPIRE", KEYS[1], ARGV[2])
-end
-return 0
-`;
-
-export function createUserMobileBinding(deps: UserMobileBindingDeps) {
   async function sendBindingCode(userId: number, inputPhoneNumber: string, options: UserRequestOptions = {}) {
     const phone = inputPhoneNumber.trim();
-    if (!deps.checkValidPhoneNumber(phone)) throw new InvalidMobileError("无效手机号");
+    if (!isValidMobileNumber(phone)) throw new InvalidMobileError("无效手机号");
     const wait = await deps.redis
       .eval(acquireSubjectBudget, 1, `sms-bind-send:subject:${userId}`, SUBJECT_SEND_LIMIT, SUBJECT_WINDOW_SECONDS)
       .catch(() => {
@@ -230,7 +152,7 @@ export function createUserMobileBinding(deps: UserMobileBindingDeps) {
       });
     if (typeof wait !== "number") throw new SmsUnavailableError();
     if (wait > 0) throw new SmsCooldownError(wait);
-    if (await deps.isMobileRegisteredByOtherUser(phone, userId)) {
+    if (await deps.userRepository.isMobileRegisteredByOtherUser(phone, userId)) {
       throw new MobileAlreadyExistsError("手机号已存在");
     }
 
@@ -250,7 +172,7 @@ export function createUserMobileBinding(deps: UserMobileBindingDeps) {
     code: string,
     options: UserRequestOptions = {},
   ) {
-    if (!deps.checkValidPhoneNumber(phoneNumber)) {
+    if (!isValidMobileNumber(phoneNumber)) {
       throw new InvalidMobileError("无效手机号");
     }
     const result = await deps.smsChallenge.consume({ purpose: "bind_mobile", userId, phone: phoneNumber }, code);
@@ -263,10 +185,23 @@ export function createUserMobileBinding(deps: UserMobileBindingDeps) {
     }
   }
 
-  return { sendBindingCode, consumeBindingCode };
+  return { setPassword, setMobile, sendBindingCode, getUserMobileByUsername };
 }
 
-export type UserMobileBinding = ReturnType<typeof createUserMobileBinding>;
+export type UserSelfCommands = ReturnType<typeof createUserSelfCommands>;
+
+const SUBJECT_WINDOW_SECONDS = 600;
+const SUBJECT_SEND_LIMIT = 10;
+const acquireSubjectBudget = `
+local count = tonumber(redis.call("GET", KEYS[1]) or "0")
+if count >= tonumber(ARGV[1]) then
+  return math.max(1, redis.call("TTL", KEYS[1]))
+end
+if redis.call("INCR", KEYS[1]) == 1 then
+  redis.call("EXPIRE", KEYS[1], ARGV[2])
+end
+return 0
+`;
 
 function buildSelfPasswordChangeFailureAudit(user: UserAuditTarget): AuditLogInput {
   return {

@@ -14,10 +14,7 @@ export {
   type ResetPasswordUseCaseDeps,
 } from "./recovery";
 export {
-  createUserMobileBinding,
   createUserSelfCommands,
-  type UserMobileBinding,
-  type UserMobileBindingDeps,
   type UserSelfCommands,
   type UserSelfCommandsDeps,
 } from "./self-commands";

@@ -3,11 +3,7 @@ import { UserNotFoundError } from "@backend/directory/domain/user";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import { createSmsChallengeService } from "@backend/identity/authentication/sms-challenge";
-import {
-  createUserMobileBinding,
-  createUserSelfCommands,
-  type UserMobileBindingDeps,
-} from "@backend/identity/credentials";
+import { createUserSelfCommands, type UserSelfCommandsDeps } from "@backend/identity/credentials";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { auditLogs, userDocumentOutboxEntries } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -84,27 +80,18 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
   }
 });
 
-function makeUserService(smsChallenge: UserMobileBindingDeps["smsChallenge"], redis: UserMobileBindingDeps["redis"]) {
+function makeUserService(smsChallenge: UserSelfCommandsDeps["smsChallenge"], redis: UserSelfCommandsDeps["redis"]) {
   const { db } = getDatabase();
   const userRepository = createAuthUserFacts(db);
   const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(db) });
   const uow = createSourceUnitOfWork(db, { warn() {} });
-  const mobileBinding = createUserMobileBinding({
-    isMobileRegisteredByOtherUser: userRepository.isMobileRegisteredByOtherUser,
-    auditLogWriter,
-    smsChallenge,
-    redis,
-    checkValidPhoneNumber: () => true,
-  });
   return createUserSelfCommands({
     auditLogWriter,
     userRepository,
-    getLoginProfileByUserId: unused,
     getMobileByUsername: unused,
-    consumeBindingCode: mobileBinding.consumeBindingCode,
+    smsChallenge,
+    redis,
     passwordHelper: { assertStrongPassword: unused, hashUserPassword: unused, verifyUserPassword: unused },
-    revokeUserSessions: unused,
-    invalidateSubjectAccess: unused,
     recordUserDocumentChange: (tx, change) =>
       createUserDocumentInvalidation({
         db: tx.db,
