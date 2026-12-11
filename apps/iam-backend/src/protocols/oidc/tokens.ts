@@ -183,6 +183,10 @@ export function createOidcTokens(options: OidcTokenOptions) {
         scope: string,
         lifetime: IssuanceLifetime,
         nonce?: string,
+        authentication: { authTime: number; amr: readonly string[] } = {
+          authTime: observed.userSession.authTime,
+          amr: observed.userSession.amr,
+        },
       ) {
         const claims: OptionalSubjectClaim[] = [];
         const scopes = new Set(scope.split(" "));
@@ -202,8 +206,8 @@ export function createOidcTokens(options: OidcTokenOptions) {
           aud: observed.clientSession.clientId,
           iat: Math.floor(lifetime.issuedAt / 1000),
           exp: Math.floor(lifetime.expiresAt / 1000),
-          auth_time: Math.floor(observed.userSession.authTime / 1000),
-          ...(observed.userSession.amr.length > 0 ? { amr: [...observed.userSession.amr] } : {}),
+          auth_time: Math.floor(authentication.authTime / 1000),
+          ...(authentication.amr.length > 0 ? { amr: [...authentication.amr] } : {}),
           ...(nonce === undefined ? {} : { nonce }),
           ...(subject.username === undefined ? {} : { preferred_username: subject.username }),
           ...(subject.name === undefined ? {} : { name: subject.name }),
@@ -381,7 +385,12 @@ export function createOidcTokens(options: OidcTokenOptions) {
               userSessionInstance: record.userSessionInstance,
               clientSessionInstance: record.clientSessionInstance,
               refreshToken: bearer,
-              metadata: { issuer, scope: record.scope },
+              metadata: {
+                issuer,
+                scope: record.scope,
+                authTime: String(observed.userSession.authTime),
+                amr: JSON.stringify(observed.userSession.amr),
+              },
               currentAccessDigest: record.digest,
               expiresAt: refreshLifetime.expiresAt,
             });
@@ -442,7 +451,10 @@ export function createOidcTokens(options: OidcTokenOptions) {
         );
         if (lifetime.remainingSeconds <= 0 || refreshLifetime.remainingSeconds <= 0) throw invalidGrant();
 
-        const prepared = await prepareTokens(observed, scope, lifetime);
+        const prepared = await prepareTokens(observed, scope, lifetime, undefined, {
+          authTime: family.metadata.authTime,
+          amr: family.metadata.amr,
+        });
         const { record } = prepared;
         const newRefreshToken = refreshTokens.generateBearer();
         const response = { ...prepared.response, refresh_token: newRefreshToken };
@@ -460,7 +472,12 @@ export function createOidcTokens(options: OidcTokenOptions) {
             newAccessExpiresAt: lifetime.expiresAt,
             newRefreshExpiresAt: refreshLifetime.expiresAt,
             graceFingerprint: `${issuer}|${scope}`,
-            nextMetadata: { issuer, scope },
+            nextMetadata: {
+              issuer,
+              scope,
+              authTime: String(family.metadata.authTime),
+              amr: JSON.stringify(family.metadata.amr),
+            },
             gracePayload: response,
           });
         } catch (failure) {

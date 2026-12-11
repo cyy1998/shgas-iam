@@ -104,7 +104,7 @@ const family = {
   currentDigest: "a".repeat(64),
   currentAccessDigest: "b".repeat(64),
   previousDigest: refreshDigest,
-  metadata: { issuer, scope: "openid profile" },
+  metadata: { issuer, scope: "openid profile", authTime: String(now - 5000), amr: '["pwd"]' },
   createdAt: now - 2000,
   expiresAt: now + 300_000,
 };

@@ -480,3 +480,45 @@ test("authorization code delivery failure compensates both issued tokens", async
   await expectError(await f.refresh(refreshBearer(prepared)), 400, "invalid_grant");
   await expectError(await f.userInfo(prepared.access_token), 401, "invalid_token");
 });
+
+test("refresh preserves original auth_time and amr after in-place root reauthentication", async () => {
+  const f = await setup();
+  const first = await readTokens(await f.redeem(await f.authorize()));
+  const [, firstPayload] = first.id_token.split(".");
+  if (!firstPayload) throw new Error("Expected signed ID Token");
+  const originalClaims = JSON.parse(Buffer.from(firstPayload, "base64url").toString()) as {
+    auth_time: number;
+    amr?: string[];
+  };
+
+  await Bun.sleep(1_100);
+  await fixture.operations.run(async (operation) => {
+    const sessions = fixture.kernel.forOperation(operation);
+    const listed = await sessions.listSessions({
+      kind: "userSession",
+      subjectIdentifier: f.subjectIdentifier,
+      offset: 0,
+      limit: 10,
+    });
+    const rootRecord = listed.records[0];
+    if (!rootRecord || rootRecord.kind !== "userSession") throw new Error("Expected active userSession");
+    const resolved = await sessions.resolveUserSessionById(rootRecord.userSessionId);
+    if (resolved.status !== "resolved") throw new Error("Expected resolved userSession");
+    const reauth = await sessions.reauthenticateObservedUserSession(resolved.value, ["sms"]);
+    expect(reauth.status).toBe("reauthenticated");
+    if (reauth.status !== "reauthenticated") throw new Error("Expected reauthenticated userSession");
+    expect(Math.floor(reauth.value.userSession.authTime / 1000)).toBeGreaterThan(originalClaims.auth_time);
+  });
+
+  const second = await readTokens(await f.refresh(refreshBearer(first)));
+  const [, secondPayload] = second.id_token.split(".");
+  if (!secondPayload) throw new Error("Expected refreshed ID Token");
+  const refreshedClaims = JSON.parse(Buffer.from(secondPayload, "base64url").toString()) as {
+    auth_time: number;
+    amr?: string[];
+    nonce?: string;
+  };
+  expect(refreshedClaims.auth_time).toBe(originalClaims.auth_time);
+  expect(refreshedClaims.amr).toEqual(originalClaims.amr);
+  expect(refreshedClaims.nonce).toBeUndefined();
+});

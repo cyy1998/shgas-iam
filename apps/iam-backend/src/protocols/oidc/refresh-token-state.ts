@@ -10,7 +10,32 @@ import { OidcTokenResponseSchema } from "./wire";
 const gracePayloadSchema = OidcTokenResponseSchema.extend({
   refresh_token: z.string().regex(/^or_[\w-]{43}$/u),
 });
-const metadataSchema = z.strictObject({ issuer: z.url(), scope: z.string().min(1) });
+const amrSchema = z.array(z.string().min(1));
+const metadataSchema = z
+  .strictObject({
+    issuer: z.url(),
+    scope: z.string().min(1),
+    authTime: z.string().regex(/^(?:0|[1-9]\d*)$/u),
+    amr: z.string(),
+  })
+  .transform((value, ctx) => {
+    const authTime = Number(value.authTime);
+    if (!Number.isSafeInteger(authTime)) {
+      ctx.addIssue({ code: "custom", path: ["authTime"], message: "Invalid authTime" });
+      return z.NEVER;
+    }
+    try {
+      const parsedAmr = amrSchema.safeParse(JSON.parse(value.amr));
+      if (!parsedAmr.success) {
+        ctx.addIssue({ code: "custom", path: ["amr"], message: "Invalid amr" });
+        return z.NEVER;
+      }
+      return { issuer: value.issuer, scope: value.scope, authTime, amr: parsedAmr.data };
+    } catch {
+      ctx.addIssue({ code: "custom", path: ["amr"], message: "Invalid amr" });
+      return z.NEVER;
+    }
+  });
 
 function mapStateErrors<Args extends unknown[], Result>(operation: (...args: Args) => Promise<Result>) {
   return async (...args: Args) => {
