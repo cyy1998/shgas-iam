@@ -111,11 +111,8 @@ export function createCustomSsoPublicTokenAuthenticator({
             clientCode,
           });
           return {
-            authenticationContext: {
-              subjectIdentifier: access.observation.userSession.subjectIdentifier,
-              authenticatedClientCode: clientCode,
-            },
-            subjectDeliveryCapability: undefined,
+            subjectIdentifier: access.observation.userSession.subjectIdentifier,
+            authenticatedClientCode: clientCode,
           };
         },
       };

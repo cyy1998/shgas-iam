@@ -434,24 +434,19 @@ function createAuthApiRoutes(options: {
   account.use(accountRoutes.mobileSendCode.path, requireIamRootClient);
   account.use(
     "*",
-    createPublicAuthenticationHandler<undefined>({
+    createPublicAuthenticationHandler({
       shouldPreserveSessionCookie: shouldPreserveCustomSsoSessionCookie,
-      runWithAuthentication: (token, clientCode, deliver) =>
+      authenticate: (token, clientCode) =>
         operations.run(async (operation) => {
           if (clientCode !== "iam") {
-            await deliver(await customSsoTokens.forOperation(operation).authenticatePublicToken(token, clientCode));
-            return;
+            return await customSsoTokens.forOperation(operation).authenticatePublicToken(token, clientCode);
           }
           const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token);
-          await deliver({
-            authenticationContext: {
-              subjectIdentifier: observation.userSession.subjectIdentifier,
-              authenticatedClientCode: clientCode,
-            },
-            subjectDeliveryCapability: undefined,
-          });
+          return {
+            subjectIdentifier: observation.userSession.subjectIdentifier,
+            authenticatedClientCode: clientCode,
+          };
         }),
-      runWithCapability: async (_context, _capability, next) => await next(),
       cookieSecure: env.sso.cookieSecure,
       retryAfterSeconds,
     }),
