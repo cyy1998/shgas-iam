@@ -59,10 +59,10 @@ export function ClientSsoSettings({
   const detailRequests = useRequestSequence();
   const mounted = useRef(false);
   const [form] = Form.useForm<ClientSsoFormValues>();
-  const protocol = Form.useWatch("protocol", form);
-  const clientType = Form.useWatch("clientType", form);
-  const pkceRequired = Form.useWatch("pkceRequired", form);
-  const refreshTokenEnabled = Form.useWatch("refreshTokenEnabled", form);
+  const protocol = Form.useWatch("protocol", { form, preserve: true });
+  const clientType = Form.useWatch("clientType", { form, preserve: true });
+  const pkceRequired = Form.useWatch("pkceRequired", { form, preserve: true });
+  const refreshTokenEnabled = Form.useWatch("refreshTokenEnabled", { form, preserve: true });
 
   const refresh = useCallback(
     async (savedFields: (keyof ClientSsoFormValues)[] = []) => {
