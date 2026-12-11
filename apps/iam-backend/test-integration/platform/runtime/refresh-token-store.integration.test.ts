@@ -532,3 +532,44 @@ test("maxGraceExpiresAt caps grace below access expiry and used-token replay rev
   expect(replayed).toMatchObject({ kind: "replayed", familyId: cappedFamilyId, revokedCurrentAccess: true });
   expect(await redis.exists(keys.access(at2))).toBe(0);
 });
+
+test("rejects rotation before consuming when maxGraceExpiresAt elapsed and enforces exclusive graceUntil bound", async () => {
+  const { redis, store, family, first, keys, candidate } = await fixture();
+  const expiredGraceCap = candidate(first.refreshToken);
+  const rejected = await store.rotateOrClaimGrace({
+    ...expiredGraceCap,
+    maxGraceExpiresAt: Date.now() - 1,
+  });
+  expect(rejected).toEqual({ kind: "expired" });
+  expect((await store.inspect(first.refreshToken, family.clientId)).kind).toBe("active");
+  expect(await redis.exists(keys.refresh(expiredGraceCap.newRefreshToken))).toBe(0);
+  expect(await redis.exists(keys.access(expiredGraceCap.gracePayload.accessToken))).toBe(0);
+
+  // Rotate cleanly, then prove an alive rgrace key does not grant grace once now >= family.graceUntil.
+  const committed = candidate(first.refreshToken);
+  expect((await store.rotateOrClaimGrace(committed)).kind).toBe("rotated");
+  expect(await redis.pexpire(keys.grace(first.refreshToken), 10_000)).toBe(1);
+
+  const rawFamily = await redis.get(keys.family);
+  if (!rawFamily) throw new Error("Expected active family");
+  const parsedFamily = JSON.parse(rawFamily) as Record<string, unknown>;
+  let offsetMs = 0;
+  let observedReplay = false;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const [seconds, microseconds] = await redis.time();
+    if (seconds === undefined || microseconds === undefined) throw new Error("Expected Redis TIME reply");
+    const baseMs = Number(seconds) * 1000 + Math.floor(Number(microseconds) / 1000);
+    const targetMs = baseMs + offsetMs;
+    parsedFamily.graceUntil = targetMs;
+    await redis.set(keys.family, JSON.stringify(parsedFamily), "KEEPTTL");
+    const inspected = await store.inspect(first.refreshToken, family.clientId);
+    if (inspected.kind !== "grace_eligible" && inspected.kind !== "replayed") {
+      throw new Error(`Unexpected inspect kind: ${inspected.kind}`);
+    }
+    expect(inspected.kind).toBe(inspected.now < targetMs ? "grace_eligible" : "replayed");
+    if (inspected.now >= targetMs) observedReplay = true;
+    if (inspected.now === targetMs) break;
+    offsetMs = Math.max(0, inspected.now - baseMs);
+  }
+  expect(observedReplay).toBe(true);
+});

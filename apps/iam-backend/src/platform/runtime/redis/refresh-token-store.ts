@@ -232,7 +232,7 @@ end
 local function grace(token, family)
   if token.status == 'used' and token.generation == family.currentGeneration - 1
     and token.digest == family.previousDigest and request.graceWindowMs > 0 and family.graceUntil
-    and now <= family.graceUntil then
+    and now < family.graceUntil then
     return redis.pcall('GET', key('rgrace', token.digest))
   end
 end
@@ -299,7 +299,10 @@ if sealed then
   return reply('grace_hit', {familyId=family.familyId, generation=family.currentGeneration, sealed=sealed})
 end
 if not current then return revoke(family, 'replayed') end
-if request.newAccessExpiresAt <= now or request.newRefreshExpiresAt <= now then return reply('expired') end
+local graceCap = request.maxGraceExpiresAt or request.newAccessExpiresAt
+if request.newAccessExpiresAt <= now or request.newRefreshExpiresAt <= now or graceCap <= now then
+  return reply('expired')
+end
 if not integer(family.currentGeneration + 1) then return reply('corrupt') end
 if redis.call('EXISTS', key('rt', request.newDigest), key('token', request.newAccessTokenDigest)) > 0 then
   return reply('collision')
@@ -315,7 +318,6 @@ family.metadata, family.expiresAt = request.nextMetadata, request.newRefreshExpi
 family.replayRetentionExpiresAt = retentionExp
 family.graceUntil, family.graceFingerprint = nil, nil
 if request.graceWindowMs > 0 then
-  local graceCap = request.maxGraceExpiresAt or request.newAccessExpiresAt
   local graceUntil = math.min(family.expiresAt, request.newAccessExpiresAt, graceCap, now + request.graceWindowMs)
   if graceUntil > now then
     family.graceUntil = graceUntil
