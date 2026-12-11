@@ -2,6 +2,7 @@ import type { ClientSsoDetail } from "@admin/services/client-sso";
 import {
   ClientSsoConfigSchema,
   ClientSsoProtocol,
+  type ClientSsoRefreshTokenConfig,
   getClientSsoTokenEndpointAuthMethod,
   isClientSsoPkceRequired,
   OidcClientType,
@@ -20,6 +21,7 @@ export type ClientSsoFormValues = {
   callbackEndpoints: string[];
   validRedirectUrls: string[];
   subjectClaims: string[];
+  refreshToken?: ClientSsoRefreshTokenConfig;
 };
 
 export function readClientSsoForm(config: ClientSsoDetail["ssoConfig"]): Partial<ClientSsoFormValues> {
@@ -37,10 +39,12 @@ export function readClientSsoForm(config: ClientSsoDetail["ssoConfig"]): Partial
     callbackEndpoints: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackEndpoints : [],
     validRedirectUrls: config?.protocol === ClientSsoProtocol.CustomSso ? config.validRedirectUrls : [],
     subjectClaims: config?.protocol === ClientSsoProtocol.CustomSso ? config.subjectClaims : ["subjectIdentifier"],
+    refreshToken: config?.refreshToken,
   };
 }
 
 export function parseClientSsoForm(values: ClientSsoFormValues) {
+  const refreshTokenConfig = values.refreshToken === undefined ? {} : { refreshToken: values.refreshToken };
   return ClientSsoConfigSchema.safeParse(
     values.protocol === ClientSsoProtocol.Oidc
       ? {
@@ -52,12 +56,14 @@ export function parseClientSsoForm(values: ClientSsoFormValues) {
           ...(values.clientType === OidcClientType.Confidential
             ? { tokenEndpointAuthMethod: values.tokenEndpointAuthMethod, pkceRequired: values.pkceRequired }
             : {}),
+          ...refreshTokenConfig,
         }
       : {
           protocol: values.protocol,
           callbackEndpoints: values.callbackEndpoints,
           validRedirectUrls: values.validRedirectUrls,
           subjectClaims: values.subjectClaims,
+          ...refreshTokenConfig,
         },
   );
 }

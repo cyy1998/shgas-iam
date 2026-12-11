@@ -138,7 +138,7 @@ export function ClientSsoSettings({
       message.error("请选择 SSO 协议");
       return;
     }
-    const parsed = parseClientSsoForm(values);
+    const parsed = parseClientSsoForm({ ...values, refreshToken: client?.ssoConfig?.refreshToken });
     if (!parsed.success) {
       message.error(parsed.error.issues[0]?.message ?? "配置无效");
       return;

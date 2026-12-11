@@ -222,6 +222,7 @@ const namedInterfacesByOwner = {
     "runtime/redis/config.ts",
     "runtime/redis/connection.ts",
     "runtime/redis/fixed-window-counter.ts",
+    "runtime/redis/refresh-token-store.ts",
     "runtime/runtime-primitives.ts",
     "unit-of-work/index.ts",
   ],

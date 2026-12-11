@@ -50,6 +50,22 @@ local function validIndex(k)
   return t == 'none' or t == 'zset'
 end
 local function slot(record) return key('slot', record.userSessionId .. ':' .. record.clientId) end
+local function clientIndexes(record)
+  return {
+    key('children', record.userSessionId),
+    key('client-index', record.clientId),
+    key('inventory', 'clientSession'),
+    key('subject-clients', record.subjectIdentifier),
+  }
+end
+local function activeClientParent(record)
+  local parent = root(record.userSessionId)
+  local failure = unavailable(parent)
+  if failure then return nil, failure end
+  if parent.instance ~= record.parentInstance or parent.subjectIdentifier ~= record.subjectIdentifier
+    or parent.subjectContext ~= record.subjectContext or record.expiresAt > parent.expiresAt then return nil, 'corrupt' end
+  return parent
+end
 
 if request.action == 'time' then return reply('time') end
 
@@ -114,20 +130,44 @@ if request.action == 'open' then
   local status = 'created'
   if prior and not unavailable(prior) then record, status = prior, 'reused' end
   if status == 'created' and redis.call('EXISTS', key('client', record.clientSessionId)) > 0 then return reply('collision') end
-  local rootIndex, clientIndex = key('children', parent.userSessionId), key('client-index', record.clientId)
-  local inventoryKey = key('inventory', 'clientSession')
-  local subjectIndex = key('subject-clients', parent.subjectIdentifier)
-  if not validIndex(rootIndex) or not validIndex(clientIndex) or not validIndex(inventoryKey) or not validIndex(subjectIndex) then return reply('corrupt') end
+  local indexes = clientIndexes(record)
+  for _, k in ipairs(indexes) do
+    if not validIndex(k) then return reply('corrupt') end
+  end
   record.createdAt = status == 'created' and now or record.createdAt
   record.authorizedAt, record.protocol = now, candidate.protocol
   record.expiresAt = math.min(parent.expiresAt, math.max(record.expiresAt, now + request.ttl))
   write(key('client', record.clientSessionId), record)
   redis.call('SET', slotKey, record.clientSessionId, 'PXAT', record.expiresAt)
-  index(rootIndex, record.clientSessionId, record.expiresAt)
-  index(clientIndex, record.clientSessionId, record.expiresAt)
-  index(inventoryKey, record.clientSessionId, record.expiresAt)
-  index(subjectIndex, record.clientSessionId, record.expiresAt)
+  for _, k in ipairs(indexes) do index(k, record.clientSessionId, record.expiresAt) end
   return reply(status, record)
+end
+
+if request.action == 'renewClient' then
+  local target = request.target
+  local recordKey = key('client', target.id)
+  local record = read(recordKey)
+  if record == false or (record and (record.kind ~= 'clientSession' or record.clientSessionId ~= target.id)) then
+    return reply('corrupt')
+  end
+  if record and (record.instance ~= target.instance or record.userSessionId ~= target.userSessionId
+    or record.clientId ~= target.clientId) then return reply('replaced') end
+  local failure = unavailable(record)
+  if failure then return reply(failure) end
+  local parent, parentFailure = activeClientParent(record)
+  if parentFailure then return reply(parentFailure) end
+  local indexes = clientIndexes(record)
+  for _, k in ipairs(indexes) do
+    if not validIndex(k) then return reply('corrupt') end
+  end
+  local slotKey = slot(record)
+  local slotId = redis.pcall('GET', slotKey)
+  if type(slotId) == 'table' then return reply('corrupt') end
+  record.expiresAt = math.min(parent.expiresAt, math.max(record.expiresAt, now + request.ttl))
+  write(recordKey, record)
+  if slotId == record.clientSessionId then redis.call('PEXPIREAT', slotKey, record.expiresAt) end
+  for _, k in ipairs(indexes) do index(k, record.clientSessionId, record.expiresAt) end
+  return reply('renewed', {userSession=parent, clientSession=record})
 end
 
 if request.action == 'resolveClient' then
@@ -137,11 +177,8 @@ if request.action == 'resolveClient' then
   if request.neutral and record then return reply('record', record) end
   local failure = unavailable(record)
   if failure then return reply(failure) end
-  local parent = root(record.userSessionId)
-  failure = unavailable(parent)
-  if failure then return reply(failure) end
-  if parent.instance ~= record.parentInstance or parent.subjectIdentifier ~= record.subjectIdentifier
-    or parent.subjectContext ~= record.subjectContext or record.expiresAt > parent.expiresAt then return reply('corrupt') end
+  local parent, parentFailure = activeClientParent(record)
+  if parentFailure then return reply(parentFailure) end
   return reply('resolved', {userSession=parent, clientSession=record})
 end
 

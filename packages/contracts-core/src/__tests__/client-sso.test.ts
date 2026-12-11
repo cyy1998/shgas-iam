@@ -4,12 +4,20 @@ import {
   ClientSsoConfigSchema,
   ClientSsoOidcConfigSchema,
   ClientSsoProtocol,
+  ClientSsoRefreshTokenConfigSchema,
   getClientSsoTokenEndpointAuthMethod,
   isClientSsoPkceRequired,
+  isClientSsoRefreshTokenEnabled,
   matchesRegisteredOidcOrigin,
   matchesRegisteredOidcRedirectUri,
 } from "../client-sso";
-import { OidcClientType, OidcScope, OidcTokenEndpointAuthMethod } from "../oidc/client";
+import {
+  OIDC_FIXED_PROTOCOL_CAPABILITIES,
+  OIDC_SUPPORTED_SCOPES,
+  OidcClientType,
+  OidcScope,
+  OidcTokenEndpointAuthMethod,
+} from "../oidc/client";
 
 const endpoint = "https://app.example.com/sso/callback";
 const config = {
@@ -64,6 +72,52 @@ const publicOidc = {
 } satisfies ClientSsoConfig;
 const confidentialOidc = { ...publicOidc, clientType: OidcClientType.Confidential };
 const nativeRedirect = "com.example.app:/callback";
+
+describe("online Refresh Token configuration", () => {
+  it.each([publicOidc, config])("is opt-in for $protocol", (base) => {
+    expect(isClientSsoRefreshTokenEnabled(ClientSsoConfigSchema.parse(base))).toBe(false);
+    expect(
+      isClientSsoRefreshTokenEnabled(ClientSsoConfigSchema.parse({ ...base, refreshToken: { enabled: false } })),
+    ).toBe(false);
+    const refreshToken = { enabled: true, accessTokenTtlSeconds: 1, ttlSeconds: 315_360_000 };
+    const enabled = ClientSsoConfigSchema.parse({ ...base, refreshToken });
+    expect(enabled.refreshToken).toEqual(refreshToken);
+    expect(isClientSsoRefreshTokenEnabled(enabled)).toBe(true);
+  });
+
+  it("advertises the online grant without adding an offline scope", () => {
+    expect(OIDC_FIXED_PROTOCOL_CAPABILITIES.grantTypes).toEqual(["authorization_code", "refresh_token"]);
+    expect([...OIDC_SUPPORTED_SCOPES]).not.toContain("offline_access");
+    expect(
+      ClientSsoOidcConfigSchema.safeParse({ ...publicOidc, allowedScopes: [OidcScope.OpenId, "offline_access"] })
+        .success,
+    ).toBe(false);
+  });
+
+  it("requires the access deadline to fit the refresh deadline", () => {
+    const result = ClientSsoRefreshTokenConfigSchema.safeParse({
+      enabled: true,
+      accessTokenTtlSeconds: 61,
+      ttlSeconds: 60,
+    });
+    expect(result.error?.issues).toMatchObject([
+      { path: ["accessTokenTtlSeconds"], message: "Access Token 有效期不得大于 Refresh Token 有效期" },
+    ]);
+    expect(
+      ClientSsoRefreshTokenConfigSchema.safeParse({ enabled: true, accessTokenTtlSeconds: 60, ttlSeconds: 60 }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    { enabled: true, ttlSeconds: 0 },
+    { enabled: true, ttlSeconds: 315_360_001 },
+    { enabled: true, accessTokenTtlSeconds: 1.5 },
+    { enabled: true, offline: true },
+    { ttlSeconds: 60 },
+  ])("rejects invalid refresh configuration %j", (refreshToken) => {
+    expect(ClientSsoRefreshTokenConfigSchema.safeParse(refreshToken).success).toBe(false);
+  });
+});
 
 describe("OIDC client settings", () => {
   it("keeps the effective settings of existing registrations", () => {

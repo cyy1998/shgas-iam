@@ -269,6 +269,44 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
   expect(rpc.collectMutationRequests()).toHaveLength(1);
 });
 
+it("preserves Refresh Token configuration when saving another protocol field", async () => {
+  const refreshToken = { enabled: true, accessTokenTtlSeconds: 60, ttlSeconds: 120 };
+  const current: ClientSsoDetail = {
+    ...initial,
+    ssoConfig: {
+      protocol: ClientSsoProtocol.CustomSso,
+      callbackEndpoints: ["https://business.example/cb"],
+      validRedirectUrls: ["https://business.example/*"],
+      subjectClaims: ["subjectIdentifier"],
+      refreshToken,
+    },
+  };
+  const rpc = mockAdminRpc({
+    "admin.clientSso.detail": () => current,
+    "admin.clientSso.selectProtocol": ({ data }) => ({ changed: true, result: { ...current, ssoConfig: data.config } }),
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const { user } = openSso();
+  await user.type(await screen.findByLabelText("回调地址"), "https://business.example/new{Enter}");
+  await user.click(saveButton());
+  await waitFor(() =>
+    expect(rpc.collectMutationRequests()).toMatchObject([
+      {
+        procedure: "admin.clientSso.selectProtocol",
+        input: {
+          clientCode,
+          data: {
+            config: {
+              callbackEndpoints: ["https://business.example/cb", "https://business.example/new"],
+              refreshToken,
+            },
+          },
+        },
+      },
+    ]),
+  );
+});
+
 it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
   "preserves drafts through refresh and blocks other actions and navigation at %s",
   async (entry) => {
