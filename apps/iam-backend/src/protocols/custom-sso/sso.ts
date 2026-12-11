@@ -3,7 +3,6 @@ export {
   InvalidSsoClientError,
 } from "./authorization.error";
 export { type CustomSsoClientAuthRateLimiter, createCustomSsoClientAuthRateLimiter } from "./client-auth-rate-limit";
-export type { CustomSsoLoggerPort } from "./custom-sso.port";
 export {
   type CustomSsoAuthorization,
   type CustomSsoAuthorizationOptions,

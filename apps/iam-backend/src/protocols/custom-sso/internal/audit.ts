@@ -1,6 +1,5 @@
 import { AuditActions } from "@iam/contracts-directory";
-import type { AuditRequestContext } from "@iam/contracts-directory/audit";
-import type { CustomSsoAuditInput as AuditLogInput } from "../custom-sso.port";
+import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 
 export function buildIndependentLoginSuccessAudit(subjectIdentifier: string, clientCode: string): AuditLogInput {
   return {

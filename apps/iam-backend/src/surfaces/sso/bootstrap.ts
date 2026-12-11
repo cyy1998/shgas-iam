@@ -34,7 +34,6 @@ import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connecti
 import type {
   CustomSsoAuthorizationOptions,
   CustomSsoClientAuthRateLimiter,
-  CustomSsoLoggerPort,
   CustomSsoOperationsOptions,
   CustomSsoRefreshFailure,
   CustomSsoSubjectDeliveryCapability,
@@ -352,7 +351,7 @@ export interface CustomSsoCompositionOptions {
   >;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  logger: Pick<CustomSsoLoggerPort, "warn">;
+  logger: { warn: (fields: Record<string, unknown>, message: string) => void };
   loginEndpoint: string;
   retryAfterSeconds: number;
   cookieSecure?: boolean;

@@ -9,6 +9,7 @@ import type { ClientSessionTarget, RevocationResult, SessionKernel } from "@back
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
+import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
@@ -21,7 +22,6 @@ import { parseSubjectClaimSelection } from "@iam/contracts-core/subject-projecti
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
 import { InvalidSsoClientError } from "../authorization.error";
-import type { CustomSsoAuditPort, CustomSsoLoggerPort } from "../custom-sso.port";
 import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import {
@@ -63,7 +63,10 @@ export interface CustomSsoOperationsOptions {
   refreshAccessTokenTtlSeconds?: number;
   refreshTokenTtlSeconds?: number;
   refreshTokenGraceWindowMs?: number;
-  business?: { audit: CustomSsoAuditPort; logger: CustomSsoLoggerPort };
+  business?: {
+    audit: AuditLogWriter;
+    logger: { warn: (fields: Record<string, unknown>, message: string) => void };
+  };
   /** Maximum wait for each synchronous compensation or revocation. */
   failureEffectTimeoutMs?: number;
 }

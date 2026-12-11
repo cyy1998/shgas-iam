@@ -19,7 +19,7 @@
 - `entry/<role>.ts` 只调用同角色的 `surfaces/<role>/bootstrap.ts`。Auth、SSO、Integration、Admin、Worker、Ops 各自构建为 `dist/<role>/index.js`。`scripts/entrypoint-audit.ts` 使用 `bun build --metafile` 检查各入口可达的源码与外部依赖。
 - `surfaces/` 是驱动适配器，负责 HTTP、CLI、调度和装配。路由解析参数、取得认证上下文、调用业务操作并映射响应。各角色只依赖核心模块的 Named Interface，角色之间禁止相互导入。业务规则和 SQL 由对应模块持有。
 - Named Interface 是供其他模块使用的具体文件，按实际消费者登记在 `scripts/architecture-guard.ts`。同模块可直接引用内部实现，跨模块只能访问已登记文件。保持 `internal/` 私有，使用显式导出。PostgreSQL schema 与现有包兼容出口使用守卫中列出的例外。
-- 按业务能力组织垂直切片。命令拥有写入时序、事务和提交后任务，查询拥有读取和投影，纯规则与 PostgreSQL 实现留在切片内部。切片通过 `admin.ts`、`sso.ts` 或 `auth.ts` 等 Named Interface 按消费者显式导出能力。例如 `directory/organization/admin.ts` 组合命令与查询，具体实现分别位于 `admin-commands.ts`、`admin-queries.ts` 和 `internal/postgres.ts`。单实现依赖可从实际 factory 派生类型。独立的 `*.port.ts` 仅用于 Custom SSO 的多适配器契约。
+- 按业务能力组织垂直切片。命令拥有写入时序、事务和提交后任务，查询拥有读取和投影，纯规则与 PostgreSQL 实现留在切片内部。切片通过 `admin.ts`、`sso.ts` 或 `auth.ts` 等 Named Interface 按消费者显式导出能力。例如 `directory/organization/admin.ts` 组合命令与查询，具体实现分别位于 `admin-commands.ts`、`admin-queries.ts` 和 `internal/postgres.ts`。单实现依赖可从实际 factory 派生类型，或在使用处声明所需的结构类型。架构守卫会报告后端独立的 `*.port.ts` 文件。
 - 每个角色在 `surfaces/<role>/bootstrap.ts` 装配模块和运行资源。常驻角色通过 `platform/db` 的 `createOwnedDatabase` 管理连接，并用 `verifyDatabaseConnection` 检查就绪。Ops 按命令装配维护连接；Integration API 的用户查询、组织搜索与委托解析使用独立连接池和语句超时，HTTP 超时另行配置。`platform/runtime` 提供 Redis、日志与进程生命周期能力。应用内非生产维护脚本纳入格式与 lint 检查。
 
 ### 启动环境变量校验

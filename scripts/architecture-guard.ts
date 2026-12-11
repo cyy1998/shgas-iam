@@ -237,7 +237,6 @@ const wildcardExportExceptions = new Set([
   `${roleAssignmentSchema}/public.ts`,
   `${roleAssignmentSchema}/role-assignments.ts`,
 ]);
-const backendPorts = new Set([`${backendSource}/protocols/custom-sso/custom-sso.port.ts`]);
 
 export function analyzeRepositoryArchitecture(repoRoot: string): readonly ArchitectureViolation[] {
   const graph = collectWorkspaceGraph(repoRoot);
@@ -1139,7 +1138,7 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
     if (!surface && owner !== "entry" && file === `${backendSource}/${owner}/index.ts`) {
       report("named-interface-privacy", file, 1, "Expose focused Named Interfaces instead of a module root barrel.");
     }
-    if (file.endsWith(".port.ts") && !backendPorts.has(file)) {
+    if (file.endsWith(".port.ts")) {
       report(
         "backend-port-hygiene",
         file,
