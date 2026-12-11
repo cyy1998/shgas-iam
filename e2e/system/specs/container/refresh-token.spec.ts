@@ -110,11 +110,11 @@ test("OIDC rotates online refresh tokens, narrows disclosure and ends refresh at
   const narrowedUserInfo = await userInfo(second.access_token);
   expect(narrowedUserInfo.status()).toBe(200);
   expect(await narrowedUserInfo.json()).toEqual({ sub: originalClaims.sub });
-  const expanded = await refresh(second.refresh_token, "openid profile");
+  const expanded = await refresh(second.refresh_token, "openid profile phone");
   expect(expanded.status()).toBe(400);
   expect(await expanded.json()).toMatchObject({ error: "invalid_scope" });
 
-  const third = await readOidcTokens(await refresh(second.refresh_token), "openid");
+  const third = await readOidcTokens(await refresh(second.refresh_token), "openid profile");
   expect(new Set([first.refresh_token, second.refresh_token, third.refresh_token]).size).toBe(3);
   expect((await userInfo(third.access_token)).status()).toBe(200);
   // Rotating the successor ends the first token's retry window immediately.

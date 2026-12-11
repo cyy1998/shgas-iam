@@ -107,6 +107,7 @@ const family = {
   metadata: { issuer, scope: "openid profile", authTime: String(now - 5000), amr: '["pwd"]' },
   createdAt: now - 2000,
   expiresAt: now + 300_000,
+  replayRetentionExpiresAt: now + 300_000,
 };
 const usedRefresh = {
   version: 1,

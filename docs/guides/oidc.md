@@ -96,9 +96,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&client_id={client_id}&refresh_token={refresh_token}&scope=openid
 ```
 
-- **Scope**。省略 `scope` 时继承令牌族当前授权范围与 Client 允许范围的交集。显式填写时须包含 `openid`，且只能选取该交集内的 scope，否则返回 `invalid_scope`。缩小范围后需要重新授权才能增加 scope。
+- **Scope**。省略 `scope` 时继承该授权最初授予的范围与 Client 当前允许范围的交集。显式填写时须包含 `openid`，且只能选取该交集内的 scope，否则返回 `invalid_scope`。单次刷新缩小 Access Token 的 scope 不会永久缩减 Refresh Token 原本获授的 scope（参见 [RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)），如需超出原授权的新 scope 仍须重新授权。
 - **响应**。成功后用响应中的新 `refresh_token` 替换旧值。IAM 按刷新后的 scope 签发 Access Token 和 RS256 ID Token。ID Token 保留 `iss`、`aud` 和 `sub`，使用新 `iat`，省略 `nonce`，`auth_time` 与 `amr` 保留原授权的认证时间与方式。使用 JWKS 验证签名并核对 issuer、audience 和期限。参见 [OIDC Core 12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse)。
-- **重试与重放**。默认 5 秒内可用上一代令牌按相同 scope 重试并取得原响应，前提是后继令牌尚未使用。超出宽限或在后继令牌使用后再提交已消费的令牌，IAM 返回 `invalid_grant` 并尝试撤销整个令牌族与当前 Access Token。根会话失效后须重新登录。
+- **重试与重放**。默认 5 秒内（且不超过新 Access Token 过期时间）可用上一代令牌按相同 scope 重试并取得原响应，前提是后继令牌尚未使用。超出宽限或在后继令牌使用后再提交已消费的令牌，IAM 返回 `invalid_grant` 并尝试撤销整个令牌族与当前 Access Token。未绑定发送者的 Public Client 共用该可配置宽限以规避多标签页并发误杀；如需严格零宽限重放检测，可将 `IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS` 设为 `0`。根会话失效后须重新登录。
 - **暂态失败**。维护期间返回 `503`（`temporarily_unavailable`）与 `Retry-After`，令牌保持原有效期。Confidential Client 的刷新与 Code 兑换共用 Client/IP 认证失败配额，达到限制时刷新返回 `429`（`invalid_client`）。等待限制窗口结束再提交仍有效的令牌。
 
 ## HTTP、CORS 与兑换失败

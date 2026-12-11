@@ -281,6 +281,12 @@ test("enforces refreshToken shape and TTL bounds inside client_sso_config_check"
     WHERE client_code = 'rt-client'
   `;
 
+  await sql`
+    UPDATE client
+    SET sso_config = '{"protocol":"custom-sso","callbackEndpoints":["https://rp.example/callback"],"validRedirectUrls":["https://rp.example/*"],"subjectClaims":["subjectIdentifier"],"refreshToken":{"enabled":true,"accessTokenTtlSeconds":60.0,"ttlSeconds":3600.0}}'::jsonb
+    WHERE client_code = 'rt-client'
+  `;
+
   for (const badRefresh of [
     null,
     true,

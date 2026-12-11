@@ -116,6 +116,9 @@ test("records invalid Basic credentials before parameter validation and enforces
   const f = fixture();
   const unauthorized = await f.refresh({ secret: "wrong", body: "" });
   expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
+  expect(unauthorized.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+  expect(unauthorized.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
   expect(await unauthorized.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
   expect(f.limiter.recordFailure).toHaveBeenCalledWith("app", "192.0.2.10");
 
@@ -123,6 +126,9 @@ test("records invalid Basic credentials before parameter validation and enforces
   const blocked = await f.refresh();
   expect(blocked.status).toBe(429);
   expect(blocked.headers.get("Retry-After")).toBe("12");
+  expect(blocked.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
+  expect(blocked.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+  expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
   expect(await blocked.json()).toMatchObject({ code: AuthErrorCode.SsoClientAuthRateLimited });
   expect(f.issue).not.toHaveBeenCalled();
 });

@@ -38,6 +38,7 @@ const familySchema = familyIdentity
     metadata,
     createdAt: positiveInteger,
     expiresAt: positiveInteger,
+    replayRetentionExpiresAt: positiveInteger,
   })
   .strict();
 export type RefreshTokenFamilyRecord = z.infer<typeof familySchema>;
@@ -118,6 +119,7 @@ const issueInput = familyIdentity.extend({
   currentAccessDigest: digestSchema,
   metadata,
   expiresAt: positiveInteger,
+  replayRetentionExpiresAt: positiveInteger.optional(),
 });
 const rotationInput = familyIdentity
   .pick({
@@ -170,6 +172,7 @@ local function readFamily(id)
     or not text(family.userSessionInstance) or not text(family.clientSessionInstance)
     or not integer(family.currentGeneration) or not digest(family.currentDigest) or not digest(family.currentAccessDigest)
     or not integer(family.createdAt) or not integer(family.expiresAt) or family.createdAt >= family.expiresAt
+    or not integer(family.replayRetentionExpiresAt) or family.replayRetentionExpiresAt < family.expiresAt
     or type(family.metadata) ~= 'table' or (family.currentGeneration > 1) ~= digest(family.previousDigest)
     or (family.previousDigest ~= nil and not digest(family.previousDigest))
     or (family.graceUntil ~= nil and (not family.previousDigest or not integer(family.graceUntil)
@@ -195,7 +198,7 @@ local function write(k, value, expiresAt)
   redis.call('SET', k, cjson.encode(value), 'PXAT', expiresAt)
 end
 local function writeFamily(family)
-  write(key('rfam', family.familyId), family, family.expiresAt)
+  write(key('rfam', family.familyId), family, family.replayRetentionExpiresAt)
 end
 local function writeToken(family, issuedAt)
   write(key('rt', family.currentDigest), {
@@ -236,6 +239,7 @@ end
 if request.action == 'issue' then
   local family = request.family
   if family.expiresAt <= now then return reply('expired') end
+  if family.replayRetentionExpiresAt < family.expiresAt then return reply('corrupt') end
   if redis.call('EXISTS', key('rfam', family.familyId), key('rt', family.currentDigest)) > 0 then
     return reply('collision')
   end
@@ -300,18 +304,23 @@ if redis.call('EXISTS', key('rt', request.newDigest), key('token', request.newAc
 end
 
 deleteGrace(family)
-token.status, token.usedAt, token.expiresAt = 'used', now, request.newRefreshExpiresAt
+local retentionExp = math.max(family.replayRetentionExpiresAt, request.newRefreshExpiresAt)
+token.status, token.usedAt, token.expiresAt = 'used', now, retentionExp
 family.currentGeneration = family.currentGeneration + 1
 family.previousDigest, family.currentDigest = token.digest, request.newDigest
 family.currentAccessDigest = request.newAccessTokenDigest
 family.metadata, family.expiresAt = request.nextMetadata, request.newRefreshExpiresAt
+family.replayRetentionExpiresAt = retentionExp
 family.graceUntil, family.graceFingerprint = nil, nil
 if request.graceWindowMs > 0 then
-  family.graceUntil = math.min(family.expiresAt, now + request.graceWindowMs)
-  family.graceFingerprint = request.graceFingerprint
-  redis.call('SET', key('rgrace', token.digest), request.sealedGrace, 'PXAT', family.graceUntil)
+  local graceUntil = math.min(family.expiresAt, request.newAccessExpiresAt, now + request.graceWindowMs)
+  if graceUntil > now then
+    family.graceUntil = graceUntil
+    family.graceFingerprint = request.graceFingerprint
+    redis.call('SET', key('rgrace', token.digest), request.sealedGrace, 'PXAT', graceUntil)
+  end
 end
-write(key('rt', token.digest), token, family.expiresAt)
+write(key('rt', token.digest), token, retentionExp)
 writeToken(family, now)
 redis.call('SET', key('token', family.currentAccessDigest), request.newAccessTokenValue, 'PXAT', request.newAccessExpiresAt)
 writeFamily(family)
@@ -400,13 +409,16 @@ export function createRefreshTokenStore<TGracePayload>(options: {
     digest,
     isValidBearerFormat,
     async issueFamily(input: z.input<typeof issueInput>) {
-      const { refreshToken, ...fields } = issueInput.parse(input);
+      const { refreshToken, replayRetentionExpiresAt, ...fields } = issueInput.parse(input);
       if (!isValidBearerFormat(refreshToken)) throw new Error("Invalid Refresh Token format");
+      const retention = replayRetentionExpiresAt ?? fields.expiresAt;
+      if (retention < fields.expiresAt) throw new Error("Replay retention cannot precede refresh token expiry");
       const result = await execute(
         {
           action: "issue",
           family: {
             ...fields,
+            replayRetentionExpiresAt: retention,
             version: 1,
             status: "active",
             currentGeneration: 1,

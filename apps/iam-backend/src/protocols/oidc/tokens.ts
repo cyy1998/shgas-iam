@@ -303,6 +303,9 @@ export function createOidcTokens(options: OidcTokenOptions) {
           throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
         }
         if (taken.kind === "replayed") {
+          if (taken.issuer !== undefined && taken.issuer !== issuer) {
+            throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
+          }
           const familyId = taken.refreshFamilyId;
           const [status, familyStatus] = await Promise.all([
             bounded(() => tokens.revokeByDigest(taken.tokenDigest), "unknown"),
@@ -393,6 +396,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
               },
               currentAccessDigest: record.digest,
               expiresAt: refreshLifetime.expiresAt,
+              replayRetentionExpiresAt: observed.userSession.expiresAt,
             });
             if (issued.kind === "expired") throw invalidGrant();
             familyId = id;
@@ -474,7 +478,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
             graceFingerprint: `${issuer}|${scope}`,
             nextMetadata: {
               issuer,
-              scope,
+              scope: family.metadata.scope,
               authTime: String(family.metadata.authTime),
               amr: JSON.stringify(family.metadata.amr),
             },

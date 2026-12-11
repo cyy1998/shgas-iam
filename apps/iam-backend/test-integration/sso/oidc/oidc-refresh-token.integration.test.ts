@@ -242,7 +242,7 @@ test("maintenance and confidential auth failures leave refresh available for rec
   expect(refreshBearer(await readTokens(await f.refresh(bearer)))).not.toBe(bearer);
 });
 
-test("refresh narrows scope and refuses widening without consuming", async () => {
+test("refresh narrows access scope per RFC 6749 §6 and refuses ungranted scope without consuming", async () => {
   const f = await setup();
   const first = await readTokens(await f.redeem(await f.authorize("openid profile")));
   const rt1 = refreshBearer(first);
@@ -254,9 +254,13 @@ test("refresh narrows scope and refuses widening without consuming", async () =>
   const userInfo = await f.userInfo(second.access_token);
   expect(userInfo.status).toBe(200);
   expect(await userInfo.json()).toEqual({ sub: f.subjectIdentifier });
-  await expectError(await f.refresh(refreshBearer(second), "openid profile"), 400, "invalid_scope");
+  await expectError(await f.refresh(refreshBearer(second), "openid profile phone"), 400, "invalid_scope");
   const third = await readTokens(await f.refresh(refreshBearer(second)));
-  expect(third.scope).toBe("openid");
+  expect(third.scope).toBe("openid profile");
+  expect(await (await f.userInfo(third.access_token)).json()).toMatchObject({
+    sub: f.subjectIdentifier,
+    preferred_username: f.username,
+  });
 });
 
 test("a narrower grace retry cannot claim a response issued for a different scope", async () => {
@@ -521,4 +525,25 @@ test("refresh preserves original auth_time and amr after in-place root reauthent
   expect(refreshedClaims.auth_time).toBe(originalClaims.auth_time);
   expect(refreshedClaims.amr).toEqual(originalClaims.amr);
   expect(refreshedClaims.nonce).toBeUndefined();
+});
+
+test("replaying an authorization code at a peer issuer does not revoke the original issuer's tokens or refresh family", async () => {
+  const f = await setup();
+  const code = await f.authorize();
+  const first = await readTokens(await f.redeem(code));
+  const peerReplay = await fetch(`${f.peerIssuer}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+    body: new URLSearchParams({
+      client_id: f.clientId,
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }),
+  });
+  await expectError(peerReplay, 400, "invalid_grant");
+  expect((await f.userInfo(first.access_token)).status).toBe(200);
+  const refreshed = await readTokens(await f.refresh(refreshBearer(first)));
+  expect((await f.userInfo(refreshed.access_token)).status).toBe(200);
 });

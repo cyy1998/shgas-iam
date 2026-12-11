@@ -29,10 +29,17 @@ interface TokenRefreshHandlerOptions {
   ) => void;
 }
 
+function setNotAttemptedHeaders(c: Context) {
+  c.header("X-IAM-Refresh-Outcome", "not_attempted");
+  c.header("X-IAM-Client-Session-Revocation", "not_attempted");
+  c.header("X-IAM-Token-Compensation", "not_attempted");
+}
+
 export function createTokenRefreshHandler(deps: TokenRefreshHandlerOptions): Handler {
   const { clientAuthRateLimiter, retryAfterSeconds } = deps;
   const boundary = createSubjectAccessHttpAdapter();
   async function handleRefresh(c: Context) {
+    let refreshStarted = false;
     try {
       const credentials = parseBasicClientCredentials(c.req.header("Authorization"));
       const { clientCode } = credentials;
@@ -40,6 +47,7 @@ export function createTokenRefreshHandler(deps: TokenRefreshHandlerOptions): Han
       const status = await clientAuthRateLimiter.isBlocked(clientCode, ip);
       if (status.blocked) {
         c.header("Retry-After", String(status.retryAfterSeconds));
+        setNotAttemptedHeaders(c);
         throw new CustomError("客户端认证失败次数过多，请稍后重试", {
           code: AuthErrorCode.SsoClientAuthRateLimited,
           httpStatus: HttpStatusCodes.TOO_MANY_REQUESTS,
@@ -54,6 +62,7 @@ export function createTokenRefreshHandler(deps: TokenRefreshHandlerOptions): Han
         form.getAll("refresh_token").length !== 1 ||
         [...form.keys()].some((key) => key !== "refresh_token");
 
+      refreshStarted = true;
       const response = await deps.operations
         .run((operation) =>
           deps.custom
@@ -94,11 +103,13 @@ export function createTokenRefreshHandler(deps: TokenRefreshHandlerOptions): Han
       }
       if (error instanceof InvalidSsoClientError) {
         c.header("WWW-Authenticate", 'Basic realm="Custom SSO"');
+        setNotAttemptedHeaders(c);
         throw new CustomError(error.message, {
           code: AuthErrorCode.InvalidSsoClient,
           httpStatus: HttpStatusCodes.UNAUTHORIZED,
         });
       }
+      if (!refreshStarted) setNotAttemptedHeaders(c);
       throw mapRetryableUnavailableError(error, { retryAfterSeconds });
     }
   }

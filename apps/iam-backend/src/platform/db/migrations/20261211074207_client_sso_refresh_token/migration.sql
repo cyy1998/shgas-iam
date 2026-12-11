@@ -32,15 +32,15 @@ ALTER TABLE "client" DROP CONSTRAINT "client_sso_config_check", ADD CONSTRAINT "
         AND (NOT (("sso_config"->'refreshToken') ? 'accessTokenTtlSeconds')
           OR CASE
             WHEN jsonb_typeof("sso_config"->'refreshToken'->'accessTokenTtlSeconds') = 'number'
-              AND ("sso_config"->'refreshToken'->>'accessTokenTtlSeconds') ~ '^[1-9][0-9]{0,8}$'
-            THEN ("sso_config"->'refreshToken'->>'accessTokenTtlSeconds')::integer BETWEEN 1 AND 315360000
+            THEN trunc(("sso_config"->'refreshToken'->>'accessTokenTtlSeconds')::numeric) = ("sso_config"->'refreshToken'->>'accessTokenTtlSeconds')::numeric
+              AND ("sso_config"->'refreshToken'->>'accessTokenTtlSeconds')::numeric BETWEEN 1 AND 315360000
             ELSE false
           END)
         AND (NOT (("sso_config"->'refreshToken') ? 'ttlSeconds')
           OR CASE
             WHEN jsonb_typeof("sso_config"->'refreshToken'->'ttlSeconds') = 'number'
-              AND ("sso_config"->'refreshToken'->>'ttlSeconds') ~ '^[1-9][0-9]{0,8}$'
-            THEN ("sso_config"->'refreshToken'->>'ttlSeconds')::integer BETWEEN 1 AND 315360000
+            THEN trunc(("sso_config"->'refreshToken'->>'ttlSeconds')::numeric) = ("sso_config"->'refreshToken'->>'ttlSeconds')::numeric
+              AND ("sso_config"->'refreshToken'->>'ttlSeconds')::numeric BETWEEN 1 AND 315360000
             ELSE false
           END)
         AND CASE
@@ -48,9 +48,7 @@ ALTER TABLE "client" DROP CONSTRAINT "client_sso_config_check", ADD CONSTRAINT "
             AND ("sso_config"->'refreshToken') ? 'ttlSeconds'
             AND jsonb_typeof("sso_config"->'refreshToken'->'accessTokenTtlSeconds') = 'number'
             AND jsonb_typeof("sso_config"->'refreshToken'->'ttlSeconds') = 'number'
-            AND ("sso_config"->'refreshToken'->>'accessTokenTtlSeconds') ~ '^[1-9][0-9]{0,8}$'
-            AND ("sso_config"->'refreshToken'->>'ttlSeconds') ~ '^[1-9][0-9]{0,8}$'
-          THEN ("sso_config"->'refreshToken'->>'accessTokenTtlSeconds')::integer <= ("sso_config"->'refreshToken'->>'ttlSeconds')::integer
+          THEN ("sso_config"->'refreshToken'->>'accessTokenTtlSeconds')::numeric <= ("sso_config"->'refreshToken'->>'ttlSeconds')::numeric
           ELSE NOT (("sso_config"->'refreshToken') ? 'accessTokenTtlSeconds' AND ("sso_config"->'refreshToken') ? 'ttlSeconds')
         END))
   )) IS TRUE);

@@ -538,3 +538,36 @@ test.each([
     await f.close();
   }
 });
+
+test("read-only inspect failure reports not_attempted while mutating rotation failure reports unknown", async () => {
+  const f = await fixture();
+  try {
+    const initial = await f.issue();
+    f.codes.failNext();
+    const inspectFailed = await f.refresh(initial.refreshToken);
+    expect(inspectFailed.status).toBe(503);
+    expect(inspectFailed.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
+    expect(inspectFailed.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+
+    const originalEval = f.codes.redis.eval.bind(f.codes.redis);
+    let evalCount = 0;
+    f.codes.redis.eval = (async (...args: Parameters<typeof f.codes.redis.eval>) => {
+      evalCount += 1;
+      if (evalCount === 2) {
+        f.codes.redis.eval = originalEval;
+        throw new Error("Injected mutating rotation Redis timeout");
+      }
+      return await originalEval(...args);
+    }) as typeof f.codes.redis.eval;
+
+    const rotateFailed = await f.refresh(initial.refreshToken);
+    expect(rotateFailed.status).toBe(503);
+    expect(rotateFailed.headers.get("X-IAM-Refresh-Outcome")).toBe("unknown");
+    expect(rotateFailed.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+
+    const retried = await f.refresh(initial.refreshToken);
+    expect(retried.status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});

@@ -99,14 +99,20 @@ test("rejects an access credential without consulting refresh state", async () =
   expect(f.evalState).not.toHaveBeenCalled();
 });
 
-test.each(["unknown", "corrupt"] as const)("maps %s refresh state to protocol failure", async (outcome) => {
-  const f = fixture();
-  if (outcome === "unknown") f.evalState.mockRejectedValueOnce(new Error("Redis unavailable"));
-  else f.evalState.mockResolvedValueOnce("invalid Redis reply");
-  const failure = await f.rejectRefresh();
-  expect(failure).toMatchObject({
-    outcome,
-    effect: { kind: "none" },
-    failure: expect.any(CustomSsoStateUnavailableError),
-  });
-});
+test.each([
+  { stateOutcome: "unknown" as const, expectedRefreshOutcome: "not_attempted" as const },
+  { stateOutcome: "corrupt" as const, expectedRefreshOutcome: "corrupt" as const },
+])(
+  "maps read-only inspect $stateOutcome to $expectedRefreshOutcome",
+  async ({ stateOutcome, expectedRefreshOutcome }) => {
+    const f = fixture();
+    if (stateOutcome === "unknown") f.evalState.mockRejectedValueOnce(new Error("Redis unavailable"));
+    else f.evalState.mockResolvedValueOnce("invalid Redis reply");
+    const failure = await f.rejectRefresh();
+    expect(failure).toMatchObject({
+      outcome: expectedRefreshOutcome,
+      effect: { kind: "none" },
+      failure: expect.any(CustomSsoStateUnavailableError),
+    });
+  },
+);

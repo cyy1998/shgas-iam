@@ -87,15 +87,15 @@ export const clients = snakeCase.table(
         AND (NOT ((${table.ssoConfig}->'refreshToken') ? 'accessTokenTtlSeconds')
           OR CASE
             WHEN jsonb_typeof(${table.ssoConfig}->'refreshToken'->'accessTokenTtlSeconds') = 'number'
-              AND (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds') ~ '^[1-9][0-9]{0,8}$'
-            THEN (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::integer BETWEEN 1 AND 315360000
+            THEN trunc((${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric) = (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric
+              AND (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric BETWEEN 1 AND 315360000
             ELSE false
           END)
         AND (NOT ((${table.ssoConfig}->'refreshToken') ? 'ttlSeconds')
           OR CASE
             WHEN jsonb_typeof(${table.ssoConfig}->'refreshToken'->'ttlSeconds') = 'number'
-              AND (${table.ssoConfig}->'refreshToken'->>'ttlSeconds') ~ '^[1-9][0-9]{0,8}$'
-            THEN (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::integer BETWEEN 1 AND 315360000
+            THEN trunc((${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric) = (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric
+              AND (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric BETWEEN 1 AND 315360000
             ELSE false
           END)
         AND CASE
@@ -103,9 +103,7 @@ export const clients = snakeCase.table(
             AND (${table.ssoConfig}->'refreshToken') ? 'ttlSeconds'
             AND jsonb_typeof(${table.ssoConfig}->'refreshToken'->'accessTokenTtlSeconds') = 'number'
             AND jsonb_typeof(${table.ssoConfig}->'refreshToken'->'ttlSeconds') = 'number'
-            AND (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds') ~ '^[1-9][0-9]{0,8}$'
-            AND (${table.ssoConfig}->'refreshToken'->>'ttlSeconds') ~ '^[1-9][0-9]{0,8}$'
-          THEN (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::integer <= (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::integer
+          THEN (${table.ssoConfig}->'refreshToken'->>'accessTokenTtlSeconds')::numeric <= (${table.ssoConfig}->'refreshToken'->>'ttlSeconds')::numeric
           ELSE NOT ((${table.ssoConfig}->'refreshToken') ? 'accessTokenTtlSeconds' AND (${table.ssoConfig}->'refreshToken') ? 'ttlSeconds')
         END))
   )) IS TRUE`,

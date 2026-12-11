@@ -55,6 +55,7 @@ export type OidcCodeRecord = z.infer<typeof codeRecordSchema>;
 const codeTombstoneSchema = z
   .object({
     version: z.literal(1),
+    issuer: z.url().optional(),
     tokenDigest: digestSchema,
     refreshFamilyId: z.uuid().optional(),
     expiresAt: z.number().int().positive(),
@@ -142,8 +143,13 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
         if (kind === "replayed") {
           const tombstone = codeTombstoneSchema.parse(JSON.parse(raw));
           if (tombstone.expiresAt > now) {
-            const { tokenDigest, refreshFamilyId } = tombstone;
-            return { kind, tokenDigest, ...(refreshFamilyId === undefined ? {} : { refreshFamilyId }) } as const;
+            const { issuer, tokenDigest, refreshFamilyId } = tombstone;
+            return {
+              kind,
+              tokenDigest,
+              ...(issuer === undefined ? {} : { issuer }),
+              ...(refreshFamilyId === undefined ? {} : { refreshFamilyId }),
+            } as const;
           }
         }
         return { kind: "missing" } as const;
@@ -152,7 +158,13 @@ export function createOidcState(redis: OidcStateRedis, namespace: string) {
       }
     },
     async saveCodeTombstone(code: OidcCodeRecord, tokenDigest: string, refreshFamilyId?: string) {
-      const value = codeTombstoneSchema.parse({ version: 1, tokenDigest, refreshFamilyId, expiresAt: code.expiresAt });
+      const value = codeTombstoneSchema.parse({
+        version: 1,
+        issuer: code.issuer,
+        tokenDigest,
+        refreshFamilyId,
+        expiresAt: code.expiresAt,
+      });
       const result = await execute(
         SAVE_CODE_TOMBSTONE_LUA,
         [`${prefix}code-used:${codeDigest(code.clientId, code)}`],

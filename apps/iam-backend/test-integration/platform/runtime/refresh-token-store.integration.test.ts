@@ -97,7 +97,8 @@ test("rotates multiple generations and writes access state with the caller's exa
   const previousExpiry = await redis.pexpiretime(keys.refresh(second.newRefreshToken));
   expect(access).toBe(third.newAccessTokenValue);
   expect(accessExpiry).toBe(third.newAccessExpiresAt);
-  expect([refreshExpiry, familyExpiry, previousExpiry]).toEqual(Array(3).fill(third.newRefreshExpiresAt));
+  expect(refreshExpiry).toBe(third.newRefreshExpiresAt);
+  expect([familyExpiry, previousExpiry]).toEqual([second.newRefreshExpiresAt, second.newRefreshExpiresAt]);
   const active = await store.inspect(third.newRefreshToken, family.clientId);
   expect(active).toMatchObject({
     kind: "active",
@@ -380,4 +381,86 @@ test("invalid bearer formats and expired issue or rotation inputs cannot create 
     keys.access(second.gracePayload.accessToken),
   );
   expect(partial).toBe(0);
+});
+
+test("replay retention outlives sliding rotations and caps grace at newAccessExpiresAt", async () => {
+  const { redis, store, keys, family, candidate } = await fixture(5_000);
+  const now = Date.now();
+  const rootDeadline = now + 60_000;
+  // Re-issue a family with short initial refresh TTL (180ms) and longer root replay retention (60s).
+  const slidingFamilyId = crypto.randomUUID();
+  const rt1 = store.generateBearer();
+  const at1 = `at_${crypto.randomUUID()}`;
+  const issued = await store.issueFamily({
+    ...family,
+    familyId: slidingFamilyId,
+    refreshToken: rt1,
+    currentAccessDigest: store.digest(at1),
+    metadata: { issuer: "https://iam.example/oidc", scope: "openid" },
+    expiresAt: now + 180,
+    replayRetentionExpiresAt: rootDeadline,
+  });
+  expect(issued.kind).toBe("issued");
+
+  // Rotate RT1 -> RT2 with short 120ms access TTL (shorter than 5000ms grace!) and sliding 30s refresh TTL.
+  const rt2 = store.generateBearer();
+  const at2 = `at_${crypto.randomUUID()}`;
+  const r2 = await store.rotateOrClaimGrace({
+    familyId: slidingFamilyId,
+    clientId: family.clientId,
+    userSessionInstance: family.userSessionInstance,
+    clientSessionInstance: family.clientSessionInstance,
+    oldRefreshToken: rt1,
+    newRefreshToken: rt2,
+    newAccessTokenDigest: store.digest(at2),
+    newAccessTokenValue: JSON.stringify({ access: at2 }),
+    newAccessExpiresAt: now + 120,
+    newRefreshExpiresAt: now + 30_000,
+    graceFingerprint: "openid",
+    gracePayload: { accessToken: at2, refreshToken: rt2 },
+    nextMetadata: { issuer: "https://iam.example/oidc", scope: "openid" },
+  });
+  expect(r2.kind).toBe("rotated");
+
+  // Wait past both RT1's original 180ms refresh TTL and AT2's 120ms TTL (still well within 5000ms grace!).
+  await Bun.sleep(220);
+
+  // Grace MUST NOT return the expired AT2, and RT1 MUST still be retained for replay detection!
+  const inspectedRt1 = await store.inspect(rt1, family.clientId);
+  expect(inspectedRt1.kind).toBe("replayed");
+  const rt1Pexpire = await redis.pexpiretime(keys.refresh(rt1));
+  expect(rt1Pexpire).toBe(rootDeadline);
+
+  // Rotate RT2 -> RT3 before replaying RT1 to prove early RT1 still kills later sliding RT3.
+  const rt3 = store.generateBearer();
+  const at3 = `at_${crypto.randomUUID()}`;
+  const r3 = await store.rotateOrClaimGrace({
+    familyId: slidingFamilyId,
+    clientId: family.clientId,
+    userSessionInstance: family.userSessionInstance,
+    clientSessionInstance: family.clientSessionInstance,
+    oldRefreshToken: rt2,
+    newRefreshToken: rt3,
+    newAccessTokenDigest: store.digest(at3),
+    newAccessTokenValue: JSON.stringify({ access: at3 }),
+    newAccessExpiresAt: Date.now() + 30_000,
+    newRefreshExpiresAt: Date.now() + 40_000,
+    graceFingerprint: "openid",
+    gracePayload: { accessToken: at3, refreshToken: rt3 },
+    nextMetadata: { issuer: "https://iam.example/oidc", scope: "openid" },
+  });
+  expect(r3.kind).toBe("rotated");
+
+  const replayed = await store.rotateOrClaimGrace({
+    ...candidate(rt1),
+    familyId: slidingFamilyId,
+    graceFingerprint: "openid",
+  });
+  expect(replayed).toEqual({
+    kind: "replayed",
+    familyId: slidingFamilyId,
+    revokedCurrentRefresh: true,
+    revokedCurrentAccess: true,
+  });
+  expect(await redis.exists(keys.refresh(rt3), keys.access(at3))).toBe(0);
 });

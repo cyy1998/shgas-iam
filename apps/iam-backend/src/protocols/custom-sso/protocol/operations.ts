@@ -365,6 +365,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
                 currentAccessDigest: digest,
                 metadata: {},
                 expiresAt: refreshLifetime.expiresAt,
+                replayRetentionExpiresAt: access.observation.userSession.expiresAt,
               });
               if (issued.kind === "expired") throw new AuthzUnauthorizedError();
               refreshFields = { refreshToken, refreshTtl: refreshLifetime.remainingSeconds };
@@ -468,15 +469,19 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               clientId: clientCode,
             });
             if (!matchesSessionInstances(family, access.observation)) throw new AuthzUnauthorizedError();
-            const renewed = await sessions.renewClientSession(access.observation);
-            if (renewed.status === "corrupt") throw new SubjectAccessUnavailableError();
-            if (renewed.status !== "renewed") throw new AuthzUnauthorizedError();
+            let activeObservation = access.observation;
+            if (inspected.kind === "active") {
+              const renewed = await sessions.renewClientSession(access.observation);
+              if (renewed.status === "corrupt") throw new SubjectAccessUnavailableError();
+              if (renewed.status !== "renewed") throw new AuthzUnauthorizedError();
+              activeObservation = renewed.value;
+            }
             const accessLifetime = await sessions.getIssuanceLifetime(
-              renewed.value,
+              activeObservation,
               config.refreshToken?.accessTokenTtlSeconds ?? defaultRefreshAccessTtl,
             );
             const refreshLifetime = await sessions.getIssuanceLifetime(
-              renewed.value,
+              activeObservation,
               config.refreshToken?.ttlSeconds ?? defaultRefreshTtl,
             );
             if (accessLifetime.remainingSeconds <= 0 || refreshLifetime.remainingSeconds <= 0)
@@ -488,22 +493,28 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               refreshToken: refreshTokens.generateBearer(),
               refreshTtl: refreshLifetime.remainingSeconds,
             };
-            const record = accessTokenRecord(renewed.value, accessLifetime);
-            const rotated = await refreshTokens.rotateOrClaimGrace({
-              familyId: family.familyId,
-              clientId: clientCode,
-              userSessionInstance: record.userSessionInstance,
-              clientSessionInstance: record.clientSessionInstance,
-              oldRefreshToken: refreshToken,
-              newRefreshToken: result.refreshToken,
-              newAccessTokenDigest: tokenDigest(result.sid),
-              newAccessTokenValue: JSON.stringify(record),
-              newAccessExpiresAt: accessLifetime.expiresAt,
-              newRefreshExpiresAt: refreshLifetime.expiresAt,
-              graceFingerprint: "custom_sso",
-              gracePayload: result,
-              nextMetadata: {},
-            });
+            const record = accessTokenRecord(activeObservation, accessLifetime);
+            let rotated: Awaited<ReturnType<typeof refreshTokens.rotateOrClaimGrace>>;
+            try {
+              rotated = await refreshTokens.rotateOrClaimGrace({
+                familyId: family.familyId,
+                clientId: clientCode,
+                userSessionInstance: record.userSessionInstance,
+                clientSessionInstance: record.clientSessionInstance,
+                oldRefreshToken: refreshToken,
+                newRefreshToken: result.refreshToken,
+                newAccessTokenDigest: tokenDigest(result.sid),
+                newAccessTokenValue: JSON.stringify(record),
+                newAccessExpiresAt: accessLifetime.expiresAt,
+                newRefreshExpiresAt: refreshLifetime.expiresAt,
+                graceFingerprint: "custom_sso",
+                gracePayload: result,
+                nextMetadata: {},
+              });
+            } catch (failure) {
+              outcome = failure instanceof CustomSsoStateUnavailableError ? failure.outcome : "unknown";
+              throw failure;
+            }
             switch (rotated.kind) {
               case "grace_hit":
                 outcome = "consumed";
@@ -526,9 +537,9 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               if (graceWindowMs === 0) {
                 const compensated = await bounded(() => refreshTokens.revokeFamily(family.familyId), "unknown");
                 if (compensated === "unknown") {
-                  const { clientSession } = renewed.value;
+                  const { clientSession } = activeObservation;
                   const revocation = await bounded<RevocationResult>(
-                    () => sessions.revokeObservedClientSession(renewed.value),
+                    () => sessions.revokeObservedClientSession(activeObservation),
                     {
                       status: "unknown",
                       target: {
@@ -549,8 +560,12 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               throw failure;
             }
           } catch (failure) {
-            if (failure instanceof CustomSsoStateUnavailableError && outcome === "not_attempted") {
-              outcome = failure.outcome;
+            if (
+              failure instanceof CustomSsoStateUnavailableError &&
+              failure.outcome === "corrupt" &&
+              outcome === "not_attempted"
+            ) {
+              outcome = "corrupt";
             }
             throw new CustomSsoRefreshFailure(
               failure instanceof SessionStorageError ? new SubjectAccessUnavailableError() : failure,
