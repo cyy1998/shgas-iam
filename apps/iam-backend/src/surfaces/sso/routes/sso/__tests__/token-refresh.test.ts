@@ -5,6 +5,8 @@ import { createErrorHandler } from "@backend/platform/http/middlewares/error-han
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { createLogger } from "@backend/platform/runtime/logger";
 import {
+  CustomSsoClientAuthError,
+  CustomSsoClientAuthRateLimitedError,
   CustomSsoRefreshFailure,
   type CustomSsoRefreshResult,
   InvalidSsoClientError,
@@ -16,42 +18,39 @@ import { registerTokenRefreshRoute } from "../token-refresh.handler";
 
 const result: CustomSsoRefreshResult = { sid: "cs_access", ttl: 9, refreshToken: "cr_rotated", refreshTtl: 60 };
 
-function fixture({ tokenRefreshEndpoint }: { tokenRefreshEndpoint?: string } = {}) {
+function fixture({
+  tokenRefreshEndpoint,
+  trustProxy = true,
+}: {
+  tokenRefreshEndpoint?: string;
+  trustProxy?: boolean;
+} = {}) {
   const app = createRouter();
   app.onError(createErrorHandler(createLogger({ nodeEnv: "test", logLevel: "silent" })));
   app.openAPIRegistry.registerComponent("securitySchemes", "CustomSsoBasic", { type: "http", scheme: "basic" });
   app.openAPIRegistry.registerPath(token);
-  const limiter = {
-    isBlocked: mock(
-      async (): Promise<{ blocked: false } | { blocked: true; retryAfterSeconds: number }> => ({
-        blocked: false,
-      }),
-    ),
-    recordFailure: mock(async (_clientCode: string, _ip: string) => {}),
-    clear: mock(async (_clientCode: string, _ip: string) => {}),
-  };
   const reportRefreshFailure = mock();
-  const issue = mock(async () => result);
+  const issue = mock(
+    async (_input: { clientCode: string; clientSecret: string; clientIp: string; refreshToken: string }) => result,
+  );
   registerTokenRefreshRoute(app, {
     custom: {
       forOperation: () => ({
         async refresh<T = CustomSsoRefreshResult>(
-          input: { clientSecret: string; refreshToken: string; invalidParameters?: boolean },
+          input: Parameters<typeof issue>[0] & { invalidParameters?: boolean },
           deliver?: (value: CustomSsoRefreshResult) => T | Promise<T>,
         ) {
-          if (input.clientSecret !== "secret") throw new InvalidSsoClientError();
           if (input.invalidParameters || !input.refreshToken) {
             throw new CustomSsoRefreshFailure(new BadRequestError(), "not_attempted", { kind: "none" });
           }
-          const value = await issue();
+          const value = await issue(input);
           return deliver ? await deliver(value) : value;
         },
       }),
     },
     operations: createSubjectAccessOperations({ store: { read: async () => ({ kind: "absent" }) } }),
     retryAfterSeconds: 7,
-    clientAuthRateLimiter: limiter,
-    trustProxy: true,
+    trustProxy,
     reportRefreshFailure,
   });
   app.openapi(
@@ -71,21 +70,36 @@ function fixture({ tokenRefreshEndpoint }: { tokenRefreshEndpoint?: string } = {
     path = "/token/refresh",
     body = "refresh_token=cr_initial",
     contentType = "application/x-www-form-urlencoded",
-    secret = "secret",
+    authorization = "Basic YXBwOnNlY3JldA==",
+    forwardedFor = "192.0.2.10",
+    peer,
+  }: {
+    path?: string;
+    body?: string;
+    contentType?: string;
+    authorization?: string | null;
+    forwardedFor?: string;
+    peer?: string;
   } = {}) {
-    return app.request(path, {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`app:${secret}`).toString("base64")}`,
-        "X-Forwarded-For": "192.0.2.10",
-        "X-Request-Id": "refresh-request",
-        "Content-Type": contentType,
+    return app.request(
+      path,
+      {
+        method: "POST",
+        headers: {
+          ...(authorization === null ? {} : { Authorization: authorization }),
+          "X-Forwarded-For": forwardedFor,
+          "X-Request-Id": "refresh-request",
+          "Content-Type": contentType,
+        },
+        body,
       },
-      body,
-    });
+      peer === undefined
+        ? undefined
+        : { server: { requestIP: () => ({ address: peer, family: "IPv4", port: 32100 }) } },
+    );
   }
 
-  return { app, refresh, issue, limiter, reportRefreshFailure };
+  return { app, refresh, issue, reportRefreshFailure };
 }
 
 test("accepts only a single nonempty refresh_token form parameter", async () => {
@@ -109,35 +123,80 @@ test("accepts only a single nonempty refresh_token form parameter", async () => 
   expect(accepted.status).toBe(200);
   expect(accepted.headers.get("Cache-Control")).toBe("no-store");
   expect(await accepted.json()).toMatchObject({ data: result });
-  expect(f.limiter.clear).toHaveBeenCalledWith("app", "192.0.2.10");
+  expect(f.issue).toHaveBeenCalledWith({
+    clientCode: "app",
+    clientSecret: "secret",
+    clientIp: "192.0.2.10",
+    refreshToken: "cr_initial",
+    invalidParameters: false,
+  });
 });
 
-test("records invalid Basic credentials before parameter validation and enforces the limiter", async () => {
-  const f = fixture();
-  const unauthorized = await f.refresh({ secret: "wrong", body: "" });
-  expect(unauthorized.status).toBe(401);
-  expect(unauthorized.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
-  expect(unauthorized.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-  expect(unauthorized.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
-  expect(await unauthorized.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
-  expect(f.limiter.recordFailure).toHaveBeenCalledWith("app", "192.0.2.10");
+function expectNotAttempted(response: Response) {
+  expect(response.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
+  expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+  expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+}
 
-  f.limiter.isBlocked.mockResolvedValueOnce({ blocked: true, retryAfterSeconds: 12 });
+test.each([null, "Basic !!!"])("invalid refresh Basic header %j produces a challenge", async (authorization) => {
+  const f = fixture();
+  const unauthorized = await f.refresh({ authorization, body: "" });
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get("WWW-Authenticate")).toBe('Basic realm="Custom SSO"');
+  expectNotAttempted(unauthorized);
+  expect(await unauthorized.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
+  expect(f.issue).not.toHaveBeenCalled();
+});
+
+test("maps protocol authentication and rate-limit failures to transport headers", async () => {
+  const f = fixture();
+  f.issue.mockRejectedValueOnce(new CustomSsoClientAuthError());
+  const unauthorized = await f.refresh();
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get("WWW-Authenticate")).toBe('Basic realm="Custom SSO"');
+  expectNotAttempted(unauthorized);
+  expect(await unauthorized.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
+
+  f.issue.mockRejectedValueOnce(new CustomSsoClientAuthRateLimitedError(12));
   const blocked = await f.refresh();
   expect(blocked.status).toBe(429);
   expect(blocked.headers.get("Retry-After")).toBe("12");
-  expect(blocked.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
-  expect(blocked.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-  expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+  expect(blocked.headers.get("WWW-Authenticate")).toBeNull();
+  expectNotAttempted(blocked);
   expect(await blocked.json()).toMatchObject({ code: AuthErrorCode.SsoClientAuthRateLimited });
-  expect(f.issue).not.toHaveBeenCalled();
+  expect(f.reportRefreshFailure).not.toHaveBeenCalled();
+});
 
-  f.limiter.isBlocked.mockRejectedValueOnce(new AuthzMaintenanceError());
+test("uses the Bun peer for refresh when proxy trust is disabled", async () => {
+  const f = fixture({ trustProxy: false });
+  const response = await f.refresh({ peer: "127.0.0.1" });
+  expect(response.status).toBe(200);
+  expect(f.issue).toHaveBeenCalledWith(expect.objectContaining({ clientIp: "127.0.0.1" }));
+});
+
+test("missing peer address fails before refresh", async () => {
+  const f = fixture({ trustProxy: false });
   const unavailable = await f.refresh();
   expect(unavailable.status).toBe(503);
-  expect(unavailable.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
-  expect(unavailable.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-  expect(unavailable.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+  expect(unavailable.headers.get("Retry-After")).toBe("7");
+  expectNotAttempted(unavailable);
+  expect(f.issue).not.toHaveBeenCalled();
+});
+
+test("reports refresh classification on a rejected client configuration", async () => {
+  const f = fixture();
+  f.issue.mockRejectedValueOnce(
+    new CustomSsoRefreshFailure(new InvalidSsoClientError(), "not_attempted", { kind: "none" }),
+  );
+  const response = await f.refresh();
+  expect(response.status).toBe(400);
+  expect(response.headers.get("WWW-Authenticate")).toBeNull();
+  expectNotAttempted(response);
+  expect(await response.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
+  expect(f.reportRefreshFailure).toHaveBeenCalledWith(
+    expect.objectContaining({ failureCode: AuthErrorCode.InvalidSsoClient }),
+    { requestId: "refresh-request", traceId: null },
+  );
 });
 
 test("maps replay and maintenance failures to distinct HTTP outcomes and reports", async () => {
@@ -161,8 +220,11 @@ test("maps replay and maintenance failures to distinct HTTP outcomes and reports
   const maintenance = await f.refresh();
   expect(maintenance.status).toBe(503);
   expect(maintenance.headers.get("Retry-After")).toBe("7");
-  expect(maintenance.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
-  expect(f.limiter.recordFailure).not.toHaveBeenCalled();
+  expectNotAttempted(maintenance);
+  expect(f.reportRefreshFailure).toHaveBeenCalledWith(
+    expect.objectContaining({ failureCode: new AuthzMaintenanceError().code }),
+    { requestId: "refresh-request", traceId: null },
+  );
 });
 
 test("documents form-only refresh with required response fields and optional discovery", async () => {
@@ -181,6 +243,7 @@ test("documents form-only refresh with required response fields and optional dis
       },
     },
   });
+  expect(refresh.responses["401"].headers["WWW-Authenticate"]).toBeDefined();
   for (const status of ["429", "503"]) {
     expect(refresh.responses[status].headers["Retry-After"]).toBeDefined();
   }

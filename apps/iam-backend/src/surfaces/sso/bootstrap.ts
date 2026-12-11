@@ -11,9 +11,7 @@ import {
   type createSubjectAccessOperations,
   createSubjectAccessSessionStack,
   requireSubjectAccessOperation,
-  SubjectAccessDisabledError,
   type SubjectAccessOperation,
-  SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
 import { createDatabasePool, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
@@ -28,20 +26,15 @@ import {
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
-import { CustomError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import type {
   CustomSsoAuthorizationOptions,
-  CustomSsoClientAuthRateLimiter,
   CustomSsoOperationsOptions,
-  CustomSsoRefreshFailure,
   CustomSsoSubjectDeliveryCapability,
 } from "@backend/protocols/custom-sso/sso";
 import {
-  CustomSsoStateUnavailableError,
   createCustomSsoAuthorization,
-  createCustomSsoClientAuthRateLimiter,
   createCustomSsoOperations,
   createRootSessionService,
   createSsoRedirectUrlValidator,
@@ -161,6 +154,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       },
       access: {
         credentials,
+        clientAuthRateLimit: env.clientAuthRateLimit,
         tokenTtlSeconds: env.customSso.tokenTtlSeconds,
         refreshAccessTokenTtlSeconds: env.customSso.refreshAccessTokenTtlSeconds,
         refreshTokenTtlSeconds: env.customSso.refreshTokenTtlSeconds,
@@ -177,11 +171,6 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       },
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
       cookieSecure: env.sso.cookieSecure,
-      clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({
-        redis,
-        namespace: env.sessionKernel.namespace,
-        ...env.clientAuthRateLimit,
-      }),
       trustProxy: env.oidc.trustProxy,
     });
     const oidc = createOidcComposition({
@@ -342,6 +331,7 @@ export interface CustomSsoCompositionOptions {
   access: Pick<
     CustomSsoOperationsOptions,
     | "credentials"
+    | "clientAuthRateLimit"
     | "tokenTtlSeconds"
     | "refreshAccessTokenTtlSeconds"
     | "refreshTokenTtlSeconds"
@@ -355,7 +345,6 @@ export interface CustomSsoCompositionOptions {
   loginEndpoint: string;
   retryAfterSeconds: number;
   cookieSecure?: boolean;
-  clientAuthRateLimiter: CustomSsoClientAuthRateLimiter;
   trustProxy: boolean;
   listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
   endpoints?: SsoEndpointsOptions["config"];
@@ -433,7 +422,6 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     custom: customAccess,
     operations,
     retryAfterSeconds,
-    clientAuthRateLimiter: options.clientAuthRateLimiter,
     trustProxy: options.trustProxy,
   };
   router.post(
@@ -441,20 +429,13 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     sensitiveNoStore,
     createTokenHandler({
       ...tokenRoutes,
-      reportExchangeFailure: ({ consumption, failure, effect }, request) =>
+      reportExchangeFailure: ({ consumption, failureCode, effect }, request) =>
         options.logger.warn(
           {
             ...request,
             event: "custom_sso_exchange_failed",
             consumption,
-            failure:
-              failure instanceof CustomError ||
-              failure instanceof SubjectAccessDisabledError ||
-              failure instanceof SubjectAccessUnavailableError
-                ? failure.code
-                : failure instanceof CustomSsoStateUnavailableError
-                  ? `state_${failure.outcome}`
-                  : "unavailable",
+            failure: failureCode,
             effect,
           },
           "Custom SSO exchange failure effect",
@@ -463,20 +444,13 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   );
   registerTokenRefreshRoute(router, {
     ...tokenRoutes,
-    reportRefreshFailure: ({ outcome, failure, effect }: CustomSsoRefreshFailure, request) =>
+    reportRefreshFailure: ({ outcome, failureCode, effect }, request) =>
       options.logger.warn(
         {
           ...request,
           event: "custom_sso_refresh_failed",
           outcome,
-          failure:
-            failure instanceof CustomError ||
-            failure instanceof SubjectAccessDisabledError ||
-            failure instanceof SubjectAccessUnavailableError
-              ? failure.code
-              : failure instanceof CustomSsoStateUnavailableError
-                ? `state_${failure.outcome}`
-                : "unavailable",
+          failure: failureCode,
           effect:
             effect.kind === "client_session_revoked" ? { kind: effect.kind, status: effect.revocation.status } : effect,
         },

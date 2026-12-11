@@ -7,8 +7,10 @@ import {
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
+import { AuthErrorCode } from "@iam/contracts-auth";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import {
+  CustomSsoClientAuthError,
   CustomSsoRefreshFailure,
   CustomSsoStateUnavailableError,
   createCustomSsoOperations,
@@ -19,17 +21,28 @@ const bearer = `cr_${"r".repeat(43)}`;
 
 function fixture({
   enabled = true,
+  ssoEnabled = true,
   maintenance = false,
   validSecret = true,
   authError,
 }: {
   enabled?: boolean;
+  ssoEnabled?: boolean;
   maintenance?: boolean;
   validSecret?: boolean;
   authError?: Error;
 } = {}) {
   const evalState = mock(async (): Promise<unknown> => JSON.stringify({ kind: "missing" }));
-  const redis = { eval: evalState };
+  const recordFailure = mock(async () => 1);
+  const redis = {
+    async eval(script: string, _keyCount: number, ...args: (string | number)[]) {
+      const key = args[0];
+      if (typeof key === "string" && key.startsWith("protocol:custom-sso:client-auth-failures:")) {
+        return script.includes("INCR") ? await recordFailure() : 0;
+      }
+      return await evalState();
+    },
+  };
   const kernel = createSessionKernel<SubjectAccessOperation>({
     redis,
     namespace: "session",
@@ -41,7 +54,7 @@ function fixture({
     value: {
       clientCode: "app",
       clientName: "App",
-      ssoEnabled: true,
+      ssoEnabled,
       status: maintenance ? ClientStatus.Maintenance : ClientStatus.Enable,
       admissionEnabled: false,
       admissionFilter: null,
@@ -76,22 +89,41 @@ function fixture({
   async function rejectRefresh(refreshToken = bearer, invalidParameters = false) {
     try {
       await operations.run((operation) =>
-        custom
-          .forOperation(operation)
-          .refresh({ clientCode: "app", clientSecret: "secret", refreshToken, invalidParameters }),
+        custom.forOperation(operation).refresh({
+          clientCode: "app",
+          clientSecret: "secret",
+          clientIp: "192.0.2.10",
+          refreshToken,
+          invalidParameters,
+        }),
       );
     } catch (error) {
       return error;
     }
     throw new Error("Refresh unexpectedly succeeded");
   }
-  return { rejectRefresh, evalState, acquire };
+  return { rejectRefresh, evalState, acquire, recordFailure };
 }
 
 test("invalid credentials prevent client and refresh-state lookups", async () => {
   const f = fixture({ validSecret: false, maintenance: true });
-  expect(await f.rejectRefresh("", true)).toBeInstanceOf(InvalidSsoClientError);
+  expect(await f.rejectRefresh("", true)).toBeInstanceOf(CustomSsoClientAuthError);
+  expect(f.recordFailure).toHaveBeenCalledTimes(1);
   expect(f.acquire).not.toHaveBeenCalled();
+  expect(f.evalState).not.toHaveBeenCalled();
+});
+
+test("post-authentication invalid client is classified without recording an authentication failure", async () => {
+  const f = fixture({ ssoEnabled: false });
+  const failure = await f.rejectRefresh("", true);
+  expect(failure).toBeInstanceOf(CustomSsoRefreshFailure);
+  expect(failure).toMatchObject({
+    outcome: "not_attempted",
+    effect: { kind: "none" },
+    failure: expect.any(InvalidSsoClientError),
+    failureCode: AuthErrorCode.InvalidSsoClient,
+  });
+  expect(f.recordFailure).not.toHaveBeenCalled();
   expect(f.evalState).not.toHaveBeenCalled();
 });
 
@@ -128,6 +160,7 @@ test.each([
       outcome: expectedRefreshOutcome,
       effect: { kind: "none" },
       failure: expect.any(CustomSsoStateUnavailableError),
+      failureCode: `state_${stateOutcome}`,
     });
   },
 );
@@ -141,6 +174,7 @@ test("credential lookup storage failure wraps as not_attempted CustomSsoRefreshF
     outcome: "not_attempted",
     effect: { kind: "none" },
     failure: authError,
+    failureCode: "unavailable",
   });
   expect(f.acquire).not.toHaveBeenCalled();
   expect(f.evalState).not.toHaveBeenCalled();

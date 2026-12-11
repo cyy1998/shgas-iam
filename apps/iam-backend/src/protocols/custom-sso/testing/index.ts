@@ -39,10 +39,27 @@ export async function createCustomSsoRedisTestScope(url: string, trackStop?: (st
   }
   const namespace = `test:custom:${randomUUID()}`;
   const prefix = `${namespace}:custom-sso:v1:`;
-  type Action = "consume" | "saveToken" | "saveTombstone" | "removeToken" | "revokeToken";
+  type Action =
+    | "consume"
+    | "saveToken"
+    | "saveTombstone"
+    | "removeToken"
+    | "revokeToken"
+    | "refreshInspect"
+    | "refreshRotate"
+    | "clientAuthCheck"
+    | "clientAuthRecord"
+    | "clientAuthClear";
   let fault: { after: boolean; action?: Action } | undefined;
   let interception: { action: Action; callback: () => Promise<void>; before?: boolean } | undefined;
-  function actionFor(script: string, key: string | undefined): Action | undefined {
+  function actionFor(script: string, key: string | undefined, refreshRequest: string | undefined): Action | undefined {
+    if (key?.startsWith(`${namespace}:custom-sso:client-auth-failures:`)) {
+      if (script.includes("TTL")) return "clientAuthCheck";
+      if (script.includes("INCR")) return "clientAuthRecord";
+      if (script === "return redis.call('DEL',KEYS[1])") return "clientAuthClear";
+    }
+    if (key === prefix && refreshRequest?.startsWith('{"action":"inspect",')) return "refreshInspect";
+    if (key === prefix && refreshRequest?.startsWith('{"action":"rotate",')) return "refreshRotate";
     if (script.includes("GETDEL")) return "consume";
     if (script.includes("return 'removed'")) return "removeToken";
     if (key?.startsWith(`${prefix}code-used:`)) return "saveTombstone";
@@ -53,7 +70,7 @@ export async function createCustomSsoRedisTestScope(url: string, trackStop?: (st
   }
   const adapter = {
     async eval(script: string, keyCount: number, ...args: string[]) {
-      const action = actionFor(script, args[0]);
+      const action = actionFor(script, args[0], keyCount === 0 ? args[2] : undefined);
       const current = fault && (!fault.action || fault.action === action) ? fault : undefined;
       if (current) fault = undefined;
       if (current && !current.after) throw new Error("Injected protocol state transport failure");
