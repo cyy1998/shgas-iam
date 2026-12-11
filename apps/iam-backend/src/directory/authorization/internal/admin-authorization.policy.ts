@@ -60,7 +60,39 @@ export interface AdminAuthorizationActor {
 }
 
 export interface AdminOperationAuthorization {
-  hrAdministrationScope: HrAdministrationScope | null;
+  readonly hrAdministrationScope: HrAdministrationScope | null;
+}
+
+export interface AdminClientSsoAllowedActions {
+  save: boolean;
+  selectProtocol: boolean;
+  setEnabled: boolean;
+  rotateSecret: boolean;
+  readSecret: boolean;
+}
+
+export interface AdminClientAdmissionAllowedActions {
+  save: boolean;
+  preview: boolean;
+  setEnabled: boolean;
+}
+
+export interface AdminSessionManagementAllowedActions {
+  revoke: boolean;
+}
+
+export interface AdminAuthorizedOperation extends AdminOperationAuthorization {
+  readonly operationId: AdminOperationId;
+  readonly isFullAdmin: boolean;
+  user(): AdminUserAuthorization;
+  employment(): AdminEmploymentAuthorization;
+  organization(): AdminOrganizationAuthorization;
+  organizationResponsibility(): AdminOrganizationResponsibilityAuthorization;
+  capabilitySummary(): AdminCapabilitySummary;
+  decideOperation(operationId: AdminOperationId): AdminAuthorizationDecision;
+  clientSsoAllowedActions(): AdminClientSsoAllowedActions;
+  clientAdmissionAllowedActions(): AdminClientAdmissionAllowedActions;
+  sessionManagementAllowedActions(): AdminSessionManagementAllowedActions;
 }
 
 interface AdminOperationAuthorizationInput extends AdminOperationInput {
@@ -81,43 +113,6 @@ export interface CreateAdminAuthorizationPolicyDeps {
 
 const FULL_ADMIN_ROLE_CODE = "iam:admin";
 const HR_USER_DOCUMENT_UPDATE_FIELDS = new Set(["name", "mobile", "userType"]);
-const HR_ADMIN_OPERATION_IDS = new Set<string>([
-  "admin.authorization.capabilitySummary",
-  "admin.employment.search",
-  "admin.employment.detail",
-  "admin.employment.create",
-  "admin.employment.update",
-  "admin.employment.pause",
-  "admin.employment.resume",
-  "admin.employment.end",
-  "admin.employment.transfer",
-  "admin.employment.setPrimary",
-  "admin.employment.clearPrimary",
-  "admin.employment.resignUser",
-  "admin.user.search",
-  "admin.user.detail",
-  "admin.user.update",
-  "admin.user.updateStatus",
-  "admin.user.resetPassword",
-  "admin.organization.search",
-  "admin.organization.children",
-  "admin.organization.selector",
-  "admin.organization.detail",
-  "admin.organization.create",
-  "admin.organization.update",
-  "admin.organization.updateStatus",
-  "admin.organization.delete",
-  "admin.organizationResponsibility.listTypes",
-  "admin.organizationResponsibility.listAssignments",
-  "admin.organizationResponsibility.searchAssignments",
-  "admin.organizationResponsibility.detailAssignment",
-  "admin.organizationResponsibility.createAssignment",
-  "admin.organizationResponsibility.pauseAssignment",
-  "admin.organizationResponsibility.resumeAssignment",
-  "admin.organizationResponsibility.endAssignment",
-  "admin.position.search",
-  "admin.position.detail",
-]);
 
 const allowedDecision = {
   allowed: true,
@@ -129,10 +124,19 @@ const actionNotGrantedDecision = {
   reason: "ACTION_NOT_GRANTED",
 } as const satisfies AdminAuthorizationDecision;
 
+const resourceOutOfScopeDecision = {
+  allowed: false,
+  reason: "RESOURCE_OUT_OF_SCOPE",
+} as const satisfies AdminAuthorizationDecision;
+
+function isAdminOperationId(operationId: string): operationId is AdminOperationId {
+  return Object.hasOwn(ADMIN_OPERATION_REGISTRY, operationId);
+}
+
 function hasForbiddenHrUserDocumentField(operationInput: unknown) {
   if (operationInput === null || typeof operationInput !== "object" || Array.isArray(operationInput)) return false;
   const input = operationInput as Record<string, unknown>;
-  const patch = Object.hasOwn(input, "data") ? input.data : Object.hasOwn(input, "body") ? input.body : undefined;
+  const patch = Object.hasOwn(input, "data") ? input.data : undefined;
   if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return false;
   return Object.keys(patch).some((key) => !HR_USER_DOCUMENT_UPDATE_FIELDS.has(key));
 }
@@ -358,26 +362,47 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     actor: AdminAuthorizationActor,
     scope: HrAdministrationScope | null,
   ): AdminEmploymentAuthorization {
-    const full = scope === null;
+    const isOrganizationInScope = (organizationId: number) =>
+      scope === null || scope.organizationIds.includes(organizationId);
+    const getAllowedActionsForOrganization = (
+      organizationId: number,
+      facts: AdminEmploymentActionFacts,
+    ): AdminEmploymentAllowedActions => {
+      if (isOrganizationInScope(organizationId)) return employmentAllowedActions(facts);
+      return {
+        editDescription: resourceOutOfScopeDecision,
+        editPeriod: resourceOutOfScopeDecision,
+        pause: resourceOutOfScopeDecision,
+        resume: resourceOutOfScopeDecision,
+        end: resourceOutOfScopeDecision,
+        transfer: resourceOutOfScopeDecision,
+        setPrimary: resourceOutOfScopeDecision,
+        clearPrimary: resourceOutOfScopeDecision,
+      };
+    };
     const denyMutation = (input: AdminEmploymentMutationDenial): never => {
       logMutationDenial(actor, { ...input, resourceType: "employment" });
       if (input.concealExistence) throw new EmploymentNotFoundError();
       throw new AuthzForbiddenError("无管理端操作权限");
     };
-    return full
+    const actions = {
+      getAllowedActions: employmentAllowedActions,
+      isOrganizationInScope,
+      getAllowedActionsForOrganization,
+      denyMutation,
+    };
+    return scope === null
       ? {
           kind: "full",
           rootOrganizationIds: null,
           organizationIds: null,
-          getAllowedActions: employmentAllowedActions,
-          denyMutation,
+          ...actions,
         }
       : {
           kind: "scoped",
           rootOrganizationIds: scope.rootOrganizationIds,
           organizationIds: scope.organizationIds,
-          getAllowedActions: employmentAllowedActions,
-          denyMutation,
+          ...actions,
         };
   }
 
@@ -421,10 +446,10 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     return createOrganizationAuthorization(actor, await resolveAuthorizedHrScope(actor, resolvedScope));
   }
 
-  async function getOrganizationResponsibilityAuthorization(
+  function createOrganizationResponsibilityAuthorization(
     actor: AdminAuthorizationActor,
-    resolvedScope?: HrAdministrationScope | null,
-  ): Promise<AdminOrganizationResponsibilityAuthorization> {
+    scope: HrAdministrationScope | null,
+  ): AdminOrganizationResponsibilityAuthorization {
     const denyMutation = (input: AdminOrganizationResponsibilityMutationDenial): never => {
       logMutationDenial(actor, {
         ...input,
@@ -433,7 +458,6 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
       if (input.reason === "RESOURCE_OUT_OF_SCOPE") throw new OrganizationResponsibilityAssignmentNotFoundError();
       throw new AuthzForbiddenError("无管理端操作权限");
     };
-    const scope = await resolveAuthorizedHrScope(actor, resolvedScope);
     if (scope === null) {
       return {
         kind: "full",
@@ -453,50 +477,40 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     };
   }
 
-  async function evaluateOperation(
-    input: { actor: AdminAuthorizationActor; operationId: AdminOperationId | string },
-    memoizeHrScope?: MemoizeHrScope,
-  ): Promise<
-    | {
-        decision: typeof allowedDecision;
-        authorization: AdminOperationAuthorization;
-      }
-    | {
-        decision: typeof actionNotGrantedDecision;
-        authorization: null;
-      }
-  > {
-    if (!Object.hasOwn(ADMIN_OPERATION_REGISTRY, input.operationId))
-      return { decision: actionNotGrantedDecision, authorization: null };
-    if (hasFullAdminCapability(input.actor)) {
-      return {
-        decision: allowedDecision,
-        authorization: { hrAdministrationScope: null },
-      };
-    }
-    if (!HR_ADMIN_OPERATION_IDS.has(input.operationId))
-      return { decision: actionNotGrantedDecision, authorization: null };
-    const loadScope = () => resolveActorHrScope(input.actor);
-    const scope = await (memoizeHrScope === undefined ? loadScope() : memoizeHrScope(loadScope));
-    return scope === null
-      ? { decision: actionNotGrantedDecision, authorization: null }
-      : {
-          decision: allowedDecision,
-          authorization: { hrAdministrationScope: scope },
-        };
-  }
-
-  async function decideOperation(input: {
-    actor: AdminAuthorizationActor;
-    operationId: AdminOperationId | string;
-  }): Promise<AdminAuthorizationDecision> {
-    return (await evaluateOperation(input)).decision;
-  }
-
-  async function getCapabilitySummary(
+  async function getOrganizationResponsibilityAuthorization(
     actor: AdminAuthorizationActor,
     resolvedScope?: HrAdministrationScope | null,
-  ): Promise<AdminCapabilitySummary> {
+  ): Promise<AdminOrganizationResponsibilityAuthorization> {
+    return createOrganizationResponsibilityAuthorization(actor, await resolveAuthorizedHrScope(actor, resolvedScope));
+  }
+
+  async function evaluateOperation(
+    actor: AdminAuthorizationActor,
+    operationId: AdminOperationId,
+    memoizeHrScope?: MemoizeHrScope,
+  ): Promise<AdminOperationAuthorization | null> {
+    if (hasFullAdminCapability(actor)) return { hrAdministrationScope: null };
+    if (!ADMIN_OPERATION_REGISTRY[operationId].allowHrAdmin) return null;
+    const loadScope = () => resolveActorHrScope(actor);
+    const scope = await (memoizeHrScope === undefined ? loadScope() : memoizeHrScope(loadScope));
+    return scope === null ? null : { hrAdministrationScope: scope };
+  }
+
+  async function decideOperation({
+    actor,
+    operationId,
+  }: {
+    actor: AdminAuthorizationActor;
+    operationId: string;
+  }): Promise<AdminAuthorizationDecision> {
+    if (!isAdminOperationId(operationId)) return actionNotGrantedDecision;
+    return (await evaluateOperation(actor, operationId)) === null ? actionNotGrantedDecision : allowedDecision;
+  }
+
+  function createCapabilitySummary(
+    actor: AdminAuthorizationActor,
+    scope: HrAdministrationScope | null,
+  ): AdminCapabilitySummary {
     if (hasFullAdminCapability(actor)) {
       return {
         visibleModules: [...ADMIN_MODULE_CODES],
@@ -515,7 +529,6 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
         },
       };
     }
-    const scope = resolvedScope === undefined ? await resolveActorHrScope(actor) : resolvedScope;
     const hasHrCapability = scope !== null;
     return {
       visibleModules: hasHrCapability
@@ -540,20 +553,75 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
     };
   }
 
-  async function assertOperationAllowed(input: AdminOperationAuthorizationInput, memoizeHrScope?: MemoizeHrScope) {
-    assertOperationInputAllowed(input);
-    const evaluation = await evaluateOperation(input, memoizeHrScope);
-    if (evaluation.authorization !== null) return evaluation.authorization;
+  async function getCapabilitySummary(
+    actor: AdminAuthorizationActor,
+    resolvedScope?: HrAdministrationScope | null,
+  ): Promise<AdminCapabilitySummary> {
+    const scope =
+      resolvedScope === undefined && !hasFullAdminCapability(actor)
+        ? await resolveActorHrScope(actor)
+        : (resolvedScope ?? null);
+    return createCapabilitySummary(actor, scope);
+  }
 
-    const operation = Object.hasOwn(ADMIN_OPERATION_REGISTRY, input.operationId)
-      ? ADMIN_OPERATION_REGISTRY[input.operationId as AdminOperationId]
-      : undefined;
-    if (operation?.type === "mutation") {
-      logMutationDenial(input.actor, {
-        operationId: input.operationId,
+  function createAuthorizedOperation(
+    actor: AdminAuthorizationActor,
+    operationId: AdminOperationId,
+    hrAdministrationScope: HrAdministrationScope | null,
+  ): AdminAuthorizedOperation {
+    const isFullAdmin = hrAdministrationScope === null;
+    function decideAuthorizedOperation(operationId: AdminOperationId): AdminAuthorizationDecision {
+      return isFullAdmin || (hrAdministrationScope !== null && ADMIN_OPERATION_REGISTRY[operationId].allowHrAdmin)
+        ? allowedDecision
+        : actionNotGrantedDecision;
+    }
+
+    return {
+      operationId,
+      isFullAdmin,
+      hrAdministrationScope,
+      user: () => createUserAuthorization(actor, hrAdministrationScope),
+      employment: () => createEmploymentAuthorization(actor, hrAdministrationScope),
+      organization: () => createOrganizationAuthorization(actor, hrAdministrationScope),
+      organizationResponsibility: () => createOrganizationResponsibilityAuthorization(actor, hrAdministrationScope),
+      capabilitySummary: () => createCapabilitySummary(actor, hrAdministrationScope),
+      decideOperation: decideAuthorizedOperation,
+      clientSsoAllowedActions: () => ({
+        save: decideAuthorizedOperation("admin.clientSso.save").allowed,
+        selectProtocol: decideAuthorizedOperation("admin.clientSso.selectProtocol").allowed,
+        setEnabled: decideAuthorizedOperation("admin.clientSso.setEnabled").allowed,
+        rotateSecret: decideAuthorizedOperation("admin.clientSso.rotateSecret").allowed,
+        readSecret: decideAuthorizedOperation("admin.clientSso.readSecret").allowed,
+      }),
+      clientAdmissionAllowedActions: () => ({
+        save: decideAuthorizedOperation("admin.clientAdmission.save").allowed,
+        preview: decideAuthorizedOperation("admin.clientAdmission.preview").allowed,
+        setEnabled: decideAuthorizedOperation("admin.clientAdmission.setEnabled").allowed,
+      }),
+      sessionManagementAllowedActions: () => ({
+        revoke: decideAuthorizedOperation("admin.sessionManagement.revokeSessions").allowed,
+      }),
+    };
+  }
+
+  async function assertOperationAllowed(
+    input: AdminOperationAuthorizationInput,
+    memoizeHrScope?: MemoizeHrScope,
+  ): Promise<AdminAuthorizedOperation> {
+    assertOperationInputAllowed(input);
+    const { actor, operationId } = input;
+    if (!isAdminOperationId(operationId)) throw new AuthzForbiddenError("无管理端操作权限");
+    const authorization = await evaluateOperation(actor, operationId, memoizeHrScope);
+    if (authorization !== null)
+      return createAuthorizedOperation(actor, operationId, authorization.hrAdministrationScope);
+
+    const operation = ADMIN_OPERATION_REGISTRY[operationId];
+    if (operation.type === "mutation") {
+      logMutationDenial(actor, {
+        operationId,
         resourceType: operation.resourceType,
         resourceIdentifier: operation.resourceIdentifier(input),
-        reason: evaluation.decision.reason,
+        reason: actionNotGrantedDecision.reason,
       });
     }
     throw new AuthzForbiddenError("无管理端操作权限");

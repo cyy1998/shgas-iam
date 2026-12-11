@@ -184,13 +184,6 @@ export function createAdminUserCommands<SessionEffect = never>(
     authorizationAction: "editProfile" | "changeStatus" = "editProfile",
   ) {
     const { customAttributes, ...profilePatch } = data;
-    if (customAttributes !== undefined && authorization?.kind === "scoped") {
-      authorization.denyMutation({
-        operationId: "admin.user.update",
-        resourceIdentifier: username,
-        reason: "ACTION_NOT_GRANTED",
-      });
-    }
     if (
       Object.keys(customAttributes ?? {}).length === 0 &&
       !Object.values(profilePatch).some((value) => value !== undefined)

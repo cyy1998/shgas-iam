@@ -17,6 +17,11 @@ export interface AdminEmploymentMutationDenial {
 
 interface AdminEmploymentAuthorizationBase {
   getAllowedActions: (facts: AdminEmploymentActionFacts) => AdminEmploymentAllowedActions;
+  isOrganizationInScope: (organizationId: number) => boolean;
+  getAllowedActionsForOrganization: (
+    organizationId: number,
+    facts: AdminEmploymentActionFacts,
+  ) => AdminEmploymentAllowedActions;
   denyMutation: (input: AdminEmploymentMutationDenial) => never;
 }
 
