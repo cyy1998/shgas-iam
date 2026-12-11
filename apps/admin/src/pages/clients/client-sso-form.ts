@@ -2,7 +2,6 @@ import type { ClientSsoDetail } from "@admin/services/client-sso";
 import {
   ClientSsoConfigSchema,
   ClientSsoProtocol,
-  type ClientSsoRefreshTokenConfig,
   getClientSsoTokenEndpointAuthMethod,
   isClientSsoPkceRequired,
   OidcClientType,
@@ -21,7 +20,9 @@ export type ClientSsoFormValues = {
   callbackEndpoints: string[];
   validRedirectUrls: string[];
   subjectClaims: string[];
-  refreshToken?: ClientSsoRefreshTokenConfig;
+  refreshTokenEnabled: boolean;
+  refreshTokenAccessTtlSeconds: number | null;
+  refreshTokenTtlSeconds: number | null;
 };
 
 export function readClientSsoForm(config: ClientSsoDetail["ssoConfig"]): Partial<ClientSsoFormValues> {
@@ -39,12 +40,24 @@ export function readClientSsoForm(config: ClientSsoDetail["ssoConfig"]): Partial
     callbackEndpoints: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackEndpoints : [],
     validRedirectUrls: config?.protocol === ClientSsoProtocol.CustomSso ? config.validRedirectUrls : [],
     subjectClaims: config?.protocol === ClientSsoProtocol.CustomSso ? config.subjectClaims : ["subjectIdentifier"],
-    refreshToken: config?.refreshToken,
+    refreshTokenEnabled: config?.refreshToken?.enabled === true,
+    refreshTokenAccessTtlSeconds: config?.refreshToken?.accessTokenTtlSeconds ?? null,
+    refreshTokenTtlSeconds: config?.refreshToken?.ttlSeconds ?? null,
   };
 }
 
 export function parseClientSsoForm(values: ClientSsoFormValues) {
-  const refreshTokenConfig = values.refreshToken === undefined ? {} : { refreshToken: values.refreshToken };
+  const refreshTokenConfig = values.refreshTokenEnabled
+    ? {
+        refreshToken: {
+          enabled: true as const,
+          ...(values.refreshTokenAccessTtlSeconds == null
+            ? {}
+            : { accessTokenTtlSeconds: values.refreshTokenAccessTtlSeconds }),
+          ...(values.refreshTokenTtlSeconds == null ? {} : { ttlSeconds: values.refreshTokenTtlSeconds }),
+        },
+      }
+    : {};
   return ClientSsoConfigSchema.safeParse(
     values.protocol === ClientSsoProtocol.Oidc
       ? {
