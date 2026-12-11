@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { ADMIN_OPERATION_REGISTRY } from "@backend/directory/authorization/admin";
 import { createAdminApiRouteComposition } from "@backend/surfaces/admin/bootstrap";
 import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/lib/admin-trpc-operation.surface";
+import { testAdminAuthorizationPolicy } from "@backend/surfaces/admin/testing/admin-authorization";
 
 function createProductionMountedSurfaces() {
   return createAdminApiRouteComposition({
     auditService: {},
+    authorizationPolicy: testAdminAuthorizationPolicy,
     runtime: { random: {} },
     services: {
       client: {},

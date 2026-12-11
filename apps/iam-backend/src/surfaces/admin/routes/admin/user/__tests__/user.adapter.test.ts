@@ -1,11 +1,13 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { type CreateUserAdapterDeps, createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
+import { createTestAdminCallerContext } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { EmploymentStatus, OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { Context, Hono } from "hono";
+import { Hono } from "hono";
 import { addTestAdminAuthorizationMiddleware } from "../../../../testing/admin-authorization";
 
 const createdAt = new Date("2026-01-01T00:00:00.000Z");
@@ -22,12 +24,11 @@ function createContext(
     hrAdministrationScopeResolver: { resolveForActor },
     logger: { warn },
   });
-  const hono = new Context(new Request("http://localhost"));
-  hono.set("adminAuthorizationPolicy", policy);
-  hono.set("userId", 7);
-  hono.set("username", "operator");
-  hono.set("userDetailDto", { roles });
-  return hono;
+  return createTestAdminCallerContext({
+    roles,
+    actor: { userId: 7, username: "operator" },
+    authorizationPolicy: policy,
+  });
 }
 
 function userDetail(employments: ReturnType<typeof employment>[]) {
@@ -118,7 +119,7 @@ describe("admin User adapter authorization projection", () => {
     });
 
     const result = await adapter.userAdminRouter
-      .createCaller({ hono: createContext(["iam:hr-admin"], resolveForActor) })
+      .createCaller(createContext(["iam:hr-admin"], resolveForActor))
       .detail({ username: "target" });
 
     expect(result.employments.map((item) => item.managementPath)).toEqual(["/employments?employmentId=1", null, null]);
@@ -142,10 +143,10 @@ describe("admin User adapter authorization projection", () => {
   test.each([true, false])("preserves changed=%s for User status and deletion", async (changed) => {
     const outcome = { changed, result: null };
     const adapter = fixture({ updateUserStatus: async () => outcome, deleteUser: async () => outcome });
-    const app = new Hono();
+    const app = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(app);
     mountAdminRpc(app, { user: adapter.userAdminRouter });
-    const caller = adapter.userAdminRouter.createCaller({ hono: createContext(["iam:admin"]) });
+    const caller = adapter.userAdminRouter.createCaller(createContext(["iam:admin"]));
     expect(await caller.updateStatus({ username: "target", status: UserStatus.Pause })).toEqual(outcome);
     expect(await caller.delete({ username: "target" })).toEqual(outcome);
     const status = await requestAdminMutation(app, "admin.user.updateStatus", {
@@ -173,7 +174,7 @@ describe("admin User adapter authorization projection", () => {
     });
     const failure = await captureRejection(
       adapter.userAdminRouter
-        .createCaller({ hono: createContext(["iam:hr-admin"], undefined, warn) })
+        .createCaller(createContext(["iam:hr-admin"], undefined, warn))
         .updateStatus({ username: "target", status: UserStatus.Disable }),
     );
 
@@ -189,20 +190,32 @@ describe("admin User adapter authorization projection", () => {
     );
   });
 
-  test("rechecks the HR profile allowlist when operation authorization is cached", async () => {
+  test("validates each HR update in a batch even when sharing the request scope", async () => {
     const updateUser = mock(async (..._args: unknown[]) => ({ changed: true, result: null }));
     const adapter = fixture({ updateUser });
-    const caller = adapter.userAdminRouter.createCaller({ hono: createContext(["iam:hr-admin"]) });
+    const resolveForActor = mock(async () => ({ rootOrganizationIds: [10], organizationIds: [10] }));
+    const authorizationPolicy = createAdminAuthorizationPolicy({
+      hrAdministrationScopeResolver: { resolveForActor },
+      logger: { warn: mock() },
+    });
+    const app = new Hono<AdminBindings>();
+    addTestAdminAuthorizationMiddleware(app, { roles: ["iam:hr-admin"] });
+    mountAdminRpc(app, { user: adapter.userAdminRouter }, { authorizationPolicy });
 
-    await caller.update({ username: "target", data: { name: "Allowed" } });
-    const failure = await captureRejection(
-      caller.update({
-        username: "target",
-        data: { status: UserStatus.Pause },
-      } as never),
-    );
-
-    expect(failure).toMatchObject({ code: "FORBIDDEN" });
+    const response = await app.request("/rpc/admin.user.update,admin.user.update?batch=1", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        0: { username: "target", data: { name: "Allowed" } },
+        1: { username: "target", data: { status: UserStatus.Pause } },
+      }),
+    });
+    expect(response.status).toBe(207);
+    expect(await response.json()).toMatchObject([
+      { result: { data: { changed: true, result: null } } },
+      { error: { data: { code: "FORBIDDEN" } } },
+    ]);
+    expect(resolveForActor).toHaveBeenCalledTimes(1);
     expect(updateUser).toHaveBeenCalledTimes(1);
   });
 });

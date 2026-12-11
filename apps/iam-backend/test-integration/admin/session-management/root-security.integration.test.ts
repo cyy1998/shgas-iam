@@ -38,7 +38,6 @@ import { seedClient, seedEmployment, seedUser, useDrizzlePostgresTestHarness } f
 import { seedOrganization, seedPosition, seedRole } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
-import type { TierMiddleware } from "@backend/platform/http/core/define-config";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
@@ -51,6 +50,7 @@ import {
   createRootSecurityComposition,
 } from "@backend/surfaces/admin/bootstrap";
 import { router } from "@backend/surfaces/admin/lib/trpc";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
 import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
 import {
@@ -59,7 +59,10 @@ import {
 } from "@backend/surfaces/admin/routes/admin/session-management/session-management.schema";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
-import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
+import {
+  addTestAdminAuthorizationMiddleware,
+  testAdminAuthorizationPolicy,
+} from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
   readAdminError,
@@ -85,7 +88,7 @@ import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import pino from "pino";
 
 const getPg = useDrizzlePostgresTestHarness();
@@ -277,20 +280,22 @@ async function withFixture(
 }
 
 function createSessionManagementTestApp(f: Awaited<ReturnType<typeof fixture>>, omitPrincipalSession = false) {
-  const middlewares: TierMiddleware[] = [f.authentication.adminAuthenticationHandler];
+  const middlewares: MiddlewareHandler<AdminBindings>[] = [f.authentication.adminAuthenticationHandler];
   if (omitPrincipalSession) {
     middlewares.push(async (c, next) => {
-      c.set("principalSessionId", undefined);
+      const actor = c.var.adminActor;
+      if (actor) c.set("adminActor", { ...actor, principalSessionId: null });
       await next();
     });
   }
 
-  const authorizedRoutes = createRouter();
-  addTestAdminAuthorizationMiddleware(authorizedRoutes);
+  const authorizedRoutes = createRouter<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(authorizedRoutes, { roles: ["iam:admin"] });
   authorizedRoutes.route(
     "/",
     createTrpcRoute(
       router({ admin: router({ sessionManagement: f.sessionManagementAdapter.sessionManagementAdminRouter }) }),
+      { authorizationPolicy: testAdminAuthorizationPolicy },
     ),
   );
   return createApp(appConfig, {
@@ -319,10 +324,10 @@ function clientSsoManagement(
 }
 
 function authenticatedApp(f: RootSecurityFixture, roles = ["iam:admin"]) {
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   app.onError(createErrorHandler(f.logger));
   app.use("*", f.authentication.adminAuthenticationHandler);
-  addTestAdminAuthorizationMiddleware(app, roles);
+  addTestAdminAuthorizationMiddleware(app, { roles });
   return app;
 }
 
@@ -529,7 +534,7 @@ test("formal password reset delivers the password and session counts when sessio
 test("formal Admin authentication accepts candidate roots and preserves Cookie on unknown permission", async () => {
   await withFixture(async (f) => {
     const root = await f.create();
-    const app = new Hono();
+    const app = new Hono<AdminBindings>();
     app.onError(createErrorHandler(f.logger));
     app.use("/protected", f.authentication.adminAuthenticationHandler);
     app.get("/protected", (c) => c.json({ allowed: true }));

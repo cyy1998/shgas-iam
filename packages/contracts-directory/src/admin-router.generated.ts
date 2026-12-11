@@ -698,8 +698,8 @@ type Shape84 = { conditions: Shape85; pageNum?: undefined | number; pageSize?: u
 type Shape89 = {
   id: number;
   posCode: string;
-  status: PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   description: null | string;
+  status: PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -715,8 +715,8 @@ type Shape90 = { posCode: string };
 type Shape91 = {
   id: number;
   posCode: string;
-  status: PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   description: null | string;
+  status: PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -739,8 +739,8 @@ type Shape94 = {
   customAttributes?: undefined | Shape51;
   id: number;
   posCode: string;
-  status: PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   description: null | string;
+  status: PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -750,8 +750,8 @@ type Shape94 = {
 type Shape93 = { changed: false | true; result: Shape94 };
 
 type Shape96 = {
-  status?: undefined | PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   description?: undefined | null | string;
+  status?: undefined | PositionStatus.Enable | PositionStatus.Pause | PositionStatus.Disable;
   posCode?: undefined | string;
   posName?: undefined | string;
   customAttributes?: undefined | Shape53;
@@ -785,9 +785,9 @@ type Shape105 = {
 type Shape104 = {
   id: number;
   roleCode: string;
+  description: null | string;
   clientId: null | number;
   status: RoleStatus.Enable | RoleStatus.Pause | RoleStatus.Disable;
-  description: null | string;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -815,9 +815,9 @@ type Shape108 = {
 type Shape107 = {
   id: number;
   roleCode: string;
+  description: null | string;
   clientId: null | number;
   status: RoleStatus.Enable | RoleStatus.Pause | RoleStatus.Disable;
-  description: null | string;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -855,8 +855,8 @@ type Shape111 = { result: Shape107; changed: false | true };
 type Shape114 = { addRoleIds: Array<number>; removeRoleIds: Array<number> };
 
 type Shape113 = {
-  status?: undefined | RoleStatus.Enable | RoleStatus.Pause | RoleStatus.Disable;
   description?: undefined | null | string;
+  status?: undefined | RoleStatus.Enable | RoleStatus.Pause | RoleStatus.Disable;
   roleName?: undefined | string;
   inclusions?: undefined | Shape114;
 };
@@ -937,7 +937,7 @@ type Shape134 = {
 type Shape133 = {
   user: Shape134;
   cause: "too_many_login_failures";
-  triggerMethod: "unknown" | "mobile" | "password";
+  triggerMethod: "unknown" | "password" | "mobile";
   restrictedUntil: number;
   remainingSeconds: number;
 };
@@ -986,7 +986,7 @@ type Shape141 = {
 type Shape138 = {
   principalSessionId: string;
   user: Shape139;
-  authMethods: Array<"unknown" | "mobile" | "password" | "oa" | "wechat">;
+  authMethods: Array<"unknown" | "password" | "mobile" | "oa" | "wechat">;
   authTime: number;
   expiresAt: number;
   origin: null | Shape140;
@@ -1075,10 +1075,10 @@ type Shape158 = { conditions: Shape159; pageNum?: undefined | number; pageSize?:
 type Shape163 = {
   id: number;
   username: string;
+  name: string;
   status: UserStatus.Enable | UserStatus.Pause | UserStatus.Disable;
   createTime: Date;
   updateTime: Date;
-  name: string;
   isDelete: false | true;
   orderNum: number;
   mobile: null | string;
@@ -1148,8 +1148,8 @@ type Shape168 = {
   userId: number;
   startTime: null | string;
   endTime: null | string;
-  status: EmploymentStatus.Enable | EmploymentStatus.Pause | EmploymentStatus.Disable | EmploymentStatus.Pending;
   description: null | string;
+  status: EmploymentStatus.Enable | EmploymentStatus.Pause | EmploymentStatus.Disable | EmploymentStatus.Pending;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -1170,10 +1170,10 @@ type Shape174 = { id: number; maskedOpenId: string; createTime: Date };
 type Shape165 = {
   id: number;
   username: string;
+  name: string;
   status: UserStatus.Enable | UserStatus.Pause | UserStatus.Disable;
   createTime: Date;
   updateTime: Date;
-  name: string;
   isDelete: false | true;
   orderNum: number;
   mobile: null | string;
@@ -1266,8 +1266,8 @@ type Shape192 = {
   userId: number;
   startTime: null | string;
   endTime: null | string;
-  status: EmploymentStatus.Enable | EmploymentStatus.Pause | EmploymentStatus.Disable | EmploymentStatus.Pending;
   description: null | string;
+  status: EmploymentStatus.Enable | EmploymentStatus.Pause | EmploymentStatus.Disable | EmploymentStatus.Pending;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -1289,8 +1289,8 @@ type Shape194 = {
   userId: number;
   startTime: null | string;
   endTime: null | string;
-  status: EmploymentStatus.Enable | EmploymentStatus.Pause | EmploymentStatus.Disable | EmploymentStatus.Pending;
   description: null | string;
+  status: EmploymentStatus.Enable | EmploymentStatus.Pause | EmploymentStatus.Disable | EmploymentStatus.Pending;
   createTime: Date;
   updateTime: Date;
   isDelete: false | true;
@@ -1430,8 +1430,8 @@ type Shape216 = {
 type Shape217 = { changed: false | true; result: Shape211 };
 
 type Shape219 = {
-  status?: undefined | ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   description?: undefined | null | string;
+  status?: undefined | ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   clientName?: undefined | string;
   clientSecret?: undefined | string;
   url?: undefined | null | string;
@@ -1454,13 +1454,13 @@ type Shape226 = { field: "username"; op: "eq"; value: string };
 
 type Shape227 = { field: "username"; op: "in"; value: Array<string> };
 
-type Shape228 = { field: "status"; op: "eq"; value: UserStatus.Enable | UserStatus.Pause | UserStatus.Disable };
+type Shape228 = { field: "name"; op: "eq"; value: string };
 
-type Shape229 = { field: "status"; op: "in"; value: Array<UserStatus.Enable | UserStatus.Pause | UserStatus.Disable> };
+type Shape229 = { field: "name"; op: "in"; value: Array<string> };
 
-type Shape230 = { field: "name"; op: "eq"; value: string };
+type Shape230 = { field: "status"; op: "eq"; value: UserStatus.Enable | UserStatus.Pause | UserStatus.Disable };
 
-type Shape231 = { field: "name"; op: "in"; value: Array<string> };
+type Shape231 = { field: "status"; op: "in"; value: Array<UserStatus.Enable | UserStatus.Pause | UserStatus.Disable> };
 
 type Shape232 = { field: "subjectIdentifier"; op: "eq"; value: string };
 
@@ -1583,8 +1583,8 @@ type Shape264 = { field: "distanceToTarget"; op: "in"; value: Array<number> };
 
 type Shape267 = {
   not:
-    | Shape230
-    | Shape231
+    | Shape228
+    | Shape229
     | Shape257
     | Shape258
     | Shape259
@@ -1600,8 +1600,8 @@ type Shape267 = {
 
 type Shape266 = {
   or: Array<
-    | Shape230
-    | Shape231
+    | Shape228
+    | Shape229
     | Shape257
     | Shape258
     | Shape259
@@ -1618,8 +1618,8 @@ type Shape266 = {
 
 type Shape265 = {
   and: Array<
-    | Shape230
-    | Shape231
+    | Shape228
+    | Shape229
     | Shape257
     | Shape258
     | Shape259
@@ -1637,8 +1637,8 @@ type Shape265 = {
 type Shape256 = {
   path: "organization.path";
   where:
-    | Shape230
-    | Shape231
+    | Shape228
+    | Shape229
     | Shape257
     | Shape258
     | Shape259
@@ -1698,8 +1698,8 @@ type Shape279 = { field: "targetOrganization.name"; op: "in"; value: Array<strin
 type Shape281 = {
   path: "targetOrganization.path";
   where:
-    | Shape230
-    | Shape231
+    | Shape228
+    | Shape229
     | Shape257
     | Shape258
     | Shape259
@@ -2050,8 +2050,8 @@ type Shape305 = {
 };
 
 type Shape308 = {
-  status?: undefined | ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   description?: undefined | null | string;
+  status?: undefined | ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   url?: undefined | null | string;
   clientName?: undefined | string;
 };

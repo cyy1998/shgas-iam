@@ -52,13 +52,13 @@ function createTestApp(logger: ReturnType<typeof createMockLogger>["logger"], un
       throw unknownError;
     }),
   });
-  const app = new Hono();
+  const app = new Hono<{ Variables: { logger: typeof logger; requestId: string } }>();
   app.use("*", async (c, next) => {
-    c.set("logger" as never, logger as never);
-    c.set("requestId" as never, "req-trpc" as never);
+    c.set("logger", logger);
+    c.set("requestId", "req-trpc");
     await next();
   });
-  app.route("/rpc", createTrpcRoute(appRouter as never));
+  app.route("/rpc", createTrpcRoute(appRouter));
   return app;
 }
 

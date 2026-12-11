@@ -12,6 +12,7 @@ import {
   type RoleAssignmentResolver,
 } from "@backend/directory/assignment-resolution/role-assignment";
 import {
+  type AdminAuthorizationPolicy,
   createAdminAuthorizationPolicy,
   createHrAdministrationScopeResolver,
 } from "@backend/directory/authorization/admin";
@@ -97,7 +98,6 @@ import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connecti
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
 import { type AfterCommitLoggerPort, createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/lib/admin-trpc-operation.surface";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
 import {
   type CreateAdminRootAuthenticationHandlersDeps,
   createAdminRootAuthenticationHandlers,
@@ -221,6 +221,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
     const db = compositionDb;
     const routeComposition = createAdminApiRouteComposition({
       auditService,
+      authorizationPolicy,
       runtime,
       services,
       useCases,
@@ -229,10 +230,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
 
     const middlewares = {
       "./src/routes/trpc/_middleware.ts": {
-        default: createTrpcMiddlewares(
-          services.rootSecurity.authentication,
-          createAdminAuthorizationContextHandler(authorizationPolicy),
-        ),
+        default: createTrpcMiddlewares(services.rootSecurity.authentication),
       },
     };
     const app = createApp(appConfig, {
@@ -676,6 +674,7 @@ type AdminApiServices = ReturnType<typeof createAdminApiServices>;
 
 interface CreateAdminApiRoutesOptions {
   auditService: AdminAuditService;
+  authorizationPolicy: AdminAuthorizationPolicy;
   runtime: AdminApiRuntimePorts;
   services: AdminApiServices;
   useCases: AdminApiCommands;
@@ -683,7 +682,7 @@ interface CreateAdminApiRoutesOptions {
 }
 
 export function createAdminApiRouteComposition(options: CreateAdminApiRoutesOptions) {
-  const { auditService, runtime, services, useCases } = options;
+  const { auditService, authorizationPolicy, runtime, services, useCases } = options;
 
   const authorizationAdapter = createAdminAuthorizationAdapter();
   const delegationAdapter = createDelegationAdapter({ delegationService: services.delegation });
@@ -754,7 +753,7 @@ export function createAdminApiRouteComposition(options: CreateAdminApiRoutesOpti
 
   const routes: CreateAppOptions["routes"] = {
     "./src/routes/health/health.index.ts": { default: health },
-    "./src/routes/trpc/trpc.index.ts": { default: createTrpcRoute(appRouter) },
+    "./src/routes/trpc/trpc.index.ts": { default: createTrpcRoute(appRouter, { authorizationPolicy }) },
   };
 
   return {

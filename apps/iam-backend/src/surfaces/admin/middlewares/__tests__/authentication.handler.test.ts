@@ -10,7 +10,7 @@ import {
   SubjectAccessDisabledError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createAdminRootAuthenticationHandlers } from "@backend/surfaces/admin/middlewares/authentication.handler";
 import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/admin/authorization/authorization.adapter";
 import { mountAdminRpc, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
@@ -58,7 +58,7 @@ function createProtectedApp(options: {
       allowedClientCodes: options.allowedClientCodes ?? ["iam"],
     },
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   app.use("*", handlers.adminAuthenticationHandler);
   app.get("/rpc/admin.user.search", (c) => c.json({ ok: true }));
   app.onError((error, c) => {
@@ -282,19 +282,14 @@ function createPermittedApp(
     userService: { getUserDetailForPermittedAdmin: loadUser },
     config: { allowedClientCodes: ["iam"] },
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   app.use("*", handlers.adminAuthenticationHandler);
-  app.use(
-    "*",
-    createAdminAuthorizationContextHandler(
-      createAdminAuthorizationPolicy({
-        logger: { warn: mock() },
-        hrAdministrationScopeResolver: { resolveForActor: async () => null },
-      }),
-    ),
-  );
+  const authorizationPolicy = createAdminAuthorizationPolicy({
+    logger: { warn: mock() },
+    hrAdministrationScopeResolver: { resolveForActor: async () => null },
+  });
   const adapter = createAdminAuthorizationAdapter();
-  mountAdminRpc(app, { authorization: adapter.authorizationAdminRouter });
+  mountAdminRpc(app, { authorization: adapter.authorizationAdminRouter }, { authorizationPolicy });
   app.onError((error, c) => c.text(error.message, ("httpStatus" in error ? error.httpStatus : 500) as never));
   const request = () =>
     requestAdminQuery(

@@ -252,6 +252,32 @@ describe("Admin API authentication and request-time scope", () => {
     expect(dualDetail.res.status).toBe(200);
     expect(countMatching(dualDetail.sql, /with carrier_roots as materialized/iu)).toBe(0);
 
+    const batch = (orgCode: string, headers: Record<string, string>) => {
+      const query = new URLSearchParams({ batch: "1", input: JSON.stringify({ 0: {}, 1: { orgCode } }) });
+      return app.request(`/rpc/admin.authorization.capabilitySummary,admin.organization.detail?${query}`, { headers });
+    };
+    const batchedHr = await record(() => batch(child.orgCode, hrHeaders));
+    expect(batchedHr.res.status).toBe(200);
+    expect(await batchedHr.res.json()).toMatchObject([
+      {
+        result: {
+          data: { visibleModules: ["user", "organization", "organizationResponsibility", "position", "employment"] },
+        },
+      },
+      { result: { data: { orgCode: child.orgCode } } },
+    ]);
+    expect(countMatching(batchedHr.sql, /from "user" left join "employment"/iu)).toBe(1);
+    expect(countMatching(batchedHr.sql, /with recursive target_employments as materialized/iu)).toBe(1);
+    expect(countMatching(batchedHr.sql, /with carrier_roots as materialized/iu)).toBe(1);
+
+    const batchedFullAdmin = await record(() => batch(otherRoot.orgCode, dualHeaders));
+    expect(batchedFullAdmin.res.status).toBe(200);
+    expect(await batchedFullAdmin.res.json()).toMatchObject([
+      { result: { data: { visibleModules: expect.arrayContaining(["audit"]) } } },
+      { result: { data: { orgCode: otherRoot.orgCode } } },
+    ]);
+    expect(countMatching(batchedFullAdmin.sql, /with carrier_roots as materialized/iu)).toBe(0);
+
     // Full-admin role on a soft-deleted carrier org or missing depth-0 self-closure must NOT grant iam:admin.
     const fragileOrg = await seedOrganization(db, { orgCode: "reg-fragile" });
     const fragileAdmin = await seedUser(db, { username: "reg-fragile-admin" });
@@ -315,6 +341,12 @@ describe("Admin API authentication and request-time scope", () => {
     expect(
       (await requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders)).status,
     ).toBe(403);
+    const revokedBatch = await batch(child.orgCode, hrHeaders);
+    expect(revokedBatch.status).toBe(403);
+    expect(await revokedBatch.json()).toMatchObject([
+      { error: { data: { code: "FORBIDDEN" } } },
+      { error: { data: { code: "FORBIDDEN" } } },
+    ]);
   });
 });
 

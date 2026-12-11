@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { PositionStatus } from "@iam/contracts-core";
@@ -19,7 +20,7 @@ test("Position status preserves the no-op result", async () => {
       deletePosition: unexpectedTestCall,
     },
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   addTestAdminAuthorizationMiddleware(app);
   mountAdminRpc(app, { position: adapter.positionAdminRouter });
 

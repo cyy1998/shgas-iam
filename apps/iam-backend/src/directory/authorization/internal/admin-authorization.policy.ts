@@ -646,7 +646,6 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
   }
 
   return {
-    assertOperationInputAllowed,
     assertOperationAllowed,
     decideOperation,
     getCapabilitySummary,

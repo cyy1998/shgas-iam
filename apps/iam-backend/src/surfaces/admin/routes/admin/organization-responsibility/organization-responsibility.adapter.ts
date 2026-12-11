@@ -1,5 +1,7 @@
-import type { AdminOperationId } from "@backend/directory/authorization/admin";
-import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@backend/directory/authorization/admin";
+import {
+  ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS,
+  type AdminOperationId,
+} from "@backend/directory/authorization/admin";
 import type {
   CreateOrganizationResponsibilityAssignmentUseCase,
   ManageOrganizationResponsibilityAssignmentLifecycleUseCase,
@@ -14,14 +16,11 @@ import {
   OrganizationResponsibilityTypeSetEnabledDtoSchema,
   OrganizationResponsibilityTypeUpdateDtoSchema,
 } from "@backend/directory/organization-responsibility/admin";
-import type { AdminApiOperationContext } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { resolveAdminOrganizationResponsibilityAuthorizationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import type { OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType } from "@iam/contracts-directory";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_LIFECYCLE_COMMANDS } from "@iam/contracts-directory";
 import { z } from "zod";
@@ -34,10 +33,6 @@ export interface CreateOrganizationResponsibilityAdapterDeps {
 }
 
 export function createOrganizationResponsibilityAdapter(deps: CreateOrganizationResponsibilityAdapterDeps) {
-  async function resolveAuthorization(context: AdminApiOperationContext, operationId: AdminOperationId) {
-    return await resolveAdminOrganizationResponsibilityAuthorizationForContext(context.hono, operationId);
-  }
-
   const listTypes = defineAdminApiQueryOperation({
     operationId: "admin.organizationResponsibility.listTypes",
     input: z.strictObject({}),
@@ -48,19 +43,19 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
   const createType = defineAdminApiMutationOperation({
     operationId: "admin.organizationResponsibility.createType",
     input: OrganizationResponsibilityTypeCreateDtoSchema,
-    handler: (input, context) => deps.typeCommands.createType(input, resolveAdminAuditContext(context)),
+    handler: (input, { auditContext }) => deps.typeCommands.createType(input, auditContext),
   });
 
   const updateType = defineAdminApiMutationOperation({
     operationId: "admin.organizationResponsibility.updateType",
     input: OrganizationResponsibilityTypeUpdateDtoSchema,
-    handler: (input, context) => deps.typeCommands.updateType(input, resolveAdminAuditContext(context)),
+    handler: (input, { auditContext }) => deps.typeCommands.updateType(input, auditContext),
   });
 
   const setTypeEnabled = defineAdminApiMutationOperation({
     operationId: "admin.organizationResponsibility.setTypeEnabled",
     input: OrganizationResponsibilityTypeSetEnabledDtoSchema,
-    handler: (input, context) => deps.typeCommands.setTypeEnabled(input, resolveAdminAuditContext(context)),
+    handler: (input, { auditContext }) => deps.typeCommands.setTypeEnabled(input, auditContext),
   });
 
   const listAssignments = defineAdminApiQueryOperation({
@@ -69,22 +64,16 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
       orgCode: z.string(),
     }),
 
-    handler: async (input, context) =>
-      await deps.service.listAssignments(
-        input,
-        await resolveAuthorization(context, "admin.organizationResponsibility.listAssignments"),
-      ),
+    handler: async (input, { authorization }) =>
+      await deps.service.listAssignments(input, authorization.organizationResponsibility()),
   });
 
   const searchAssignments = defineAdminApiQueryOperation({
     operationId: "admin.organizationResponsibility.searchAssignments",
     input: OrganizationResponsibilityAssignmentSearchQuerySchema,
 
-    handler: async (input, context) =>
-      await deps.service.searchAssignments(
-        input,
-        await resolveAuthorization(context, "admin.organizationResponsibility.searchAssignments"),
-      ),
+    handler: async (input, { authorization }) =>
+      await deps.service.searchAssignments(input, authorization.organizationResponsibility()),
   });
 
   const detailAssignment = defineAdminApiQueryOperation({
@@ -94,11 +83,8 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
       id: z.number().int().positive(),
     }),
 
-    handler: async (input, context) =>
-      await deps.service.detailAssignment(
-        input,
-        await resolveAuthorization(context, "admin.organizationResponsibility.detailAssignment"),
-      ),
+    handler: async (input, { authorization }) =>
+      await deps.service.detailAssignment(input, authorization.organizationResponsibility()),
   });
 
   const createAssignment = defineAdminApiMutationOperation({
@@ -107,15 +93,15 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
       orgCode: z.string(),
     }),
 
-    handler: async ({ orgCode, ...input }, context) =>
+    handler: ({ orgCode, ...input }, { authorization, auditContext }) =>
       deps.createAssignment.execute(
         {
           ...input,
           targetOrganizationCode: orgCode,
         },
         {
-          auditContext: resolveAdminAuditContext(context),
-          authorization: await resolveAuthorization(context, "admin.organizationResponsibility.createAssignment"),
+          auditContext,
+          authorization: authorization.organizationResponsibility(),
         },
       ),
   });
@@ -128,12 +114,12 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
       operationId,
       input: z.strictObject({ id: z.number().int().positive() }),
 
-      handler: async (input, context) =>
+      handler: (input, { authorization, auditContext }) =>
         deps.manageAssignmentLifecycle.execute(
           { ...input, command },
           {
-            auditContext: resolveAdminAuditContext(context),
-            authorization: await resolveAuthorization(context, operationId),
+            auditContext,
+            authorization: authorization.organizationResponsibility(),
           },
         ),
     });

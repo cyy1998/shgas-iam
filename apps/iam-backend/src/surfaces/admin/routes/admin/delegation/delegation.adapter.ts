@@ -4,7 +4,7 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuditActor, getAdminAuditRequestContext } from "@backend/surfaces/admin/middlewares/audit-context";
+import { toAdminDelegationAuditOptions } from "@backend/surfaces/admin/middlewares/audit-context";
 import { DelegationSearchSchema, DelegationUpdateSchema } from "@iam/contracts-core/delegation";
 import { z } from "zod";
 import {
@@ -28,12 +28,8 @@ export function createDelegationAdapter(deps: { delegationService: DelegationSer
     operationId: "admin.delegation.create",
     input: AdminDelegationCreateSchema,
 
-    handler: async (input, { hono }) => {
-      const outcome = await deps.delegationService.create(input, scope, {
-        actionPrefix: "admin",
-        actor: getAdminAuditActor(hono),
-        requestContext: getAdminAuditRequestContext(hono),
-      });
+    handler: async (input, { auditContext }) => {
+      const outcome = await deps.delegationService.create(input, scope, toAdminDelegationAuditOptions(auditContext));
       return { ...outcome, result: toAdminDelegationVo(outcome.result) };
     },
   });
@@ -41,12 +37,8 @@ export function createDelegationAdapter(deps: { delegationService: DelegationSer
     operationId: "admin.delegation.update",
     input: z.object({ id: z.number().int().positive(), data: DelegationUpdateSchema }).strict(),
 
-    handler: async ({ id, data }, { hono }) => {
-      const outcome = await deps.delegationService.update(id, data, scope, {
-        actionPrefix: "admin",
-        actor: getAdminAuditActor(hono),
-        requestContext: getAdminAuditRequestContext(hono),
-      });
+    handler: async ({ id, data }, { auditContext }) => {
+      const outcome = await deps.delegationService.update(id, data, scope, toAdminDelegationAuditOptions(auditContext));
       return { changed: outcome.changed, result: null };
     },
   });

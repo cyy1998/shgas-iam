@@ -3,7 +3,7 @@ import { createAdminAuthorizationPolicy } from "@backend/directory/authorization
 import { OrganizationResponsibilityAssignmentNotOpenError } from "@backend/directory/domain/organization-responsibility";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
@@ -64,11 +64,14 @@ function fixture(roles = ["iam:hr-admin"], hrScope: typeof scope | null = scope)
     hrAdministrationScopeResolver: { resolveForActor: async () => hrScope },
     logger: { warn() {} },
   });
-  const app = new Hono();
-  addTestAdminAuthorizationMiddleware(app, roles, { userId: 7, username: "hr-reader" });
-  app.use("*", createAdminAuthorizationContextHandler(policy));
+  const app = new Hono<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(app, { roles, actor: { userId: 7, username: "hr-reader" } });
   app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
-  mountAdminRpc(app, { organizationResponsibility: adapter.organizationResponsibilityAdminRouter });
+  mountAdminRpc(
+    app,
+    { organizationResponsibility: adapter.organizationResponsibilityAdminRouter },
+    { authorizationPolicy: policy },
+  );
   const query = (procedure: string, input: object = {}) =>
     requestAdminQuery(app, `admin.organizationResponsibility.${procedure}`, input);
   const mutate = (procedure: string, input: object) =>

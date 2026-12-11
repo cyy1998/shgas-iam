@@ -1,32 +1,13 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { OrganizationHasEmploymentError } from "@backend/directory/domain/organization";
 import { UserHasOpenEmploymentError } from "@backend/directory/domain/user";
 import { PositionHasEmploymentError } from "@backend/directory/position/admin";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
+import { createTestAdminCallerContext } from "@backend/surfaces/admin/testing/admin-authorization";
 import { OrganizationStatus, PositionStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import type { Context } from "hono";
-import { getTestAdminAuthorizationValue } from "../../../testing/admin-authorization";
-
-function createCallerContext() {
-  const hono = {
-    get: mock((key: string) => {
-      const authorizationValue = getTestAdminAuthorizationValue(key);
-      if (authorizationValue !== undefined) return authorizationValue;
-      if (key === "userId") return 1001;
-      if (key === "username") return "admin";
-      return undefined;
-    }),
-    req: {
-      header: mock(() => undefined),
-      method: "PATCH",
-      path: "/admin/lifecycle",
-    },
-  } as unknown as Context;
-  return { hono };
-}
 
 describe("Open Employment parent lifecycle adapter conflicts", () => {
   test("returns a stable Position conflict that the Admin page can display", async () => {
@@ -37,7 +18,7 @@ describe("Open Employment parent lifecycle adapter conflicts", () => {
         },
       },
     } as any);
-    const caller = adapter.positionAdminRouter.createCaller(createCallerContext());
+    const caller = adapter.positionAdminRouter.createCaller(createTestAdminCallerContext());
 
     expect(
       await captureRejection(
@@ -60,7 +41,7 @@ describe("Open Employment parent lifecycle adapter conflicts", () => {
         },
       },
     } as any);
-    const caller = adapter.organizationAdminRouter.createCaller(createCallerContext());
+    const caller = adapter.organizationAdminRouter.createCaller(createTestAdminCallerContext());
 
     expect(
       await captureRejection(
@@ -84,7 +65,7 @@ describe("Open Employment parent lifecycle adapter conflicts", () => {
         },
       },
     } as any);
-    const caller = adapter.userAdminRouter.createCaller(createCallerContext());
+    const caller = adapter.userAdminRouter.createCaller(createTestAdminCallerContext());
 
     expect(await captureRejection(caller.delete({ username: "zhangsan" }))).toMatchObject({
       code: "CONFLICT",

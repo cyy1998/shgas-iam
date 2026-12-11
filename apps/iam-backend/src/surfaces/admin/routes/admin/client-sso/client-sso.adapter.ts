@@ -12,8 +12,6 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 
 const ClientSsoSecretSchema = ClientCredentialValueSchema.nullable();
 
@@ -23,67 +21,49 @@ export function createClientSsoAdapter(service: ClientSsoService) {
     operationId: "admin.clientSso.detail",
     input: target,
 
-    handler: async ({ clientCode }, { hono }) => {
-      const { policy, actor } = getAdminAuthorizationContext(hono);
-      const [save, selectProtocol, setEnabled, rotateSecret, readSecret] = await Promise.all([
-        policy.decideOperation({ actor, operationId: "admin.clientSso.save" }),
-        policy.decideOperation({ actor, operationId: "admin.clientSso.selectProtocol" }),
-        policy.decideOperation({ actor, operationId: "admin.clientSso.setEnabled" }),
-        policy.decideOperation({ actor, operationId: "admin.clientSso.rotateSecret" }),
-        policy.decideOperation({ actor, operationId: "admin.clientSso.readSecret" }),
-      ]);
-      return ClientSsoDetailSchema.parse({
+    handler: async ({ clientCode }, { authorization }) =>
+      ClientSsoDetailSchema.parse({
         ...(await service.detail(clientCode)),
-        allowedActions: {
-          save: save.allowed,
-          selectProtocol: selectProtocol.allowed,
-          setEnabled: setEnabled.allowed,
-          rotateSecret: rotateSecret.allowed,
-          readSecret: readSecret.allowed,
-        },
-      });
-    },
+        allowedActions: authorization.clientSsoAllowedActions(),
+      }),
   });
   const deleteClient = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.delete",
     input: target,
 
-    handler: ({ clientCode }, { hono }) => service.deleteClient(clientCode, getAdminAuditContext(hono)),
+    handler: ({ clientCode }, { auditContext }) => service.deleteClient(clientCode, auditContext),
   });
   const save = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.save",
     input: target.extend({ data: ClientSsoSaveSchema }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) => service.save(clientCode, data, getAdminAuditContext(hono)),
+    handler: ({ clientCode, data }, { auditContext }) => service.save(clientCode, data, auditContext),
   });
   const selectProtocol = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.selectProtocol",
     input: target.extend({ data: ClientSsoSelectSchema }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) =>
-      service.selectProtocol(clientCode, data.config, getAdminAuditContext(hono)),
+    handler: ({ clientCode, data }, { auditContext }) => service.selectProtocol(clientCode, data.config, auditContext),
   });
   const setEnabled = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.setEnabled",
     input: target.extend({ data: ClientSsoEnabledSchema }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) =>
-      service.setEnabled(clientCode, data.enabled, getAdminAuditContext(hono)),
+    handler: ({ clientCode, data }, { auditContext }) => service.setEnabled(clientCode, data.enabled, auditContext),
   });
   const rotateSecret = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.rotateSecret",
     input: target,
 
-    handler: ({ clientCode }, { hono }) => service.rotateSecret(clientCode, getAdminAuditContext(hono)),
+    handler: ({ clientCode }, { auditContext }) => service.rotateSecret(clientCode, auditContext),
   });
   const readSecret = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.readSecret",
     input: target,
+    noStore: true,
 
-    handler: async ({ clientCode }, { hono }) => {
-      hono.header("Cache-Control", "no-store");
-      return ClientSsoSecretSchema.parse(await service.readSecret(clientCode, getAdminAuditContext(hono)));
-    },
+    handler: async ({ clientCode }, { auditContext }) =>
+      ClientSsoSecretSchema.parse(await service.readSecret(clientCode, auditContext)),
   });
   const trpc = router({
     delete: deleteClient.toTRPC(),

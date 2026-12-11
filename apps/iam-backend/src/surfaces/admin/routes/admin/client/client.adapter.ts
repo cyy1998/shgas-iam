@@ -10,7 +10,6 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { z } from "zod";
 
 export interface CreateClientAdapterDeps {
@@ -36,7 +35,7 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
     operationId: "admin.client.create",
     input: ClientCreateDtoSchema,
 
-    handler: (input, context) => deps.clientService.createClient(input, getAdminAuditContext(context?.hono)),
+    handler: (input, { auditContext }) => deps.clientService.createClient(input, auditContext),
   });
 
   const updateClient = defineAdminApiMutationOperation({
@@ -46,8 +45,8 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
       data: ClientUpdateDtoSchema,
     }),
 
-    handler: ({ clientCode, data }, context) =>
-      deps.clientService.updateClient(clientCode, data, getAdminAuditContext(context?.hono)),
+    handler: ({ clientCode, data }, { auditContext }) =>
+      deps.clientService.updateClient(clientCode, data, auditContext),
   });
 
   const updateClientStatus = defineAdminApiMutationOperation({
@@ -57,16 +56,15 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
       status: ClientStatusUpdateDtoSchema.shape.status,
     }),
 
-    handler: ({ clientCode, status }, context) =>
-      deps.clientService.updateClientStatus(clientCode, status, getAdminAuditContext(context?.hono)),
+    handler: ({ clientCode, status }, { auditContext }) =>
+      deps.clientService.updateClientStatus(clientCode, status, auditContext),
   });
 
   const deleteClient = defineAdminApiMutationOperation({
     operationId: "admin.client.delete",
     input: z.object({ clientCode: z.string() }),
 
-    handler: ({ clientCode }, context) =>
-      deps.clientService.deleteClient(clientCode, getAdminAuditContext(context?.hono)),
+    handler: ({ clientCode }, { auditContext }) => deps.clientService.deleteClient(clientCode, auditContext),
   });
 
   const clientAdminRouter = router({

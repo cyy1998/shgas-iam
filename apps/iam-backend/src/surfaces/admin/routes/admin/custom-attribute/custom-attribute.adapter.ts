@@ -13,7 +13,6 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 
 export function createCustomAttributeAdapter(
   service: CustomAttributeDefinitionCommands & CustomAttributeDefinitionQueries,
@@ -28,19 +27,19 @@ export function createCustomAttributeAdapter(
     operationId: "admin.customAttribute.create",
     input: DefinitionCreateInputSchema,
 
-    handler: (input, { hono }) => service.create(input, getAdminAuditContext(hono)),
+    handler: (input, { auditContext }) => service.create(input, auditContext),
   });
   const update = defineAdminApiMutationOperation({
     operationId: "admin.customAttribute.update",
     input: DefinitionUpdateInputSchema,
 
-    handler: (input, { hono }) => service.update(input, getAdminAuditContext(hono)),
+    handler: (input, { auditContext }) => service.update(input, auditContext),
   });
   const setEnabled = defineAdminApiMutationOperation({
     operationId: "admin.customAttribute.setEnabled",
     input: DefinitionSetEnabledInputSchema,
 
-    handler: (input, { hono }) => service.setEnabled(input, getAdminAuditContext(hono)),
+    handler: (input, { auditContext }) => service.setEnabled(input, auditContext),
   });
 
   return {

@@ -1,10 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
 import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
+import { createTestAdminCallerContext } from "@backend/surfaces/admin/testing/admin-authorization";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import type { Context } from "hono";
 
 function createContext(roles: string[] = ["iam:hr-admin"]) {
   const policy = createAdminAuthorizationPolicy({
@@ -16,18 +16,11 @@ function createContext(roles: string[] = ["iam:hr-admin"]) {
     },
     logger: { warn: mock() },
   });
-  return {
-    req: {
-      header: () => undefined,
-    },
-    get(key: string) {
-      if (key === "adminAuthorizationPolicy") return policy;
-      if (key === "userId") return 7;
-      if (key === "username") return "operator";
-      if (key === "userDetailDto") return { roles };
-      return undefined;
-    },
-  } as unknown as Context;
+  return createTestAdminCallerContext({
+    roles,
+    actor: { userId: 7, username: "operator" },
+    authorizationPolicy: policy,
+  });
 }
 
 describe("admin Organization adapter", () => {
@@ -55,7 +48,7 @@ describe("admin Organization adapter", () => {
       deleteOrganization: mock(async () => true),
     };
     const adapter = createOrganizationAdapter({ organizationService: service } as never);
-    const caller = adapter.organizationAdminRouter.createCaller({ hono: createContext() });
+    const caller = adapter.organizationAdminRouter.createCaller(createContext());
     const searchInput = {
       conditions: { fuzzyConditions: {}, exactConditions: {} },
       pageNum: 1,
@@ -115,7 +108,7 @@ describe("admin Organization adapter", () => {
     const adapter = createOrganizationAdapter({
       organizationService: { updateOrganization },
     } as never);
-    const caller = adapter.organizationAdminRouter.createCaller({ hono: createContext() });
+    const caller = adapter.organizationAdminRouter.createCaller(createContext());
 
     const failure = await captureRejection(
       caller.update({
