@@ -14,7 +14,12 @@ import { ClientCodeSchema } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { createCustomSsoUnavailableResponse } from "./custom-sso-retryable.openapi";
 import { CustomSsoSubjectProjectionSchema } from "./custom-sso-subject.schema";
-import { LoginPageGuardResultSchema, SSOMetaInfoSchema, SsoTokenResultSchema } from "./sso.schema";
+import {
+  LoginPageGuardResultSchema,
+  SSOMetaInfoSchema,
+  SsoTokenRefreshResultSchema,
+  SsoTokenResultSchema,
+} from "./sso.schema";
 import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "./sso.security";
 
 const routePrefix = "";
@@ -81,6 +86,37 @@ export const token = createRoute({
       "限流或兑换服务暂时不可用；放弃旧 Code，等待后重新授权，不重放 token 请求",
       "开始新授权前等待的秒数，不表示重试旧 Code",
     ),
+  },
+});
+
+export const tokenRefresh = createRoute({
+  method: "post",
+  path: `${routePrefix}/token/refresh`,
+  tags,
+  security: [{ [CUSTOM_SSO_BASIC_SECURITY_SCHEME]: [] }],
+  request: {
+    body: {
+      content: {
+        "application/x-www-form-urlencoded": {
+          schema: z.object({ refresh_token: z.string().min(1) }).strict(),
+        },
+      },
+      required: true,
+    },
+  },
+  responses: {
+    ...commonErrorResponses,
+    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(SsoTokenRefreshResultSchema), "刷新后的会话凭据"),
+    [HttpStatusCodes.TOO_MANY_REQUESTS]: {
+      ...jsonContent(
+        StandardErrorResponseSchema.extend({ code: z.literal(AuthErrorCode.SsoClientAuthRateLimited) }),
+        "该 Client Code 与来源 IP 的客户端认证失败次数达到上限。Refresh Token 尚未消费。",
+      ),
+      headers: {
+        "Retry-After": { description: "可重试前等待的秒数", schema: { type: "integer", minimum: 1 } },
+      },
+    },
+    [HttpStatusCodes.SERVICE_UNAVAILABLE]: createCustomSsoUnavailableResponse("刷新服务暂时不可用"),
   },
 });
 

@@ -30,6 +30,7 @@ export interface SsoEndpointsOptions {
     authorizationEndpoint: string;
     logoutEndpoint: string;
     thirdPartyOAEndpoint: string;
+    tokenRefreshEndpoint?: string;
     ssoOrigin: string;
   };
 }
@@ -45,6 +46,9 @@ export function createSsoEndpointsHandler({ config }: SsoEndpointsOptions) {
         authorizationEndpoint: joinOriginPath(config.ssoOrigin, config.authorizationEndpoint),
         logoutEndpoint: joinOriginPath(config.ssoOrigin, config.logoutEndpoint),
         thirdPartyOAEndpoint: joinOriginPath(config.ssoOrigin, config.thirdPartyOAEndpoint),
+        ...(config.tokenRefreshEndpoint === undefined
+          ? {}
+          : { tokenRefreshEndpoint: joinOriginPath(config.ssoOrigin, config.tokenRefreshEndpoint) }),
       }),
       HttpStatusCodes.OK,
     );

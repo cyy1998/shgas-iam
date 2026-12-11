@@ -17,6 +17,10 @@ export {
   type CustomSsoExchangeResult,
   type CustomSsoOperations,
   type CustomSsoOperationsOptions,
+  type CustomSsoRefreshEffect,
+  CustomSsoRefreshFailure,
+  type CustomSsoRefreshOutcome,
+  type CustomSsoRefreshResult,
   createCustomSsoOperations,
 } from "./protocol/operations";
 export { CustomSsoStateUnavailableError } from "./protocol/state-redis";

@@ -50,7 +50,7 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
       if (result !== "OK") throw new CustomSsoStateUnavailableError("corrupt");
     },
     async read(bearer: string) {
-      if (bearer.length > 4096 || !bearer) return null;
+      if (bearer.length > 4096 || !bearer || bearer.startsWith("cr_")) return null;
       const raw = await execute(GET_WITH_TIME_LUA, `${prefix}token:${tokenDigest(bearer)}`);
       try {
         const timedValue = parseRedisValueWithTime(raw);

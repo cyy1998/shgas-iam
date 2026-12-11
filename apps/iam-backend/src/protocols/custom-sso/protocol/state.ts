@@ -45,6 +45,7 @@ const codeTombstoneSchema = z
   .object({
     version: z.literal(1),
     tokenDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    refreshFamilyId: z.uuid().optional(),
     expiresAt: z.number().int().positive(),
   })
   .strict();
@@ -98,15 +99,23 @@ export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: stri
         if (kind === "code") return { kind, raw, now } as const;
         if (kind === "replayed") {
           const tombstone = codeTombstoneSchema.parse(JSON.parse(raw));
-          if (tombstone.expiresAt > now) return { kind, tokenDigest: tombstone.tokenDigest } as const;
+          if (tombstone.expiresAt > now) {
+            const { tokenDigest, refreshFamilyId } = tombstone;
+            return { kind, tokenDigest, ...(refreshFamilyId === undefined ? {} : { refreshFamilyId }) } as const;
+          }
         }
         return { kind: "missing" } as const;
       } catch {
         throw new CustomSsoStateUnavailableError("corrupt");
       }
     },
-    async saveCodeTombstone(record: CustomSsoCodeRecord, tokenDigest: string) {
-      const value = codeTombstoneSchema.parse({ version: 1, tokenDigest, expiresAt: record.expiresAt });
+    async saveCodeTombstone(record: CustomSsoCodeRecord, tokenDigest: string, refreshFamilyId?: string) {
+      const value = codeTombstoneSchema.parse({
+        version: 1,
+        tokenDigest,
+        refreshFamilyId,
+        expiresAt: record.expiresAt,
+      });
       const result = await execute(
         SAVE_CODE_TOMBSTONE_LUA,
         `${prefix}code-used:${codeDigest(record.clientCode, record)}`,
