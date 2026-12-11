@@ -1,6 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
-import { ADMIN_OPERATION_REGISTRY, createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
+import {
+  ADMIN_OPERATION_REGISTRY,
+  type AdminAuthorizedOperation,
+  createAdminAuthorizationPolicy,
+} from "@backend/directory/authorization/admin";
 import { OrganizationResponsibilityAssignmentNotFoundError } from "@backend/directory/domain/organization-responsibility";
+import { AuthzForbiddenError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import {
   EmploymentStatus,
@@ -190,7 +195,7 @@ describe("Admin Authorization Policy", () => {
     });
     expect(summary.collectionActions.user.create).toEqual(ungranted);
     expect(summary.collectionActions.organization.createRoot).toEqual(ungranted);
-    const allowedOperationIds = [
+    const allowedOperationIds = new Set<string>([
       "admin.authorization.capabilitySummary",
       "admin.user.search",
       "admin.user.detail",
@@ -226,23 +231,23 @@ describe("Admin Authorization Policy", () => {
       "admin.employment.setPrimary",
       "admin.employment.clearPrimary",
       "admin.employment.resignUser",
-    ] as const;
-    for (const operationId of allowedOperationIds) {
+    ]);
+    const operations = Object.entries(ADMIN_OPERATION_REGISTRY);
+    expect(operations.filter(([, operation]) => operation.allowHrAdmin === false)).toHaveLength(56);
+    expect(new Set(operations.filter(([, operation]) => operation.allowHrAdmin).map(([id]) => id))).toEqual(
+      allowedOperationIds,
+    );
+    expect(ADMIN_OPERATION_REGISTRY["admin.clientAdmission.preview"]).toMatchObject({
+      type: "query",
+      allowHrAdmin: false,
+    });
+    for (const [operationId] of operations) {
       expect(
         await policy.decideOperation({
           actor: actor(["iam:hr-admin"]),
           operationId,
         }),
-      ).toEqual(allowed);
-    }
-    for (const operationId of Object.keys(ADMIN_OPERATION_REGISTRY)) {
-      if (allowedOperationIds.includes(operationId as (typeof allowedOperationIds)[number])) continue;
-      expect(
-        await policy.decideOperation({
-          actor: actor(["iam:hr-admin"]),
-          operationId,
-        }),
-      ).toEqual(ungranted);
+      ).toEqual(allowedOperationIds.has(operationId) ? allowed : ungranted);
     }
   });
 
@@ -341,11 +346,12 @@ describe("Admin Authorization Policy", () => {
     }
   });
 
-  test("rejects every HR profile update field outside the four-field allowlist before input parsing", async () => {
+  test("rejects tRPC HR profile update fields outside the allowlist before resolving scope", async () => {
     const warn = mock();
+    const resolveForActor = mock(async () => hrScope);
     const policy = createAdminAuthorizationPolicy({
       logger: { warn },
-      hrAdministrationScopeResolver: { resolveForActor: async () => hrScope },
+      hrAdministrationScopeResolver: { resolveForActor },
     });
     const hrActor = actor(["iam:hr-admin"]);
 
@@ -357,40 +363,68 @@ describe("Admin Authorization Policy", () => {
         data: { name: "Target", mobile: null, userType: 1 },
       },
     });
-    const restAuthorization = await policy.assertOperationAllowed({
-      actor: hrActor,
-      operationId: "admin.user.update",
-      operationInput: {
-        params: { username: "target" },
-        query: {},
-        body: { name: "Target", mobile: null, userType: 1 },
-      },
-    });
-
     expect(trpcAuthorization.hrAdministrationScope).toEqual(hrScope);
-    expect(restAuthorization.hrAdministrationScope).toEqual(hrScope);
 
-    for (const operationInput of [
-      { username: "target", data: { status: UserStatus.Pause } },
-      { username: "target", data: { orderNum: 3 } },
-      { username: "target", data: { wxId: null } },
-      { username: "target", data: { unexpected: true } },
-      { params: { username: "target" }, query: {}, body: { status: UserStatus.Pause } },
-      { params: { username: "target" }, query: {}, body: { orderNum: 3 } },
-      { params: { username: "target" }, query: {}, body: { wxId: null } },
-      { params: { username: "target" }, query: {}, body: { unexpected: true } },
-    ]) {
+    const forbiddenPatches = [
+      { status: UserStatus.Pause },
+      { orderNum: 3 },
+      { wxId: null },
+      { unexpected: true },
+      { name: "Target", customAttributes: {} },
+    ];
+    for (const data of forbiddenPatches) {
       const failure = await captureRejection(
         policy.assertOperationAllowed({
           actor: hrActor,
           operationId: "admin.user.update",
-          operationInput,
+          operationInput: { username: "target", data },
         }),
       );
-      expect(failure).toMatchObject({ httpStatus: 403 });
+      expect(failure).toBeInstanceOf(AuthzForbiddenError);
     }
-    expect(warn).toHaveBeenCalledTimes(8);
+
+    const adminAuthorization = await policy.assertOperationAllowed({
+      actor: actor(["iam:admin"]),
+      operationId: "admin.user.update",
+      operationInput: { username: "target", data: { name: "Target", customAttributes: {} } },
+    });
+    expect(adminAuthorization.isFullAdmin).toBe(true);
+    expect(resolveForActor).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(forbiddenPatches.length);
+    expect(warn).toHaveBeenCalledWith(
+      {
+        event: SystemLogEvent.AdminAuthorizationDenied,
+        actor: { userId: 7, username: "operator" },
+        action: "admin.user.update",
+        resourceType: "user",
+        resourceIdentifier: "target",
+        reasonCode: "ACTION_NOT_GRANTED",
+      },
+      "admin mutation authorization denied",
+    );
   });
+
+  test.each([
+    { operationId: "admin.organization.create", operationInput: { orgCode: "ORG", customAttributes: {} } },
+    { operationId: "admin.organization.update", operationInput: { orgCode: "ORG", data: { customAttributes: {} } } },
+  ])(
+    "limits tRPC custom attribute writes to full administrators for $operationId",
+    async ({ operationId, operationInput }) => {
+      const policy = createPolicy(hrScope);
+
+      const failure = await captureRejection(
+        policy.assertOperationAllowed({ actor: actor(["iam:hr-admin"]), operationId, operationInput }),
+      );
+      expect(failure).toBeInstanceOf(AuthzForbiddenError);
+
+      const authorization = await policy.assertOperationAllowed({
+        actor: actor(["iam:admin"]),
+        operationId,
+        operationInput,
+      });
+      expect(authorization.isFullAdmin).toBe(true);
+    },
+  );
 
   for (const role of ["iam:hr-admin", "iam:admin"]) {
     test(`${role} only blocks Transfer for a disabled User's Open Employment`, async () => {
@@ -458,6 +492,100 @@ describe("Admin Authorization Policy", () => {
       organizationIds: [10, 11],
     });
     expect(resolveForActor).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    { roles: ["iam:hr-admin"], isFullAdmin: false, kind: "scoped", expectedScopeReads: 1 },
+    { roles: ["iam:admin", "iam:hr-admin"], isFullAdmin: true, kind: "full", expectedScopeReads: 0 },
+  ] as const)("projects synchronous operation authorization for a $kind administrator", async (input) => {
+    const resolveForActor = mock(async () => hrScope);
+    const warn = mock();
+    const policy = createAdminAuthorizationPolicy({
+      logger: { warn },
+      hrAdministrationScopeResolver: { resolveForActor },
+    });
+    const { isFullAdmin, kind, expectedScopeReads } = input;
+    const authorization: AdminAuthorizedOperation = await policy.assertOperationAllowed({
+      actor: actor([...input.roles]),
+      operationId: "admin.employment.detail",
+      operationInput: { id: 4 },
+    });
+    const expectedScope = isFullAdmin ? null : hrScope;
+
+    expect(authorization.operationId).toBe("admin.employment.detail");
+    expect(authorization.isFullAdmin).toBe(isFullAdmin);
+    expect(authorization.hrAdministrationScope).toEqual(expectedScope);
+    expect(authorization.user()).toMatchObject({ kind, organizationIds: expectedScope?.organizationIds ?? null });
+    expect(authorization.employment()).toMatchObject({
+      kind,
+      rootOrganizationIds: expectedScope?.rootOrganizationIds ?? null,
+      organizationIds: expectedScope?.organizationIds ?? null,
+    });
+    expect(authorization.organization()).toMatchObject({
+      kind,
+      rootOrganizationIds: expectedScope?.rootOrganizationIds ?? null,
+      organizationIds: expectedScope?.organizationIds ?? null,
+    });
+    expect(authorization.organizationResponsibility().readScope).toEqual(
+      isFullAdmin ? { kind: "full" } : { kind: "scoped", organizationIds: hrScope.organizationIds },
+    );
+    expect(authorization.capabilitySummary().visibleModules).toEqual(
+      isFullAdmin
+        ? [...ADMIN_MODULE_CODES]
+        : ["user", "organization", "organizationResponsibility", "position", "employment"],
+    );
+    expect(authorization.decideOperation("admin.employment.update")).toEqual(allowed);
+    expect(authorization.decideOperation("admin.clientAdmission.preview")).toEqual(isFullAdmin ? allowed : ungranted);
+    expect(authorization.clientSsoAllowedActions()).toEqual({
+      save: isFullAdmin,
+      selectProtocol: isFullAdmin,
+      setEnabled: isFullAdmin,
+      rotateSecret: isFullAdmin,
+      readSecret: isFullAdmin,
+    });
+    expect(authorization.clientAdmissionAllowedActions()).toEqual({
+      save: isFullAdmin,
+      preview: isFullAdmin,
+      setEnabled: isFullAdmin,
+    });
+    expect(authorization.sessionManagementAllowedActions()).toEqual({ revoke: isFullAdmin });
+    expect(resolveForActor).toHaveBeenCalledTimes(expectedScopeReads);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test("projects Employment actions for an Organization within the authorized scope", async () => {
+    const policy = createPolicy(hrScope);
+    const input = { operationId: "admin.employment.detail", operationInput: { id: 4 } } as const;
+    const scoped = (await policy.assertOperationAllowed({ ...input, actor: actor(["iam:hr-admin"]) })).employment();
+    const full = (await policy.assertOperationAllowed({ ...input, actor: actor(["iam:admin"]) })).employment();
+    const facts = { status: EmploymentStatus.Enable, userStatus: UserStatus.Enable, isPrimary: false };
+    const normalActions = {
+      editDescription: allowed,
+      editPeriod: allowed,
+      pause: allowed,
+      resume: wrongState,
+      end: allowed,
+      transfer: allowed,
+      setPrimary: allowed,
+      clearPrimary: wrongState,
+    };
+    const outsideScope = denied("RESOURCE_OUT_OF_SCOPE");
+
+    expect(scoped.isOrganizationInScope(11)).toBe(true);
+    expect(scoped.isOrganizationInScope(20)).toBe(false);
+    expect(scoped.getAllowedActionsForOrganization(11, facts)).toEqual(normalActions);
+    expect(scoped.getAllowedActionsForOrganization(20, facts)).toEqual({
+      editDescription: outsideScope,
+      editPeriod: outsideScope,
+      pause: outsideScope,
+      resume: outsideScope,
+      end: outsideScope,
+      transfer: outsideScope,
+      setPrimary: outsideScope,
+      clearPrimary: outsideScope,
+    });
+    expect(full.isOrganizationInScope(20)).toBe(true);
+    expect(full.getAllowedActionsForOrganization(20, facts)).toEqual(normalActions);
   });
 
   test("reuses a resolved HR scope for organization authorization and capability summary", async () => {
@@ -575,6 +703,27 @@ describe("Admin Authorization Policy", () => {
       "admin mutation authorization denied",
     );
     expect(JSON.stringify(warn.mock.calls)).not.toContain("scope");
+  });
+
+  test("denies the Client Admission preview query to HR without logging a mutation denial", async () => {
+    const warn = mock();
+    const resolveForActor = mock(async () => hrScope);
+    const policy = createAdminAuthorizationPolicy({
+      logger: { warn },
+      hrAdministrationScopeResolver: { resolveForActor },
+    });
+
+    const failure = await captureRejection(
+      policy.assertOperationAllowed({
+        actor: actor(["iam:hr-admin"]),
+        operationId: "admin.clientAdmission.preview",
+        operationInput: { clientCode: "client" },
+      }),
+    );
+
+    expect(failure).toBeInstanceOf(AuthzForbiddenError);
+    expect(warn).not.toHaveBeenCalled();
+    expect(resolveForActor).not.toHaveBeenCalled();
   });
 
   test.each([

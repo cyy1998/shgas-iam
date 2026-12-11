@@ -21,6 +21,7 @@ import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
 import { createClientAdmissionManagement, createClientSsoSnapshotManagement } from "@backend/surfaces/admin/bootstrap";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
@@ -109,7 +110,7 @@ test("Custom SSO configuration persists, rejects invalid changes, preserves cred
     const { db } = getPg();
     await seed(code);
     const candidate = snapshotManagement(scope);
-    const app = new Hono();
+    const app = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ ...logger, info() {} }));
     mountAdminRpc(app, { clientSso: createClientSsoAdapter(candidate.management).trpc });
@@ -297,7 +298,7 @@ test("Admin save returns 200 and records its PostgreSQL audit when Redis invalid
     });
     const redis = scope.clients.redis;
     const candidate = snapshotManagement(scope);
-    const app = new Hono();
+    const app = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ ...logger, info() {} }));
     mountAdminRpc(app, { clientSso: createClientSsoAdapter(candidate.management).trpc });
@@ -408,7 +409,7 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       logger,
       invalidation: { invalidateClient: createClientSnapshotInvalidation({ redis: scope.clients.redis }) },
     });
-    const admin = new Hono();
+    const admin = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(admin);
     admin.onError(createErrorHandler({ ...logger, info() {} }));
     mountAdminRpc(admin, { clientAdmission: createClientAdmissionAdapter(admission).trpc });

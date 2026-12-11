@@ -7,8 +7,6 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
 
@@ -32,32 +30,24 @@ export function createClientAdmissionAdapter(service: ClientAdmissionService<Use
     operationId: "admin.clientAdmission.detail",
     input: target,
 
-    handler: async ({ clientCode }, { hono }) => {
-      const { actor, policy: authorization } = getAdminAuthorizationContext(hono);
-      const [save, preview, setEnabled] = await Promise.all([
-        authorization.decideOperation({ actor, operationId: "admin.clientAdmission.save" }),
-        authorization.decideOperation({ actor, operationId: "admin.clientAdmission.preview" }),
-        authorization.decideOperation({ actor, operationId: "admin.clientAdmission.setEnabled" }),
-      ]);
-      return {
-        ...(await service.detail(clientCode)),
-        allowedActions: { save: save.allowed, preview: preview.allowed, setEnabled: setEnabled.allowed },
-      };
-    },
+    handler: async ({ clientCode }, { authorization }) => ({
+      ...(await service.detail(clientCode)),
+      allowedActions: authorization.clientAdmissionAllowedActions(),
+    }),
   });
   const save = defineAdminApiMutationOperation({
     operationId: "admin.clientAdmission.save",
     input: target.extend({ data: saveBody }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) =>
-      writePolicy(() => service.save(clientCode, data.filter, getAdminAuditContext(hono))),
+    handler: ({ clientCode, data }, { auditContext }) =>
+      writePolicy(() => service.save(clientCode, data.filter, auditContext)),
   });
   const setEnabled = defineAdminApiMutationOperation({
     operationId: "admin.clientAdmission.setEnabled",
     input: target.extend({ data: enabledBody }).strict(),
 
-    handler: ({ clientCode, data }, { hono }) =>
-      writePolicy(() => service.setEnabled(clientCode, data.enabled, getAdminAuditContext(hono))),
+    handler: ({ clientCode, data }, { auditContext }) =>
+      writePolicy(() => service.setEnabled(clientCode, data.enabled, auditContext)),
   });
   // Use a POST body for the expression and the selected user.
   const preview = defineAdminApiMutationOperation({

@@ -22,7 +22,7 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/admin/authorization/authorization.adapter";
 import { createOrganizationResponsibilityAdapter } from "@backend/surfaces/admin/routes/admin/organization-responsibility/organization-responsibility.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
@@ -72,13 +72,16 @@ function adminClient(hr?: Awaited<ReturnType<typeof seedHrActor>>) {
     typeCommands: commands,
     service: createOrganizationResponsibilityService({ repository: createOrganizationResponsibilityRepository(db) }),
   });
-  const app = new Hono();
-  addTestAdminAuthorizationMiddleware(app, hr?.roles ?? ["iam:admin"], hr);
-  if (hr) app.use("*", createAdminAuthorizationContextHandler(createTestAdminPolicy(db)));
-  mountAdminRpc(app, {
-    authorization: createAdminAuthorizationAdapter().authorizationAdminRouter,
-    organizationResponsibility: responsibility.organizationResponsibilityAdminRouter,
-  });
+  const app = new Hono<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(app, { roles: hr?.roles, actor: hr });
+  mountAdminRpc(
+    app,
+    {
+      authorization: createAdminAuthorizationAdapter().authorizationAdminRouter,
+      organizationResponsibility: responsibility.organizationResponsibilityAdminRouter,
+    },
+    { authorizationPolicy: hr ? createTestAdminPolicy(db) : undefined },
+  );
   const mutate = async (method: string, input: object) =>
     requestAdminMutation(app, `admin.organizationResponsibility.${method}`, input);
   return {

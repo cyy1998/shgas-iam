@@ -1,6 +1,8 @@
-import { getRequestId } from "@backend/platform/http/core/request-context";
+import type { AdminAuditContext } from "@backend/directory/admin/audit";
+import type { AdminAuthorizationPolicy, HrAdministrationScope } from "@backend/directory/authorization/admin";
 import { getInternalErrorMessage, VALIDATION_FAILURE_MESSAGE } from "@backend/platform/http/http";
 import { isApiRuntimeError } from "@backend/platform/runtime/errors";
+import type { AdminAuthenticatedActor } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { CommonErrorCode } from "@iam/contracts-core";
 import {
   BAD_REQUEST,
@@ -11,20 +13,21 @@ import {
   UNAUTHORIZED,
 } from "@iam/contracts-core/http";
 import { initTRPC, TRPCError } from "@trpc/server";
-import type { Context as HonoContext } from "hono";
 import { ZodError } from "zod";
 
 export interface TRPCAppContext {
-  hono: HonoContext;
-}
-
-export async function createTRPCContext(opts: { honoCtx: HonoContext }): Promise<TRPCAppContext> {
-  return { hono: opts.honoCtx };
+  readonly requestId?: string;
+  readonly actor?: AdminAuthenticatedActor;
+  readonly auditContext?: AdminAuditContext;
+  readonly authorizationPolicy?: AdminAuthorizationPolicy;
+  readonly memoizeHrScope?: (
+    loadScope: () => Promise<HrAdministrationScope | null>,
+  ) => Promise<HrAdministrationScope | null>;
 }
 
 const t = initTRPC.context<TRPCAppContext>().create({
   errorFormatter({ shape, error, ctx }) {
-    const requestId = ctx ? getRequestId(ctx.hono) : undefined;
+    const requestId = ctx?.requestId;
     const apiRuntimeErrorData = getApiRuntimeErrorFormatterData(error.cause);
     if (apiRuntimeErrorData) {
       if (apiRuntimeErrorData.serviceCode === CommonErrorCode.InternalError) {

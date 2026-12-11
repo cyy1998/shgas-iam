@@ -29,7 +29,7 @@ import {
 } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
@@ -90,19 +90,20 @@ function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
     ...createCustomAttributeDefinitionQueries(repositories.customAttribute),
     ...createCustomAttributeDefinitionCommands(uow),
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   app.onError(createErrorHandler(logger));
-  addTestAdminAuthorizationMiddleware(app, hrActor?.roles ?? ["iam:admin"], hrActor);
-  if (hrActor !== undefined) {
-    app.use("*", createAdminAuthorizationContextHandler(createTestAdminPolicy(getHarness().db)));
-  }
+  addTestAdminAuthorizationMiddleware(app, { roles: hrActor?.roles, actor: hrActor });
   const organizationAdapter = createOrganizationAdapter({ organizationService: organization });
   const positionAdapter = createPositionAdapter({ positionService: position });
-  mountAdminRpc(app, {
-    organization: organizationAdapter.organizationAdminRouter,
-    position: positionAdapter.positionAdminRouter,
-    customAttribute: definitions.trpc,
-  });
+  mountAdminRpc(
+    app,
+    {
+      organization: organizationAdapter.organizationAdminRouter,
+      position: positionAdapter.positionAdminRouter,
+      customAttribute: definitions.trpc,
+    },
+    { authorizationPolicy: hrActor ? createTestAdminPolicy(getHarness().db) : undefined },
+  );
   return app;
 }
 
@@ -110,11 +111,11 @@ function resourceInput(entityType: AttributeEntity, code: string) {
   return entityType === "organization" ? { orgCode: code } : { posCode: code };
 }
 
-function readResource(app: Hono, entityType: AttributeEntity, code: string) {
+function readResource(app: Pick<Hono, "request">, entityType: AttributeEntity, code: string) {
   return requestAdminQuery(app, `admin.${entityType}.detail`, resourceInput(entityType, code));
 }
 
-function updateResource(app: Hono, entityType: AttributeEntity, code: string, data: object) {
+function updateResource(app: Pick<Hono, "request">, entityType: AttributeEntity, code: string, data: object) {
   return requestAdminMutation(app, `admin.${entityType}.update`, { ...resourceInput(entityType, code), data });
 }
 
@@ -167,7 +168,11 @@ const entries = [
 
 type AttributeEntity = "organization" | "position";
 
-async function defineGrade(app: Hono, entityType: AttributeEntity, valueType: "text" | "number" = "text") {
+async function defineGrade(
+  app: Pick<Hono, "request">,
+  entityType: AttributeEntity,
+  valueType: "text" | "number" = "text",
+) {
   const response = await requestAdminMutation(app, "admin.customAttribute.create", {
     entityType,
     code: "grade",
@@ -177,7 +182,7 @@ async function defineGrade(app: Hono, entityType: AttributeEntity, valueType: "t
   expect(response.status).toBe(200);
 }
 
-async function setGradeEnabled(app: Hono, entityType: AttributeEntity, enabled: boolean) {
+async function setGradeEnabled(app: Pick<Hono, "request">, entityType: AttributeEntity, enabled: boolean) {
   const response = await requestAdminMutation(app, "admin.customAttribute.setEnabled", {
     entityType,
     code: "grade",

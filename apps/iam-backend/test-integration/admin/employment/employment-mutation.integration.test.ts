@@ -46,8 +46,12 @@ import { createErrorHandler } from "@backend/platform/http/middlewares/error-han
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createEmploymentAdapter } from "@backend/surfaces/admin/routes/admin/employment/employment.adapter";
-import { withTestFullOrganizationResponsibilityAuthorization } from "@backend/surfaces/admin/testing/admin-authorization";
+import {
+  addTestAdminAuthorizationMiddleware,
+  withTestFullOrganizationResponsibilityAuthorization,
+} from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
   readAdminError,
@@ -251,23 +255,13 @@ async function employmentApp(subject: ReturnType<typeof commands>, actorUserId: 
     managePrimaryEmployment: subject.primary,
     resignUser: subject.resign,
   });
-  const app = new Hono<{
-    Variables: {
-      adminAuthorizationPolicy: ReturnType<typeof createAdminAuthorizationPolicy>;
-      userId: number;
-      username: string;
-      userDetailDto: { roles: string[] };
-    };
-  }>();
-  app.use("*", async (context, next) => {
-    context.set("userId", scopedActor?.userId ?? actorUserId);
-    context.set("username", scopedActor?.username ?? "actor");
-    context.set("userDetailDto", { roles: scopedActor?.roles ?? ["iam:admin"] });
-    context.set("adminAuthorizationPolicy", policy);
-    await next();
+  const app = new Hono<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(app, {
+    roles: scopedActor?.roles,
+    actor: { userId: scopedActor?.userId ?? actorUserId, username: scopedActor?.username ?? "actor" },
   });
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-  mountAdminRpc(app, { employment: adapter.employmentAdminRouter });
+  mountAdminRpc(app, { employment: adapter.employmentAdminRouter }, { authorizationPolicy: policy });
   return app;
 }
 

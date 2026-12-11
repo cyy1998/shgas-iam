@@ -6,6 +6,8 @@ import {
 } from "@backend/directory/domain/employment/errors";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
+import { createTestAdminCallerContext } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
   readAdminError,
@@ -15,11 +17,8 @@ import {
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { EmploymentStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { Context, Hono } from "hono";
-import {
-  addTestAdminAuthorizationMiddleware,
-  testAdminAuthorizationPolicy,
-} from "../../../../testing/admin-authorization";
+import { Hono } from "hono";
+import { addTestAdminAuthorizationMiddleware } from "../../../../testing/admin-authorization";
 import { type CreateEmploymentAdapterDeps, createEmploymentAdapter } from "../employment.adapter";
 
 function fixture(overrides: Partial<CreateEmploymentAdapterDeps> = {}) {
@@ -37,16 +36,11 @@ function fixture(overrides: Partial<CreateEmploymentAdapterDeps> = {}) {
     updateEmployment: { execute: unexpectedTestCall },
     ...overrides,
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   addTestAdminAuthorizationMiddleware(app);
   app.onError(createErrorHandler({ error() {}, warn() {}, info() {} }));
   mountAdminRpc(app, { employment: adapter.employmentAdminRouter });
-  const hono = new Context(new Request("http://localhost"));
-  hono.set("adminAuthorizationPolicy", testAdminAuthorizationPolicy);
-  hono.set("userId", 1);
-  hono.set("username", "admin");
-  hono.set("userDetailDto", { roles: ["iam:admin"] });
-  const caller = adapter.employmentAdminRouter.createCaller({ hono });
+  const caller = adapter.employmentAdminRouter.createCaller(createTestAdminCallerContext());
   const request = (procedure: string, body: unknown) =>
     requestAdminMutation(app, `admin.employment.${procedure}`, body);
   return { adapter, caller, request };

@@ -1,14 +1,13 @@
 import { expect, mock, test } from "bun:test";
 import { employmentPosition, employmentRecord } from "@backend/directory/employment/__tests__/fixture";
 import { createPositionQueries } from "@backend/directory/position/admin";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
+import { createTestAdminCallerContext } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, readAdminResult, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { PositionStatus } from "@iam/contracts-core";
-import { Context, Hono } from "hono";
-import {
-  addTestAdminAuthorizationMiddleware,
-  testAdminAuthorizationPolicy,
-} from "../../../../testing/admin-authorization";
+import { Hono } from "hono";
+import { addTestAdminAuthorizationMiddleware } from "../../../../testing/admin-authorization";
 import { createPositionAdapter } from "../position.adapter";
 
 test("returns a paginated Position VO with an active member count", async () => {
@@ -73,17 +72,14 @@ test("returns a paginated Position VO with an active member count", async () => 
     pages: 2,
   };
 
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   addTestAdminAuthorizationMiddleware(app);
   mountAdminRpc(app, { position: adapter.positionAdminRouter });
   const response = await requestAdminQuery(app, "admin.position.search", query);
   expect(response.status).toBe(200);
   expect(await readAdminResult(response)).toEqual(JSON.parse(JSON.stringify(expected)));
 
-  const hono = new Context(new Request("http://localhost"));
-  hono.set("adminAuthorizationPolicy", testAdminAuthorizationPolicy);
-  hono.set("userId", 1);
-  hono.set("username", "admin");
-  hono.set("userDetailDto", { roles: ["iam:admin"] });
-  expect(await adapter.positionAdminRouter.createCaller({ hono }).search(query)).toEqual(expected);
+  expect(await adapter.positionAdminRouter.createCaller(createTestAdminCallerContext()).search(query)).toEqual(
+    expected,
+  );
 });

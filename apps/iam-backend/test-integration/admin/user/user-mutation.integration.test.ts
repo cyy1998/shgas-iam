@@ -32,7 +32,7 @@ import { seedOrganization } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
-import { createAdminAuthorizationContextHandler } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createCustomAttributeAdapter } from "@backend/surfaces/admin/routes/admin/custom-attribute/custom-attribute.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
@@ -155,13 +155,14 @@ function createCommand({
 function createUserWriteApp(command = createCommand(), hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   const adapter = createUserAdapter({ userService: command.service, random: command.random });
   const definitions = createCustomAttributeAdapter(command.definitions);
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));
-  addTestAdminAuthorizationMiddleware(app, hrActor?.roles ?? ["iam:admin"], hrActor);
-  if (hrActor !== undefined) {
-    app.use("*", createAdminAuthorizationContextHandler(createTestAdminPolicy(getPg().db)));
-  }
-  mountAdminRpc(app, { user: adapter.userAdminRouter, customAttribute: definitions.trpc });
+  addTestAdminAuthorizationMiddleware(app, { roles: hrActor?.roles, actor: hrActor });
+  mountAdminRpc(
+    app,
+    { user: adapter.userAdminRouter, customAttribute: definitions.trpc },
+    { authorizationPolicy: hrActor ? createTestAdminPolicy(getPg().db) : undefined },
+  );
   return { app, command };
 }
 
@@ -172,30 +173,34 @@ const userDefinition = (code: string, valueType: CustomAttributeDefinition["valu
   displayName: code,
 });
 
-async function createDefinition(app: Hono, definition: Record<string, unknown>) {
+async function createDefinition(app: Pick<Hono, "request">, definition: Record<string, unknown>) {
   expect((await requestDefinition(app, "create", definition)).status).toBe(200);
 }
 
-function requestDefinition(app: Hono, action: "create" | "update" | "setEnabled", input: Record<string, unknown>) {
+function requestDefinition(
+  app: Pick<Hono, "request">,
+  action: "create" | "update" | "setEnabled",
+  input: Record<string, unknown>,
+) {
   return requestAdminMutation(app, `admin.customAttribute.${action}`, input);
 }
 
-function requestUserUnlinkWecom(app: Hono, username: string) {
+function requestUserUnlinkWecom(app: Pick<Hono, "request">, username: string) {
   return requestAdminMutation(app, "admin.user.unlinkWecom", { username });
 }
 
-function requestUserUnlinkWecomExternalBinding(app: Hono, username: string, bindingId: number) {
+function requestUserUnlinkWecomExternalBinding(app: Pick<Hono, "request">, username: string, bindingId: number) {
   return requestAdminMutation(app, "admin.user.unlinkWecomExternalBinding", {
     username,
     bindingId,
   });
 }
 
-async function requestUserCreate(app: Hono, input: Record<string, unknown>) {
+async function requestUserCreate(app: Pick<Hono, "request">, input: Record<string, unknown>) {
   return await requestAdminMutation(app, "admin.user.create", input);
 }
 
-function requestUserUpdate(app: Hono, username: string, data: Record<string, unknown>) {
+function requestUserUpdate(app: Pick<Hono, "request">, username: string, data: Record<string, unknown>) {
   return requestAdminMutation(app, "admin.user.update", { username, data });
 }
 

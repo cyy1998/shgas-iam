@@ -6,6 +6,7 @@ import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subj
 import { AuthzForbiddenError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import type { Context, Next } from "hono";
 import { getCookie } from "hono/cookie";
+import type { AdminBindings } from "./admin-bindings";
 
 const subjectAccessHttp = createSubjectAccessHttpAdapter();
 
@@ -26,7 +27,7 @@ export interface CreateAdminRootAuthenticationHandlersDeps {
 }
 
 export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthenticationHandlersDeps) {
-  async function adminAuthenticationHandler(c: Context, next: Next) {
+  async function adminAuthenticationHandler(c: Context<AdminBindings>, next: Next) {
     const clientCode = c.req.header("Client");
     if (!clientCode || !deps.config.allowedClientCodes.includes(clientCode))
       throw new AuthzForbiddenError("无管理端访问权限");
@@ -64,10 +65,14 @@ export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthe
               }
               throw error;
             });
-          c.set("userId", user.id);
-          c.set("username", user.username);
-          c.set("userDetailDto", user);
-          c.set("principalSessionId", principal.userSessionId);
+          c.set("adminActor", {
+            userId: user.id,
+            username: user.username,
+            name: typeof user.name === "string" && user.name.trim() ? user.name.trim() : null,
+            roles: user.roles,
+            ...(user.activeEmploymentRoles === undefined ? {} : { activeEmploymentRoles: user.activeEmploymentRoles }),
+            principalSessionId: principal.userSessionId,
+          });
           await next();
           if (c.error !== undefined) throw c.error;
         }),

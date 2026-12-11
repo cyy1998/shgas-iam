@@ -19,6 +19,7 @@ import {
   seedRoleAssignment,
 } from "@backend/platform/db/testing/seed";
 import { createClientAdmissionManagement } from "@backend/surfaces/admin/bootstrap";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
@@ -38,6 +39,7 @@ import {
 } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
+import pino from "pino";
 
 const getPg = useDrizzlePostgresTestHarness();
 beforeEach(async () => {
@@ -65,21 +67,27 @@ function app(
     invalidation: { invalidateClient },
     logger,
   });
-  const app = new Hono();
-  addTestAdminAuthorizationMiddleware(app, roles);
+  const app = new Hono<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(app, { roles });
+  const boundLogger = Object.assign(pino({ enabled: false }), requestLogger);
   app.use("*", async (c, next) => {
-    c.set("logger" as never, requestLogger as never);
+    c.set("logger", boundLogger);
     await next();
   });
   mountAdminRpc(app, { clientAdmission: createClientAdmissionAdapter(admission).trpc });
   return app;
 }
 
-function detail(app: Hono, target = expense) {
+function detail(app: Pick<Hono, "request">, target = expense) {
   return requestAdminQuery(app, "admin.clientAdmission.detail", target);
 }
 
-function command(app: Hono, procedure: "save" | "preview" | "setEnabled", data: object, target = expense) {
+function command(
+  app: Pick<Hono, "request">,
+  procedure: "save" | "preview" | "setEnabled",
+  data: object,
+  target = expense,
+) {
   return requestAdminMutation(app, `admin.clientAdmission.${procedure}`, { ...target, data });
 }
 

@@ -1,31 +1,49 @@
-import type { AdminOperationId } from "@backend/directory/authorization/admin";
+import type { AdminAuditContext } from "@backend/directory/admin/audit";
+import type { AdminAuthorizedOperation, AdminOperationId } from "@backend/directory/authorization/admin";
+import { AuthzForbiddenError } from "@backend/platform/runtime/errors";
 import { mapCustomErrorToTRPCError, publicProcedure } from "@backend/surfaces/admin/lib/trpc";
-import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import type { Context } from "hono";
+import type { AdminAuthenticatedActor } from "@backend/surfaces/admin/middlewares/admin-bindings";
+import { createAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import type { z } from "zod";
 
 export type AdminApiOperationType = "query" | "mutation";
 
 const ADMIN_OPERATION_ID = Symbol.for("@iam/admin-api/admin-operation-id");
+const ADMIN_OPERATION_NO_STORE = Symbol.for("@iam/admin-api/admin-operation-no-store");
 
 export function getAdminOperationId(value: unknown): AdminOperationId | null {
   if (!value || (typeof value !== "object" && typeof value !== "function")) return null;
   return (value as { [ADMIN_OPERATION_ID]?: AdminOperationId })[ADMIN_OPERATION_ID] ?? null;
 }
 
-function tagAdminOperation<T>(value: T, operationId: AdminOperationId): T {
+export function isAdminOperationNoStore(value: unknown): boolean {
+  if (!value || (typeof value !== "object" && typeof value !== "function")) return false;
+  return (value as { [ADMIN_OPERATION_NO_STORE]?: boolean })[ADMIN_OPERATION_NO_STORE] === true;
+}
+
+function tagAdminOperation<T>(value: T, operationId: AdminOperationId, noStore = false): T {
   Object.defineProperty(value as object, ADMIN_OPERATION_ID, {
     configurable: false,
     enumerable: false,
     value: operationId,
     writable: false,
   });
+  if (noStore) {
+    Object.defineProperty(value as object, ADMIN_OPERATION_NO_STORE, {
+      configurable: false,
+      enumerable: false,
+      value: true,
+      writable: false,
+    });
+  }
   return value;
 }
 
-export type AdminApiOperationContext = {
-  hono: Context;
-};
+export interface AdminApiOperationContext {
+  readonly actor: AdminAuthenticatedActor;
+  readonly authorization: AdminAuthorizedOperation;
+  readonly auditContext: AdminAuditContext;
+}
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -38,6 +56,7 @@ export interface AdminApiOperationConfig<TSchema extends z.ZodTypeAny, TOutput> 
   type: AdminApiOperationType;
   operationId: AdminOperationId;
   input: TSchema;
+  noStore?: boolean;
   handler: AdminApiOperationHandler<TSchema, TOutput>;
 }
 
@@ -46,10 +65,6 @@ type AdminApiOperationDefinition<TSchema extends z.ZodTypeAny, TOutput> = Omit<
   "type"
 >;
 
-/**
- * Use this for Admin tRPC operations where the adapter only assembles input,
- * forwards Hono context, and wraps protocol responses. Keep complex orchestration in service code.
- */
 function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
   config: AdminApiOperationDefinition<TSchema, TOutput>,
 ) {
@@ -62,15 +77,23 @@ function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
   };
 
   const authorizedProcedure = publicProcedure.use(async (opts) => {
+    const { actor, authorizationPolicy, auditContext, memoizeHrScope } = opts.ctx;
+    let authorization: AdminAuthorizedOperation;
     try {
-      await authorizeAdminOperationForContext(opts.ctx.hono, {
-        operationId: config.operationId,
-        operationInput: await opts.getRawInput(),
-      });
+      if (!actor || !authorizationPolicy) throw new AuthzForbiddenError("无管理端操作权限");
+      authorization = await authorizationPolicy.assertOperationAllowed(
+        { actor, operationId: config.operationId, operationInput: await opts.getRawInput() },
+        memoizeHrScope,
+      );
     } catch (err) {
       mapCustomErrorToTRPCError(err);
     }
-    return opts.next();
+    const operationContext: AdminApiOperationContext = {
+      actor,
+      authorization,
+      auditContext: auditContext ?? createAdminAuditContext(actor),
+    };
+    return opts.next({ ctx: operationContext });
   });
 
   return {
@@ -91,6 +114,7 @@ export function defineAdminApiQueryOperation<TSchema extends z.ZodTypeAny, TOutp
       tagAdminOperation(
         operation.authorizedProcedure.input(config.input).query(operation.resolver),
         config.operationId,
+        config.noStore,
       ),
     type: "query" as const,
   };
@@ -106,6 +130,7 @@ export function defineAdminApiMutationOperation<TSchema extends z.ZodTypeAny, TO
       tagAdminOperation(
         operation.authorizedProcedure.input(config.input).mutation(operation.resolver),
         config.operationId,
+        config.noStore,
       ),
     type: "mutation" as const,
   };

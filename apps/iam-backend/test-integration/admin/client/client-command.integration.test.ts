@@ -13,6 +13,7 @@ import { seedClient as seedClientRow, seedPosition, seedRole } from "@backend/pl
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createAdminApiRepositories, createClientSsoManagement } from "@backend/surfaces/admin/bootstrap";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdapter } from "@backend/surfaces/admin/routes/admin/client/client.adapter";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
@@ -194,7 +195,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       await seedRole(getPg().db, { clientId: client.id, roleCode: "portal:reader", roleName: "Reader" });
       const candidate = createCommand();
       const adapter = createClientAdapter({ clientService: candidate.service });
-      const app = new Hono();
+      const app = new Hono<AdminBindings>();
       addTestAdminAuthorizationMiddleware(app);
       mountAdminRpc(app, {
         client: adapter.clientAdminRouter,

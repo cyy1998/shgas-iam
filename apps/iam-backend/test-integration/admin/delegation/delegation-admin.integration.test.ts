@@ -4,6 +4,7 @@ import { createDelegationService } from "@backend/directory/delegation";
 import { clients, organizations, users } from "@backend/platform/db/schema/public";
 import { seedClient, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedUser } from "@backend/platform/db/testing/seed";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createDelegationAdapter } from "@backend/surfaces/admin/routes/admin/delegation/delegation.adapter";
 import { AdminDelegationVoSchema } from "@backend/surfaces/admin/routes/admin/delegation/delegation.schema";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
@@ -26,8 +27,8 @@ function app(roles = ["iam:admin"]) {
       createAdminAuditService({ auditRepository: createAuditRepository(tx) }).recordAuditLog(event),
   });
   const adapter = createDelegationAdapter({ delegationService: service });
-  const router = new Hono();
-  addTestAdminAuthorizationMiddleware(router, roles);
+  const router = new Hono<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(router, { roles });
   mountAdminRpc(router, { delegation: adapter.delegationAdminRouter });
   return router;
 }

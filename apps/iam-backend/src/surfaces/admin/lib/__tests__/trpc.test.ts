@@ -7,13 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
 import { z } from "zod";
-import {
-  createTRPCContext,
-  getApiRuntimeErrorFormatterData,
-  mapCustomErrorToTRPCError,
-  publicProcedure,
-  router,
-} from "../trpc";
+import { getApiRuntimeErrorFormatterData, mapCustomErrorToTRPCError, publicProcedure, router } from "../trpc";
 
 class DomainLikeBusinessError extends Error {
   readonly code = DirectoryErrorCode.OrganizationNotFound;
@@ -69,7 +63,7 @@ app.get("/trpc/*", (c) => {
     endpoint: "/trpc",
     req: c.req.raw,
     router: procedures,
-    createContext: () => createTRPCContext({ honoCtx: c }),
+    createContext: () => ({ requestId: c.var.requestId }),
   });
 });
 

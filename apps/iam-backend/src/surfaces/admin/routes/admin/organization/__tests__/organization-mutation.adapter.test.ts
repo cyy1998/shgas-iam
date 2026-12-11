@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { mountAdminRpc, readAdminResult, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
@@ -22,7 +23,7 @@ function fixture() {
       setOrganization,
     },
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   addTestAdminAuthorizationMiddleware(app);
   mountAdminRpc(app, { organization: adapter.organizationAdminRouter });
   const request = (procedure: string, data: object) =>

@@ -1,7 +1,11 @@
 export {
   type AdminAuthorizationActor,
   type AdminAuthorizationPolicy,
+  type AdminAuthorizedOperation,
+  type AdminClientAdmissionAllowedActions,
+  type AdminClientSsoAllowedActions,
   type AdminOperationAuthorization,
+  type AdminSessionManagementAllowedActions,
   createAdminAuthorizationPolicy,
   getOrganizationResponsibilityAllowedActions,
 } from "./internal/admin-authorization.policy";

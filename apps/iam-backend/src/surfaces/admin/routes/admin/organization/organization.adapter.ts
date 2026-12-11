@@ -11,8 +11,6 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { resolveAdminOrganizationAuthorizationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { OrganizationStatus } from "@iam/contracts-core";
 import { z } from "zod";
 
@@ -25,11 +23,8 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     operationId: "admin.organization.search",
     input: OrganizationPaginationQueryDtoSchema,
 
-    handler: async (input, context) => {
-      return await deps.organizationService.searchOrganizationsForAdmin(
-        input,
-        await resolveAdminOrganizationAuthorizationForContext(context.hono, "admin.organization.search"),
-      );
+    handler: async (input, { authorization }) => {
+      return await deps.organizationService.searchOrganizationsForAdmin(input, authorization.organization());
     },
   });
 
@@ -37,12 +32,12 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     operationId: "admin.organization.children",
     input: OrganizationChildrenQueryDtoSchema,
 
-    handler: async ({ parentOrgCode, pageNum, pageSize }, context) => {
+    handler: async ({ parentOrgCode, pageNum, pageSize }, { authorization }) => {
       return await deps.organizationService.getOrganizationChildrenForAdmin(
         parentOrgCode ?? null,
         pageNum,
         pageSize,
-        await resolveAdminOrganizationAuthorizationForContext(context.hono, "admin.organization.children"),
+        authorization.organization(),
       );
     },
   });
@@ -51,11 +46,8 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     operationId: "admin.organization.selector",
     input: OrganizationSelectorQueryDtoSchema,
 
-    handler: async (input, context) => {
-      return await deps.organizationService.getOrganizationSelectorNodesForAdmin(
-        input,
-        await resolveAdminOrganizationAuthorizationForContext(context.hono, "admin.organization.selector"),
-      );
+    handler: async (input, { authorization }) => {
+      return await deps.organizationService.getOrganizationSelectorNodesForAdmin(input, authorization.organization());
     },
   });
 
@@ -63,18 +55,15 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     operationId: "admin.organization.detail",
     input: z.object({ orgCode: z.string() }),
 
-    handler: async ({ orgCode }, context) => {
-      const authorization = await resolveAdminOrganizationAuthorizationForContext(
-        context.hono,
-        "admin.organization.detail",
-      );
+    handler: async ({ orgCode }, { authorization }) => {
+      const organizationAuthorization = authorization.organization();
       const { authorizationFacts, ...detail } = await deps.organizationService.getOrganizationDetailByCodeForAdmin(
         orgCode,
-        authorization,
+        organizationAuthorization,
       );
       return {
         ...detail,
-        allowedActions: authorization.getAllowedActions(authorizationFacts),
+        allowedActions: organizationAuthorization.getAllowedActions(authorizationFacts),
       };
     },
   });
@@ -83,12 +72,8 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     operationId: "admin.organization.create",
     input: OrganizationCreateDtoSchema,
 
-    handler: async (input, context) => {
-      return await deps.organizationService.setOrganization(
-        input,
-        resolveAdminAuditContext(context),
-        await resolveAdminOrganizationAuthorizationForContext(context.hono, "admin.organization.create"),
-      );
+    handler: async (input, { authorization, auditContext }) => {
+      return await deps.organizationService.setOrganization(input, auditContext, authorization.organization());
     },
   });
 
@@ -99,12 +84,12 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
       data: OrganizationUpdateDtoSchema,
     }),
 
-    handler: async ({ orgCode, data }, context) => {
+    handler: async ({ orgCode, data }, { authorization, auditContext }) => {
       return await deps.organizationService.updateOrganization(
         orgCode,
         data,
-        resolveAdminAuditContext(context),
-        await resolveAdminOrganizationAuthorizationForContext(context.hono, "admin.organization.update"),
+        auditContext,
+        authorization.organization(),
       );
     },
   });
@@ -116,12 +101,12 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
       status: z.enum(OrganizationStatus),
     }),
 
-    handler: async ({ orgCode, status }, context) => {
+    handler: async ({ orgCode, status }, { authorization, auditContext }) => {
       return await deps.organizationService.updateOrganizationStatus(
         orgCode,
         status,
-        resolveAdminAuditContext(context),
-        await resolveAdminOrganizationAuthorizationForContext(context.hono, "admin.organization.updateStatus"),
+        auditContext,
+        authorization.organization(),
       );
     },
   });
@@ -130,12 +115,8 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     operationId: "admin.organization.delete",
     input: z.object({ orgCode: z.string() }),
 
-    handler: async ({ orgCode }, context) => {
-      return await deps.organizationService.deleteOrganization(
-        orgCode,
-        resolveAdminAuditContext(context),
-        await resolveAdminOrganizationAuthorizationForContext(context.hono, "admin.organization.delete"),
-      );
+    handler: async ({ orgCode }, { authorization, auditContext }) => {
+      return await deps.organizationService.deleteOrganization(orgCode, auditContext, authorization.organization());
     },
   });
 

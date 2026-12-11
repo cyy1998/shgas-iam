@@ -6,6 +6,7 @@ import {
 } from "@backend/identity/session-management/internal/errors";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import {
   addTestAdminAuthorizationMiddleware,
   testAdminAuthorizationPolicy,
@@ -75,12 +76,10 @@ function fixture(authenticated = true) {
   const adapter = createSessionManagementAdapter({
     sessionManagementService: { revokeSessions, releaseLoginRestriction, listSessions, listLoginRestrictions },
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   if (authenticated) {
-    addTestAdminAuthorizationMiddleware(app, ["iam:admin"], { userId: actor.actorUserId, username: "operator" });
-    app.use("*", async (c, next) => {
-      c.set("principalSessionId" as never, actor.principalSessionId as never);
-      await next();
+    addTestAdminAuthorizationMiddleware(app, {
+      actor: { userId: actor.actorUserId, username: "operator", principalSessionId: actor.principalSessionId },
     });
   }
   app.onError(createErrorHandler({ info() {}, warn() {}, error() {} }));

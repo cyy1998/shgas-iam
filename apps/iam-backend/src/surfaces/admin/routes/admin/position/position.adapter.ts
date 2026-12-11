@@ -10,8 +10,6 @@ import {
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { paginate } from "@backend/surfaces/admin/lib/pagination/paginate";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { authorizeAdminOperationForContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { PositionStatus } from "@iam/contracts-core";
 import { z } from "zod";
 import { toPositionMemberCountVo, toPositionVo } from "./position.schema";
@@ -36,22 +34,15 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
     operationId: "admin.position.detail",
     input: z.object({ posCode: z.string() }),
 
-    handler: async ({ posCode }, { hono }) => {
-      const authorization = await authorizeAdminOperationForContext(hono, {
-        operationId: "admin.position.detail",
-        operationInput: undefined,
-      });
-      return toPositionMemberCountVo(
-        await deps.positionService.getPositionDetailByCode(posCode, authorization.hrAdministrationScope === null),
-      );
-    },
+    handler: async ({ posCode }, { authorization }) =>
+      toPositionMemberCountVo(await deps.positionService.getPositionDetailByCode(posCode, authorization.isFullAdmin)),
   });
 
   const createPosition = defineAdminApiMutationOperation({
     operationId: "admin.position.create",
     input: PositionCreateDtoSchema,
 
-    handler: (input, context) => deps.positionService.setPosition(input, resolveAdminAuditContext(context)),
+    handler: (input, { auditContext }) => deps.positionService.setPosition(input, auditContext),
   });
 
   const updatePosition = defineAdminApiMutationOperation({
@@ -61,8 +52,7 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
       data: PositionUpdateDtoSchema,
     }),
 
-    handler: ({ posCode, data }, context) =>
-      deps.positionService.updatePosition(posCode, data, resolveAdminAuditContext(context)),
+    handler: ({ posCode, data }, { auditContext }) => deps.positionService.updatePosition(posCode, data, auditContext),
   });
 
   const updatePositionStatus = defineAdminApiMutationOperation({
@@ -72,15 +62,15 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
       status: z.enum(PositionStatus),
     }),
 
-    handler: ({ posCode, status }, context) =>
-      deps.positionService.updatePositionStatus(posCode, status, resolveAdminAuditContext(context)),
+    handler: ({ posCode, status }, { auditContext }) =>
+      deps.positionService.updatePositionStatus(posCode, status, auditContext),
   });
 
   const deletePosition = defineAdminApiMutationOperation({
     operationId: "admin.position.delete",
     input: z.object({ posCode: z.string() }),
 
-    handler: ({ posCode }, context) => deps.positionService.deletePosition(posCode, resolveAdminAuditContext(context)),
+    handler: ({ posCode }, { auditContext }) => deps.positionService.deletePosition(posCode, auditContext),
   });
 
   const positionAdminRouter = router({

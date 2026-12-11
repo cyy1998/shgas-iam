@@ -13,7 +13,6 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { z } from "zod";
 import { toRoleAssignmentVo, toRoleDetailVo, toRoleVo } from "./role.schema";
 
@@ -43,8 +42,8 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
     operationId: "admin.role.create",
     input: RoleCreateDtoSchema,
 
-    handler: async (input, context) => {
-      const outcome = await deps.roleService.createRole(input, resolveAdminAuditContext(context));
+    handler: async (input, { auditContext }) => {
+      const outcome = await deps.roleService.createRole(input, auditContext);
       return { ...outcome, result: toRoleDetailVo(outcome.result) };
     },
   });
@@ -56,8 +55,7 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       data: RoleUpdateDtoSchema,
     }),
 
-    handler: async ({ roleCode, data }, context) =>
-      deps.roleService.updateRole(roleCode, data, resolveAdminAuditContext(context)),
+    handler: ({ roleCode, data }, { auditContext }) => deps.roleService.updateRole(roleCode, data, auditContext),
   });
 
   const updateRoleStatus = defineAdminApiMutationOperation({
@@ -67,15 +65,15 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       status: RoleStatusUpdateDtoSchema.shape.status,
     }),
 
-    handler: async ({ roleCode, status }, context) =>
-      deps.roleService.updateRoleStatus(roleCode, status, resolveAdminAuditContext(context)),
+    handler: ({ roleCode, status }, { auditContext }) =>
+      deps.roleService.updateRoleStatus(roleCode, status, auditContext),
   });
 
   const deleteRole = defineAdminApiMutationOperation({
     operationId: "admin.role.delete",
     input: z.object({ roleCode: z.string() }),
 
-    handler: ({ roleCode }, context) => deps.roleService.deleteRole(roleCode, resolveAdminAuditContext(context)),
+    handler: ({ roleCode }, { auditContext }) => deps.roleService.deleteRole(roleCode, auditContext),
   });
 
   const searchAssignment = defineAdminApiQueryOperation({
@@ -98,8 +96,8 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       data: RoleAssignmentCreateDtoSchema,
     }),
 
-    handler: async ({ roleCode, data }, context) => {
-      const outcome = await deps.roleService.createAssignment(roleCode, data, resolveAdminAuditContext(context));
+    handler: async ({ roleCode, data }, { auditContext }) => {
+      const outcome = await deps.roleService.createAssignment(roleCode, data, auditContext);
       return { ...outcome, result: toRoleAssignmentVo(outcome.result) };
     },
   });
@@ -112,13 +110,8 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       includeDescendants: RoleAssignmentScopeUpdateDtoSchema.shape.includeDescendants,
     }),
 
-    handler: async ({ roleCode, assignmentId, includeDescendants }, context) =>
-      deps.roleService.updateAssignmentScope(
-        roleCode,
-        assignmentId,
-        includeDescendants,
-        resolveAdminAuditContext(context),
-      ),
+    handler: ({ roleCode, assignmentId, includeDescendants }, { auditContext }) =>
+      deps.roleService.updateAssignmentScope(roleCode, assignmentId, includeDescendants, auditContext),
   });
 
   const deleteAssignment = defineAdminApiMutationOperation({
@@ -128,8 +121,8 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
       assignmentId: z.number().int().positive(),
     }),
 
-    handler: ({ roleCode, assignmentId }, context) =>
-      deps.roleService.deleteAssignment(roleCode, assignmentId, resolveAdminAuditContext(context)),
+    handler: ({ roleCode, assignmentId }, { auditContext }) =>
+      deps.roleService.deleteAssignment(roleCode, assignmentId, auditContext),
   });
 
   const roleAdminRouter = router({

@@ -3,7 +3,9 @@ import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
 import { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { testFullOrganizationResponsibilityAuthorization } from "@backend/directory/organization-responsibility/__tests__/authorization-fixture";
-import type { Env, Hono } from "hono";
+import type { TRPCAppContext } from "@backend/surfaces/admin/lib/trpc";
+import type { Hono } from "hono";
+import type { AdminAuthenticatedActor, AdminBindings } from "../middlewares/admin-bindings";
 
 export { testFullOrganizationResponsibilityAuthorization };
 
@@ -33,23 +35,40 @@ export function withTestFullOrganizationResponsibilityAuthorization<TInput, TRes
   };
 }
 
-export function getTestAdminAuthorizationValue(key: string) {
-  if (key === "adminAuthorizationPolicy") return testAdminAuthorizationPolicy;
-  if (key === "userDetailDto") return { name: "Test Admin", roles: ["iam:admin"] };
-  return undefined;
+type TestAdminActorOptions = {
+  roles?: AdminAuthenticatedActor["roles"];
+  actor?: Partial<Omit<AdminAuthenticatedActor, "roles">>;
+};
+
+function createTestAdminActor(
+  options?: TestAdminActorOptions,
+  current?: AdminAuthenticatedActor,
+): AdminAuthenticatedActor {
+  return {
+    userId: 1,
+    username: "admin",
+    name: null,
+    principalSessionId: null,
+    ...current,
+    ...options?.actor,
+    roles: options?.roles ?? current?.roles ?? ["iam:admin"],
+  };
 }
 
-export function addTestAdminAuthorizationMiddleware<E extends Env>(
-  app: Hono<E>,
-  roles: string[] = ["iam:admin"],
-  actor?: { userId: number; username: string },
-) {
+export function createTestAdminCallerContext(
+  options?: TestAdminActorOptions & Pick<TRPCAppContext, "authorizationPolicy" | "requestId" | "auditContext">,
+): TRPCAppContext {
+  return {
+    requestId: options?.requestId,
+    actor: createTestAdminActor(options),
+    auditContext: options?.auditContext,
+    authorizationPolicy: options?.authorizationPolicy ?? testAdminAuthorizationPolicy,
+  };
+}
+
+export function addTestAdminAuthorizationMiddleware(app: Hono<AdminBindings>, options?: TestAdminActorOptions) {
   app.use("*", async (c, next) => {
-    c.set("adminAuthorizationPolicy" as never, testAdminAuthorizationPolicy as never);
-    c.set("userId" as never, (actor?.userId ?? c.get("userId" as never) ?? 1) as never);
-    c.set("username" as never, (actor?.username ?? c.get("username" as never) ?? "admin") as never);
-    const user = c.get("userDetailDto" as never) as Record<string, unknown> | undefined;
-    c.set("userDetailDto" as never, { ...user, roles } as never);
+    c.set("adminActor", createTestAdminActor(options, c.var.adminActor));
     await next();
   });
 }

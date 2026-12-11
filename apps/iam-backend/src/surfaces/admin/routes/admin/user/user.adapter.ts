@@ -11,11 +11,6 @@ import {
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import {
-  authorizeAdminOperationForContext,
-  resolveAdminUserAuthorizationForContext,
-} from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { getAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
 import { z } from "zod";
 import { toUserDetailVo, toUserVo } from "./user.schema";
@@ -57,15 +52,9 @@ export function createUserAdapter(deps: CreateUserAdapterDeps) {
     operationId: "admin.user.detail",
     input: z.object({ username: z.string() }),
 
-    handler: async ({ username }, context) => {
-      const { actor, policy, hrAdministrationScope } = await authorizeAdminOperationForContext(context.hono, {
-        operationId: "admin.user.detail",
-        operationInput: { username },
-      });
-      const [userAuthorization, employmentAuthorization] = await Promise.all([
-        policy.getUserAuthorization(actor, hrAdministrationScope),
-        policy.getEmploymentAuthorization(actor, hrAdministrationScope),
-      ]);
+    handler: async ({ username }, { authorization }) => {
+      const userAuthorization = authorization.user();
+      const employmentAuthorization = authorization.employment();
       const detail = await deps.userService.getUserDetailByUsernameForAdmin(
         username,
         userAuthorization.kind === "full",
@@ -92,8 +81,8 @@ export function createUserAdapter(deps: CreateUserAdapterDeps) {
     operationId: "admin.user.create",
     input: UserAdminCreateDtoSchema,
 
-    handler: async (input, context) => {
-      const mutation = await deps.userService.setUserForAdmin(input, getAdminAuditContext(context?.hono));
+    handler: async (input, { auditContext }) => {
+      const mutation = await deps.userService.setUserForAdmin(input, auditContext);
       return {
         ...mutation,
         result: { ...mutation.result, user: toUserVo(mutation.result.user) },
@@ -108,13 +97,8 @@ export function createUserAdapter(deps: CreateUserAdapterDeps) {
       data: UserUpdateDtoSchema,
     }),
 
-    handler: async ({ username, data }, context) =>
-      deps.userService.updateUser(
-        username,
-        data,
-        getAdminAuditContext(context?.hono),
-        await resolveAdminUserAuthorizationForContext(context.hono, "admin.user.update"),
-      ),
+    handler: ({ username, data }, { authorization, auditContext }) =>
+      deps.userService.updateUser(username, data, auditContext, authorization.user()),
   });
 
   const updateUserStatus = defineAdminApiMutationOperation({
@@ -124,47 +108,38 @@ export function createUserAdapter(deps: CreateUserAdapterDeps) {
       status: z.enum(UserStatus),
     }),
 
-    handler: async ({ username, status }, context) =>
-      deps.userService.updateUserStatus(
-        username,
-        status,
-        getAdminAuditContext(context?.hono),
-        await resolveAdminUserAuthorizationForContext(context.hono, "admin.user.updateStatus"),
-      ),
+    handler: ({ username, status }, { authorization, auditContext }) =>
+      deps.userService.updateUserStatus(username, status, auditContext, authorization.user()),
   });
 
   const deleteUser = defineAdminApiMutationOperation({
     operationId: "admin.user.delete",
     input: z.object({ username: z.string() }),
 
-    handler: ({ username }, context) => deps.userService.deleteUser(username, getAdminAuditContext(context?.hono)),
+    handler: ({ username }, { auditContext }) => deps.userService.deleteUser(username, auditContext),
   });
 
   const unlinkWecom = defineAdminApiMutationOperation({
     operationId: "admin.user.unlinkWecom",
     input: z.object({ username: z.string() }),
 
-    handler: ({ username }, context) => deps.userService.unlinkWecom(username, getAdminAuditContext(context?.hono)),
+    handler: ({ username }, { auditContext }) => deps.userService.unlinkWecom(username, auditContext),
   });
 
   const unlinkWecomExternalBinding = defineAdminApiMutationOperation({
     operationId: "admin.user.unlinkWecomExternalBinding",
     input: z.object({ username: z.string(), bindingId: UserWecomExternalBindingSchema.shape.id }),
 
-    handler: ({ username, bindingId }, context) =>
-      deps.userService.unlinkWecomExternalBinding(username, bindingId, getAdminAuditContext(context?.hono)),
+    handler: ({ username, bindingId }, { auditContext }) =>
+      deps.userService.unlinkWecomExternalBinding(username, bindingId, auditContext),
   });
 
   const resetPassword = defineAdminApiMutationOperation({
     operationId: "admin.user.resetPassword",
     input: z.object({ username: z.string() }),
 
-    handler: async ({ username }, context) =>
-      deps.userService.resetPasswordByUsername(
-        username,
-        getAdminAuditContext(context?.hono),
-        await resolveAdminUserAuthorizationForContext(context.hono, "admin.user.resetPassword"),
-      ),
+    handler: ({ username }, { authorization, auditContext }) =>
+      deps.userService.resetPasswordByUsername(username, auditContext, authorization.user()),
   });
 
   const generatePassword = defineAdminApiQueryOperation({

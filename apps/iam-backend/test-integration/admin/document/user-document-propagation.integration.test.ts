@@ -26,6 +26,7 @@ import {
   createAdminApiRepositories,
   createAdminDirectoryCommandDependencies,
 } from "@backend/surfaces/admin/bootstrap";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import {
   addTestAdminAuthorizationMiddleware,
@@ -475,7 +476,7 @@ test.each([
         { id: 32, userId: 2, orgId: 11, posId: 21, startTime: "2026-10-01" },
       ].map((values) => seedEmployment(getPg().db, values)),
     );
-    const app = new Hono();
+    const app = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
     mountAdminRpc(app, { role: createRoleAdapter({ roleService: context.role }).roleAdminRouter });

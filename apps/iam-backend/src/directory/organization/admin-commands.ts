@@ -72,13 +72,6 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
     authorization?: AdminOrganizationAuthorization,
   ) {
     const { customAttributes, ...profile } = organizationCreateDto;
-    if (authorization?.kind === "scoped" && customAttributes !== undefined) {
-      authorization.denyMutation({
-        operationId: "admin.organization.create",
-        resourceIdentifier: profile.orgCode,
-        reason: "ACTION_NOT_GRANTED",
-      });
-    }
     if (profile.status !== undefined && profile.status !== OrganizationStatus.Enable)
       throw new BadRequestError("组织只允许以 Enable 创建");
     try {
@@ -194,13 +187,6 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
     action = "admin.organization.update",
   ) {
     const { customAttributes, ...data } = input;
-    if (authorization?.kind === "scoped" && customAttributes !== undefined) {
-      authorization.denyMutation({
-        operationId: "admin.organization.update",
-        resourceIdentifier: orgCode,
-        reason: "ACTION_NOT_GRANTED",
-      });
-    }
     if (Object.keys(customAttributes ?? {}).length === 0 && !Object.values(data).some((value) => value !== undefined))
       throw new BadRequestError("至少提交一个组织更新字段");
     return await mutation.transaction(async (sourceTx) => {

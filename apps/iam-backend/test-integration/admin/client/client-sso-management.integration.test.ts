@@ -13,6 +13,7 @@ import { seedRole } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
 import { createClientSsoManagement } from "@backend/surfaces/admin/bootstrap";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import { mountAdminRpc, requestAdminMutation, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
@@ -140,8 +141,8 @@ test("Client deletion returns committed success when session termination fails",
 });
 
 function http(candidate: ReturnType<typeof createClientSsoAdapter>, rolesForActor = ["iam:admin"]) {
-  const app = new Hono();
-  addTestAdminAuthorizationMiddleware(app, rolesForActor);
+  const app = new Hono<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(app, { roles: rolesForActor });
   app.onError(createErrorHandler({ ...logger, info: mock(() => undefined) }));
   mountAdminRpc(app, { clientSso: candidate.trpc });
   return app;
@@ -387,10 +388,12 @@ test("rotates only current credential and delivers plaintext only through indepe
   }
   // Discard the first successful response as if delivery was lost, then explicitly read again.
   await secretRequest(app, "readSecret");
-  const read = await secretRequest(app, "readSecret");
-  expect(read.status).toBe(200);
-  expect(read.text).toContain(current.ssoSecret!);
-  expect(read.text).toContain(current.ssoCredentialId!);
+  const response = await requestAdminMutation(app, "admin.clientSso.readSecret", { clientCode: "portal" });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  const read = await response.text();
+  expect(read).toContain(current.ssoSecret!);
+  expect(read).toContain(current.ssoCredentialId!);
   const final = await facts();
   expect(final.clients).toEqual(after.clients);
   expect(final.audits.filter((row) => row.action === "admin.client.sso_secret_read")).toHaveLength(2);
@@ -581,7 +584,8 @@ test("candidate HTTP detail serializes server capability without sensitive stora
   await seed();
   const candidate = system();
   await candidate.service.selectProtocol("portal", oidc);
-  const read = (app: Hono) => requestAdminQuery(app, "admin.clientSso.detail", { clientCode: "portal" });
+  const read = (app: Pick<Hono, "request">) =>
+    requestAdminQuery(app, "admin.clientSso.detail", { clientCode: "portal" });
   const response = await read(http(candidate));
   const body = await response.json();
   expect(response.status).toBe(200);

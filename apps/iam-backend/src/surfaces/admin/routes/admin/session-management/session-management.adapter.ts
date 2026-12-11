@@ -1,13 +1,9 @@
 import type { AdminSessionCommands, AdminSessionQueries } from "@backend/identity/session-management/admin";
-import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-import { getAdminAuthorizationContext } from "@backend/surfaces/admin/middlewares/admin-authorization.context";
-import { resolveAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
-import type { Context } from "hono";
 import {
   SessionManagementListLoginRestrictionsInputSchema,
   SessionManagementListSessionsInputSchema,
@@ -43,7 +39,7 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
     operationId: "admin.sessionManagement.listSessions",
     input: SessionManagementListSessionsInputSchema,
 
-    handler: async (input, context) => {
+    handler: async (input, { actor, authorization }) => {
       const result = await deps.sessionManagementService.listSessions(
         {
           pageNum: input.pageNum,
@@ -52,16 +48,11 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
           kind: input.conditions.kind,
           userSessionId: input.conditions.userSessionId,
         },
-        getServerActor(context?.hono),
+        { actorUserId: actor.userId, principalSessionId: actor.principalSessionId },
       );
-      const { policy, actor } = getAdminAuthorizationContext(context.hono);
-      const decision = await policy.decideOperation({
-        actor,
-        operationId: "admin.sessionManagement.revokeSessions",
-      });
       return SessionManagementSessionListResultVoSchema.parse({
         ...toSessionManagementSessionListResultVo(result),
-        allowedActions: { revoke: decision.allowed },
+        allowedActions: authorization.sessionManagementAllowedActions(),
       });
     },
   });
@@ -70,12 +61,11 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
     operationId: "admin.sessionManagement.revokeSessions",
     input: SessionManagementRevokeSessionsInputSchema,
 
-    handler: async (input, context) => {
-      const actor = getServerActor(context?.hono);
+    handler: async (input, { actor, auditContext }) => {
       const result = await deps.sessionManagementService.revokeSessions(
         input,
-        actor,
-        resolveAdminAuditContext(context),
+        { actorUserId: actor.userId, principalSessionId: actor.principalSessionId },
+        auditContext,
       );
       return toSessionManagementRevokeSessionsResultVo(result);
     },
@@ -85,11 +75,8 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
     operationId: "admin.sessionManagement.releaseLoginRestriction",
     input: SessionManagementReleaseLoginRestrictionInputSchema,
 
-    handler: async (input, context) => {
-      const result = await deps.sessionManagementService.releaseLoginRestriction(
-        input,
-        resolveAdminAuditContext(context),
-      );
+    handler: async (input, { auditContext }) => {
+      const result = await deps.sessionManagementService.releaseLoginRestriction(input, auditContext);
       return toSessionManagementReleaseLoginRestrictionResultVo(result);
     },
   });
@@ -107,15 +94,3 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
 }
 
 export type SessionManagementAdapter = ReturnType<typeof createSessionManagementAdapter>;
-
-function getServerActor(context: Context | undefined) {
-  const actorUserId = context?.get("userId");
-  const principalSessionId = context?.get("principalSessionId");
-  if (typeof actorUserId !== "number" || !Number.isSafeInteger(actorUserId) || actorUserId <= 0) {
-    throw new AuthzUnauthorizedError("未登录");
-  }
-  return {
-    actorUserId,
-    principalSessionId: typeof principalSessionId === "string" && principalSessionId.trim() ? principalSessionId : null,
-  };
-}

@@ -36,6 +36,7 @@ import { seedClient, seedOrganization, seedRole as seedRoleRow } from "@backend/
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
@@ -114,8 +115,8 @@ function createCommand(decorate: (tx: RoleParticipants) => RolePortOverrides = (
 
 function createRoleSurface(actorRoles?: string[]) {
   const adapter = createRoleAdapter({ roleService: createCommand().service });
-  const app = new Hono();
-  addTestAdminAuthorizationMiddleware(app, actorRoles);
+  const app = new Hono<AdminBindings>();
+  addTestAdminAuthorizationMiddleware(app, { roles: actorRoles });
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
   mountAdminRpc(app, { role: adapter.roleAdminRouter });
   return app;

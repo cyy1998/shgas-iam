@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { BadRequestError } from "@backend/platform/runtime/errors";
+import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { mountAdminRpc, requestAdminMutation } from "@backend/surfaces/admin/testing/admin-rpc";
 import { unexpectedTestCall } from "@backend/surfaces/admin/testing/fakes";
 import { ClientStatus } from "@iam/contracts-core";
@@ -23,7 +24,7 @@ function fixture(update = async () => ({ changed: false, result: null })) {
       updateClientStatus,
     },
   });
-  const app = new Hono();
+  const app = new Hono<AdminBindings>();
   addTestAdminAuthorizationMiddleware(app);
   app.onError(createErrorHandler({ error: () => {}, warn: () => {}, info: () => {} }));
   mountAdminRpc(app, { client: adapter.clientAdminRouter });

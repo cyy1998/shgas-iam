@@ -1,10 +1,23 @@
+import type { AdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
-import type { Env, Hono } from "hono";
+import type { Hono } from "hono";
 import { z } from "zod";
+import type { AdminBindings } from "../middlewares/admin-bindings";
+import { testAdminAuthorizationPolicy } from "./admin-authorization";
 
-export function mountAdminRpc<E extends Env>(app: Hono<E>, procedures: Parameters<typeof router>[0]) {
-  app.route("/rpc", createTrpcRoute(router({ admin: router(procedures) })));
+export function mountAdminRpc(
+  app: Hono<AdminBindings>,
+  procedures: Parameters<typeof router>[0],
+  options?: { authorizationPolicy?: AdminAuthorizationPolicy | null },
+) {
+  const policy = options?.authorizationPolicy;
+  app.route(
+    "/rpc",
+    createTrpcRoute(router({ admin: router(procedures) }), {
+      authorizationPolicy: policy === undefined ? testAdminAuthorizationPolicy : (policy ?? undefined),
+    }),
+  );
 }
 
 export function requestAdminQuery(

@@ -3,25 +3,8 @@ import { EmploymentDetailDtoSchema } from "@backend/directory/employment/admin";
 import type { UserWecomExternalBinding } from "@backend/directory/user/admin";
 import { UserDetailDtoSchema, UserDtoSchema, UserWecomExternalBindingSchema } from "@backend/directory/user/admin";
 import { EmploymentStatus, userStatusToString } from "@iam/contracts-core";
-import type { AdminEmploymentAllowedActions } from "@iam/contracts-directory";
 import { AdminEmploymentAllowedActionsSchema, AdminUserAllowedActionsSchema } from "@iam/contracts-directory";
 import { z } from "zod";
-
-const resourceOutOfScopeDecision = {
-  allowed: false,
-  reason: "RESOURCE_OUT_OF_SCOPE",
-} as const;
-
-const outOfScopeEmploymentAllowedActions = {
-  editDescription: resourceOutOfScopeDecision,
-  editPeriod: resourceOutOfScopeDecision,
-  pause: resourceOutOfScopeDecision,
-  resume: resourceOutOfScopeDecision,
-  end: resourceOutOfScopeDecision,
-  transfer: resourceOutOfScopeDecision,
-  setPrimary: resourceOutOfScopeDecision,
-  clearPrimary: resourceOutOfScopeDecision,
-} satisfies AdminEmploymentAllowedActions;
 
 export const UserVoSchema = UserDtoSchema.clone().extend({
   statusText: z.string(),
@@ -64,17 +47,14 @@ export function toUserDetailVo(
     allowedActions,
     ...(externalWecomBindings === undefined ? {} : { externalWecomBindings }),
     employments: dto.employments.map((employment) => {
-      const isInScope =
-        employmentAuthorization.kind === "full" || employmentAuthorization.organizationIds.includes(employment.orgId);
+      const isInScope = employmentAuthorization.isOrganizationInScope(employment.orgId);
       return {
         ...employment,
-        allowedActions: isInScope
-          ? employmentAuthorization.getAllowedActions({
-              status: employment.status,
-              userStatus: dto.status,
-              isPrimary: employment.isPrimary,
-            })
-          : outOfScopeEmploymentAllowedActions,
+        allowedActions: employmentAuthorization.getAllowedActionsForOrganization(employment.orgId, {
+          status: employment.status,
+          userStatus: dto.status,
+          isPrimary: employment.isPrimary,
+        }),
         managementPath:
           isInScope && employment.status !== EmploymentStatus.Disable
             ? `/employments?employmentId=${employment.id}`

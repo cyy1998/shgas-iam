@@ -19,6 +19,7 @@ import {
 } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
+import type { AdminAuthenticatedActor, AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/role.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
 import {
@@ -148,31 +149,31 @@ test("inherited Admin roles change later requests and HR scope follows only the 
     roleAssignmentResolver: createRoleAssignmentResolver(getHarness().db),
   });
   const policy = createAdminAuthorizationPolicy({ hrAdministrationScopeResolver, logger: { warn: mock() } });
-  const actor = async () => {
+  async function loadActor(): Promise<AdminAuthenticatedActor> {
     const user = await userService.getUserDetailByUsernameForAdmin("hr");
-    return { userId: user.id, username: user.username, roles: user.roles };
-  };
-  const app = new Hono<{
-    Variables: {
-      adminAuthorizationPolicy: typeof policy;
-      userId: number;
-      username: string;
-      userDetailDto: { roles: string[] };
+    return {
+      userId: user.id,
+      username: user.username,
+      roles: user.roles,
+      name: user.name,
+      principalSessionId: null,
     };
-  }>();
+  }
+
+  const app = new Hono<AdminBindings>();
   app.use("*", async (context, next) => {
-    context.set("adminAuthorizationPolicy", policy);
-    const current = await actor();
-    context.set("userId", current.userId);
-    context.set("username", current.username);
-    context.set("userDetailDto", { roles: current.roles });
+    context.set("adminActor", await loadActor());
     await next();
   });
   app.onError(createErrorHandler({ error: mock(), warn: mock(), info: mock() }));
-  mountAdminRpc(app, {
-    user: createUserAdapter({ userService, random: { password: async () => "unused" } }).userAdminRouter,
-    role: createRoleAdapter({ roleService }).roleAdminRouter,
-  });
+  mountAdminRpc(
+    app,
+    {
+      user: createUserAdapter({ userService, random: { password: async () => "unused" } }).userAdminRouter,
+      role: createRoleAdapter({ roleService }).roleAdminRouter,
+    },
+    { authorizationPolicy: policy },
+  );
   const userDetailRequest = () => requestAdminQuery(app, "admin.user.detail", { username: "role-holder" });
   const updateAsActor = () =>
     requestAdminMutation(app, "admin.role.update", {
@@ -184,7 +185,7 @@ test("inherited Admin roles change later requests and HR scope follows only the 
 
   expect((await userDetailRequest()).status).toBe(403);
   await patchDuty([hrRole.id]);
-  const authorization = await policy.getEmploymentAuthorization(await actor());
+  const authorization = await policy.getEmploymentAuthorization(await loadActor());
   expect(authorization).toMatchObject({ kind: "scoped", organizationIds: [organizationId] });
   const employmentDetail = await employmentService.getEmploymentDetailByIdForAdmin(employmentId, authorization);
   expect(employmentDetail.roleNames).toHaveProperty("global:reviewer", "Reviewer");
