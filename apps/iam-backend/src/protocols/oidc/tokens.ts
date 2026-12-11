@@ -4,6 +4,11 @@ import type {
   ClientSnapshotValue,
   createClientSecretAuthenticator,
 } from "@backend/identity/client-snapshot";
+import {
+  matchesRefreshFamilySession,
+  type OnlineRefreshIssuanceLifetime,
+  resolveOnlineRefreshLifetimes,
+} from "@backend/identity/refresh-token-family";
 import type {
   ClientSessionObservation,
   ClientSessionTarget,
@@ -31,12 +36,13 @@ import { createPermittedClientSubjectProjectionService } from "@iam/contracts-co
 import { z } from "zod";
 import type { OidcExchangeEffect, OidcFamilyRevocationStatus } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
+import { executeOidcRefreshToken } from "./refresh";
 import { createOidcRefreshTokenState } from "./refresh-token-state";
 import type { OidcSigningPort } from "./signing";
 import type { OidcCodeRecord, OidcStateRedis } from "./state";
 import { codeDigest, codeRecordSchema, createOidcState, digest, parseOidcCode, randomHandle } from "./state";
 import type { OidcTokenRecord } from "./token-state";
-import { createOidcTokenState, tokenRecordSchema } from "./token-state";
+import { createOidcTokenState } from "./token-state";
 import type { OidcTokenResponse } from "./wire";
 
 export interface OidcTokenOptions {
@@ -83,37 +89,7 @@ function accept(snapshot: ClientSnapshotValue) {
   }
   return snapshot.ssoConfig;
 }
-function matches(
-  record: Pick<
-    OidcTokenRecord,
-    "userSessionId" | "clientSessionId" | "userSessionInstance" | "clientSessionInstance" | "clientId"
-  >,
-  observation: ClientSessionObservation,
-) {
-  return (
-    record.userSessionId === observation.userSession.userSessionId &&
-    record.clientSessionId === observation.clientSession.clientSessionId &&
-    record.userSessionInstance === observation.userSession.instance &&
-    record.clientSessionInstance === observation.clientSession.instance &&
-    record.clientId === observation.clientSession.clientId
-  );
-}
-
-function refreshScope(grantedScope: string, allowedScopes: readonly string[], requestedScope?: string) {
-  const granted = new Set(grantedScope.split(" ").filter(Boolean));
-  const allowed = new Set(allowedScopes);
-  const scopes =
-    requestedScope === undefined
-      ? [...granted].filter((scope) => allowed.has(scope))
-      : [...new Set(requestedScope.split(" ").filter(Boolean))];
-  if (!scopes.includes("openid") || scopes.some((scope) => !granted.has(scope) || !allowed.has(scope))) {
-    throw new OidcProtocolError("invalid_scope", "Requested scope is not permitted for this grant");
-  }
-  return scopes.join(" ");
-}
-
 type OidcConfig = ReturnType<typeof accept>;
-type IssuanceLifetime = { issuedAt: number; expiresAt: number; remainingSeconds: number };
 type Deliver<T> = (response: OidcTokenResponse) => Promise<T> | T;
 
 export function createOidcTokens(options: OidcTokenOptions) {
@@ -145,7 +121,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
   }
   const codes = createOidcState(options.redis, options.namespace);
   const tokens = createOidcTokenState(options.redis, options.namespace);
-  const refreshTokens = createOidcRefreshTokenState(options.redis, options.namespace, graceWindowMs);
+  const refreshTokens = createOidcRefreshTokenState(options.redis, options.namespace, tokens.keyPrefix, graceWindowMs);
   const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
     subjectFacts: options.subjectFacts,
     assertPermission: (operation, subject) => requireSubjectAccessOperation(operation).requirePermission(subject),
@@ -181,7 +157,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
       async function prepareTokens(
         observed: ClientSessionObservation,
         scope: string,
-        lifetime: IssuanceLifetime,
+        lifetime: OnlineRefreshIssuanceLifetime,
         nonce?: string,
         authentication: { authTime: number; amr: readonly string[] } = {
           authTime: observed.userSession.authTime,
@@ -355,23 +331,27 @@ export function createOidcTokens(options: OidcTokenOptions) {
           if (input.redirectUri !== code.redirectUri) throw invalidGrant();
           const observed = await permitted(target);
           if (
-            !matches(code, observed) ||
+            !matchesRefreshFamilySession(code, observed) ||
             code.expiresAt > observed.userSession.expiresAt ||
             code.expiresAt > observed.clientSession.expiresAt
           ) {
             throw invalidGrant();
           }
           const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
-          const effectiveRefreshTtl = config.refreshToken?.ttlSeconds ?? refreshTtl;
-          const effectiveAccessTtl = refreshEnabled
-            ? Math.min(config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl, effectiveRefreshTtl)
-            : ttl;
-          const lifetime = await sessions.getIssuanceLifetime(observed, effectiveAccessTtl);
-          if (lifetime.remainingSeconds <= 0) throw invalidGrant();
-          const refreshLifetime = refreshEnabled
-            ? await sessions.getIssuanceLifetime(observed, effectiveRefreshTtl)
-            : undefined;
-          if (refreshLifetime && refreshLifetime.remainingSeconds <= 0) throw invalidGrant();
+          let lifetime: OnlineRefreshIssuanceLifetime;
+          let refreshLifetime: OnlineRefreshIssuanceLifetime | undefined;
+          if (refreshEnabled) {
+            const lifetimes = await resolveOnlineRefreshLifetimes(sessions, observed, {
+              accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl,
+              refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? refreshTtl,
+            });
+            if (!lifetimes) throw invalidGrant();
+            lifetime = lifetimes.access;
+            refreshLifetime = lifetimes.refresh;
+          } else {
+            lifetime = await sessions.getIssuanceLifetime(observed, ttl);
+            if (lifetime.remainingSeconds <= 0) throw invalidGrant();
+          }
 
           prepared = await prepareTokens(observed, code.scope, lifetime, code.nonce);
           const { record, response } = prepared;
@@ -415,103 +395,19 @@ export function createOidcTokens(options: OidcTokenOptions) {
       }
 
       async function exchangeRefreshToken<T>(input: OidcTokenInput, config: OidcConfig, deliver: Deliver<T>) {
-        if (!isClientSsoRefreshTokenEnabled(config)) {
-          throw new OidcProtocolError("unauthorized_client", "Refresh token is not enabled for this client");
-        }
-        const { refreshToken, clientId } = input;
-        if (!refreshToken) throw new OidcProtocolError("invalid_request", "refresh_token is required");
-        if (input.code !== undefined || input.redirectUri !== undefined || input.codeVerifier !== undefined) {
-          throw new OidcProtocolError("invalid_request", "Authorization code parameters are not allowed for refresh");
-        }
-
-        const inspected = await refreshTokens.inspect(refreshToken, clientId);
-        if (inspected.kind !== "active" && inspected.kind !== "grace_eligible" && inspected.kind !== "replayed") {
-          throw invalidGrant();
-        }
-        const { family } = inspected;
-        if (family.metadata.issuer !== issuer) throw invalidGrant();
-        if (inspected.kind === "replayed") {
-          const outcome = await bounded(
-            async () => (await refreshTokens.revokeOnReplay(refreshToken, clientId)).kind,
-            "unknown",
-          );
-          const status =
-            outcome === "mismatch" || outcome === "active" || outcome === "grace_eligible" ? "unknown" : outcome;
-          throw new OidcExchangeFailure(invalidGrant(), "consumed", { kind: "replay_family_revoked", status });
-        }
-
-        const scope = refreshScope(family.metadata.scope, config.allowedScopes, input.scope);
-        let observed = await permitted(family);
-        if (!matches(family, observed)) throw invalidGrant();
-        if (inspected.kind === "active") {
-          const renewed = await sessions.renewClientSession(observed);
-          if (renewed.status === "corrupt") throw new OidcStateUnavailableError("corrupt");
-          if (renewed.status !== "renewed") throw invalidGrant();
-          observed = renewed.value;
-        }
-        const effectiveRefreshTtl = config.refreshToken?.ttlSeconds ?? refreshTtl;
-        const effectiveAccessTtl = Math.min(
-          config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl,
-          effectiveRefreshTtl,
-        );
-        const lifetime = await sessions.getIssuanceLifetime(observed, effectiveAccessTtl);
-        const refreshLifetime = await sessions.getIssuanceLifetime(observed, effectiveRefreshTtl);
-        if (lifetime.remainingSeconds <= 0 || refreshLifetime.remainingSeconds <= 0) throw invalidGrant();
-
-        const prepared = await prepareTokens(observed, scope, lifetime, undefined, {
-          authTime: family.metadata.authTime,
-          amr: family.metadata.amr,
+        return await executeOidcRefreshToken({
+          issuer,
+          input,
+          config,
+          sessions,
+          refreshTokens,
+          defaults: { accessTtlSeconds: refreshAccessTtl, refreshTtlSeconds: refreshTtl, graceWindowMs },
+          bounded,
+          permitted,
+          prepareTokens,
+          compensate,
+          deliver,
         });
-        const { record } = prepared;
-        const newRefreshToken = refreshTokens.generateBearer();
-        const response = { ...prepared.response, refresh_token: newRefreshToken };
-        const canonicalScope = [...new Set(scope.split(" ").filter(Boolean))].sort().join(" ");
-        let result: Awaited<ReturnType<typeof refreshTokens.rotateOrClaimGrace>>;
-        try {
-          result = await refreshTokens.rotateOrClaimGrace({
-            familyId: family.familyId,
-            clientId,
-            userSessionInstance: record.userSessionInstance,
-            clientSessionInstance: record.clientSessionInstance,
-            oldRefreshToken: refreshToken,
-            newRefreshToken,
-            newAccessTokenDigest: record.digest,
-            newAccessTokenValue: JSON.stringify(tokenRecordSchema.parse(record)),
-            newAccessExpiresAt: lifetime.expiresAt,
-            newRefreshExpiresAt: refreshLifetime.expiresAt,
-            maxGraceExpiresAt: Math.floor(lifetime.expiresAt / 1000) * 1000,
-            graceFingerprint: `${issuer}|${canonicalScope}`,
-            nextMetadata: {
-              issuer,
-              scope: family.metadata.scope,
-              authTime: String(family.metadata.authTime),
-              amr: JSON.stringify(family.metadata.amr),
-            },
-            gracePayload: response,
-          });
-        } catch (failure) {
-          throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });
-        }
-        if (result.kind === "replayed") {
-          throw new OidcExchangeFailure(invalidGrant(), "consumed", {
-            kind: "replay_family_revoked",
-            status: "revoked",
-          });
-        }
-        if (result.kind !== "rotated" && result.kind !== "grace_hit") throw invalidGrant();
-        try {
-          return await deliver(result.kind === "grace_hit" ? result.payload : response);
-        } catch (failure) {
-          const effect =
-            graceWindowMs > 0
-              ? { kind: "refresh_delivery_retriable" as const }
-              : await compensate(
-                  prepared,
-                  observed,
-                  async () => (await refreshTokens.revokeFamily(family.familyId)).kind,
-                );
-          throw new OidcExchangeFailure(failure, "consumed", effect);
-        }
       }
 
       return {
@@ -560,7 +456,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
             clientSessionId: record.clientSessionId,
             clientId: record.clientId,
           });
-          if (!matches(record, observation)) throw invalidGrant();
+          if (!matchesRefreshFamilySession(record, observation)) throw invalidGrant();
           return { token: Object.freeze({ ...record }), observation, config };
         },
       };

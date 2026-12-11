@@ -77,6 +77,7 @@
 - [Subject Access](../apps/iam-backend/src/identity/subject-access/README.md) — 单次操作许可、访问版本与账号事实缓存
 - [Client Snapshot](../apps/iam-backend/src/identity/client-snapshot/README.md) — 协议配置与凭据快照、通用 Client 缓存和提交后失效
 - [Session Kernel](../apps/iam-backend/src/identity/session-kernel/README.md) — 会话时钟、可信观察、列表与精确撤销
+- [Refresh Token Family](../apps/iam-backend/src/identity/refresh-token-family/README.md) — 在线刷新令牌族原子轮换、宽限缓存、重放撤销与共享续期不变量
 - [Assignment Resolution](../apps/iam-backend/src/directory/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
 - [Worker](../apps/iam-backend/src/surfaces/worker/README.md) — 常驻消费、周期 repair 和任职有效期任务
 - [Ops](../apps/iam-backend/src/surfaces/ops/README.md) — 一次性命令入口与资源隔离

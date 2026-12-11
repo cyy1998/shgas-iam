@@ -38,12 +38,14 @@ export const tokenDigest = (bearer: string) => createHash("sha256").update(beare
 
 export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace: string) {
   const { prefix, execute } = createCustomSsoStateRedis(redis, namespace);
+  const keyPrefix = `${prefix}token:`;
   return {
+    keyPrefix,
     async save(bearer: string, input: CustomSsoTokenRecord) {
       const record = tokenRecordSchema.parse(input);
       const result = await execute(
         SET_PXAT_NX_LUA,
-        `${prefix}token:${tokenDigest(bearer)}`,
+        `${keyPrefix}${tokenDigest(bearer)}`,
         JSON.stringify(record),
         String(record.expiresAt),
       );
@@ -51,7 +53,7 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
     },
     async read(bearer: string) {
       if (bearer.length > 4096 || !bearer || bearer.startsWith("cr_")) return null;
-      const raw = await execute(GET_WITH_TIME_LUA, `${prefix}token:${tokenDigest(bearer)}`);
+      const raw = await execute(GET_WITH_TIME_LUA, `${keyPrefix}${tokenDigest(bearer)}`);
       try {
         const timedValue = parseRedisValueWithTime(raw);
         if (timedValue === null) return null;
@@ -65,12 +67,12 @@ export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace:
       }
     },
     async remove(bearer: string, record: CustomSsoTokenRecord) {
-      const result = await execute(CAS_DEL_LUA, `${prefix}token:${tokenDigest(bearer)}`, JSON.stringify(record));
+      const result = await execute(CAS_DEL_LUA, `${keyPrefix}${tokenDigest(bearer)}`, JSON.stringify(record));
       return z.enum(["removed", "missing", "replaced"]).parse(result);
     },
     async revokeByDigest(digestValue: string) {
       if (!/^[a-f0-9]{64}$/u.test(digestValue)) throw new CustomSsoStateUnavailableError("corrupt");
-      const result = await execute("return redis.call('DEL',KEYS[1])", `${prefix}token:${digestValue}`);
+      const result = await execute("return redis.call('DEL',KEYS[1])", `${keyPrefix}${digestValue}`);
       if (result === 1) return "removed";
       if (result === 0) return "missing";
       throw new CustomSsoStateUnavailableError("corrupt");

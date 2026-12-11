@@ -1,7 +1,4 @@
-import {
-  createRefreshTokenStore,
-  RefreshTokenStateUnavailableError,
-} from "@backend/platform/runtime/redis/refresh-token-store";
+import { createRefreshTokenStore, RefreshTokenStateUnavailableError } from "@backend/identity/refresh-token-family";
 import { z } from "zod";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError, createCustomSsoStateRedis } from "./state-redis";
 
@@ -17,10 +14,17 @@ const gracePayloadSchema = z
 export function createCustomSsoRefreshTokenState(
   redis: CustomSsoStateRedis,
   namespace: string,
-  { graceWindowMs = 5_000 }: { graceWindowMs?: number } = {},
+  { accessTokenKeyPrefix, graceWindowMs = 5_000 }: { accessTokenKeyPrefix: string; graceWindowMs?: number },
 ) {
   const { prefix } = createCustomSsoStateRedis(redis, namespace);
-  const store = createRefreshTokenStore({ redis, prefix, bearerPrefix: "cr_", graceWindowMs, gracePayloadSchema });
+  const store = createRefreshTokenStore({
+    redis,
+    prefix,
+    accessTokenKeyPrefix,
+    bearerPrefix: "cr_",
+    graceWindowMs,
+    gracePayloadSchema,
+  });
 
   async function mapUnavailable<T>(operation: Promise<T>): Promise<T> {
     try {

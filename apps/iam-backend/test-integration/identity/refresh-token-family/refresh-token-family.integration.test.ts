@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  createRefreshTokenStore,
-  RefreshTokenStateUnavailableError,
-} from "@backend/platform/runtime/redis/refresh-token-store";
+import { createRefreshTokenStore, RefreshTokenStateUnavailableError } from "@backend/identity/refresh-token-family";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { z } from "zod";
@@ -16,7 +13,15 @@ async function fixture(graceWindowMs = 5000) {
     clients: { redis },
     keyPrefix: prefix,
   } = await harness().openScope("refresh-token", ["redis"]);
-  const store = createRefreshTokenStore({ redis, prefix, bearerPrefix: "rt_", graceWindowMs, gracePayloadSchema });
+  const accessTokenKeyPrefix = `${prefix}token:`;
+  const store = createRefreshTokenStore({
+    redis,
+    prefix,
+    accessTokenKeyPrefix,
+    bearerPrefix: "rt_",
+    graceWindowMs,
+    gracePayloadSchema,
+  });
   const familyId = randomUUID();
   const clientId = "test-client";
   const family = {
@@ -138,6 +143,7 @@ test("a lost Redis reply reports unknown and a retry claims the committed rotati
       },
     },
     prefix,
+    accessTokenKeyPrefix: `${prefix}token:`,
     bearerPrefix: "rt_",
     graceWindowMs: 5000,
     gracePayloadSchema,
@@ -572,4 +578,66 @@ test("rejects rotation before consuming when maxGraceExpiresAt elapsed and enfor
     offsetMs = Math.max(0, inspected.now - baseMs);
   }
   expect(observedReplay).toBe(true);
+});
+
+test("uses caller-supplied accessTokenKeyPrefix instead of hardcoding token:", async () => {
+  const {
+    clients: { redis },
+    keyPrefix: prefix,
+  } = await harness().openScope("custom-access-prefix", ["redis"]);
+  const customAccessPrefix = `${prefix}custom-access:v2:`;
+  const store = createRefreshTokenStore({
+    redis,
+    prefix,
+    accessTokenKeyPrefix: customAccessPrefix,
+    bearerPrefix: "rt_",
+    graceWindowMs: 5000,
+    gracePayloadSchema,
+  });
+  const familyId = randomUUID();
+  const userSessionInstance = randomUUID();
+  const clientSessionInstance = randomUUID();
+  const rt1 = store.generateBearer();
+  const at1 = `at_${randomUUID()}`;
+  const now = Date.now();
+  await redis.set(`${customAccessPrefix}${store.digest(at1)}`, JSON.stringify({ at1 }), "PXAT", now + 60_000);
+  expect(
+    await store.issueFamily({
+      familyId,
+      clientId: "app",
+      userSessionId: randomUUID(),
+      clientSessionId: randomUUID(),
+      userSessionInstance,
+      clientSessionInstance,
+      refreshToken: rt1,
+      currentAccessDigest: store.digest(at1),
+      metadata: {},
+      expiresAt: now + 60_000,
+    }),
+  ).toMatchObject({ kind: "issued", generation: 1 });
+
+  const rt2 = store.generateBearer();
+  const at2 = `at_${randomUUID()}`;
+  const rotated = await store.rotateOrClaimGrace({
+    familyId,
+    clientId: "app",
+    userSessionInstance,
+    clientSessionInstance,
+    oldRefreshToken: rt1,
+    newRefreshToken: rt2,
+    newAccessTokenDigest: store.digest(at2),
+    newAccessTokenValue: JSON.stringify({ at2 }),
+    newAccessExpiresAt: now + 30_000,
+    newRefreshExpiresAt: now + 60_000,
+    graceFingerprint: "custom",
+    gracePayload: { accessToken: at2, refreshToken: rt2 },
+    nextMetadata: {},
+  });
+  expect(rotated.kind).toBe("rotated");
+  expect(await redis.exists(`${customAccessPrefix}${store.digest(at2)}`)).toBe(1);
+  expect(await redis.exists(`${prefix}token:${store.digest(at2)}`)).toBe(0);
+
+  const revoked = await store.revokeFamily(familyId);
+  expect(revoked).toMatchObject({ kind: "revoked", revokedCurrentAccess: true });
+  expect(await redis.exists(`${customAccessPrefix}${store.digest(at2)}`)).toBe(0);
 });

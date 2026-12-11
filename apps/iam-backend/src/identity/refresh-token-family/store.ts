@@ -143,10 +143,11 @@ const rotationInput = familyIdentity
 
 // All decisions about expiry, grace and replay share the same clock and execution.
 const FAMILY_SCRIPT = `
-local prefix, request = ARGV[1], cjson.decode(ARGV[2])
+local prefix, accessPrefix, request = ARGV[1], ARGV[2], cjson.decode(ARGV[3])
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local function key(kind, id) return prefix .. kind .. ':' .. id end
+local function accessKey(id) return accessPrefix .. id end
 local function reply(kind, value)
   value = value or {}
   value.kind = kind
@@ -214,7 +215,7 @@ local function revoke(family, kind)
   family.status = 'revoked'
   writeFamily(family)
   local refresh = redis.call('DEL', key('rt', family.currentDigest))
-  local access = redis.call('DEL', key('token', family.currentAccessDigest))
+  local access = redis.call('DEL', accessKey(family.currentAccessDigest))
   deleteGrace(family)
   return reply(kind, {familyId=family.familyId, revokedCurrentRefresh=refresh == 1, revokedCurrentAccess=access == 1})
 end
@@ -304,7 +305,7 @@ if request.newAccessExpiresAt <= now or request.newRefreshExpiresAt <= now or gr
   return reply('expired')
 end
 if not integer(family.currentGeneration + 1) then return reply('corrupt') end
-if redis.call('EXISTS', key('rt', request.newDigest), key('token', request.newAccessTokenDigest)) > 0 then
+if redis.call('EXISTS', key('rt', request.newDigest), accessKey(request.newAccessTokenDigest)) > 0 then
   return reply('collision')
 end
 
@@ -327,7 +328,7 @@ if request.graceWindowMs > 0 then
 end
 write(key('rt', token.digest), token, retentionExp)
 writeToken(family, now)
-redis.call('SET', key('token', family.currentAccessDigest), request.newAccessTokenValue, 'PXAT', request.newAccessExpiresAt)
+redis.call('SET', accessKey(family.currentAccessDigest), request.newAccessTokenValue, 'PXAT', request.newAccessExpiresAt)
 writeFamily(family)
 return reply('rotated', generation(family))
 `;
@@ -371,18 +372,19 @@ function digest(bearer: string): string {
   return createHash("sha256").update(bearer).digest("hex");
 }
 
+const keyPrefixSchema = z.string().regex(/^[\w:-]+:$/u);
+
 export function createRefreshTokenStore<TGracePayload>(options: {
   redis: RefreshTokenRedis;
   prefix: string;
+  accessTokenKeyPrefix: string;
   bearerPrefix: string;
   graceWindowMs: number;
   gracePayloadSchema: z.ZodType<TGracePayload>;
 }) {
   const { redis, gracePayloadSchema } = options;
-  const prefix = z
-    .string()
-    .regex(/^[\w:-]+:$/u)
-    .parse(options.prefix);
+  const prefix = keyPrefixSchema.parse(options.prefix);
+  const accessTokenKeyPrefix = keyPrefixSchema.parse(options.accessTokenKeyPrefix);
   const bearerPrefix = z
     .string()
     .regex(/^[a-z]{2,8}_$/u)
@@ -397,7 +399,7 @@ export function createRefreshTokenStore<TGracePayload>(options: {
   async function execute<T>(request: object, resultSchema: z.ZodType<T>): Promise<T> {
     let raw: unknown;
     try {
-      raw = await redis.eval(FAMILY_SCRIPT, 0, prefix, JSON.stringify(request));
+      raw = await redis.eval(FAMILY_SCRIPT, 0, prefix, accessTokenKeyPrefix, JSON.stringify(request));
     } catch {
       throw new RefreshTokenStateUnavailableError("unknown");
     }

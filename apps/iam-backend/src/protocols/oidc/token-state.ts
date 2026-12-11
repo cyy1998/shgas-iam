@@ -48,6 +48,7 @@ export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
     }
   }
   return {
+    keyPrefix: prefix,
     async save(bearer: string, record: OidcTokenRecord) {
       const value = tokenRecordSchema.parse(record);
       if (value.digest !== digest(bearer)) throw new OidcStateUnavailableError("corrupt");

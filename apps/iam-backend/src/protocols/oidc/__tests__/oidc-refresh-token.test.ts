@@ -125,8 +125,9 @@ test("refresh rejects a peer issuer before attempting replay revocation", async 
   const actions: string[] = [];
   const exchange = fixture({
     redis: {
-      async eval(_script, _keys, prefix, raw) {
+      async eval(_script, _keys, prefix, accessPrefix, raw) {
         expect(prefix).toBe(statePrefix("test"));
+        expect(accessPrefix).toBe(`${statePrefix("test")}token:`);
         actions.push(JSON.parse(raw ?? "").action);
         return JSON.stringify({ kind: "replayed", family, token: usedRefresh, now });
       },
@@ -143,7 +144,7 @@ test.each(["", "profile", "openid profile", "openid unknown"])(
     let writes = 0;
     const exchange = fixture({
       redis: {
-        async eval(_script, _keys, _prefix, raw) {
+        async eval(_script, _keys, _prefix, _accessPrefix, raw) {
           if (JSON.parse(raw ?? "").action !== "inspect") writes++;
           return JSON.stringify({ kind: "grace_eligible", family, token: usedRefresh, now });
         },
@@ -158,7 +159,7 @@ test.each(["", "profile", "openid profile", "openid unknown"])(
 test("refresh replay reports revocation without including refresh identifiers", async () => {
   const exchange = fixture({
     redis: {
-      async eval(_script, _keys, _prefix, raw) {
+      async eval(_script, _keys, _prefix, _accessPrefix, raw) {
         const { action } = JSON.parse(raw ?? "");
         if (action === "inspect") return JSON.stringify({ kind: "replayed", family, token: usedRefresh, now });
         expect(action).toBe("replay");

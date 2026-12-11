@@ -75,7 +75,7 @@ Admin mutation 统一返回 `{ changed, result }`，合法无变化返回 `chang
 ## 认证、会话与访问控制
 
 - **Client 配置与凭据**：协议与 Admin 按 [Client Snapshot](../../apps/iam-backend/src/identity/client-snapshot/README.md) 的配置读取、凭据接口与提交后失效契约集成。
-- **账号访问与会话**。每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可。许可依据 PostgreSQL 账号状态与访问版本，Redis 短 TTL 缓存可复用这次读取得到的事实。[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 保存登录时的主体上下文，并管理协议中性的 IAM 根会话（`UserSession`）、应用会话（`ClientSession`）和精确撤销。Subject Access 装配根会话服务，建立操作级会话观察并核验访问许可。
+- **账号访问与会话**。每次独立业务操作只取一次 [Subject Access](../../apps/iam-backend/src/identity/subject-access/README.md) 许可。许可依据 PostgreSQL 账号状态与访问版本，Redis 短 TTL 缓存可复用这次读取得到的事实。[Session Kernel](../../apps/iam-backend/src/identity/session-kernel/README.md) 保存登录时的主体上下文，并管理协议中性的 IAM 根会话（`UserSession`）、应用会话（`ClientSession`）和精确撤销。Subject Access 装配根会话服务，建立操作级会话观察并核验访问许可。[Refresh Token Family](../../apps/iam-backend/src/identity/refresh-token-family/README.md) 集中持有在线 Refresh Token 的原子轮换存储与共享续期不变量，并通过显式 `accessTokenKeyPrefix` 接缝操作协议访问令牌键。
 - **登录限制（`identity/login-restriction`）**：持有失败历史、有效限制与管理索引；`/redis` adapter 持原子转换与服务端时间。解除原子清空限制、历史与索引（无宽限期、不改会话）；索引不决定限制是否有效，用户资料缺失不妨碍查询/解除；Redis 未知报告暂态失败，管理解除先作用再审计。
 - **主体投影（`@iam/contracts-core/subject-projection`）**：协议中性的 Catalog、披露裁剪与投影；经注入 port 消费同一份已发布 Facts 并复用本次操作许可（不重读 Client 配置或重认证），仅请求 `subjectIdentifier` 时跳过 Facts。自定义属性按需请求（用户属性独立于 Catalog，组织/岗位属性随披露任职交付）。Facts 缺失或主体错配整份失败；Custom SSO wire 输出前校验主体一致性与 schema，不回退旧格式；组织责任随任职交付，不形成独立授权声明。
 - **应用委托（`directory/delegation`）**：API 与 Admin 按认证上下文注入 Client、本人或全局范围。User、Client 与组织删除门禁归各写入口，Internal 写接口返回独立详情或 boolean。写入锁与解析语义见[应用委托](../features/client-delegation.md)。

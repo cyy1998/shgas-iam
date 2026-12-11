@@ -1,7 +1,4 @@
-import {
-  createRefreshTokenStore,
-  RefreshTokenStateUnavailableError,
-} from "@backend/platform/runtime/redis/refresh-token-store";
+import { createRefreshTokenStore, RefreshTokenStateUnavailableError } from "@backend/identity/refresh-token-family";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import { type OidcStateRedis, statePrefix } from "./state";
@@ -48,10 +45,16 @@ function mapStateErrors<Args extends unknown[], Result>(operation: (...args: Arg
   };
 }
 
-export function createOidcRefreshTokenState(redis: OidcStateRedis, namespace: string, graceWindowMs: number) {
+export function createOidcRefreshTokenState(
+  redis: OidcStateRedis,
+  namespace: string,
+  accessTokenKeyPrefix: string,
+  graceWindowMs: number,
+) {
   const store = createRefreshTokenStore({
     redis,
     prefix: statePrefix(namespace),
+    accessTokenKeyPrefix,
     bearerPrefix: "or_",
     graceWindowMs,
     gracePayloadSchema,
