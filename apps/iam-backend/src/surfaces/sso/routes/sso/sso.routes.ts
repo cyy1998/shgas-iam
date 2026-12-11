@@ -250,6 +250,7 @@ export const authz = createRoute({
 });
 
 export const userInfo = createRoute({
+  middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/user-info`,
   tags,

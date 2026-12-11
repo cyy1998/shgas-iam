@@ -1,4 +1,4 @@
-import type { BaseRouteHandler, PublicRouteHandler } from "@backend/platform/http/types/lib";
+import type { BaseRouteHandler } from "@backend/platform/http/types/lib";
 import type * as routes from "./sso.routes";
 
 type RouteTypes = {
@@ -6,5 +6,3 @@ type RouteTypes = {
 };
 
 export type SsoRouteHandler<T extends keyof RouteTypes> = BaseRouteHandler<RouteTypes[T]>;
-
-export type DeliveryRouteHandler<K extends "authz" | "userInfo"> = PublicRouteHandler<(typeof routes)[K]>;

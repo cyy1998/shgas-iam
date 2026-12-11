@@ -480,18 +480,9 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           if (result.status === "failed" || result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },
-        async resolvePublicAuthentication(bearer: string, clientCode: string) {
+        async resolveUserInfo(bearer: string, clientCode: string) {
           const { access, config } = await authenticateToken(bearer, clientCode);
-          return {
-            authenticationContext: {
-              subjectIdentifier: access.observation.userSession.subjectIdentifier,
-              authenticatedClientCode: clientCode,
-            },
-            subjectDeliveryCapability: Object.freeze({
-              resolveUserInfo: () =>
-                project(clientCode, access, { claims: config.subjectClaims, includeCustomAttributes: true }),
-            }),
-          };
+          return await project(clientCode, access, { claims: config.subjectClaims, includeCustomAttributes: true });
         },
         async authorizeLocalSession(bearer: string, clientCode: string) {
           const { access, config } = await authenticateToken(bearer, clientCode);
