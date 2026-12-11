@@ -958,7 +958,7 @@ test.each(["confirmed", "unknown"] as const)(
       });
 
       const [result] = await Promise.allSettled([
-        service.updateClientById({ id: before.id, clientSecret: "rotated-internal-secret" }),
+        service.updateClient(code, { clientSecret: "rotated-internal-secret" }),
       ]);
       expect(result).toEqual(
         commit === "confirmed"

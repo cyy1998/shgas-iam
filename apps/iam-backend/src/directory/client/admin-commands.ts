@@ -14,7 +14,7 @@ import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { type ClientStatus, GLOBAL_ROLE_NAMESPACE, GLOBAL_ROLE_PREFIX } from "@iam/contracts-core";
 import { toClientAdminDetailDto } from "./admin-schema";
-import type { ClientCreateDto, ClientInputDto, ClientUpdateDto, ClientWriteTarget } from "./internal/admin-types";
+import type { ClientCreateDto, ClientUpdateDto } from "./internal/admin-types";
 import { buildAdminClientAudit } from "./internal/audit";
 import {
   type BindAdminClientMutationTarget,
@@ -22,7 +22,7 @@ import {
   createAdminClientMutation,
 } from "./internal/client-mutation";
 import { type ClientRepository, createClientRepository } from "./internal/postgres";
-import { assertClientCodeUnchanged, type ClientSsoService } from "./sso-admin";
+import type { ClientSsoService } from "./sso-admin";
 
 export interface AdminClientCommandDeps extends CreateAdminClientMutationOptions {
   clientRepository: ClientRepository;
@@ -86,20 +86,14 @@ export function createAdminClientCommands(deps: AdminClientCommandDeps, bind = b
   }
 
   async function updateInternalApiSecret(
-    target: ClientWriteTarget,
+    clientCode: string,
     data: Pick<ClientUpdateDto, "extAttributes"> & { clientSecret: string },
     auditContext?: AdminAuditContext,
-    hasProfilePatch = false,
   ) {
     return await basicMutation.locked(
-      (tx) =>
-        typeof target === "string"
-          ? tx.clientRepository.lockClientByCode(target)
-          : tx.clientRepository.lockClientById(target.id),
+      (tx) => tx.clientRepository.lockClientByCode(clientCode),
       () => new ClientNotFoundError("客户端不存在"),
       async (tx, existing) => {
-        if (typeof target !== "string") assertClientCodeUnchanged(existing.clientCode, target.clientCode);
-        if (hasProfilePatch) throw new BadRequestError("Internal API 凭据必须独立更新");
         return await tx.bindTarget(existing.clientCode, async (registerGenericCacheInvalidation) => {
           const changed = data.clientSecret !== existing.clientSecret;
           const client = changed ? await tx.clientRepository.updateClientByCode(existing.clientCode, data) : existing;
@@ -144,21 +138,6 @@ export function createAdminClientCommands(deps: AdminClientCommandDeps, bind = b
     );
   }
 
-  async function updateClientById(clientDto: ClientInputDto, auditContext?: AdminAuditContext) {
-    const { id, clientCode, clientSecret, extAttributes, ...patch } = clientDto;
-    const target = { id, clientCode };
-    if (clientSecret === undefined) {
-      const result = await deps.saveClientDetails(target, patch, auditContext);
-      return { changed: result.changed, result: null };
-    }
-    return await updateInternalApiSecret(
-      target,
-      { clientSecret, ...(extAttributes === undefined ? {} : { extAttributes }) },
-      auditContext,
-      Object.values(patch).some((value) => value !== undefined),
-    );
-  }
-
   async function updateClientStatus(clientCode: string, status: ClientStatus, auditContext?: AdminAuditContext) {
     return await updateClient(clientCode, { status }, auditContext);
   }
@@ -166,7 +145,6 @@ export function createAdminClientCommands(deps: AdminClientCommandDeps, bind = b
   return {
     createClient,
     updateClient,
-    updateClientById,
     updateClientStatus,
     deleteClient: deps.deleteClient,
   };

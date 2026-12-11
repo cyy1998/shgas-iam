@@ -7,7 +7,6 @@ import {
 } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import {
-  ClientCodeImmutableError,
   ClientHasOpenDelegationError,
   ClientHasRoleError,
   ClientNotFoundError,
@@ -19,7 +18,6 @@ import type { SourceTx } from "@backend/platform/unit-of-work";
 import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType } from "@iam/contracts-core";
 import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
-import type { ClientWriteTarget } from "./internal/admin-types";
 import {
   type BindAdminClientMutationTarget,
   type CreateAdminClientMutationOptions,
@@ -37,12 +35,6 @@ function createClientSsoCredential(): { secret: string; id: string; updatedAt: s
     id: randomUUID(),
     updatedAt: new Date().toISOString(),
   };
-}
-
-export function assertClientCodeUnchanged(currentClientCode: string, nextClientCode: string | undefined) {
-  if (nextClientCode !== undefined && nextClientCode !== currentClientCode) {
-    throw new ClientCodeImmutableError();
-  }
 }
 
 export interface ClientSsoServiceDeps extends CreateAdminClientMutationOptions {
@@ -112,7 +104,7 @@ export function createClientSsoService(deps: ClientSsoServiceDeps, bind = bindCl
   }
 
   async function write(
-    target: ClientWriteTarget,
+    clientCode: string,
     action: string,
     intentAudit: boolean,
     patchFor: (client: ClientSsoRecord) => ClientSsoStorageUpdate,
@@ -120,9 +112,8 @@ export function createClientSsoService(deps: ClientSsoServiceDeps, bind = bindCl
   ) {
     return mutation.transaction(async (tx, bindTarget) => {
       const { client: repository, audit } = bind(tx);
-      const client = await repository.lock(target);
+      const client = await repository.lock(clientCode);
       if (!client) throw new ClientNotFoundError();
-      if (typeof target !== "string") assertClientCodeUnchanged(client.clientCode, target.clientCode);
       return bindTarget(client.clientCode, async () => {
         const patch = patchFor(client);
         const changed = Object.entries(patch).some(([key, value]) => {
@@ -199,22 +190,9 @@ export function createClientSsoService(deps: ClientSsoServiceDeps, bind = bindCl
     );
   }
 
-  function save(target: ClientWriteTarget, input: ClientSsoSave, context?: AdminAuditContext) {
-    if (typeof target === "string") {
-      const patch = ClientSsoSaveSchema.parse(input);
-      return write(target, "admin.client.update", patch.status !== undefined, () => patch, context);
-    }
-    return write(
-      target,
-      "admin.client.update",
-      input.status !== undefined,
-      () => {
-        if (!Object.values(input).some((value) => value !== undefined))
-          throw new BadRequestError("至少提交一个客户端更新字段");
-        return ClientSsoSaveSchema.parse(input);
-      },
-      context,
-    );
+  function save(clientCode: string, input: ClientSsoSave, context?: AdminAuditContext) {
+    const patch = ClientSsoSaveSchema.parse(input);
+    return write(clientCode, "admin.client.update", patch.status !== undefined, () => patch, context);
   }
   function rotateSecret(clientCode: string, context?: AdminAuditContext) {
     return write(

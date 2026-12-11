@@ -13,7 +13,7 @@ import { router } from "@backend/surfaces/admin/lib/trpc";
 import { z } from "zod";
 
 export interface CreateClientAdapterDeps {
-  clientService: Omit<AdminClientCommands, "updateClientById"> & AdminClientQueries;
+  clientService: AdminClientCommands & AdminClientQueries;
 }
 
 export function createClientAdapter(deps: CreateClientAdapterDeps) {

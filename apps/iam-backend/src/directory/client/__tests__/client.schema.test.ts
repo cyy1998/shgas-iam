@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GenericClientRuntimeDtoSchema } from "@backend/directory/domain/client";
-import {
-  AdminClientRecordSchema,
-  ClientCreateDtoSchema,
-  ClientInputDtoSchema,
-  ClientUpdateDtoSchema,
-} from "../admin-schema";
+import { AdminClientRecordSchema, ClientCreateDtoSchema, ClientUpdateDtoSchema } from "../admin-schema";
 
 describe("client update contracts", () => {
   test.each(["_legacy", "legacy:client", "中文客户端", "legacy/client"])(
@@ -16,12 +11,6 @@ describe("client update contracts", () => {
           clientCode,
           clientName: "Legacy Client",
           clientSecret: "general-secret",
-        }).success,
-      ).toBe(true);
-      expect(
-        ClientInputDtoSchema.safeParse({
-          id: 1,
-          clientCode,
         }).success,
       ).toBe(true);
     },
@@ -53,22 +42,9 @@ describe("client update contracts", () => {
     expect(result.success).toBe(false);
   });
 
-  test("keeps clientCode in the legacy update contract for explicit immutability validation", () => {
-    const result = ClientInputDtoSchema.safeParse({ id: 1, clientCode: "renamed-client" });
-
-    expect(result.success).toBe(true);
-  });
-
   test("rejects retired Custom SSO fields and unknown extAttributes in generic inputs", () => {
     for (const field of ["customSsoEnabled", "customSsoConfig", "customSsoSecretHash", "customSsoConfigVersion"]) {
       expect(ClientUpdateDtoSchema.safeParse({ [field]: null }).success).toBe(false);
-      expect(
-        ClientInputDtoSchema.safeParse({
-          id: 1,
-          clientCode: "portal",
-          [field]: null,
-        }).success,
-      ).toBe(false);
     }
 
     expect(
@@ -91,7 +67,7 @@ describe("client update contracts", () => {
 });
 
 test("actual generic input parsers reject new sensitive columns", () => {
-  const row = { id: 1, clientCode: "portal", clientName: "Portal", clientSecret: "general-secret" };
+  const row = { clientCode: "portal", clientName: "Portal", clientSecret: "general-secret" };
   expect(
     ClientCreateDtoSchema.safeParse({
       clientCode: row.clientCode,
@@ -100,7 +76,6 @@ test("actual generic input parsers reject new sensitive columns", () => {
     }).success,
   ).toBe(true);
   expect(ClientUpdateDtoSchema.safeParse({ clientName: "edit" }).success).toBe(true);
-  expect(ClientInputDtoSchema.safeParse({ id: row.id, clientName: "edit" }).success).toBe(true);
   for (const field of ["ssoSecret", "ssoCredentialId", "ssoSecretUpdatedAt", "ssoEnabled", "ssoConfig"]) {
     expect(
       ClientCreateDtoSchema.safeParse({
@@ -111,12 +86,5 @@ test("actual generic input parsers reject new sensitive columns", () => {
       }).success,
     ).toBe(false);
     expect(ClientUpdateDtoSchema.safeParse({ clientName: "edit", [field]: "ATTACK" }).success).toBe(false);
-    expect(
-      ClientInputDtoSchema.safeParse({
-        id: row.id,
-        clientName: "edit",
-        [field]: "ATTACK",
-      }).success,
-    ).toBe(false);
   }
 });

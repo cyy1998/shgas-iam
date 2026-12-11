@@ -7,13 +7,7 @@ import { ClientDelegationStatus } from "@iam/contracts-core";
 import { and, count, eq, exists, isNotNull, ne, or, sql } from "drizzle-orm";
 import { toAdminClientRecord } from "../admin-schema";
 import { ClientSsoAdminDtoSchema, ClientSsoAdminRecordSchema } from "../sso-schema";
-import type {
-  ClientCreateDto,
-  ClientInputDto,
-  ClientPaginationQueryDto,
-  ClientUpdateDto,
-  ClientWriteTarget,
-} from "./admin-types";
+import type { ClientCreateDto, ClientPaginationQueryDto, ClientUpdateDto } from "./admin-types";
 import type { ClientSsoStorageUpdate } from "./sso-types";
 
 type ClientSql = Omit<SqlSession, "rollback" | "setTransaction">;
@@ -86,16 +80,6 @@ export function createClientRepository(db: ClientSql) {
         await db.select({ id: clients.id }).from(clients).where(eq(clients.clientCode, clientCode)).limit(1),
       );
     },
-    async lockClientById(id: number) {
-      const row = firstRow(
-        await db
-          .select(clientColumns)
-          .from(clients)
-          .where(and(eq(clients.id, id), eq(clients.isDelete, false)))
-          .for("update"),
-      );
-      return row === null ? null : toAdminClientRecord(row);
-    },
     async searchClientsPaged(dto: ClientPaginationQueryDto) {
       const where = clientsSearchWhere(dto);
       const [rows, totalRows] = await Promise.all([
@@ -150,7 +134,7 @@ function clientsSearchWhere(dto: ClientPaginationQueryDto) {
   );
 }
 
-function toClientStorageUpdate(data: ClientUpdateDto | Omit<ClientInputDto, "clientCode" | "id">) {
+function toClientStorageUpdate(data: ClientUpdateDto) {
   const { extAttributes, ...update } = compactUpdate(data);
   if (extAttributes === undefined) return update;
   return {
@@ -181,13 +165,12 @@ export function createClientSsoRepository(db: ClientSql) {
     async get(clientCode: string) {
       return parse(await db.select(ssoColumns).from(clients).where(undeletedClientByCode(clientCode)));
     },
-    async lock(target: ClientWriteTarget, includeDeleted = false) {
-      const matchTarget = typeof target === "string" ? eq(clients.clientCode, target) : eq(clients.id, target.id);
+    async lock(clientCode: string, includeDeleted = false) {
       return parse(
         await db
           .select(ssoColumns)
           .from(clients)
-          .where(and(matchTarget, includeDeleted ? undefined : eq(clients.isDelete, false)))
+          .where(includeDeleted ? eq(clients.clientCode, clientCode) : undeletedClientByCode(clientCode))
           .for("update"),
       );
     },

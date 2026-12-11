@@ -3,10 +3,7 @@ import {
   createSourceCommandTestUnitOfWork,
   unexpectedTestCall,
 } from "@backend/directory/admin/__tests__/source-command-fixture";
-import { ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
-import { BadRequestError } from "@backend/platform/runtime/errors";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
-import { captureRejection } from "@iam/test-support/assertions";
 import { createAdminClientCommands } from "../admin-commands";
 import { createAdminClientQueries } from "../admin-queries";
 import { ClientPaginationQueryDtoSchema } from "../admin-schema";
@@ -41,7 +38,6 @@ function fixture() {
   const invalidateUpdatedClient = mock(async () => {});
   const clientRepository = {
     getClientByCode: unexpectedTestCall,
-    lockClientById: async () => client,
     searchClientsPaged: async () => ({ rows: [client], total: 11 }),
     createClient: unexpectedTestCall,
     getAnyClientByCode: unexpectedTestCall,
@@ -64,7 +60,7 @@ function fixture() {
       () => ({ clientRepository, auditService: { recordAuditLog: async () => {} } }),
     ),
   };
-  return { service, sso, updateClientByCode, invalidateUpdatedClient };
+  return { service, updateClientByCode, invalidateUpdatedClient };
 }
 
 test("paginates Client search by total and omits the SSO secret", async () => {
@@ -85,36 +81,13 @@ test("paginates Client search by total and omits the SSO secret", async () => {
   expect(page.result[0]).not.toHaveProperty("ssoSecret");
 });
 
-test("legacy Internal API secret rotation writes only the credential patch", async () => {
+test("Internal API secret rotation writes only the credential patch", async () => {
   const { service, updateClientByCode, invalidateUpdatedClient } = fixture();
-  expect(
-    await service.updateClientById({
-      id: 1,
-      clientCode: "portal",
-      clientSecret: "rotated-secret",
-      extAttributes: {},
-    }),
-  ).toEqual({ changed: true, result: null });
+  const result = await service.updateClient("portal", { clientSecret: "rotated-secret", extAttributes: {} });
+  expect(result).toEqual({ changed: true, result: null });
   expect(updateClientByCode).toHaveBeenCalledWith("portal", { clientSecret: "rotated-secret", extAttributes: {} });
   expect(invalidateUpdatedClient).toHaveBeenCalledWith(
     expect.objectContaining({ clientCode: "portal", clientSecret: "initial-secret" }),
     expect.objectContaining({ clientCode: "portal", clientSecret: "rotated-secret" }),
   );
 });
-
-test.each([
-  { exists: false, clientCode: "renamed", errorType: ClientNotFoundError },
-  { exists: true, clientCode: "renamed", errorType: ClientCodeImmutableError },
-  { exists: true, clientCode: "portal", errorType: BadRequestError },
-])(
-  "prioritizes Client existence and code immutability before an empty ID update ($errorType.name)",
-  async ({ exists, clientCode, errorType }) => {
-    const { service, sso } = fixture();
-    if (!exists) sso.client.lock.mockResolvedValueOnce(null);
-
-    const error = await captureRejection(service.updateClientById({ id: 1, clientCode }));
-    expect(error).toBeInstanceOf(errorType);
-    expect(sso.client.update).not.toHaveBeenCalled();
-    expect(sso.recordAuditLog).not.toHaveBeenCalled();
-  },
-);
