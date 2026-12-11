@@ -14,12 +14,16 @@ test.each([
   { and: Array.from({ length: 17 }, () => filter) },
   Array.from({ length: 9 }).reduce<unknown>((child) => ({ not: child }), filter),
 ])("rejects invalid or over-budget conditions before reading or writing (%j)", async (condition) => {
-  const { service, get, recordAuditLog } = createClientAdmissionTestFixture(null, (input) => {
-    const parsed = UserDocumentFilterSchema.safeParse(input);
-    return parsed.success ? parsed.data : undefined;
-  });
+  const { service, getAdmission, lockClientAdmission, recordAuditLog } = createClientAdmissionTestFixture(
+    null,
+    (input) => {
+      const parsed = UserDocumentFilterSchema.safeParse(input);
+      return parsed.success ? parsed.data : undefined;
+    },
+  );
   expect(() => service.save("expense", condition)).toThrow(BadRequestError);
   expect(await captureRejection(service.preview("expense", 1, condition))).toBeInstanceOf(BadRequestError);
-  expect(get).not.toHaveBeenCalled();
+  expect(getAdmission).not.toHaveBeenCalled();
+  expect(lockClientAdmission).not.toHaveBeenCalled();
   expect(recordAuditLog).not.toHaveBeenCalled();
 });

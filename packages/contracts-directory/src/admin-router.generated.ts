@@ -2025,9 +2025,7 @@ type Shape302 = { status: "unavailable" };
 
 type Shape303 = { clientCode: string };
 
-type Shape304 = { changed: false | true; result: null };
-
-type Shape306 = {
+type Shape305 = {
   save: false | true;
   selectProtocol: false | true;
   setEnabled: false | true;
@@ -2035,7 +2033,7 @@ type Shape306 = {
   readSecret: false | true;
 };
 
-type Shape305 = {
+type Shape304 = {
   id: number;
   clientCode: string;
   status: ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
@@ -2046,19 +2044,19 @@ type Shape305 = {
   url: null | string;
   description: null | string;
   hasSsoSecret: false | true;
-  allowedActions: Shape306;
+  allowedActions: Shape305;
 };
 
-type Shape308 = {
+type Shape307 = {
   description?: undefined | null | string;
   status?: undefined | ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
   url?: undefined | null | string;
   clientName?: undefined | string;
 };
 
-type Shape307 = { clientCode: string; data: Shape308 };
+type Shape306 = { clientCode: string; data: Shape307 };
 
-type Shape310 = {
+type Shape309 = {
   id: number;
   clientCode: string;
   status: ClientStatus.Enable | ClientStatus.Maintenance | ClientStatus.Disable;
@@ -2071,11 +2069,11 @@ type Shape310 = {
   hasSsoSecret: false | true;
 };
 
-type Shape309 = { changed: false | true; result: Shape310 };
+type Shape308 = { changed: false | true; result: Shape309 };
 
-type Shape314 = { enabled: false | true; accessTokenTtlSeconds?: undefined | number; ttlSeconds?: undefined | number };
+type Shape313 = { enabled: false | true; accessTokenTtlSeconds?: undefined | number; ttlSeconds?: undefined | number };
 
-type Shape313 = {
+type Shape312 = {
   protocol: ClientSsoProtocol.Oidc;
   clientType: OidcClientType.Public | OidcClientType.Confidential;
   redirectUris: Array<string>;
@@ -2089,10 +2087,10 @@ type Shape313 = {
     | OidcTokenEndpointAuthMethod.ClientSecretBasic
     | OidcTokenEndpointAuthMethod.ClientSecretPost;
   pkceRequired?: undefined | false | true;
-  refreshToken?: undefined | Shape314;
+  refreshToken?: undefined | Shape313;
 };
 
-type Shape315 = {
+type Shape314 = {
   protocol: ClientSsoProtocol.CustomSso;
   callbackEndpoints: Array<string>;
   validRedirectUrls: Array<string>;
@@ -2104,128 +2102,57 @@ type Shape315 = {
     | "profile:employments"
     | "iam:authorization"
   >;
-  refreshToken?: undefined | Shape314;
+  refreshToken?: undefined | Shape313;
 };
 
-type Shape312 = { config: null | Shape313 | Shape315 };
+type Shape311 = { config: null | Shape312 | Shape314 };
 
-type Shape311 = { clientCode: string; data: Shape312 };
+type Shape310 = { clientCode: string; data: Shape311 };
 
-type Shape317 = { enabled: false | true };
+type Shape316 = { enabled: false | true };
 
-type Shape316 = { clientCode: string; data: Shape317 };
+type Shape315 = { clientCode: string; data: Shape316 };
 
-type Shape318 = { secret: string; credentialId: string; updatedAt: string };
+type Shape317 = { secret: string; credentialId: string; updatedAt: string };
 
-type Shape319 = { entityType: "user" | "organization" | "position" };
+type Shape318 = { entityType: "user" | "organization" | "position" };
 
-type Shape321 = { code: string; displayName: string; enabled: false | true };
+type Shape320 = { code: string; displayName: string; enabled: false | true };
 
-type Shape320 = {
+type Shape319 = {
   code: string;
   entityType: "user" | "organization" | "position";
   valueType: "number" | "boolean" | "date" | "text" | "single_select" | "text_list";
   displayName: string;
   description?: undefined | null | string;
   orderNum?: undefined | number;
-  options?: undefined | Array<Shape321>;
+  options?: undefined | Array<Shape320>;
 };
 
-type Shape322 = { changed: false | true; result: Shape49 };
+type Shape321 = { changed: false | true; result: Shape49 };
 
-type Shape324 = {
+type Shape323 = {
   description?: undefined | null | string;
-  options?: undefined | Array<Shape321>;
+  options?: undefined | Array<Shape320>;
   displayName?: undefined | string;
   orderNum?: undefined | number;
 };
 
-type Shape323 = { code: string; entityType: "user" | "organization" | "position"; patch: Shape324 };
+type Shape322 = { code: string; entityType: "user" | "organization" | "position"; patch: Shape323 };
 
-type Shape325 = { code: string; entityType: "user" | "organization" | "position"; enabled: false | true };
+type Shape324 = { code: string; entityType: "user" | "organization" | "position"; enabled: false | true };
 
-type Shape327 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
+type Shape326 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
 
-type Shape326 = {
+type Shape325 = {
   sectionKey: "login_restriction";
-  value: Shape327;
-  defaultValue: Shape327;
+  value: Shape326;
+  defaultValue: Shape326;
   version: number;
   updateTime: null | string;
-};
-
-type Shape329 = {
-  ttlSeconds: number;
-  maxAttempts: number;
-  cooldownSeconds: number;
-  hourlyLimit: number;
-  dailyLimit: number;
-  sendIpRateLimit: number;
-  sendIpWindowMs: number;
 };
 
 type Shape328 = {
-  sectionKey: "sms_challenge";
-  value: Shape329;
-  defaultValue: Shape329;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape331 = {
-  capEnabled: false | true;
-  imageCaptchaEnabled: false | true;
-  windowSeconds: number;
-  loginFailureThreshold: number;
-  lookupThreshold: number;
-  capChallengeCount: number;
-  capChallengeDifficulty: number;
-  imageCaptchaIpRateLimit: number;
-};
-
-type Shape330 = {
-  sectionKey: "human_verification";
-  value: Shape331;
-  defaultValue: Shape331;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape333 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
-
-type Shape332 = {
-  sectionKey: "session";
-  value: Shape333;
-  defaultValue: Shape333;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape335 = { generatedPasswordLength: number };
-
-type Shape334 = {
-  sectionKey: "account_policy";
-  value: Shape335;
-  defaultValue: Shape335;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape337 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
-
-type Shape336 = {
-  sectionKey: "purveyor_registration";
-  value: Shape337;
-  defaultValue: Shape337;
-  version: number;
-  updateTime: null | string;
-};
-
-type Shape339 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
-
-type Shape338 = { sectionKey: "login_restriction"; expectedVersion: number; value: Shape339 };
-
-type Shape341 = {
   ttlSeconds: number;
   maxAttempts: number;
   cooldownSeconds: number;
@@ -2235,9 +2162,15 @@ type Shape341 = {
   sendIpWindowMs: number;
 };
 
-type Shape340 = { sectionKey: "sms_challenge"; expectedVersion: number; value: Shape341 };
+type Shape327 = {
+  sectionKey: "sms_challenge";
+  value: Shape328;
+  defaultValue: Shape328;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape343 = {
+type Shape330 = {
   capEnabled: false | true;
   imageCaptchaEnabled: false | true;
   windowSeconds: number;
@@ -2248,21 +2181,86 @@ type Shape343 = {
   imageCaptchaIpRateLimit: number;
 };
 
-type Shape342 = { sectionKey: "human_verification"; expectedVersion: number; value: Shape343 };
+type Shape329 = {
+  sectionKey: "human_verification";
+  value: Shape330;
+  defaultValue: Shape330;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape345 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
+type Shape332 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
 
-type Shape344 = { sectionKey: "session"; expectedVersion: number; value: Shape345 };
+type Shape331 = {
+  sectionKey: "session";
+  value: Shape332;
+  defaultValue: Shape332;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape347 = { generatedPasswordLength: number };
+type Shape334 = { generatedPasswordLength: number };
 
-type Shape346 = { sectionKey: "account_policy"; expectedVersion: number; value: Shape347 };
+type Shape333 = {
+  sectionKey: "account_policy";
+  value: Shape334;
+  defaultValue: Shape334;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape349 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
+type Shape336 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
 
-type Shape348 = { sectionKey: "purveyor_registration"; expectedVersion: number; value: Shape349 };
+type Shape335 = {
+  sectionKey: "purveyor_registration";
+  value: Shape336;
+  defaultValue: Shape336;
+  version: number;
+  updateTime: null | string;
+};
 
-type Shape350 = { changed: false | true; result: Shape326 | Shape328 | Shape330 | Shape332 | Shape334 | Shape336 };
+type Shape338 = { failureThreshold: number; failureWindowSeconds: number; restrictionDurationSeconds: number };
+
+type Shape337 = { sectionKey: "login_restriction"; expectedVersion: number; value: Shape338 };
+
+type Shape340 = {
+  ttlSeconds: number;
+  maxAttempts: number;
+  cooldownSeconds: number;
+  hourlyLimit: number;
+  dailyLimit: number;
+  sendIpRateLimit: number;
+  sendIpWindowMs: number;
+};
+
+type Shape339 = { sectionKey: "sms_challenge"; expectedVersion: number; value: Shape340 };
+
+type Shape342 = {
+  capEnabled: false | true;
+  imageCaptchaEnabled: false | true;
+  windowSeconds: number;
+  loginFailureThreshold: number;
+  lookupThreshold: number;
+  capChallengeCount: number;
+  capChallengeDifficulty: number;
+  imageCaptchaIpRateLimit: number;
+};
+
+type Shape341 = { sectionKey: "human_verification"; expectedVersion: number; value: Shape342 };
+
+type Shape344 = { userSessionTtlSeconds: number; clientSessionTtlSeconds: number };
+
+type Shape343 = { sectionKey: "session"; expectedVersion: number; value: Shape344 };
+
+type Shape346 = { generatedPasswordLength: number };
+
+type Shape345 = { sectionKey: "account_policy"; expectedVersion: number; value: Shape346 };
+
+type Shape348 = { portalUrl: string; welcomeSignName: string; defaultPositionCode: string };
+
+type Shape347 = { sectionKey: "purveyor_registration"; expectedVersion: number; value: Shape348 };
+
+type Shape349 = { changed: false | true; result: Shape325 | Shape327 | Shape329 | Shape331 | Shape333 | Shape335 };
 
 export type AppRouter = TRPCBuiltRouter<
   { ctx: object; meta: object; errorShape: Shape1; transformer: false },
@@ -2765,68 +2763,68 @@ export type AppRouter = TRPCBuiltRouter<
       clientSso: {
         delete: TRPCMutationProcedure<{
           input: Shape303;
-          output: Shape304;
+          output: Shape222;
           meta: object;
           errorShape: Shape1;
         }>;
         detail: TRPCQueryProcedure<{
           input: Shape303;
-          output: Shape305;
+          output: Shape304;
           meta: object;
           errorShape: Shape1;
         }>;
         save: TRPCMutationProcedure<{
-          input: Shape307;
-          output: Shape309;
+          input: Shape306;
+          output: Shape308;
           meta: object;
           errorShape: Shape1;
         }>;
         selectProtocol: TRPCMutationProcedure<{
-          input: Shape311;
-          output: Shape309;
+          input: Shape310;
+          output: Shape308;
           meta: object;
           errorShape: Shape1;
         }>;
         setEnabled: TRPCMutationProcedure<{
-          input: Shape316;
-          output: Shape309;
+          input: Shape315;
+          output: Shape308;
           meta: object;
           errorShape: Shape1;
         }>;
         rotateSecret: TRPCMutationProcedure<{
           input: Shape303;
-          output: Shape309;
+          output: Shape308;
           meta: object;
           errorShape: Shape1;
         }>;
         readSecret: TRPCMutationProcedure<{
           input: Shape303;
-          output: null | Shape318;
+          output: null | Shape317;
           meta: object;
           errorShape: Shape1;
         }>;
       };
       customAttribute: {
         list: TRPCQueryProcedure<{
-          input: Shape319;
+          input: Shape318;
           output: Array<Shape49>;
           meta: object;
           errorShape: Shape1;
         }>;
         create: TRPCMutationProcedure<{
-          input: Shape320;
-          output: Shape322;
+          input: Shape319;
+          output: Shape321;
           meta: object;
           errorShape: Shape1;
         }>;
         update: TRPCMutationProcedure<{
-          input: Shape323;
+          input: Shape322;
           output: Shape58;
           meta: object;
           errorShape: Shape1;
         }>;
         setEnabled: TRPCMutationProcedure<{
-          input: Shape325;
+          input: Shape324;
           output: Shape58;
           meta: object;
           errorShape: Shape1;
@@ -2835,13 +2833,13 @@ export type AppRouter = TRPCBuiltRouter<
       systemConfig: {
         list: TRPCQueryProcedure<{
           input: Shape25;
-          output: Array<Shape326 | Shape328 | Shape330 | Shape332 | Shape334 | Shape336>;
+          output: Array<Shape325 | Shape327 | Shape329 | Shape331 | Shape333 | Shape335>;
           meta: object;
           errorShape: Shape1;
         }>;
         update: TRPCMutationProcedure<{
-          input: Shape338 | Shape340 | Shape342 | Shape344 | Shape346 | Shape348;
-          output: Shape350;
+          input: Shape337 | Shape339 | Shape341 | Shape343 | Shape345 | Shape347;
+          output: Shape349;
           meta: object;
           errorShape: Shape1;
         }>;

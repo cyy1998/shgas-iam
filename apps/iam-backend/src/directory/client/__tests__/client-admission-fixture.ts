@@ -1,9 +1,14 @@
 import { mock } from "bun:test";
-import { createSourceCommandTestUnitOfWork } from "@backend/directory/admin/__tests__/source-command-fixture";
+import {
+  createSourceCommandTestUnitOfWork,
+  unexpectedTestCall,
+} from "@backend/directory/admin/__tests__/source-command-fixture";
 import { UserType } from "@iam/contracts-core";
 import type { Json } from "drizzle-orm";
 import { z } from "zod";
-import { createClientAdmissionService } from "../admission-admin";
+import { createClientAdmin } from "../admin-commands";
+import type { ClientAdmissionFilter } from "../internal/admin-types";
+import { createClientRepositoryFixture } from "./client-sso-fixture";
 
 export const filter = { field: "userType", op: "eq", value: UserType.Formal } as const;
 
@@ -13,30 +18,51 @@ export function validateFixtureFilter(input: unknown) {
   return filterSchema.safeParse(input).data;
 }
 
-export function createClientAdmissionTestFixture<Filter extends NonNullable<Json>>(
+export function createClientAdmissionTestFixture<Filter extends ClientAdmissionFilter>(
   currentFilter: Json = null,
   validateFilter: (input: unknown) => Filter | undefined,
 ) {
-  const record = { id: 1, clientCode: "expense", clientName: "Expense", enabled: false, filter: currentFilter };
-  const get = mock(async () => record);
-  const save = mock(async () => true);
-  const setEnabled = mock(async () => true);
+  const record = {
+    id: 1,
+    clientCode: "expense",
+    clientName: "Expense",
+    clientSecret: "internal-only",
+    enabled: false,
+    filter: currentFilter,
+  };
+  const getAdmission = mock(async () => ({ enabled: record.enabled, filter: record.filter }));
+  const lockClientAdmission = mock(async () => record);
+  const updateAdmission = mock(async () => true);
   const recordAuditLog = mock(async () => {});
   const evaluate = mock(async () => {
     throw new Error("Published facts unavailable");
   });
   const invalidateClient = mock(async () => {});
-  const client = { get, lock: get, save, setEnabled, findSubjectIdentifier: async () => "fixture-subject" };
-  const service = createClientAdmissionService(
+  const invalidateRuntimeSnapshot = mock(async () => {});
+  const clientRepository = {
+    ...createClientRepositoryFixture(),
+    getAdmission,
+    lockClientAdmission,
+    updateAdmission,
+    findSubjectIdentifier: async () => "fixture-subject",
+  };
+  const { admission: service } = createClientAdmin(
     {
-      client,
-      evaluate,
-      validateFilter,
-      adminClientCodes: ["iam-admin"],
-      invalidateRuntimeSnapshot: invalidateClient,
+      clientRepository,
+      admission: { evaluate, validateFilter, adminClientCodes: ["iam-admin"] },
+      clientCache: { invalidateRuntimeSnapshot, invalidateClient, invalidateUpdatedClient: unexpectedTestCall },
       uow: createSourceCommandTestUnitOfWork(),
     },
-    () => ({ client, audit: { recordAuditLog } }),
+    () => ({ clientRepository, auditService: { recordAuditLog } }),
   );
-  return { service, get, save, setEnabled, recordAuditLog, evaluate, invalidateClient };
+  return {
+    service,
+    getAdmission,
+    lockClientAdmission,
+    updateAdmission,
+    recordAuditLog,
+    evaluate,
+    invalidateClient,
+    invalidateRuntimeSnapshot,
+  };
 }

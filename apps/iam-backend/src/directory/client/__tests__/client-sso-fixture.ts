@@ -1,8 +1,32 @@
 import { mock } from "bun:test";
-import { createSourceCommandTestUnitOfWork } from "@backend/directory/admin/__tests__/source-command-fixture";
+import {
+  createSourceCommandTestUnitOfWork,
+  unexpectedTestCall,
+} from "@backend/directory/admin/__tests__/source-command-fixture";
 import { type ClientSsoConfig, ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
-import type { ClientSsoRecord, ClientSsoStorageUpdate } from "../internal/sso-types";
-import { createClientSsoService } from "../sso-admin";
+import { createClientAdmin } from "../admin-commands";
+import type { AdminClientRecord } from "../internal/admin-types";
+import type { ClientRepository } from "../internal/postgres";
+
+export function createClientRepositoryFixture(): ClientRepository {
+  return {
+    createClient: unexpectedTestCall,
+    getClientByCode: unexpectedTestCall,
+    getSsoDetail: unexpectedTestCall,
+    getSsoCredential: unexpectedTestCall,
+    getAdmission: unexpectedTestCall,
+    findSubjectIdentifier: unexpectedTestCall,
+    findAnyClientIdByCode: unexpectedTestCall,
+    searchClientsPaged: unexpectedTestCall,
+    lockClient: unexpectedTestCall,
+    lockClientAdmission: unexpectedTestCall,
+    updateInternalApiSecret: unexpectedTestCall,
+    updateSsoFields: unexpectedTestCall,
+    updateAdmission: unexpectedTestCall,
+    getDeletionBlockers: unexpectedTestCall,
+    softDelete: unexpectedTestCall,
+  };
+}
 
 export const oidc = {
   protocol: ClientSsoProtocol.Oidc,
@@ -17,40 +41,52 @@ export const credential = {
   updatedAt: "2026-12-01T00:00:00.000Z",
 };
 
-export function createClientSsoTestFixture(initial: Partial<ClientSsoRecord> = {}) {
-  const record: ClientSsoRecord = {
+type SsoCredential = NonNullable<Awaited<ReturnType<ClientRepository["getSsoCredential"]>>>;
+
+export function createClientSsoTestFixture(initial: Partial<AdminClientRecord & SsoCredential> = {}) {
+  const { ssoSecret = null, ssoCredentialId = null, ssoSecretUpdatedAt = null, ...fields } = initial;
+  const record: AdminClientRecord = {
     id: 1,
     clientCode: "portal",
     clientName: "Portal",
+    clientSecret: "internal-only",
     status: ClientStatus.Enable,
     isDelete: false,
     url: null,
     description: null,
+    createTime: new Date(0),
+    updateTime: new Date(0),
+    extAttributes: {},
     ssoEnabled: false,
     ssoConfig: null,
-    ssoSecret: null,
-    ssoCredentialId: null,
-    ssoSecretUpdatedAt: null,
-    ...initial,
+    hasSsoSecret: ssoSecret !== null,
+    ...fields,
   };
-  const client = {
-    get: async () => record,
-    getDetail: async () => null,
-    lock: mock(async (): Promise<ClientSsoRecord | null> => record),
-    getDeletionBlockers: async () => ({ hasOpenDelegations: false, hasUndeletedRoles: false }),
-    softDelete: async () => ({ id: record.id }),
-    update: mock(async (_code: string, patch: ClientSsoStorageUpdate) => ({ ...record, ...patch })),
+  const lockClient = mock(async (): Promise<AdminClientRecord | null> => record);
+  const clientRepository = {
+    ...createClientRepositoryFixture(),
+    lockClient,
+    getSsoCredential: async () => ({
+      id: record.id,
+      clientCode: record.clientCode,
+      clientName: record.clientName,
+      ssoSecret,
+      ssoCredentialId,
+      ssoSecretUpdatedAt,
+    }),
   };
   const recordAuditLog = mock(async () => {});
-  const create = mock(() => credential);
-  const service = createClientSsoService(
+  const { sso: service } = createClientAdmin(
     {
-      client,
-      createCredential: create,
-      invalidateRuntimeSnapshot: async () => {},
+      clientRepository,
+      clientCache: {
+        invalidateRuntimeSnapshot: async () => {},
+        invalidateClient: async () => {},
+        invalidateUpdatedClient: unexpectedTestCall,
+      },
       uow: createSourceCommandTestUnitOfWork(),
     },
-    () => ({ client, audit: { recordAuditLog } }),
+    () => ({ clientRepository, auditService: { recordAuditLog } }),
   );
-  return { service, client, create, recordAuditLog };
+  return { service, lockClient, recordAuditLog };
 }

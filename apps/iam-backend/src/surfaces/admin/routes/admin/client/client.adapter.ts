@@ -1,5 +1,5 @@
-import type { AdminClientCommands, AdminClientQueries } from "@backend/directory/client/admin";
 import {
+  type ClientAdmin,
   ClientCreateDtoSchema,
   ClientPaginationQueryDtoSchema,
   ClientStatusUpdateDtoSchema,
@@ -13,7 +13,15 @@ import { router } from "@backend/surfaces/admin/lib/trpc";
 import { z } from "zod";
 
 export interface CreateClientAdapterDeps {
-  clientService: AdminClientCommands & AdminClientQueries;
+  clientService: Pick<
+    ClientAdmin,
+    | "searchClientsForAdmin"
+    | "getClientDetailByCode"
+    | "createClient"
+    | "updateClient"
+    | "updateClientStatus"
+    | "deleteClient"
+  >;
 }
 
 export function createClientAdapter(deps: CreateClientAdapterDeps) {
