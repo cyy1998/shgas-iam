@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
-import { OidcProtocolError } from "@backend/protocols/oidc/sso";
+import { OidcExchangeFailure, OidcProtocolError } from "@backend/protocols/oidc/sso";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { Hono } from "hono";
 
@@ -126,4 +126,113 @@ test.each([
   const response = await router.request("/auth");
   expect(response.status).toBe(503);
   expect(response.headers.get("Retry-After")).toBe("11");
+});
+
+type TokenPorts = NonNullable<Parameters<typeof createOidcHttpRouter>[0]["tokens"]>;
+type TokenInput = Parameters<ReturnType<TokenPorts["forOperation"]>["exchange"]>[0];
+
+function tokenRoute(exchange: ReturnType<TokenPorts["forOperation"]>["exchange"]) {
+  return {
+    jwks: () => ({ keys: [] }),
+    discovery: () => ({
+      token_endpoint: `${options.issuer}/token`,
+      jwks_uri: `${options.issuer}/jwks`,
+      token_endpoint_auth_methods_supported: [],
+      id_token_signing_alg_values_supported: ["RS256"],
+    }),
+    forOperation: () => ({
+      exchange,
+      async resolveAccessToken(): Promise<never> {
+        throw new Error("Unexpected access token read");
+      },
+    }),
+  } satisfies TokenPorts;
+}
+
+test.each(["scope", "refresh_token"])("OIDC HTTP recognizes a duplicate %s on refresh", async (duplicate) => {
+  const router = createOidcHttpRouter({
+    ...options,
+    tokens: tokenRoute(async (input) => {
+      if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
+      throw new Error("Expected duplicate parameter");
+    }),
+  });
+  const body = new URLSearchParams({
+    client_id: "rp",
+    grant_type: "refresh_token",
+    refresh_token: "refresh-bearer",
+    scope: "openid",
+  });
+  body.append(duplicate, "duplicate-value");
+  const response = await router.request("/token", { method: "POST", body });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: "invalid_request" });
+});
+
+test("OIDC HTTP forwards refresh parameters and delivers the rotated token", async () => {
+  const calls: TokenInput[] = [];
+  const router = createOidcHttpRouter({
+    ...options,
+    tokens: tokenRoute(async (input, deliver) => {
+      calls.push(input);
+      input.allowOrigin?.();
+      return deliver({
+        access_token: "access-bearer",
+        token_type: "Bearer",
+        expires_in: 30,
+        id_token: "id-bearer",
+        scope: "openid",
+        refresh_token: "rotated-bearer",
+      });
+    }),
+  });
+  const response = await router.request("/token", {
+    method: "POST",
+    headers: { Origin: "https://rp.example" },
+    body: new URLSearchParams({
+      client_id: "rp",
+      grant_type: "refresh_token",
+      refresh_token: "refresh-bearer",
+      scope: "openid",
+    }),
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toMatchObject({ refresh_token: "rotated-bearer" });
+  expect(calls).toEqual([
+    expect.objectContaining({
+      grantType: "refresh_token",
+      refreshToken: "refresh-bearer",
+      scope: "openid",
+      code: undefined,
+      authentication: "none",
+      invalidParameters: false,
+    }),
+  ]);
+});
+
+test("OIDC HTTP returns invalid_grant and reports only the refresh replay effect", async () => {
+  const reports: unknown[] = [];
+  const router = createOidcHttpRouter({
+    ...options,
+    tokens: tokenRoute(async () => {
+      throw new OidcExchangeFailure(
+        new OidcProtocolError("invalid_grant", "Authorization grant is invalid"),
+        "consumed",
+        {
+          kind: "replay_family_revoked",
+          status: "revoked",
+        },
+      );
+    }),
+    reportExchangeFailure: ({ effect }) => reports.push(effect),
+  });
+  const response = await router.request("/token", {
+    method: "POST",
+    body: new URLSearchParams({ client_id: "rp", grant_type: "refresh_token", refresh_token: "refresh-bearer" }),
+  });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  expect(reports).toEqual([{ kind: "replay_family_revoked", status: "revoked" }]);
 });

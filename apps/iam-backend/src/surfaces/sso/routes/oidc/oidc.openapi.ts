@@ -15,6 +15,7 @@ import {
   OK,
   SEE_OTHER,
   SERVICE_UNAVAILABLE,
+  TOO_MANY_REQUESTS,
   UNAUTHORIZED,
 } from "@iam/contracts-core/http";
 
@@ -50,9 +51,11 @@ const logoutRequest = z.object({
 });
 
 const tokenRequest = z.object({
-  grant_type: z.literal("authorization_code"),
-  code: z.string(),
-  redirect_uri: z.url().describe("本次授权实际使用的 redirect_uri，包括环回端口。"),
+  grant_type: z.enum(["authorization_code", "refresh_token"]),
+  code: z.string().optional().describe("授权码兑换必填。"),
+  redirect_uri: z.url().optional().describe("授权码兑换必填，须与授权时的 URI 一致，包括环回端口。"),
+  refresh_token: z.string().optional().describe("刷新兑换必填，使用上次签发的 Refresh Token。"),
+  scope: z.string().optional().describe("刷新时可缩小授权范围，须保留 openid。"),
   client_id: ClientCodeSchema.optional().describe("Public Client 和 client_secret_post 必填。"),
   client_secret: z.string().optional().describe("仅 client_secret_post 使用。该认证方式须省略 Authorization。"),
   code_verifier: z.string().optional().describe("仅绑定了 PKCE 的 Code 接受此字段，且兑换时必填。"),
@@ -154,9 +157,12 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
             responses: {
               [OK]: jsonContent(
                 OidcTokenResponseSchema,
-                "授权码兑换结果。根会话有认证方式时，ID Token 的 amr 为认证方式数组。",
+                "授权码或 Refresh Token 兑换结果。启用刷新时返回 Refresh Token。根会话有认证方式时，ID Token 包含 amr。",
               ),
+              [BAD_REQUEST]: protocolError,
               [UNAUTHORIZED]: protocolError,
+              [TOO_MANY_REQUESTS]: protocolError,
+              [SERVICE_UNAVAILABLE]: unavailable,
             },
           },
           ...(["get", "post"] as const).map((method) => ({

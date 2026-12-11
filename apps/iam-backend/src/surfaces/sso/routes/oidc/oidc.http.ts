@@ -39,8 +39,8 @@ export interface OidcRequestContext {
 }
 
 class ClientAuthRateLimitedError extends OidcProtocolError {
-  constructor() {
-    super("invalid_client", "Client authentication failed", 401);
+  constructor(status: 401 | 429) {
+    super("invalid_client", "Client authentication failed", status);
   }
 }
 
@@ -412,7 +412,8 @@ export function createOidcHttpRouter(options: {
         authentication = OidcTokenEndpointAuthMethod.ClientSecretPost;
       }
       if (!clientId) throw new OidcProtocolError("invalid_request", "client_id is required");
-      const known = ["client_id", "code", "grant_type", "redirect_uri", "code_verifier"];
+      const grantType = parameters.get("grant_type") ?? "";
+      const known = ["client_id", "code", "grant_type", "redirect_uri", "code_verifier", "refresh_token", "scope"];
       const invalidParameters = known.some((key) => parameters.getAll(key).length > 1);
       const origin = c.req.header("Origin");
       c.header("Vary", "Origin");
@@ -421,7 +422,7 @@ export function createOidcHttpRouter(options: {
           ? requireClientIp(c, options.trustProxy ?? true)
           : null;
       if (clientAuthIp !== null && (await options.clientAuthRateLimiter?.isBlocked(clientId, clientAuthIp))) {
-        throw new ClientAuthRateLimitedError();
+        throw new ClientAuthRateLimitedError(grantType === "refresh_token" ? 429 : 401);
       }
       try {
         const response = await options.operations.run((operation) =>
@@ -430,8 +431,10 @@ export function createOidcHttpRouter(options: {
               clientId,
               clientSecret,
               authentication,
-              code: parameters.get("code") ?? "",
-              grantType: parameters.get("grant_type") ?? "",
+              code: parameters.get("code") ?? undefined,
+              grantType,
+              refreshToken: parameters.get("refresh_token") ?? undefined,
+              scope: parameters.get("scope") ?? undefined,
               redirectUri: parameters.get("redirect_uri") ?? undefined,
               codeVerifier: parameters.get("code_verifier") ?? undefined,
               invalidParameters,

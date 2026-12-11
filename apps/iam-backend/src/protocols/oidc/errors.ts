@@ -5,7 +5,7 @@ export class OidcProtocolError extends Error {
   constructor(
     readonly errorCode: string,
     readonly description: string,
-    readonly status: 400 | 401 | 503 = 400,
+    readonly status: 400 | 401 | 429 | 503 = 400,
     readonly response?: OidcAuthorizationResponse,
     readonly clearGlobalSessionCookie = false,
   ) {
@@ -15,11 +15,21 @@ export class OidcProtocolError extends Error {
 }
 
 export type OidcCodeConsumption = "not_attempted" | "consumed" | "missing" | "unknown";
+type TokenRevocationStatus = "removed" | "missing" | "unknown";
+export type OidcFamilyRevocationStatus = "removed" | "revoked" | "family_revoked" | "missing" | "expired" | "unknown";
 
 export type OidcExchangeEffect =
   | { kind: "none" }
   | { kind: "token_compensated"; status: "removed" | "missing" | "replaced" }
-  | { kind: "replay_token_revoked"; status: "removed" | "missing" | "unknown" }
+  | { kind: "replay_token_revoked"; status: TokenRevocationStatus }
+  | { kind: "code_replay_family_revoked"; status: TokenRevocationStatus; familyStatus: OidcFamilyRevocationStatus }
+  | { kind: "replay_family_revoked"; status: OidcFamilyRevocationStatus }
+  | {
+      kind: "refresh_family_compensated";
+      status: "removed" | "missing" | "replaced";
+      familyStatus: OidcFamilyRevocationStatus;
+    }
+  | { kind: "refresh_delivery_retriable" }
   | { kind: "client_session_revoked"; revocation: RevocationResult };
 
 /** Internal operation evidence; transport keeps the standard OAuth error body. */
