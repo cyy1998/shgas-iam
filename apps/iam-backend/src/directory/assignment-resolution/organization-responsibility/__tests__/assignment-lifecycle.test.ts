@@ -3,7 +3,7 @@ import { OrganizationResponsibilityAssignmentStatus as Status } from "@iam/contr
 import {
   buildResponsibilityAssignmentCascadeAuditDetails,
   endLockedResponsibilityAssignments,
-  type LockedAssignmentEndStorePort,
+  type LockedAssignmentLifecycleStore,
 } from "../assignment-lifecycle";
 
 test("ending a locked selection changes only open assignments and reports their prior status for audit", async () => {
@@ -15,7 +15,7 @@ test("ending a locked selection changes only open assignments and reports their 
     { ...binding, id: 2, status: Status.Pause, startTime, endTime: null },
     { ...binding, id: 3, status: Status.Disable, startTime, endTime },
   ];
-  const store: LockedAssignmentEndStorePort = {
+  const store: LockedAssignmentLifecycleStore = {
     async updateLockedAssignmentLifecycle({ assignment, status, endTime }) {
       return {
         ...binding,
@@ -29,7 +29,7 @@ test("ending a locked selection changes only open assignments and reports their 
     },
   };
 
-  const changes = await endLockedResponsibilityAssignments(store, { selectedAssignments, endTime, employmentId: 7 });
+  const changes = await endLockedResponsibilityAssignments(store, { selectedAssignments, endTime });
   const cause = { kind: "employment", action: "end", employmentId: 7 } as const;
   expect(changes.map(({ id }) => id)).toEqual([1, 2]);
   expect(changes.map((change) => buildResponsibilityAssignmentCascadeAuditDetails(change, cause))).toEqual(

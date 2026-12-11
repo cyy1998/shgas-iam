@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { endLockedEmployments } from "@backend/directory/assignment-resolution/employment-lifecycle";
-import { endLockedResponsibilityAssignments } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
+import { createEmploymentLifecycle } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import {
   createOrganizationResponsibilityParentLifecycleGuard,
@@ -102,31 +101,25 @@ test("ending a locked employment and its open assignments clears the parent guar
       );
       expect(extractPostgresError(lockError)?.code).toBe("55P03");
 
-      const result = await endLockedEmployments(
+      const lifecycle = createEmploymentLifecycle(
         {
-          async updateEmploymentRecord(id, patch) {
-            const [row] = await tx
-              .update(employments)
-              .set(patch)
-              .where(eq(employments.id, id))
-              .returning({ id: employments.id });
-            return row ?? null;
+          employmentStore: {
+            async updateEmploymentRecord(id, patch) {
+              const [row] = await tx
+                .update(employments)
+                .set(patch)
+                .where(eq(employments.id, id))
+                .returning({ id: employments.id });
+              return row ?? null;
+            },
           },
+          assignmentStore: store,
+          auditLogWriter: { async recordAuditLog() {} },
+          clock: { nowDate: () => endTime },
         },
-        {
-          userId: user.id,
-          employments: [locked],
-          operationDate: "2026-02-01",
-          async endSelectedAssignments() {
-            const changes = await endLockedResponsibilityAssignments(store, {
-              selectedAssignments: selected,
-              endTime,
-              employmentId: employment.id,
-            });
-            return changes.length > 0;
-          },
-        },
+        { kind: "admin" },
       );
+      const result = await lifecycle.end(locked, { action: "end" });
       if (rollback) throw rollback;
       return result;
     });

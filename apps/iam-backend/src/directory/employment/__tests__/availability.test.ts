@@ -54,10 +54,9 @@ test.each([
           updateEmploymentRecord: unexpectedTestCall,
         },
         organizationReader: { isOrganizationDescendantOf: async () => withinScope },
-        responsibilityParentLifecycle: {
-          lockAssignmentsForEmployment: unexpectedTestCall,
-          endOpenAssignmentsForEmployment: unexpectedTestCall,
-          pauseEnabledAssignmentsForEmployment: unexpectedTestCall,
+        assignmentStore: {
+          lockAssignmentsForEmployments: unexpectedTestCall,
+          updateLockedAssignmentLifecycle: unexpectedTestCall,
         },
         auditLogWriter: { recordAuditLog: unexpectedTestCall },
       }),

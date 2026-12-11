@@ -1,16 +1,8 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
+import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
-import { endLockedEmployments } from "@backend/directory/assignment-resolution/employment-lifecycle";
-import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
-import { getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
+import { createEmploymentLifecycle } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
-import { createEmploymentAssignmentEndParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
-import { createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
@@ -19,31 +11,27 @@ import {
   type EmploymentMutationAuthorization,
   throwMissingEmployment,
 } from "./organization-scope";
-import { createEmploymentWriteStore } from "./postgres";
+import { bindEmploymentParticipants, type EmploymentParticipants } from "./participants";
 
 interface EndEmploymentOptions {
   auditContext?: AdminAuditContext;
   authorization?: EmploymentMutationAuthorization<"admin.employment.end", number>;
 }
 
-export function bindEndEmploymentParticipants(tx: SourceTx) {
-  const auditLogWriter = createAdminAuditWriter(createAuditRepository(tx.db));
-  return {
-    auditLogWriter,
-    employmentStore: createEmploymentWriteStore(tx.db),
-    responsibilityParentLifecycle: createEmploymentAssignmentEndParticipant({
-      assignmentStore: createOrganizationResponsibilityAssignmentLifecycleStore(tx.db),
-      auditLogWriter,
-    }),
-  };
-}
+type EndEmploymentParticipants = Pick<EmploymentParticipants, "assignmentStore" | "auditLogWriter"> & {
+  employmentStore: Pick<EmploymentParticipants["employmentStore"], "lockEmploymentById" | "updateEmploymentRecord">;
+};
 
-export function createEndEmployment(deps: AdminSourceCommandDeps, bind = bindEndEmploymentParticipants) {
+export function createEndEmployment(
+  deps: AdminSourceCommandDeps,
+  bind: (tx: SourceTx) => EndEmploymentParticipants = bindEmploymentParticipants,
+) {
   const mutation = createAdminMutation(deps.uow);
   async function execute({ employmentId }: { employmentId: number }, options: EndEmploymentOptions = {}) {
     const { auditContext, authorization } = options;
     return await mutation.transaction(async (tx) => {
-      const { employmentStore, responsibilityParentLifecycle, auditLogWriter } = bind(tx);
+      const participants = bind(tx);
+      const { employmentStore, auditLogWriter } = participants;
       const employment = await employmentStore.lockEmploymentById(employmentId);
       const target = { authorization, operationId: "admin.employment.end", resourceIdentifier: employmentId } as const;
       if (employment === null) throwMissingEmployment(target);
@@ -68,30 +56,13 @@ export function createEndEmployment(deps: AdminSourceCommandDeps, bind = bindEnd
         throw new EmploymentNotEditableError("当前任职状态不允许结束");
       }
 
-      const selectedAssignments = await responsibilityParentLifecycle.lockAssignmentsForEmployment({
-        employmentId,
-        command: "end",
+      const lifecycle = createEmploymentLifecycle(
+        { ...participants, clock: deps.clock },
+        { kind: "admin", auditContext },
+      );
+      const { documentChanges, change, operationDate, transactionTime } = await lifecycle.end(employment, {
+        action: "end",
       });
-      const transactionTime = deps.clock.nowDate();
-      const operationDate = getEmploymentDate(transactionTime);
-      const {
-        documentChanges,
-        endedEmployments: [ended],
-      } = await endLockedEmployments(employmentStore, {
-        userId: employment.userId,
-        employments: [employment],
-        operationDate,
-        endSelectedAssignments: () =>
-          responsibilityParentLifecycle.endOpenAssignmentsForEmployment({
-            action: "end",
-            selectedAssignments,
-            auditContext,
-            employmentId: employment.id,
-            endTime: transactionTime,
-          }),
-      });
-      if (!ended || documentChanges.length === 0)
-        throw new Error("Locked Employment end did not change the selected row");
       await auditLogWriter.recordAuditLog(
         buildEmploymentAudit(
           "admin.employment.end",
@@ -101,8 +72,8 @@ export function createEndEmployment(deps: AdminSourceCommandDeps, bind = bindEnd
             fromStatus: employment.status,
             toStatus: EmploymentStatus.Disable,
             endTime: operationDate,
-            previousPeriod: ended.previousPeriod,
-            finalPeriod: ended.finalPeriod,
+            previousPeriod: change.previousPeriod,
+            finalPeriod: change.finalPeriod,
           },
           auditContext,
           transactionTime,

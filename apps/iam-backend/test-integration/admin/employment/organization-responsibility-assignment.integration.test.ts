@@ -8,11 +8,7 @@ import {
   OrganizationResponsibilityAssignmentNotFoundError,
   OrganizationResponsibilityAssignmentUnmanageableConflictError,
 } from "@backend/directory/domain/organization-responsibility";
-import {
-  bindChangeEmploymentAvailabilityParticipants,
-  bindResignationParticipants,
-  createChangeEmploymentAvailabilityUseCase,
-} from "@backend/directory/employment/admin";
+import { bindEmploymentParticipants, type EmploymentParticipants } from "@backend/directory/employment/admin";
 import {
   bindOrganizationParticipants,
   createOrganizationCommands,
@@ -557,10 +553,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const { fixture, producer: enqueueRebuildJobs, assignmentId } = await createHeadScenario();
     await clearAssignmentEffects(enqueueRebuildJobs);
     const expected = new Error("parent audit unavailable");
-    const parentPause = availabilityCommand(createUnitOfWork(fixture.now, enqueueRebuildJobs), (tx) => {
-      const participants = bindChangeEmploymentAvailabilityParticipants(tx);
+    const parentPause = availabilityCommand(createUnitOfWork(fixture.now, enqueueRebuildJobs), (participants) => {
       return {
-        ...participants,
         auditLogWriter: {
           ...participants.auditLogWriter,
           recordAuditLog: async (input) => {
@@ -639,10 +633,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const { fixture, producer: enqueueRebuildJobs, assignmentId } = await createHeadScenario();
     await clearAssignmentEffects(enqueueRebuildJobs);
 
-    const { endEmployment } = directoryCommands(
-      fixture.now,
-      createUnitOfWork(fixture.now, enqueueRebuildJobs),
-    ).employment;
+    const { endEmployment } = directoryCommands(createUnitOfWork(fixture.now, enqueueRebuildJobs)).employment;
     await endEmployment.execute({ employmentId: fixture.employmentId });
 
     expect(
@@ -678,10 +669,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     );
     await clearAssignmentEffects(enqueueRebuildJobs);
 
-    const { transferEmployment } = directoryCommands(
-      fixture.now,
-      createUnitOfWork(fixture.now, enqueueRebuildJobs),
-    ).employment;
+    const { transferEmployment } = directoryCommands(createUnitOfWork(fixture.now, enqueueRebuildJobs)).employment;
     const result = await transferEmployment.execute({
       employmentId: fixture.employmentId,
       newOrgCode: "TARGET",
@@ -727,7 +715,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const subject = await userRepository.getUserByUsernameForAdmin("holder");
     if (subject === null) throw new Error("mixed-scope resignation fixture user is missing");
     const revokeUserSessions = mock(async () => undefined);
-    const resign = resignCommand(fixture.now, enqueueRebuildJobs, subject.subjectIdentifier, revokeUserSessions);
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions);
 
     expect(
       await captureRejection(
@@ -769,19 +757,14 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const holder = await userRepository.getUserByUsernameForAdmin("holder");
     const secondHolder = await userRepository.getUserByUsernameForAdmin("second-holder");
     if (holder === null || secondHolder === null) throw new Error("zero-Open resignation fixture user is missing");
-    const createResign = (subjectIdentifier: string) =>
-      resignCommand(fixture.now, enqueueRebuildJobs, subjectIdentifier, revokeUserSessions);
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions);
     const authorization = await createHolderRootUserAuthorization(fixture);
 
-    const enableFailure = await captureRejection(
-      createResign(holder.subjectIdentifier).execute({ username: "holder" }, { authorization }),
-    );
+    const enableFailure = await captureRejection(resign.execute({ username: "holder" }, { authorization }));
     await getHarness().db.update(users).set({ status: UserStatus.Pause }).where(eq(users.id, fixture.userId));
-    const pauseFailure = await captureRejection(
-      createResign(holder.subjectIdentifier).execute({ username: "holder" }, { authorization }),
-    );
+    const pauseFailure = await captureRejection(resign.execute({ username: "holder" }, { authorization }));
     const disableWithoutInScopeHistoryFailure = await captureRejection(
-      createResign(secondHolder.subjectIdentifier).execute({ username: "second-holder" }, { authorization }),
+      resign.execute({ username: "second-holder" }, { authorization }),
     );
 
     expect(enableFailure).toMatchObject({ httpStatus: 403 });
@@ -843,7 +826,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       });
       throw new Error("session revocation unavailable");
     });
-    const resign = resignCommand(fixture.now, enqueueRebuildJobs, subject.subjectIdentifier, revokeUserSessions);
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions);
 
     expect(await resign.execute({ username: "holder" }, { authorization })).toEqual({ changed: true, result: null });
 
@@ -926,21 +909,15 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const authorization = await createHolderRootUserAuthorization(fixture);
     const expected = new Error("resignation audit unavailable");
     const revokeUserSessions = mock(async () => undefined);
-    const resign = resignCommand(
-      fixture.now,
-      enqueueRebuildJobs,
-      subject.subjectIdentifier,
-      revokeUserSessions,
-      (tx) => ({
-        auditService: {
-          ...tx.auditService,
-          recordAuditLog: async (input) => {
-            if (input.action === "admin.employment.resign_user") throw expected;
-            await tx.auditService.recordAuditLog(input);
-          },
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions, (tx) => ({
+      auditLogWriter: {
+        ...tx.auditLogWriter,
+        recordAuditLog: async (input) => {
+          if (input.action === "admin.employment.resign_user") throw expected;
+          await tx.auditLogWriter.recordAuditLog(input);
         },
-      }),
-    );
+      },
+    }));
 
     expect(await captureRejection(resign.execute({ username: "holder" }, { authorization }))).toBe(expected);
     expect(
@@ -1038,10 +1015,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const parentReachedAudit = Promise.withResolvers<void>();
     const releaseParent = Promise.withResolvers<void>();
     const parentUnitOfWork = createUnitOfWork(fixture.now, enqueueRebuildJobs);
-    const parentPause = availabilityCommand(parentUnitOfWork, (tx) => {
-      const participants = bindChangeEmploymentAvailabilityParticipants(tx);
+    const parentPause = availabilityCommand(parentUnitOfWork, (participants) => {
       return {
-        ...participants,
         auditLogWriter: {
           ...participants.auditLogWriter,
           recordAuditLog: async (input) => {
@@ -1916,21 +1891,11 @@ function createUnitOfWork(
   };
 }
 
-type ResignationParticipants = ReturnType<typeof bindResignationParticipants>;
-type TxOverrides = (tx: ResignationParticipants) => Partial<ResignationParticipants>;
+type EmploymentOverrides = (participants: EmploymentParticipants) => Partial<EmploymentParticipants>;
 
 function directoryCommands(
-  now: Date,
   uow: ReturnType<typeof createUnitOfWork>,
-  {
-    subjectIdentifier,
-    revoke = async () => {},
-    overrides = () => ({}),
-  }: {
-    subjectIdentifier?: string;
-    revoke?: () => Promise<void>;
-    overrides?: TxOverrides;
-  } = {},
+  { revoke = async () => {}, overrides }: { revoke?: () => Promise<void>; overrides?: EmploymentOverrides } = {},
 ) {
   return createAdminApiCommands(
     {
@@ -1939,18 +1904,16 @@ function directoryCommands(
       invalidateSubjectAccess: async () => {},
       sessionRevocation: { revokeUserSessions: revoke },
     },
-    (tx, recordUserDocumentChanges) => {
-      const participants = bindResignationParticipants(tx, recordUserDocumentChanges);
-      return { ...participants, ...overrides(participants) };
-    },
+    overrides &&
+      ((tx) => {
+        const participants = bindEmploymentParticipants(tx);
+        return { ...participants, ...overrides(participants) };
+      }),
   );
 }
 
-function availabilityCommand(
-  uow: ReturnType<typeof createUnitOfWork>,
-  bind?: typeof bindChangeEmploymentAvailabilityParticipants,
-) {
-  return createChangeEmploymentAvailabilityUseCase(uow.source, bind);
+function availabilityCommand(uow: ReturnType<typeof createUnitOfWork>, overrides?: EmploymentOverrides) {
+  return directoryCommands(uow, { overrides }).employment.changeEmploymentAvailability;
 }
 
 function assignmentLifecycleCommand(
@@ -1986,12 +1949,10 @@ function createOrganizationCommand(
 function resignCommand(
   now: Date,
   producer: Parameters<typeof createUserDocumentSourceConsumer>[1],
-  subjectIdentifier: string,
   revoke: () => Promise<void>,
-  overrides?: TxOverrides,
+  overrides?: EmploymentOverrides,
 ) {
-  return directoryCommands(now, createUnitOfWork(now, producer), { subjectIdentifier, revoke, overrides }).employment
-    .resignUser;
+  return directoryCommands(createUnitOfWork(now, producer), { revoke, overrides }).employment.resignUser;
 }
 
 function mockRebuildQueue() {
@@ -2155,7 +2116,7 @@ function createHistoryParentCommands(
   const repositories = createAdminApiRepositories(getHarness().db);
   const uow = createUnitOfWork(now, producer);
   return {
-    endEmployment: directoryCommands(now, uow).employment.endEmployment,
+    endEmployment: directoryCommands(uow).employment.endEmployment,
     organization: createOrganizationCommand(uow),
     position: createPositionCommands(uow.source),
     user: createAdminUserCommands({

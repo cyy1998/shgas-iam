@@ -1,23 +1,13 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
+import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { AdminUserCommandDeps } from "@backend/directory/user/admin-commands";
-import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
-import { createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx } from "@backend/platform/unit-of-work";
+import type { UserFacts } from "@backend/directory/user/facts";
 import { UserStatus } from "@iam/contracts-core";
-import {
-  assertResignationAllowed,
-  bindEmploymentResignation,
-  buildEmploymentResignUserAudit,
-  endEmploymentsForResignation,
-} from "./resignation";
+import { bindEmploymentParticipants } from "./participants";
+import { assertResignationAllowed, buildEmploymentResignUserAudit, endEmploymentsForResignation } from "./resignation";
 
 interface ResignUserOptions {
   auditContext?: AdminAuditContext;
@@ -33,22 +23,7 @@ interface ResignUserDeps extends AdminSourceCommandDeps {
   sessionRevocation: AdminUserCommandDeps["sessionRevocation"];
 }
 
-export function bindResignationParticipants(
-  tx: SourceTx,
-  recordUserDocumentChanges: AdminSourceCommandDeps["recordUserDocumentChanges"],
-) {
-  return {
-    ...bindEmploymentResignation(tx),
-    userStore: createUserFacts(tx.db),
-    auditService: createAdminAuditWriter(createAuditRepository(tx.db)),
-    userDocumentInvalidation: {
-      recordChanges: (changes: Parameters<typeof recordUserDocumentChanges>[1]) =>
-        recordUserDocumentChanges(tx, changes),
-    },
-  };
-}
-
-export function createResignUser(deps: ResignUserDeps, bind = bindResignationParticipants) {
+export function createResignUser(deps: ResignUserDeps, bind = bindEmploymentParticipants) {
   const mutation = createAdminMutation(deps.uow);
 
   async function execute({ username }: { username: string }, options: ResignUserOptions = {}) {
@@ -62,14 +37,13 @@ export function createResignUser(deps: ResignUserDeps, bind = bindResignationPar
 
     return await mutation.locked(
       async (tx) => {
-        const participants = bind(tx, deps.recordUserDocumentChanges);
+        const participants = bind(tx);
         const current = await participants.userStore.lockUserByUsername(username, authorization?.kind === "scoped");
         return current === null ? null : { current, participants };
       },
       () => new UserNotFoundError("用户不存在"),
       async (tx, { current, participants }) => {
         const { documentChanges, endedEmployments, transactionTime } = await endEmploymentsForResignation(
-          tx,
           {
             user: current,
             authorization,
@@ -84,7 +58,7 @@ export function createResignUser(deps: ResignUserDeps, bind = bindResignationPar
           : current;
         if (updatedUser === null) throw new Error("Locked User resignation returned no row");
         const changed = userChanged || documentChanges.length > 0;
-        await participants.auditService.recordAuditLog(
+        await participants.auditLogWriter.recordAuditLog(
           buildEmploymentResignUserAudit(
             current,
             auditContext,
@@ -94,7 +68,7 @@ export function createResignUser(deps: ResignUserDeps, bind = bindResignationPar
           ),
         );
         if (changed) {
-          await participants.userDocumentInvalidation.recordChanges([
+          await deps.recordUserDocumentChanges(tx, [
             ...(userChanged ? [{ kind: "user" as const, userId: current.id }] : []),
             ...documentChanges,
           ]);

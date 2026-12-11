@@ -16,7 +16,7 @@ function fixture() {
     [2, { id: 2, userId: 102, isDelete: false, status: EmploymentStatus.Pending, startTime: date, endTime: null }],
     [3, { id: 3, userId: 103, isDelete: false, status: EmploymentStatus.Pause, startTime: date, endTime: null }],
   ]);
-  const audit: Parameters<Transaction["recordAudit"]>[0][] = [];
+  const audit: Parameters<Transaction["auditLogWriter"]["recordAuditLog"]>[0][] = [];
   const invalidations: Parameters<Parameters<typeof createSweep>[0]["recordUserDocumentChanges"]>[1][number][] = [];
   const db = Object.assign(drizzle.mock({ relations }), {
     rollback(): never {
@@ -52,16 +52,18 @@ function fixture() {
           return { id };
         },
       },
-      assignments: {
-        async lockAssignmentsForEmployment() {
+      assignmentStore: {
+        async lockAssignmentsForEmployments() {
           return [];
         },
         async updateLockedAssignmentLifecycle() {
           throw new Error("No assignments were selected");
         },
       },
-      async recordAudit(event) {
-        audit.push(event);
+      auditLogWriter: {
+        async recordAuditLog(event) {
+          audit.push(event);
+        },
       },
     }),
     async (_db, _date, phase, afterId = 0) =>
@@ -161,15 +163,15 @@ test("stops paging on a short page without an empty tail scan and continues pagi
           return { id };
         },
       },
-      assignments: {
-        async lockAssignmentsForEmployment() {
+      assignmentStore: {
+        async lockAssignmentsForEmployments() {
           return [];
         },
         async updateLockedAssignmentLifecycle() {
           throw new Error("No assignments were selected");
         },
       },
-      async recordAudit() {},
+      auditLogWriter: { async recordAuditLog() {} },
     }),
     async (_db, _date, phase, afterId) => {
       calls.push({ phase, afterId });

@@ -3,11 +3,11 @@ import type { UserDocumentSourceChange } from "@backend/directory/source-changes
 import { relations } from "@backend/platform/db/relations";
 import type { Employment } from "@backend/platform/db/schema/public";
 import { createUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
-import { EmploymentStatus } from "@iam/contracts-core";
+import { OrganizationResponsibilityAssignmentStatus as AssignmentStatus, EmploymentStatus } from "@iam/contracts-core";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { captureRejection } from "@iam/test-support/assertions";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { createEndEmployment } from "../admin-commands";
+import { createEndEmployment } from "../internal/end";
 
 const now = new Date("2026-09-06T16:00:00Z");
 const employment: Employment = {
@@ -78,14 +78,31 @@ function setup(
             return { ...lockedEmployment, ...patch };
           },
         },
-        responsibilityParentLifecycle: {
-          async lockAssignmentsForEmployment() {
+        assignmentStore: {
+          async lockAssignmentsForEmployments(input) {
+            expect(input).toEqual({ employmentIds: [employment.id], command: "end" });
             events.push("lock assignments");
-            return [];
+            return [
+              {
+                id: 1,
+                employmentId: employment.id,
+                targetOrganizationId: employment.orgId,
+                typeCode: "head",
+                status: AssignmentStatus.Enable,
+                startTime: now,
+                endTime: null,
+              },
+            ];
           },
-          async endOpenAssignmentsForEmployment() {
+          async updateLockedAssignmentLifecycle({ assignment, status, endTime }) {
             events.push("end assignments");
-            return true;
+            return {
+              ...assignment,
+              beforeStatus: assignment.status,
+              beforeEndTime: assignment.endTime,
+              afterStatus: status,
+              afterEndTime: endTime,
+            };
           },
         },
         auditLogWriter: {
@@ -110,10 +127,16 @@ test("locks Employment before Assignments and records the end and both document 
     "update employment",
     "end assignments",
     "audit",
+    "audit",
     "outbox",
     "commit",
   ]);
   expect(audits).toMatchObject([
+    {
+      action: "admin.organization_responsibility_assignment.end",
+      targetId: 1,
+      eventTime: now,
+    },
     {
       action: "admin.employment.end",
       targetId: employment.id,

@@ -1,5 +1,8 @@
 import { expect, mock, test } from "bun:test";
-import { createSourceCommandTestUnitOfWork } from "@backend/directory/admin/__tests__/source-command-fixture";
+import {
+  createSourceCommandTestUnitOfWork,
+  unexpectedTestCall,
+} from "@backend/directory/admin/__tests__/source-command-fixture";
 import type { EmploymentDetail } from "@backend/directory/employment/admin-schema";
 import { createUpdateEmploymentUseCase } from "@backend/directory/employment/internal/update";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -40,10 +43,9 @@ function fixture() {
       },
       auditLogWriter: { recordAuditLog },
 
-      responsibilityParentLifecycle: {
-        lockAssignmentsForEmployment: async () => [],
-        pauseEnabledAssignmentsForEmployment: async () => false,
-        endOpenAssignmentsForEmployment: async () => false,
+      assignmentStore: {
+        lockAssignmentsForEmployments: async () => [],
+        updateLockedAssignmentLifecycle: unexpectedTestCall,
       },
     }),
   );

@@ -1,19 +1,13 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
+import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
-import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { isOpenEmploymentStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
 import { assertEmploymentMutationScope, throwMissingEmployment } from "./organization-scope";
-import type { EmploymentRepository } from "./postgres";
-import { createEmploymentRepository } from "./postgres";
+import { bindEmploymentParticipants, type EmploymentParticipants } from "./participants";
 import { clearLockedPrimaryEmployments, lockPrimaryEmploymentSelection } from "./primary-selection";
 
 type ManagePrimaryEmploymentInput =
@@ -31,25 +25,16 @@ interface ManagePrimaryEmploymentOptions {
   auditContext?: AdminAuditContext;
 }
 
-interface ManagePrimaryEmploymentParticipants {
+type ManagePrimaryEmploymentParticipants = Pick<EmploymentParticipants, "auditLogWriter"> & {
   employmentStore: Pick<
-    EmploymentRepository,
+    EmploymentParticipants["employmentStore"],
     "lockEmploymentById" | "selectEmploymentAndOpenPrimaryIds" | "lockEmploymentsByIds" | "updateEmploymentRecord"
   >;
-  auditLogWriter: AuditLogWriter;
-}
-
-export function bindManagePrimaryEmploymentParticipants(tx: SourceTx): ManagePrimaryEmploymentParticipants {
-  const auditLogWriter = createAdminAuditWriter(createAuditRepository(tx.db));
-  return {
-    employmentStore: createEmploymentRepository(tx.db),
-    auditLogWriter,
-  };
-}
+};
 
 export function createManagePrimaryEmploymentUseCase(
   deps: Omit<AdminSourceCommandDeps, "clock">,
-  bind = bindManagePrimaryEmploymentParticipants,
+  bind: (tx: SourceTx) => ManagePrimaryEmploymentParticipants = bindEmploymentParticipants,
 ) {
   const mutation = createAdminMutation(deps.uow);
   async function execute(input: ManagePrimaryEmploymentInput, options: ManagePrimaryEmploymentOptions = {}) {
