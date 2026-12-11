@@ -1,4 +1,4 @@
-import type { ImageCaptchaService } from "@backend/identity/authentication/human-verification";
+import type { HumanVerification } from "@backend/identity/authentication/human-verification";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { commonErrorResponses } from "@backend/platform/http/core/openapi/helpers/common-error-responses";
@@ -53,16 +53,21 @@ const imageAnswer = createRoute({
   },
 });
 
-export function createImageCaptchaRoutes(service: Pick<ImageCaptchaService, "createChallenge" | "verifyAnswer">) {
+export function createImageCaptchaRoutes(
+  humanVerification: Pick<HumanVerification, "createImageChallenge" | "verifyImageAnswer">,
+) {
   return createRouter()
     .openapi(imageChallenge, async (c) => {
       const { ticket } = c.req.valid("json");
       const { ip } = getAuditRequestContext(c, "auth-api");
-      return c.json(resp.ok(await service.createChallenge(ticket, ip ?? undefined)), OK);
+      return c.json(resp.ok(await humanVerification.createImageChallenge(ticket, ip ?? undefined)), OK);
     })
     .openapi(imageAnswer, async (c) => {
       const { ticket, challengeId, answer } = c.req.valid("json");
       const { ip } = getAuditRequestContext(c, "auth-api");
-      return c.json(resp.ok(await service.verifyAnswer(ticket, challengeId, answer, ip ?? undefined)), OK);
+      return c.json(
+        resp.ok(await humanVerification.verifyImageAnswer(ticket, challengeId, answer, ip ?? undefined)),
+        OK,
+      );
     });
 }

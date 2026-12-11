@@ -1,5 +1,5 @@
 import type Redis from "ioredis";
-import type { HumanVerificationConfig, HumanVerificationContext } from "./human-verification.type";
+import type { HumanVerificationConfig, HumanVerificationContext, LoginRiskAction } from "./human-verification.type";
 import { HumanVerificationAction } from "./human-verification-action";
 
 interface HumanRiskServiceDeps {
@@ -54,12 +54,8 @@ export function createHumanRiskService(deps: HumanRiskServiceDeps) {
   async function shouldRequireVerification(
     action: HumanVerificationAction,
     context: HumanVerificationContext,
-    config?: HumanVerificationConfig,
+    policy: HumanVerificationConfig,
   ): Promise<boolean> {
-    const policy = config ?? (await deps.readConfig());
-    if (!policy.capEnabled) {
-      return false;
-    }
     if (
       action === HumanVerificationAction.SendSmsCode ||
       action === HumanVerificationAction.WechatBindingSmsSend ||
@@ -80,14 +76,7 @@ export function createHumanRiskService(deps: HumanRiskServiceDeps) {
     return counts.some((count) => count >= policy.loginFailureThreshold);
   }
 
-  async function recordLoginFailure(
-    action:
-      | HumanVerificationAction.PasswordLogin
-      | HumanVerificationAction.MobileLogin
-      | HumanVerificationAction.WechatBindingPassword
-      | HumanVerificationAction.WechatBindingSmsVerify,
-    context: HumanVerificationContext,
-  ) {
+  async function recordLoginFailure(action: LoginRiskAction, context: HumanVerificationContext) {
     const entries = contextEntries(context, LOGIN_FAILURE_DIMENSIONS);
     if (entries.length === 0) return;
     const { windowSeconds } = await deps.readConfig();
@@ -116,5 +105,3 @@ export function createHumanRiskService(deps: HumanRiskServiceDeps) {
     recordOpenUserInfoLookup,
   };
 }
-
-export type HumanRiskService = ReturnType<typeof createHumanRiskService>;

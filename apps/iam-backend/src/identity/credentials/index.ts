@@ -4,15 +4,7 @@ export {
   isStrongPassword,
   type UserPasswordHelper,
 } from "./password-hasher";
-export {
-  createBoundRecoveryAccountResolver,
-  createRecoveryRateLimit,
-  createRequestPasswordResetCodeUseCase,
-  createResetPasswordUseCase,
-  type RequestPasswordResetCodeUseCase,
-  type ResetPasswordUseCase,
-  type ResetPasswordUseCaseDeps,
-} from "./recovery";
+export { createPublicCredentialOperations, type PublicCredentialOperations } from "./recovery";
 export {
   createUserSelfCommands,
   type UserSelfCommands,

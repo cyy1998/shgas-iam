@@ -2,10 +2,8 @@ import { expect, mock, test } from "bun:test";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createCapService } from "../internal/human-verification/cap.service";
-import { HumanVerificationAction } from "../internal/human-verification/human-verification-action";
+import { createHumanVerification, HumanVerificationAction } from "../human-verification";
 import { createImageCaptchaService } from "../internal/human-verification/image-captcha.service";
-import { createCapClient } from "../internal/integrations/cap.client";
 
 test("image CAPTCHA uses the configured challenge, ticket and proof lifetimes and limits issuance by IP", async () => {
   let now = 100_000;
@@ -50,18 +48,24 @@ test("Cap challenges expose the configured number of puzzles and difficulty", as
     set: mock(async () => "OK" as const),
     del: mock(async () => 1),
     getdel: mock(async () => null),
+    get: mock(async () => null),
+    eval: mock(async () => 0),
+    scard: mock(async () => 0),
+    multi: () => {
+      throw new Error("Challenge creation does not record risk");
+    },
   };
-  const cap = createCapService({
-    capClient: createCapClient({ redis, clock: { now: Date.now } }),
+  const cap = createHumanVerification({
+    clock: { now: Date.now },
     redis,
     logger: { info: mock(), warn: mock() },
-    riskService: { shouldRequireVerification: async () => true },
+    imageCaptcha: {},
     readConfig: async () => ({
       ...SYSTEM_CONFIG_DEFAULTS.human_verification,
       capChallengeCount: 7,
       capChallengeDifficulty: 2,
     }),
-    config: {
+    cap: {
       siteKey: "test-site",
       secret: "test-secret",
       challengeTtlMs: 2000,
@@ -69,5 +73,7 @@ test("Cap challenges expose the configured number of puzzles and difficulty", as
     },
   });
 
-  expect(await cap.createChallenge()).toMatchObject({ challenge: { c: 7, d: 2 } });
+  const invalidSite = await captureRejection(cap.createCapChallenge("other-site"));
+  expect(invalidSite).toMatchObject({ code: AuthErrorCode.InvalidHumanVerificationSite });
+  expect(await cap.createCapChallenge("test-site")).toMatchObject({ challenge: { c: 7, d: 2 } });
 });

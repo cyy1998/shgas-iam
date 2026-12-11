@@ -163,11 +163,11 @@ test("CAP and image captcha issuance routes apply all sensitive response headers
     .route(
       "/",
       createImageCaptchaRoutes({
-        createChallenge: async () => ({
+        createImageChallenge: async () => ({
           challengeId: "a".repeat(43),
           imageBase64: "data:image/svg+xml;base64,abc",
         }),
-        verifyAnswer: async () => ({ result: "verified" as const, proof: "proof-token" }),
+        verifyImageAnswer: async () => ({ result: "verified" as const, proof: "proof-token" }),
       }),
     );
 

@@ -37,7 +37,6 @@ export interface SelfPasswordChangeAccount {
 export interface UserSelfCommandsDeps {
   auditLogWriter: AuditLogWriter;
   userRepository: AuthUserFacts;
-  getMobileByUsername: (username: string) => Promise<string | null>;
   smsChallenge: SmsChallengeService;
   redis: SmsChallengeRedisPort;
   passwordHelper: UserPasswordHelper;
@@ -128,20 +127,6 @@ export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransacti
     return true;
   }
 
-  async function getUserMobileByUsername(username: string): Promise<string | null> {
-    try {
-      return await deps.getMobileByUsername(username);
-    } catch (error) {
-      // A missing published Profile does not prove the account is absent.
-      if (
-        error instanceof UserNotFoundError &&
-        (await deps.userRepository.findUserIdentityByUsername(username)) === null
-      )
-        return null;
-      throw error;
-    }
-  }
-
   async function sendBindingCode(userId: number, inputPhoneNumber: string, options: UserRequestOptions = {}) {
     const phone = inputPhoneNumber.trim();
     if (!isValidMobileNumber(phone)) throw new InvalidMobileError("无效手机号");
@@ -185,7 +170,7 @@ export function createUserSelfCommands(deps: UserSelfCommandsDeps, bindTransacti
     }
   }
 
-  return { setPassword, setMobile, sendBindingCode, getUserMobileByUsername };
+  return { setPassword, setMobile, sendBindingCode };
 }
 
 export type UserSelfCommands = ReturnType<typeof createUserSelfCommands>;

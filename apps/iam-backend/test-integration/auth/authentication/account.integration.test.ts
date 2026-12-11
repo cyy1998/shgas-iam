@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
-import { createImageCaptchaService } from "@backend/identity/authentication/human-verification";
+import { createHumanVerification } from "@backend/identity/authentication/human-verification";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
@@ -713,6 +713,19 @@ test("the running SMS endpoint uses updated cooldown, source limit and verificat
   await invalidSmsLogin(await submit(code));
 });
 
+const imageAnswer = "AC9TV3";
+
+function createKnownImageFixture(f: Awaited<ReturnType<typeof fixture>>) {
+  return createHumanVerification({
+    redis: f.redis,
+    clock: { now: Date.now },
+    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
+    logger,
+    cap: f.env.cap,
+    imageCaptcha: { ...f.env.imageCaptcha, render: () => ({ answer: imageAnswer, imageBase64: "test-image" }) },
+  });
+}
+
 test("the running Auth API applies Cap and image CAPTCHA switches and challenge parameters", async () => {
   const f = await fixture();
   const configuration = createSystemConfigCacheInvalidation({ redis: f.redis });
@@ -731,16 +744,9 @@ test("the running Auth API applies Cap and image CAPTCHA switches and challenge 
   expect(required.status).toBe(400);
   const ticket = required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
   if (ticket === null) throw new Error("Expected an image CAPTCHA ticket");
-  const answer = "AC9TV3";
-  const images = createImageCaptchaService({
-    redis: f.redis,
-    clock: { now: Date.now },
-    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
-    secret: f.env.cap.secret,
-    render: () => ({ answer, imageBase64: "test-image" }),
-  });
-  const { challengeId } = await images.createChallenge(ticket);
-  const solved = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer });
+  const images = createKnownImageFixture(f);
+  const { challengeId } = await images.createImageChallenge(ticket);
+  const solved = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: imageAnswer });
   expect(solved.status).toBe(200);
   const {
     data: { proof },
@@ -749,7 +755,7 @@ test("the running Auth API applies Cap and image CAPTCHA switches and challenge 
   const pending = await f.sendLoginCode();
   const pendingTicket = pending.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
   if (pendingTicket === null) throw new Error("Expected a second image CAPTCHA ticket");
-  const pendingImage = await images.createChallenge(pendingTicket);
+  const pendingImage = await images.createImageChallenge(pendingTicket);
 
   await setSystemConfigSection(f.pg.db, "human_verification", { capEnabled: true, imageCaptchaEnabled: false });
   await configuration.invalidateSection("human_verification");
@@ -762,7 +768,7 @@ test("the running Auth API applies Cap and image CAPTCHA switches and challenge 
   const lateAnswer = await f.post("/auth/captcha/image/answer", {
     ticket: pendingTicket,
     challengeId: pendingImage.challengeId,
-    answer,
+    answer: imageAnswer,
   });
   expect(lateAnswer.status).toBe(400);
   expect(await lateAnswer.json()).toMatchObject({ code: AuthErrorCode.ImageCaptchaTicketExpired });
@@ -1122,15 +1128,9 @@ test("password reset requires a one-use human-verification proof for the recover
   if (!ticket) throw new Error("Expected password reset image fallback");
   expect(required.headers.get("Cache-Control")).toBe("no-store");
 
-  const images = createImageCaptchaService({
-    redis: f.redis,
-    clock: { now: Date.now },
-    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
-    secret,
-    render: () => ({ answer: "AC9TV3", imageBase64: "test-image" }),
-  });
-  const { challengeId } = await images.createChallenge(ticket);
-  const answered = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: "AC9TV3" });
+  const images = createKnownImageFixture(f);
+  const { challengeId } = await images.createImageChallenge(ticket);
+  const answered = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: imageAnswer });
   expect(answered.status).toBe(200);
   const { data } = await answered.json();
   expect(data.result).toBe("verified");

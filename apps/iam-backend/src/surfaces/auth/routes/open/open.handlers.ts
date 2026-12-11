@@ -1,47 +1,19 @@
-import { InvalidMobileError } from "@backend/directory/domain/user";
-import type { CapService, HumanRiskService } from "@backend/identity/authentication/human-verification";
-import {
-  createHumanVerificationContext,
-  HumanVerificationAction,
-  InvalidHumanVerificationSiteError,
-} from "@backend/identity/authentication/human-verification";
-import type { SmsChallengeService } from "@backend/identity/authentication/sms-challenge";
-import { buildSmsCodeSendAudit, isValidMobileNumber } from "@backend/identity/authentication/sms-challenge";
-import type { RequestPasswordResetCodeUseCase, ResetPasswordUseCase } from "@backend/identity/credentials";
-import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
-import { getAuditRequestContext, withAuditRequestContext } from "@backend/platform/http/audit-request-context";
-import { CustomError } from "@backend/platform/runtime/errors";
-import { SystemLogEvent } from "@backend/platform/runtime/logger";
-import { pickObservabilityContext } from "@backend/platform/runtime/observability";
+import type { HumanVerification } from "@backend/identity/authentication/human-verification";
+import type { PublicCredentialOperations } from "@backend/identity/credentials";
+import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import { type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
-import { INTERNAL_SERVER_ERROR, OK } from "@iam/contracts-core/http";
-import { maskMobile } from "./open.presenter";
+import { OK } from "@iam/contracts-core/http";
 import type { OpenRouteHandler } from "./open.type";
-import { requirePhoneNumber, requireRecoveryUsername } from "./open.validation";
 
-export interface CreateOpenHandlersDeps {
+interface CreateOpenHandlersDeps {
   wechatQrEnabled: boolean;
-  accountRecovery: {
-    requestPasswordResetCode: RequestPasswordResetCodeUseCase;
-    resetPassword: ResetPasswordUseCase;
-  };
-  auditLogWriter: AuditLogWriterPort;
-  logger: { warn: (data: object, message: string) => void };
-  readSmsPolicy: () => Promise<{ cooldownSeconds: number }>;
-  recoveryRateLimit: { enforceSendSource: (ip?: string) => Promise<void> };
+  publicCredentials: PublicCredentialOperations;
   publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
-  humanVerification: Pick<CapService, "ensureActionAllowed" | "isValidSiteKey" | "createChallenge" | "redeemChallenge">;
-  humanRiskService: Pick<HumanRiskService, "recordOpenUserInfoLookup">;
-  smsChallenge: Pick<SmsChallengeService, "issue">;
-  smsLogin: { checkLoginSource: (ip: string | undefined) => Promise<void> };
-  userService: {
-    getUserMobileByUsername: (username: string) => Promise<string | null>;
-    getActiveUserByMobile: (phone: string) => Promise<{ id: number } | null>;
-  };
+  humanVerification: Pick<HumanVerification, "createCapChallenge" | "redeemCapChallenge">;
 }
 
 export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
@@ -59,125 +31,48 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     const { username } = c.req.valid("param");
     const { capToken } = c.req.valid("query");
     const requestContext = getAuditRequestContext(c, "auth-api");
-    const context = createHumanVerificationContext(requestContext, username);
-    const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
-    if (proof) context.imageCaptchaProof = proof;
-    await deps.humanVerification
-      .ensureActionAllowed(HumanVerificationAction.OpenUserInfoLookup, capToken, context)
+    const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+    const mobile = await deps.publicCredentials
+      .maskedMobile(username, { capToken, imageCaptchaProof }, { requestContext })
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    await deps.humanRiskService.recordOpenUserInfoLookup(username, context);
-    const mobile = await deps.userService.getUserMobileByUsername(username);
-    return c.json(
-      resp.ok({
-        mobile: maskMobile(mobile),
-      }),
-      OK,
-    );
+    return c.json(resp.ok({ mobile }), OK);
   };
 
   const codeSend: OpenRouteHandler<"codeSend"> = async (c) => {
-    const { phoneNumber, username, usage, capToken } = c.req.valid("json");
+    const input = c.req.valid("json");
     const requestContext = getAuditRequestContext(c, "auth-api");
-    const isRecovery = usage === "password_reset";
-    const source = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP"));
-    requestContext.ip = source ?? null;
-    const context = createHumanVerificationContext(requestContext, isRecovery ? username : (phoneNumber ?? username));
-    const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
-    if (proof) context.imageCaptchaProof = proof;
-    context.sms = { usage, username, phoneNumber: isRecovery ? undefined : phoneNumber };
-    await deps.humanVerification
-      .ensureActionAllowed(HumanVerificationAction.SendSmsCode, capToken, context)
+    requestContext.ip = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
+    const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+    const data = await deps.publicCredentials
+      .sendSms({ ...input, imageCaptchaProof }, { requestContext })
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    const { cooldownSeconds } = await deps.readSmsPolicy();
-    if (isRecovery) {
-      const targetUsername = requireRecoveryUsername(username);
-      await deps.recoveryRateLimit.enforceSendSource(source);
-      await deps.accountRecovery.requestPasswordResetCode
-        .execute({ username: targetUsername }, { requestContext })
-        .catch(logDeliveryFailure);
-    } else {
-      const targetPhoneNumber = requirePhoneNumber(phoneNumber).trim();
-      if (!isValidMobileNumber(targetPhoneNumber)) throw new InvalidMobileError("无效手机号");
-      await deps.smsLogin.checkLoginSource(source);
-      await sendLoginCode(targetPhoneNumber).catch(logDeliveryFailure);
-    }
-    // The published wait is identical for every target, including targets that received no SMS.
-    return c.json(resp.ok({ retryAfterSeconds: cooldownSeconds }), OK);
-
-    async function sendLoginCode(phone: string) {
-      const user = await deps.userService.getActiveUserByMobile(phone);
-      if (!user) return;
-      await deps.smsChallenge.issue({ purpose: "login", userId: user.id, phone });
-      await deps.auditLogWriter.recordAuditLog(
-        withAuditRequestContext(requestContext, buildSmsCodeSendAudit({ phoneNumber: phone, usage, username })),
-      );
-    }
-
-    function logDeliveryFailure(error: unknown) {
-      if (error instanceof CustomError && error.httpStatus < INTERNAL_SERVER_ERROR) return;
-      deps.logger.warn(
-        {
-          ...pickObservabilityContext(requestContext),
-          event: SystemLogEvent.PublicSmsDeliveryUnconfirmed,
-          usage,
-          code: error instanceof CustomError ? error.code : undefined,
-        },
-        "public SMS delivery unconfirmed",
-      );
-    }
+    return c.json(resp.ok(data), OK);
   };
 
   const passwordReset: OpenRouteHandler<"passwordReset"> = async (c) => {
-    const { username, phoneNumber, code, newPassword, capToken } = c.req.valid("json");
+    const input = c.req.valid("json");
     const requestContext = getAuditRequestContext(c, "auth-api");
     requestContext.ip = deps.publicSourceIp(c.env?.peerIp, c.req.header("X-Real-IP")) ?? null;
-    const context = createHumanVerificationContext(requestContext, username);
-    const proof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
-    if (proof) context.imageCaptchaProof = proof;
-    await deps.humanVerification
-      .ensureActionAllowed(HumanVerificationAction.PasswordReset, capToken, context)
+    const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+    const data = await deps.publicCredentials
+      .resetPassword({ ...input, imageCaptchaProof }, { requestContext })
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    const data = await deps.accountRecovery.resetPassword.execute(
-      {
-        code,
-        newPassword,
-        phoneNumber,
-        username,
-      },
-      {
-        requestContext,
-      },
-    );
     return c.json(resp.ok(data), OK);
   };
 
   const capChallenge: OpenRouteHandler<"capChallenge"> = async (c) => {
     const { siteKey } = c.req.valid("param");
-    if (!deps.humanVerification.isValidSiteKey(siteKey)) {
-      throw new InvalidHumanVerificationSiteError("无效人机校验站点");
-    }
-    return c.json(await deps.humanVerification.createChallenge(), OK);
+    return c.json(await deps.humanVerification.createCapChallenge(siteKey), OK);
   };
 
   const capRedeem: OpenRouteHandler<"capRedeem"> = async (c) => {
     const { siteKey } = c.req.valid("param");
-    if (!deps.humanVerification.isValidSiteKey(siteKey)) {
-      throw new InvalidHumanVerificationSiteError("无效人机校验站点");
-    }
     const action = c.req.header("X-Cap-Action");
-    const result = await deps.humanVerification.redeemChallenge(c.req.valid("json"), action);
+    const result = await deps.humanVerification.redeemCapChallenge(siteKey, c.req.valid("json"), action);
     return c.json(result, OK);
   };
 
-  return {
-    capabilities,
-    capChallenge,
-    capRedeem,
-    clientStatus,
-    codeSend,
-    passwordReset,
-    maskedMobile,
-  };
+  return { capabilities, capChallenge, capRedeem, clientStatus, codeSend, passwordReset, maskedMobile };
 }
 
 export type OpenHandlers = ReturnType<typeof createOpenHandlers>;

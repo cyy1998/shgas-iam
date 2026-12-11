@@ -88,7 +88,6 @@ function makeUserService(smsChallenge: UserSelfCommandsDeps["smsChallenge"], red
   return createUserSelfCommands({
     auditLogWriter,
     userRepository,
-    getMobileByUsername: unused,
     smsChallenge,
     redis,
     passwordHelper: { assertStrongPassword: unused, hashUserPassword: unused, verifyUserPassword: unused },

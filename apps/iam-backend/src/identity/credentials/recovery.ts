@@ -1,9 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { maskMobileForAudit } from "@backend/directory/domain/audit";
+import { InvalidMobileError, UserNotFoundError } from "@backend/directory/domain/user";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
+import type { HumanVerification, HumanVerificationEvidence } from "@backend/identity/authentication/human-verification";
 import {
   buildSmsCodeSendAudit,
   InvalidVerificationCodeError,
+  isValidMobileNumber,
   type SmsChallengeRedisPort,
   type SmsChallengeService,
 } from "@backend/identity/authentication/sms-challenge";
@@ -13,8 +16,8 @@ import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { SourceUnitOfWork } from "@backend/platform/unit-of-work";
-import { AuthErrorCode, type PasswordResetResult, SMS_CODE_REGEX } from "@iam/contracts-auth";
-import { SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
+import { AuthErrorCode, type PasswordResetResult, type PublicSmsUsage, SMS_CODE_REGEX } from "@iam/contracts-auth";
+import { INTERNAL_SERVER_ERROR, SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import type Redis from "ioredis";
 import { type UserAuditTarget, userAuditTarget } from "../authentication/internal/user-audit-target";
@@ -34,93 +37,147 @@ interface RecoveryRequestOptions {
   requestContext?: AuditRequestContext;
 }
 
-interface RequestPasswordResetCodeUseCaseDeps {
+interface PublicCredentialOperationsDeps {
   auditLogWriter: AuditLogWriter;
-  resolveBoundAccount: ReturnType<typeof createBoundRecoveryAccountResolver>;
-  issueSmsCode: SmsChallengeService["issue"];
-}
-
-export interface ResetPasswordUseCaseDeps {
-  auditLogWriter: AuditLogWriter;
-  resolveBoundAccount: ReturnType<typeof createBoundRecoveryAccountResolver>;
+  humanVerification: Pick<HumanVerification, "verifySmsSend" | "verifyMaskedMobileLookup" | "verifyPasswordReset">;
+  users: {
+    getUserByUsername: (username: string) => Promise<AccountRecoveryUser | null>;
+    getUserByMobile: (mobile: string) => Promise<{ id: number } | null>;
+    findUserIdentityByUsername: (username: string) => Promise<{ id: number } | null>;
+  };
+  getPublishedMobileByUsername: (username: string) => Promise<string | null>;
   logger: {
     warn: (data: object, message: string) => void;
     error: (data: object, message: string) => void;
   };
+  readSmsPolicy: () => Promise<{ cooldownSeconds: number }>;
+  checkLoginSmsSource: (ip?: string) => Promise<void>;
+  redis: SmsChallengeRedisPort & Pick<Redis, "zrem">;
   invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   revokeForPasswordReset: ReturnType<typeof createSubjectAccessSessionRevocation>["revokeForPasswordReset"];
-  reserveSubmission: ReturnType<typeof createRecoveryRateLimit>["reserveSubmission"];
   hashUserPassword: UserPasswordHelper["hashUserPassword"];
-  consumeSmsCode: SmsChallengeService["consume"];
+  smsChallenge: SmsChallengeService;
   uow: SourceUnitOfWork;
 }
 
-interface ResetPasswordInput {
+interface SendSmsInput extends HumanVerificationEvidence {
+  usage: PublicSmsUsage;
+  username?: string;
+  phoneNumber?: string;
+}
+
+interface ResetPasswordInput extends HumanVerificationEvidence {
   code: string;
   newPassword: string;
   phoneNumber?: string;
   username: string;
 }
 
-export function createBoundRecoveryAccountResolver(
-  getActiveUserByUsername: (username: string) => Promise<AccountRecoveryUser | null>,
-) {
-  async function resolveBoundAccount(username: string, phoneNumber?: string): Promise<BoundRecoveryAccount | null> {
-    const user = await getActiveUserByUsername(username);
-    if (!user?.mobile) return null;
-    if (phoneNumber !== undefined && phoneNumber !== user.mobile && phoneNumber !== maskBoundMobile(user.mobile)) {
-      return null;
-    }
-    return {
-      id: user.id,
-      username: user.username,
-      name: user.name,
-      subjectIdentifier: user.subjectIdentifier,
-      mobile: user.mobile,
-    };
-  }
-
-  return resolveBoundAccount;
-}
-
-function maskBoundMobile(mobile: string): string {
-  if (mobile.length <= 7) {
-    return mobile.replace(/.(?=.{2})/g, "*");
-  }
+function maskMobile(mobile: string): string {
+  if (mobile.length <= 7) return mobile.replace(/.(?=.{2})/g, "*");
   return `${mobile.slice(0, 3)}****${mobile.slice(-4)}`;
 }
 
-export function createRequestPasswordResetCodeUseCase(deps: RequestPasswordResetCodeUseCaseDeps) {
-  async function execute(input: { username: string }, options: RecoveryRequestOptions = {}): Promise<void> {
-    const account = await deps.resolveBoundAccount(input.username);
-    if (!account) return;
-    const phoneNumber = account.mobile;
-    await deps.issueSmsCode({ purpose: "password_reset", userId: account.id, phone: phoneNumber });
-    await deps.auditLogWriter.recordAuditLog({
-      ...options.requestContext,
-      ...buildSmsCodeSendAudit({ phoneNumber, usage: "password_reset", username: input.username }),
-    });
-  }
-
-  return { execute };
+function requireRecoveryUsername(username?: string): string {
+  if (!username || [...username].length > 64) throw new BadRequestError("用户名无效");
+  return username;
 }
 
-export type RequestPasswordResetCodeUseCase = ReturnType<typeof createRequestPasswordResetCodeUseCase>;
+function requireLoginMobile(phoneNumber?: string): string {
+  if (!phoneNumber) throw new BadRequestError("手机号不能为空");
+  const phone = phoneNumber.trim();
+  if (!isValidMobileNumber(phone)) throw new InvalidMobileError("无效手机号");
+  return phone;
+}
 
-export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
+export function createPublicCredentialOperations(deps: PublicCredentialOperationsDeps) {
+  async function resolveBoundAccount(username: string, phoneNumber?: string): Promise<BoundRecoveryAccount | null> {
+    const user = await deps.users.getUserByUsername(username);
+    if (!user?.mobile) return null;
+    if (phoneNumber !== undefined && phoneNumber !== user.mobile && phoneNumber !== maskMobile(user.mobile)) {
+      return null;
+    }
+    const { id, name, subjectIdentifier, mobile } = user;
+    return { id, name, subjectIdentifier, mobile, username: user.username };
+  }
+
+  async function findLoginRecipient(mobile: string) {
+    const user = await deps.users.getUserByMobile(mobile);
+    return user && { id: user.id, mobile };
+  }
+
+  async function maskedMobile(
+    username: string,
+    evidence: HumanVerificationEvidence,
+    { requestContext }: RecoveryRequestOptions = {},
+  ) {
+    await deps.humanVerification.verifyMaskedMobileLookup(username, evidence, requestContext);
+    try {
+      const mobile = await deps.getPublishedMobileByUsername(username);
+      return mobile === null ? null : maskMobile(mobile);
+    } catch (error) {
+      // An existing identity can be missing its published profile.
+      if (error instanceof UserNotFoundError && (await deps.users.findUserIdentityByUsername(username)) === null) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async function sendSms(input: SendSmsInput, { requestContext }: RecoveryRequestOptions = {}) {
+    await deps.humanVerification.verifySmsSend(input, requestContext);
+    const { cooldownSeconds } = await deps.readSmsPolicy();
+    const { usage, username } = input;
+    const source = requestContext?.ip ?? undefined;
+    const target =
+      usage === "password_reset" ? requireRecoveryUsername(username) : requireLoginMobile(input.phoneNumber);
+    if (usage === "password_reset") {
+      await takeRecoverySlot("send", source ?? "unknown", 60_000, 20);
+    } else {
+      await deps.checkLoginSmsSource(source);
+    }
+
+    try {
+      const recipient =
+        usage === "password_reset" ? await resolveBoundAccount(target) : await findLoginRecipient(target);
+      if (recipient) {
+        const { id: userId, mobile: phone } = recipient;
+        await deps.smsChallenge.issue({ purpose: usage, userId, phone });
+        await deps.auditLogWriter.recordAuditLog({
+          ...requestContext,
+          ...buildSmsCodeSendAudit({ phoneNumber: phone, usage, username }),
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof CustomError) || error.httpStatus >= INTERNAL_SERVER_ERROR) {
+        deps.logger.warn(
+          {
+            ...pickObservabilityContext(requestContext),
+            event: SystemLogEvent.PublicSmsDeliveryUnconfirmed,
+            usage,
+            code: error instanceof CustomError ? error.code : undefined,
+          },
+          "public SMS delivery unconfirmed",
+        );
+      }
+    }
+    // Every accepted request reports the same policy wait, regardless of delivery.
+    return { retryAfterSeconds: cooldownSeconds };
+  }
+
   async function verifyRecovery(input: ResetPasswordInput, options: RecoveryRequestOptions) {
-    const releaseSlot = await deps.reserveSubmission(input.username);
+    const { key, attempt } = await takeRecoverySlot("reset", input.username, 15 * 60_000, 10);
     let failed = false;
     try {
       if (!SMS_CODE_REGEX.test(input.code)) throw new InvalidVerificationCodeError();
       assertStrongPassword(input.newPassword);
 
-      const user = await deps.resolveBoundAccount(input.username, input.phoneNumber);
+      const user = await resolveBoundAccount(input.username, input.phoneNumber);
       if (!user) {
         failed = true;
         throw new InvalidVerificationCodeError();
       }
-      const result = await deps.consumeSmsCode(
+      const result = await deps.smsChallenge.consume(
         { purpose: "password_reset", userId: user.id, phone: user.mobile },
         input.code,
       );
@@ -133,7 +190,8 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
       });
       throw new InvalidVerificationCodeError();
     } finally {
-      if (!failed) await releaseSlot();
+      // Release only this attempt. If Redis is unavailable, the slot expires with the window.
+      if (!failed) await deps.redis.zrem(key, attempt).catch(() => undefined);
     }
   }
 
@@ -190,11 +248,12 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
     return { passwordReset: true, sessionRevocation: incomplete ? "incomplete" : "complete", revocationAudit };
   }
 
-  async function execute(
+  async function resetPassword(
     input: ResetPasswordInput,
     options: RecoveryRequestOptions = {},
   ): Promise<PasswordResetResult> {
-    if (!input.username || [...input.username].length > 64) throw new BadRequestError("用户名无效");
+    await deps.humanVerification.verifyPasswordReset(input.username, input, options.requestContext);
+    requireRecoveryUsername(input.username);
     const user = await verifyRecovery(input, options);
     const phoneNumber = user.mobile;
     const newPasswordHash = await deps.hashUserPassword(input.newPassword);
@@ -220,10 +279,21 @@ export function createResetPasswordUseCase(deps: ResetPasswordUseCaseDeps) {
     return await revokeSessions(user, options);
   }
 
-  return { execute };
+  async function takeRecoverySlot(kind: "send" | "reset", value: string, windowMs: number, limit: number) {
+    const key = `account-recovery:${kind}:${createHash("sha256").update(value).digest("hex")}`;
+    const attempt = randomUUID();
+    const retry = await deps.redis.eval(takeSlot, 1, key, windowMs, limit, attempt).catch(() => {
+      throw budgetUnavailable();
+    });
+    if (typeof retry !== "number" || retry < 0) throw budgetUnavailable();
+    if (retry > 0) throw new RecoveryRateLimitError(kind, Math.ceil(retry / 1000));
+    return { key, attempt };
+  }
+
+  return { sendSms, maskedMobile, resetPassword };
 }
 
-export type ResetPasswordUseCase = ReturnType<typeof createResetPasswordUseCase>;
+export type PublicCredentialOperations = ReturnType<typeof createPublicCredentialOperations>;
 
 function buildPasswordResetFailureAudit(user: UserAuditTarget, phoneNumber: string): AuditLogInput {
   return {
@@ -303,30 +373,4 @@ class RecoveryRateLimitError extends CustomError {
       httpStatus: TOO_MANY_REQUESTS,
     });
   }
-}
-
-export function createRecoveryRateLimit(redis: SmsChallengeRedisPort & { zrem: Redis["zrem"] }) {
-  async function take(kind: "send" | "reset", value: string, windowMs: number, limit: number) {
-    const key = `account-recovery:${kind}:${createHash("sha256").update(value).digest("hex")}`;
-    const attempt = randomUUID();
-    const retry = await redis.eval(takeSlot, 1, key, windowMs, limit, attempt).catch(() => {
-      throw budgetUnavailable();
-    });
-    if (typeof retry !== "number" || retry < 0) throw budgetUnavailable();
-    if (retry > 0) throw new RecoveryRateLimitError(kind, Math.ceil(retry / 1000));
-    return { key, attempt };
-  }
-
-  return {
-    async enforceSendSource(ip?: string) {
-      await take("send", ip ?? "unknown", 60_000, 20);
-    },
-    async reserveSubmission(username: string) {
-      const { key, attempt } = await take("reset", username, 15 * 60_000, 10);
-      // Each attempt releases only its own slot. If Redis is unavailable, the slot expires with the window.
-      return async () => {
-        await redis.zrem(key, attempt).catch(() => undefined);
-      };
-    },
-  };
 }
