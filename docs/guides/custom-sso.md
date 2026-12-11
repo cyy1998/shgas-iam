@@ -96,7 +96,7 @@ Client 启用 `refreshToken.enabled` 后，`POST /sso/token` 的 `data` 还包�
 
 `data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
 
-首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换会清除该 Client Code 和来源 IP 的失败记录。
+Basic 客户端认证缺失或凭据无效时返回 `401`（`SSO.INVALID_CLIENT`）与 `WWW-Authenticate: Basic realm="Custom SSO"`；认证通过后若应用被禁用或协议不匹配，则返回 `400` 且不计入认证失败限流。首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换或刷新会清除该 Client Code 和来源 IP 的失败记录。
 
 IAM 在消费前检查凭据、应用状态、参数格式与原会话归属。消费后核对 `redirect_uri` 与原落地地址完全一致，并确认原回调仍在当前登记列表内。Code 已消费或消费结果未知时，弃用旧 Code 并重新授权。
 
@@ -118,7 +118,7 @@ refresh_token={urlencoded_refresh_token}
 
 - 成功响应的 `data` 包含新的 `sid`、`ttl`、`refreshToken` 和 `refreshTtl`。用这组凭据替换旧值。UserInfo、`authz` 和退出入口只接受相应的会话凭据。
 - 默认 5 秒内可重试同一 Refresh Token 并取回原响应，前提是后继令牌尚未使用。宽限结束后检测到重放时，IAM 返回 `401` 并尝试撤销令牌族与当前 `sid`。遇到明确失效时重新授权。
-- 刷新与 Code 兑换共享 Client Code 和来源 IP 的认证失败限流。认证限流返回 `429`，维护返回 `503`，均带 `Retry-After`。限流及维护检查发生在令牌消费前。
+- 刷新与 Code 兑换共享 Client Code 和来源 IP 的认证失败限流，并保持一致的认证错误语义：Basic 认证失败返回 `401` 与 `WWW-Authenticate`，认证限流返回 `429`，维护返回 `503`（均带 `Retry-After`），认证后禁用或协议不匹配返回 `400` 且不计入限流。限流及维护检查发生在令牌消费前，成功刷新同样清除共享失败记录。
 - 响应带 `Cache-Control: no-store`。刷新失败时可读取 `X-IAM-Refresh-Outcome` 判断消费结果，`X-IAM-Token-Compensation` 和 `X-IAM-Client-Session-Revocation` 分别报告补偿及应用会话撤销状态。
 
 ## APISIX 网关回调

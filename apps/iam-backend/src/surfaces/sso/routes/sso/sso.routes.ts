@@ -31,6 +31,15 @@ const CustomSsoClientCodeSchema = ClientCodeSchema.meta({
 const customSsoUnavailableResponse = createCustomSsoUnavailableResponse(
   "Subject Access 或 Client Subject Projection 暂时不可用",
 );
+const tokenUnauthorizedResponse = {
+  ...commonErrorResponses[HttpStatusCodes.UNAUTHORIZED],
+  headers: {
+    "WWW-Authenticate": {
+      description: "Basic 客户端认证失败时返回",
+      schema: { type: "string", example: 'Basic realm="Custom SSO"' },
+    },
+  },
+} as const;
 
 export const endpointsConfiguration = createRoute({
   method: "get",
@@ -69,6 +78,7 @@ export const token = createRoute({
   },
   responses: {
     ...commonErrorResponses,
+    [HttpStatusCodes.UNAUTHORIZED]: tokenUnauthorizedResponse,
     [HttpStatusCodes.OK]: jsonContent(
       createSuccessResponseSchema(SsoTokenResultSchema),
       "Independent credential 与受控主体投影",
@@ -106,6 +116,7 @@ export const tokenRefresh = createRoute({
   },
   responses: {
     ...commonErrorResponses,
+    [HttpStatusCodes.UNAUTHORIZED]: tokenUnauthorizedResponse,
     [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(SsoTokenRefreshResultSchema), "刷新后的会话凭据"),
     [HttpStatusCodes.TOO_MANY_REQUESTS]: {
       ...jsonContent(

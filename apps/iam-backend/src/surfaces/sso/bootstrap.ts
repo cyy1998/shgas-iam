@@ -11,9 +11,7 @@ import {
   type createSubjectAccessOperations,
   createSubjectAccessSessionStack,
   requireSubjectAccessOperation,
-  SubjectAccessDisabledError,
   type SubjectAccessOperation,
-  SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
 import { createDatabasePool, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
@@ -28,42 +26,28 @@ import {
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
-import { CustomError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import type {
   CustomSsoAuthorizationOptions,
-  CustomSsoClientAuthRateLimiter,
-  CustomSsoLoggerPort,
   CustomSsoOperationsOptions,
-  CustomSsoRefreshFailure,
   CustomSsoSubjectDeliveryCapability,
 } from "@backend/protocols/custom-sso/sso";
 import {
-  CustomSsoStateUnavailableError,
   createCustomSsoAuthorization,
-  createCustomSsoClientAuthRateLimiter,
   createCustomSsoOperations,
   createRootSessionService,
   createSsoRedirectUrlValidator,
   shouldPreserveCustomSsoSessionCookie,
 } from "@backend/protocols/custom-sso/sso";
-import type {
-  OidcAuthorizationOptions,
-  OidcClientAuthRateLimiter,
-  OidcHintVerificationPort,
-  OidcTokenOptions,
-} from "@backend/protocols/oidc/sso";
+import type { OidcAuthorizationOptions, OidcHintVerificationPort, OidcTokenOptions } from "@backend/protocols/oidc/sso";
 import {
   createOidcAuthorization,
-  createOidcClientAuthRateLimiter,
   createOidcLogout,
   createOidcSigningKeys,
   createOidcTokens,
   createOidcUserInfo,
-  OidcProtocolError,
   OidcSigningKeyConfigurationError,
-  OidcStateUnavailableError,
 } from "@backend/protocols/oidc/sso";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { documentOidcRoutes } from "@backend/surfaces/sso/routes/oidc/oidc.openapi";
@@ -162,6 +146,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       },
       access: {
         credentials,
+        clientAuthRateLimit: env.clientAuthRateLimit,
         tokenTtlSeconds: env.customSso.tokenTtlSeconds,
         refreshAccessTokenTtlSeconds: env.customSso.refreshAccessTokenTtlSeconds,
         refreshTokenTtlSeconds: env.customSso.refreshTokenTtlSeconds,
@@ -178,11 +163,6 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       },
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
       cookieSecure: env.sso.cookieSecure,
-      clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({
-        redis,
-        namespace: env.sessionKernel.namespace,
-        ...env.clientAuthRateLimit,
-      }),
       trustProxy: env.oidc.trustProxy,
     });
     const oidc = createOidcComposition({
@@ -198,13 +178,9 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       rootSessionCookieSecure: env.sso.cookieSecure,
       retryAfterSeconds: env.customSso.projectionRetryAfterSeconds,
       trustProxy: env.oidc.trustProxy,
-      clientAuthRateLimiter: createOidcClientAuthRateLimiter({
-        redis,
-        namespace: env.oidc.namespace,
-        ...env.clientAuthRateLimit,
-      }),
       tokens: {
         credentials,
+        clientAuthRateLimit: env.clientAuthRateLimit,
         signing,
         tokenTtlSeconds: env.oidc.tokenTtlSeconds,
         refreshAccessTokenTtlSeconds: env.oidc.refreshAccessTokenTtlSeconds,
@@ -249,6 +225,7 @@ export interface OidcCompositionOptions {
   tokens?: Pick<
     OidcTokenOptions,
     | "credentials"
+    | "clientAuthRateLimit"
     | "signing"
     | "tokenTtlSeconds"
     | "refreshAccessTokenTtlSeconds"
@@ -259,7 +236,6 @@ export interface OidcCompositionOptions {
   logout: { verification: OidcHintVerificationPort; confirmationTtlSeconds: number };
   subjectFacts: OidcTokenOptions["subjectFacts"];
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  clientAuthRateLimiter?: OidcClientAuthRateLimiter;
   trustProxy: boolean;
   issuer: string;
   secureCookies: boolean;
@@ -290,7 +266,6 @@ export function createOidcComposition(options: OidcCompositionOptions) {
       userInfo: oidcTokens && createOidcUserInfo({ tokens: oidcTokens, subjectFacts }),
       operations: options.operations,
       trustProxy: options.trustProxy,
-      clientAuthRateLimiter: options.clientAuthRateLimiter,
       issuer: options.issuer,
       secureCookies: options.secureCookies,
       rootSessionCookieSecure: options.rootSessionCookieSecure,
@@ -316,19 +291,14 @@ export function createOidcComposition(options: OidcCompositionOptions) {
           },
           "OIDC logout effect",
         ),
-      reportExchangeFailure: (failure, request) =>
+      reportExchangeFailure: ({ consumption, failureCode, effect }, request) =>
         logger.warn(
           {
             ...request,
             event: "oidc_exchange_failed",
-            consumption: failure.consumption,
-            failure:
-              failure.failure instanceof OidcProtocolError
-                ? failure.failure.errorCode
-                : failure.failure instanceof OidcStateUnavailableError
-                  ? `state_${failure.failure.outcome}`
-                  : "unavailable",
-            effect: failure.effect,
+            consumption,
+            failure: failureCode,
+            effect,
           },
           "OIDC exchange failure effect",
         ),
@@ -343,6 +313,7 @@ export interface CustomSsoCompositionOptions {
   access: Pick<
     CustomSsoOperationsOptions,
     | "credentials"
+    | "clientAuthRateLimit"
     | "tokenTtlSeconds"
     | "refreshAccessTokenTtlSeconds"
     | "refreshTokenTtlSeconds"
@@ -352,11 +323,10 @@ export interface CustomSsoCompositionOptions {
   >;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  logger: Pick<CustomSsoLoggerPort, "warn">;
+  logger: { warn: (fields: Record<string, unknown>, message: string) => void };
   loginEndpoint: string;
   retryAfterSeconds: number;
   cookieSecure?: boolean;
-  clientAuthRateLimiter: CustomSsoClientAuthRateLimiter;
   trustProxy: boolean;
   listEnabledSsoRedirectTargets: Parameters<typeof createLogoutHandler>[0]["listEnabledSsoRedirectTargets"];
   endpoints?: SsoEndpointsOptions["config"];
@@ -434,7 +404,6 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     custom: customAccess,
     operations,
     retryAfterSeconds,
-    clientAuthRateLimiter: options.clientAuthRateLimiter,
     trustProxy: options.trustProxy,
   };
   router.post(
@@ -442,20 +411,13 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     sensitiveNoStore,
     createTokenHandler({
       ...tokenRoutes,
-      reportExchangeFailure: ({ consumption, failure, effect }, request) =>
+      reportExchangeFailure: ({ consumption, failureCode, effect }, request) =>
         options.logger.warn(
           {
             ...request,
             event: "custom_sso_exchange_failed",
             consumption,
-            failure:
-              failure instanceof CustomError ||
-              failure instanceof SubjectAccessDisabledError ||
-              failure instanceof SubjectAccessUnavailableError
-                ? failure.code
-                : failure instanceof CustomSsoStateUnavailableError
-                  ? `state_${failure.outcome}`
-                  : "unavailable",
+            failure: failureCode,
             effect,
           },
           "Custom SSO exchange failure effect",
@@ -464,20 +426,13 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   );
   registerTokenRefreshRoute(router, {
     ...tokenRoutes,
-    reportRefreshFailure: ({ outcome, failure, effect }: CustomSsoRefreshFailure, request) =>
+    reportRefreshFailure: ({ outcome, failureCode, effect }, request) =>
       options.logger.warn(
         {
           ...request,
           event: "custom_sso_refresh_failed",
           outcome,
-          failure:
-            failure instanceof CustomError ||
-            failure instanceof SubjectAccessDisabledError ||
-            failure instanceof SubjectAccessUnavailableError
-              ? failure.code
-              : failure instanceof CustomSsoStateUnavailableError
-                ? `state_${failure.outcome}`
-                : "unavailable",
+          failure: failureCode,
           effect:
             effect.kind === "client_session_revoked" ? { kind: effect.kind, status: effect.revocation.status } : effect,
         },

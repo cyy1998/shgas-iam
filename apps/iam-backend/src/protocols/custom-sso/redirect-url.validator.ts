@@ -7,10 +7,9 @@ import {
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
-import type { CustomSsoLoggerPort as LoggerPort } from "./custom-sso.port";
 
 export interface SsoRedirectUrlValidatorDeps {
-  logger: Pick<LoggerPort, "warn">;
+  logger: { warn: (fields: Record<string, unknown>, message: string) => void };
 }
 
 export interface SsoRedirectValidationOptions {

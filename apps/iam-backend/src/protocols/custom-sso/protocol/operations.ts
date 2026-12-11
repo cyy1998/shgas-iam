@@ -9,6 +9,7 @@ import type { ClientSessionTarget, RevocationResult, SessionKernel } from "@back
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
+import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
@@ -20,8 +21,13 @@ import type { PermittedClientSubjectProjectionService } from "@iam/contracts-cor
 import { parseSubjectClaimSelection } from "@iam/contracts-core/subject-projection";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
-import { InvalidSsoClientError } from "../authorization.error";
-import type { CustomSsoAuditPort, CustomSsoLoggerPort } from "../custom-sso.port";
+import {
+  CustomSsoClientAuthError,
+  CustomSsoClientAuthRateLimitedError,
+  type CustomSsoClientAuthRateLimitOptions,
+  createCustomSsoClientAuthGate,
+  createCustomSsoClientAuthRateLimiter,
+} from "../client-auth-rate-limit";
 import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import {
@@ -30,6 +36,7 @@ import {
   CustomSsoRefreshFailure,
   type CustomSsoRefreshOutcome,
   type CustomSsoRefreshResult,
+  classifyCustomSsoFailure,
   executeCustomSsoRefresh,
 } from "./refresh";
 import { createCustomSsoRefreshTokenState } from "./refresh-token-state";
@@ -56,6 +63,7 @@ export interface CustomSsoOperationsOptions {
   credentials: {
     authenticate: (clientCode: string, secret: string) => Promise<{ clientCode: string } | null>;
   };
+  clientAuthRateLimit?: CustomSsoClientAuthRateLimitOptions;
   projection: PermittedClientSubjectProjectionService<SubjectAccessOperation>;
   redis: CustomSsoStateRedis;
   namespace: string;
@@ -63,7 +71,10 @@ export interface CustomSsoOperationsOptions {
   refreshAccessTokenTtlSeconds?: number;
   refreshTokenTtlSeconds?: number;
   refreshTokenGraceWindowMs?: number;
-  business?: { audit: CustomSsoAuditPort; logger: CustomSsoLoggerPort };
+  business?: {
+    audit: AuditLogWriter;
+    logger: { warn: (fields: Record<string, unknown>, message: string) => void };
+  };
   /** Maximum wait for each synchronous compensation or revocation. */
   failureEffectTimeoutMs?: number;
 }
@@ -84,12 +95,15 @@ export type CustomSsoExchangeEffect =
   | { kind: "client_session_revoked"; revocation: RevocationResult };
 
 export class CustomSsoExchangeFailure extends Error {
+  readonly failureCode: string;
+
   constructor(
     readonly failure: unknown,
     readonly consumption: CustomSsoCodeConsumption,
     readonly effect: CustomSsoExchangeEffect,
   ) {
     super("Custom SSO exchange failed", { cause: failure });
+    this.failureCode = classifyCustomSsoFailure(failure);
   }
 }
 
@@ -129,6 +143,14 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
     }
   }
   const codes = createCustomSsoState(options.redis, options.namespace);
+  const clientAuth = createCustomSsoClientAuthGate({
+    credentials: options.credentials,
+    rateLimiter: createCustomSsoClientAuthRateLimiter({
+      redis: options.redis,
+      namespace: options.namespace,
+      ...options.clientAuthRateLimit,
+    }),
+  });
   const tokens = createCustomSsoTokenState(options.redis, options.namespace);
   const refreshTokens = createCustomSsoRefreshTokenState(options.redis, options.namespace, {
     accessTokenKeyPrefix: tokens.keyPrefix,
@@ -168,6 +190,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           input: {
             clientCode: string;
             clientSecret: string;
+            clientIp: string;
             code: string;
             redirectUri: unknown;
             codeVerifier?: string;
@@ -176,8 +199,14 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           },
           deliver?: (result: CustomSsoExchangeResult) => Promise<T> | T,
         ): Promise<T | CustomSsoExchangeResult> {
-          const authenticated = await options.credentials.authenticate(input.clientCode, input.clientSecret);
-          if (!authenticated || authenticated.clientCode !== input.clientCode) throw new InvalidSsoClientError();
+          try {
+            await clientAuth.authenticate(input.clientCode, input.clientSecret, input.clientIp);
+          } catch (failure) {
+            if (failure instanceof CustomSsoClientAuthError || failure instanceof CustomSsoClientAuthRateLimitedError) {
+              throw failure;
+            }
+            throw new CustomSsoExchangeFailure(failure, "not_attempted", { kind: "none" });
+          }
           const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, input.clientCode).catch(
             (failure: unknown) => {
               throw new CustomSsoExchangeFailure(failure, "not_attempted", { kind: "none" });
@@ -367,7 +396,9 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
                 );
               }
             }
-            return deliver ? await deliver(result) : result;
+            const delivered = deliver ? await deliver(result) : result;
+            await clientAuth.clear(input.clientCode, input.clientIp);
+            return delivered;
           } catch (failure) {
             let effect: CustomSsoExchangeEffect = { kind: "none" };
             if (pendingToken) {
@@ -396,6 +427,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           input: {
             clientCode: string;
             clientSecret: string;
+            clientIp: string;
             refreshToken: string;
             invalidParameters?: boolean;
           },
@@ -404,7 +436,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           return await executeCustomSsoRefresh({
             input,
             deliver,
-            credentials: options.credentials,
+            clientAuth,
             clients: options.clients,
             sessions,
             refreshTokens,

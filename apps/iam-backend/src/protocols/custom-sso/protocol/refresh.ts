@@ -13,10 +13,14 @@ import type {
   SessionKernel,
 } from "@backend/identity/session-kernel";
 import { SessionStorageError } from "@backend/identity/session-kernel";
-import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
+import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
+import { AuthzUnauthorizedError, BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { isClientSsoRefreshTokenEnabled } from "@iam/contracts-core";
-import { InvalidSsoClientError } from "../authorization.error";
+import {
+  CustomSsoClientAuthError,
+  type CustomSsoClientAuthGate,
+  CustomSsoClientAuthRateLimitedError,
+} from "../client-auth-rate-limit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import type { createCustomSsoRefreshTokenState } from "./refresh-token-state";
 import { randomHandle } from "./state";
@@ -45,13 +49,28 @@ export type CustomSsoRefreshEffect =
     }
   | { kind: "client_session_revoked"; revocation: RevocationResult };
 
+export function classifyCustomSsoFailure(failure: unknown): string {
+  if (
+    failure instanceof CustomError ||
+    failure instanceof SubjectAccessDisabledError ||
+    failure instanceof SubjectAccessUnavailableError
+  ) {
+    return failure.code;
+  }
+  if (failure instanceof CustomSsoStateUnavailableError) return `state_${failure.outcome}`;
+  return "unavailable";
+}
+
 export class CustomSsoRefreshFailure extends Error {
+  readonly failureCode: string;
+
   constructor(
     readonly failure: unknown,
     readonly outcome: CustomSsoRefreshOutcome,
     readonly effect: CustomSsoRefreshEffect,
   ) {
     super("Custom SSO refresh failed", { cause: failure });
+    this.failureCode = classifyCustomSsoFailure(failure);
   }
 }
 
@@ -77,13 +96,12 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
   input: {
     clientCode: string;
     clientSecret: string;
+    clientIp: string;
     refreshToken: string;
     invalidParameters?: boolean;
   };
   deliver?: (result: CustomSsoRefreshResult) => Promise<T> | T;
-  credentials: {
-    authenticate: (clientCode: string, secret: string) => Promise<{ clientCode: string } | null>;
-  };
+  clientAuth: CustomSsoClientAuthGate;
   clients: ClientSnapshotReader;
   sessions: OnlineRefreshSessionPort &
     Pick<ReturnType<SessionKernel<never>["forOperation"]>, "revokeObservedClientSession">;
@@ -92,13 +110,18 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
   bounded: <V, const F = V>(effect: () => Promise<V>, fallback: F) => Promise<V | F>;
   permitted: (target: ClientSessionTarget) => Promise<{ observation: ClientSessionObservation }>;
 }): Promise<T | CustomSsoRefreshResult> {
-  const { input, deliver, credentials, clients, sessions, refreshTokens, defaults, bounded, permitted } = deps;
-  const { clientCode, clientSecret, refreshToken } = input;
+  const { input, deliver, clientAuth, clients, sessions, refreshTokens, defaults, bounded, permitted } = deps;
+  const { clientCode, clientSecret, clientIp, refreshToken } = input;
+  async function deliverAndClear(payload: CustomSsoRefreshResult) {
+    const delivered = deliver ? await deliver(payload) : payload;
+    await clientAuth.clear(clientCode, clientIp);
+    return delivered;
+  }
+
   let outcome: CustomSsoRefreshOutcome = "not_attempted";
   let effect: CustomSsoRefreshEffect = { kind: "none" };
   try {
-    const authenticated = await credentials.authenticate(clientCode, clientSecret);
-    if (!authenticated || authenticated.clientCode !== clientCode) throw new InvalidSsoClientError();
+    await clientAuth.authenticate(clientCode, clientSecret, clientIp);
 
     const { ssoConfig: config } = await acquireCustomSsoClient(clients, clientCode);
     if (!isClientSsoRefreshTokenEnabled(config)) throw new BadRequestError("应用未启用 Refresh Token");
@@ -169,7 +192,7 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
     switch (rotated.kind) {
       case "grace_hit":
         outcome = "consumed";
-        return deliver ? await deliver(rotated.payload) : rotated.payload;
+        return await deliverAndClear(rotated.payload);
       case "replayed":
         outcome = "consumed";
         effect = { kind: "replay_family_revoked", status: "revoked" };
@@ -183,7 +206,7 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
     }
 
     try {
-      return deliver ? await deliver(result) : result;
+      return await deliverAndClear(result);
     } catch (failure) {
       if (defaults.graceWindowMs === 0) {
         const compensated = await bounded(() => refreshTokens.revokeFamily(family.familyId), "unknown");
@@ -211,7 +234,9 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
       throw failure;
     }
   } catch (failure) {
-    if (failure instanceof InvalidSsoClientError) throw failure;
+    if (failure instanceof CustomSsoClientAuthError || failure instanceof CustomSsoClientAuthRateLimitedError) {
+      throw failure;
+    }
     if (
       failure instanceof CustomSsoStateUnavailableError &&
       failure.outcome === "corrupt" &&

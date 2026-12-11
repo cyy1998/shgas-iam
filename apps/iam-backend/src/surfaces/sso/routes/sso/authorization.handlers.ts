@@ -7,7 +7,7 @@ import {
 } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { CustomSsoAuthorization, CustomSsoLoggerPort } from "@backend/protocols/custom-sso/sso";
+import type { CustomSsoAuthorization } from "@backend/protocols/custom-sso/sso";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import { appendNavigationParameters } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
@@ -25,7 +25,7 @@ export function createAuthorizationHandlers(deps: {
     forOperation: (operation: Parameters<CustomSsoAuthorization["forOperation"]>[0]) => AuthorizationActions;
   };
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  logger: Pick<CustomSsoLoggerPort, "warn">;
+  logger: { warn: (fields: Record<string, unknown>, message: string) => void };
   loginEndpoint: string;
   cookieSecure: boolean;
   retryAfterSeconds: number;

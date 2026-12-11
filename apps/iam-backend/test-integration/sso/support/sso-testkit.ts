@@ -22,10 +22,9 @@ import {
 import { relations } from "@backend/platform/db/relations";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
-import { createCustomSsoClientAuthRateLimiter } from "@backend/protocols/custom-sso/sso";
 import { createCustomSsoRedisTestScope } from "@backend/protocols/custom-sso/testing";
 import type { OidcAuthorizationOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
-import { createOidcClientAuthRateLimiter, createOidcSigningKeys } from "@backend/protocols/oidc/sso";
+import { createOidcSigningKeys } from "@backend/protocols/oidc/sso";
 import { createOidcRedisTestScope, signingKeys } from "@backend/protocols/oidc/testing";
 import {
   type CustomSsoCompositionOptions,
@@ -215,9 +214,8 @@ export async function customSsoFixture(
   const url = apiRedis.url;
   const { resources, close, trackRedis, assertOpen } = protocolFixtureResources(apiRedis);
   try {
-    const [scope, codes, clientAuthRedis] = await Promise.all([
+    const [scope, codes] = await Promise.all([
       createSessionRedisTestScope(url, { user: 120, client: 60 }, trackRedis),
-      createCustomSsoRedisTestScope(url, trackRedis),
       createCustomSsoRedisTestScope(url, trackRedis),
     ]);
     scope.close = close;
@@ -270,10 +268,6 @@ export async function customSsoFixture(
     );
     const composition = createCustomSsoComposition({
       ...loggerOptions,
-      clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({
-        redis: clientAuthRedis.redis,
-        namespace: codes.namespace,
-      }),
       trustProxy,
       operations,
       endpoints: {
@@ -344,7 +338,6 @@ export async function customSsoFixture(
       scope,
       close,
       codes,
-      clientAuthRedis,
       kernel,
       state,
       businessClientCode,
@@ -435,7 +428,6 @@ export async function oidcFixture(
       factFailure: false,
       signFailure: false,
       signatures: 0,
-      failClientAuthClear: false,
     };
     let client: ClientSnapshotValue = {
       clientCode: clientId,
@@ -532,10 +524,6 @@ export async function oidcFixture(
     const custom =
       customState &&
       createCustomSsoComposition({
-        clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({
-          redis: customState.redis,
-          namespace: customState.namespace,
-        }),
         trustProxy,
         authorization: {
           kernel,
@@ -565,22 +553,6 @@ export async function oidcFixture(
       loginEndpoint: "/portal/login",
       secureCookies,
       trustProxy,
-      clientAuthRateLimiter:
-        clientAuthWindowSeconds === undefined
-          ? undefined
-          : createOidcClientAuthRateLimiter({
-              redis: {
-                async eval(script, count, ...args) {
-                  if (state.failClientAuthClear && script === "return redis.call('DEL',KEYS[1])") {
-                    state.failClientAuthClear = false;
-                    throw new Error("Injected Client authentication clear failure");
-                  }
-                  return await oidcState.adapter.eval(script, count, ...args);
-                },
-              },
-              namespace: oidcState.namespace,
-              windowSeconds: clientAuthWindowSeconds,
-            }),
       authorization: {
         kernel,
         clients,
@@ -599,6 +571,9 @@ export async function oidcFixture(
         ? {
             tokens: {
               credentials,
+              ...(clientAuthWindowSeconds === undefined
+                ? {}
+                : { clientAuthRateLimit: { windowSeconds: clientAuthWindowSeconds } }),
               tokenTtlSeconds,
               failureEffectTimeoutMs: 25,
               signing: {

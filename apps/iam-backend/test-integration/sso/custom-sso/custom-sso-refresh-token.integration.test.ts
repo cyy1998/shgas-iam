@@ -20,7 +20,6 @@ import {
   type CustomSsoExchangeResult,
   CustomSsoRefreshFailure,
   type CustomSsoRefreshResult,
-  createCustomSsoClientAuthRateLimiter,
   createCustomSsoOperations,
 } from "@backend/protocols/custom-sso/sso";
 import { SsoTokenRefreshResultSchema, SsoTokenResultSchema } from "@backend/surfaces/sso/routes/sso/sso.schema";
@@ -110,21 +109,18 @@ async function fixture({
             tokenTtlSeconds: 45,
             refreshTokenGraceWindowMs: graceWindowMs,
           });
-    const limiter = createCustomSsoClientAuthRateLimiter({
-      redis: f.clientAuthRedis.redis,
-      namespace: f.codes.namespace,
-    });
-    const refreshRouter = createRouter();
-    registerTokenRefreshRoute(refreshRouter, {
-      custom,
-      operations: f.operations,
-      clientAuthRateLimiter: limiter,
-      retryAfterSeconds: 3,
-      trustProxy: true,
-    });
     const app = createRouter();
     app.onError(createErrorHandler(createLogger({ nodeEnv: "test", logLevel: "silent" })));
-    app.route("/sso", refreshRouter);
+    if (custom !== f.customAccess) {
+      const refreshRouter = createRouter();
+      registerTokenRefreshRoute(refreshRouter, {
+        custom,
+        operations: f.operations,
+        retryAfterSeconds: 3,
+        trustProxy: true,
+      });
+      app.route("/sso", refreshRouter);
+    }
     app.route("/sso", f.router);
     app.route("/api/iam/sso", f.router);
 
@@ -133,11 +129,12 @@ async function fixture({
       body: BodyInit,
       clientSecret = secret,
       contentType = "application/x-www-form-urlencoded",
+      authorization: string | null = `Basic ${Buffer.from(`${client}:${clientSecret}`).toString("base64")}`,
     ) {
       return app.request(path, {
         method: "POST",
         headers: {
-          Authorization: `Basic ${Buffer.from(`${client}:${clientSecret}`).toString("base64")}`,
+          ...(authorization === null ? {} : { Authorization: authorization }),
           "X-Forwarded-For": peer,
           "Content-Type": contentType,
         },
@@ -347,32 +344,96 @@ test.each([false, true])(
   },
 );
 
-test("maintenance and the shared Basic limiter leave the original Refresh Token usable after recovery", async () => {
+test("both token endpoints use the same Basic, rate-limit and Client configuration failure responses", async () => {
   const f = await fixture();
   try {
     const initial = await f.issue();
+    const code = await f.authorize();
+    const form = "application/x-www-form-urlencoded";
+    const exchangeForm = new URLSearchParams({ code, redirect_uri: redirectUri });
+    const refreshForm = new URLSearchParams({ refresh_token: initial.refreshToken });
+
+    async function failure(response: Response, outcomeHeader: string) {
+      expect(response.headers.get(outcomeHeader)).toBe("not_attempted");
+      expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+      const { code } = await response.json();
+      return {
+        status: response.status,
+        code,
+        challenge: response.headers.get("WWW-Authenticate"),
+        retryAfter: response.headers.get("Retry-After"),
+      };
+    }
+
+    async function expectSameFailure(exchange: Response, refresh: Response, expected: Record<string, unknown>) {
+      const exchanged = await failure(exchange, "X-IAM-Code-Consumption");
+      const refreshed = await failure(refresh, "X-IAM-Refresh-Outcome");
+      expect(exchanged).toMatchObject(expected);
+      if (exchanged.status === 429) {
+        for (const { retryAfter } of [exchanged, refreshed]) {
+          expect(Number(retryAfter)).toBeGreaterThan(0);
+          expect(Number(retryAfter)).toBeLessThanOrEqual(60);
+        }
+        expect(Number(refreshed.retryAfter)).toBeLessThanOrEqual(Number(exchanged.retryAfter));
+      } else {
+        expect(refreshed.retryAfter).toBe(exchanged.retryAfter);
+      }
+      expect(refreshed).toMatchObject({
+        status: exchanged.status,
+        code: exchanged.code,
+        challenge: exchanged.challenge,
+      });
+    }
+
+    const invalidAuth = {
+      status: 401,
+      code: AuthErrorCode.InvalidSsoClient,
+      challenge: 'Basic realm="Custom SSO"',
+      retryAfter: null,
+    };
+    for (const authorization of [null, "Basic !!!"]) {
+      await expectSameFailure(
+        await f.post("/sso/token", exchangeForm, secret, form, authorization),
+        await f.post("/sso/token/refresh", refreshForm, secret, form, authorization),
+        invalidAuth,
+      );
+    }
+
     await f.setClientStatus(ClientStatus.Maintenance);
-    const maintenance = await f.refresh(initial.refreshToken);
-    expect(maintenance.status).toBe(503);
-    expect(maintenance.headers.get("Retry-After")).toBe("3");
-    expect(maintenance.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
+    await expectSameFailure(await f.exchange(code), await f.refresh(initial.refreshToken), {
+      status: 503,
+      challenge: null,
+      retryAfter: "3",
+    });
+    await f.setClientStatus(ClientStatus.Disable);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await expectSameFailure(await f.exchange(code), await f.refresh(initial.refreshToken), {
+        status: 400,
+        code: AuthErrorCode.InvalidSsoClient,
+        challenge: null,
+        retryAfter: null,
+      });
+    }
     await f.setClientStatus(ClientStatus.Enable);
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const rejected = await f.exchange(initial.code, "wrong");
-      expect(rejected.status).toBe(400);
-      expect(await rejected.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expectSameFailure(
+        await f.exchange(code, "wrong"),
+        await f.refresh(initial.refreshToken, "wrong"),
+        invalidAuth,
+      );
     }
-    const invalid = await f.refresh(initial.refreshToken, "wrong");
-    expect(invalid.status).toBe(401);
-    expect(await invalid.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
-    for (const blocked of [await f.refresh(initial.refreshToken), await f.exchange(initial.code)]) {
-      expect(blocked.status).toBe(429);
-      expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
-      expect(await blocked.json()).toMatchObject({ code: AuthErrorCode.SsoClientAuthRateLimited });
-    }
+    expect(await failure(await f.exchange(code, "wrong"), "X-IAM-Code-Consumption")).toEqual(invalidAuth);
+    await expectSameFailure(await f.exchange(code), await f.refresh(initial.refreshToken), {
+      status: 429,
+      code: AuthErrorCode.SsoClientAuthRateLimited,
+      challenge: null,
+    });
+    expect(await f.codes.inspectCode(client, code)).not.toBeNull();
     await f.expireRateLimit();
     expect((await f.refresh(initial.refreshToken)).status).toBe(200);
+    expect((await f.exchange(code)).status).toBe(200);
   } finally {
     await f.close();
   }
@@ -471,7 +532,7 @@ test("exchange delivery failure compensates both issued credentials", async () =
       await f.operations.run((operation) =>
         f.customAccess
           .forOperation(operation)
-          .exchange({ clientCode: client, clientSecret: secret, code, redirectUri }, (result) => {
+          .exchange({ clientCode: client, clientSecret: secret, clientIp: peer, code, redirectUri }, (result) => {
             issued = result;
             throw deliveryFailure;
           }),
@@ -512,11 +573,14 @@ test.each([
       await f.operations.run((operation) =>
         f.custom
           .forOperation(operation)
-          .refresh({ clientCode: client, clientSecret: secret, refreshToken: initial.refreshToken }, (result) => {
-            issued = result;
-            if (revokeUnavailable) f.codes.failNext();
-            throw deliveryFailure;
-          }),
+          .refresh(
+            { clientCode: client, clientSecret: secret, clientIp: peer, refreshToken: initial.refreshToken },
+            (result) => {
+              issued = result;
+              if (revokeUnavailable) f.codes.failNext();
+              throw deliveryFailure;
+            },
+          ),
       );
     } catch (error) {
       failure = error;
@@ -543,23 +607,13 @@ test("read-only inspect failure reports not_attempted while mutating rotation fa
   const f = await fixture();
   try {
     const initial = await f.issue();
-    f.codes.failNext();
+    f.codes.failAction("refreshInspect");
     const inspectFailed = await f.refresh(initial.refreshToken);
     expect(inspectFailed.status).toBe(503);
     expect(inspectFailed.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
     expect(inspectFailed.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
 
-    const originalEval = f.codes.redis.eval.bind(f.codes.redis);
-    let evalCount = 0;
-    f.codes.redis.eval = (async (...args: Parameters<typeof f.codes.redis.eval>) => {
-      evalCount += 1;
-      if (evalCount === 2) {
-        f.codes.redis.eval = originalEval;
-        throw new Error("Injected mutating rotation Redis timeout");
-      }
-      return await originalEval(...args);
-    }) as typeof f.codes.redis.eval;
-
+    f.codes.failAction("refreshRotate");
     const rotateFailed = await f.refresh(initial.refreshToken);
     expect(rotateFailed.status).toBe(503);
     expect(rotateFailed.headers.get("X-IAM-Refresh-Outcome")).toBe("unknown");

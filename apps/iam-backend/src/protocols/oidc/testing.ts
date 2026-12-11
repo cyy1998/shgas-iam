@@ -41,20 +41,31 @@ export async function createOidcRedisTestScope(url: string, trackStop?: (stop: (
   const prefix = statePrefix(namespace);
   const state = createOidcState(redis, namespace);
   const tokens = createOidcTokenState(redis, namespace);
-  type Action = "takeCode" | "saveToken" | "removeToken" | "logout";
+  type Action =
+    | "takeCode"
+    | "saveToken"
+    | "removeToken"
+    | "logout"
+    | "clientAuthCheck"
+    | "clientAuthRecord"
+    | "clientAuthClear";
   let fault: { action: Action; after: boolean } | undefined;
   let interception: { action: Action; callback: () => Promise<void>; before?: boolean } | undefined;
+  function identifyAction(script: string, key?: string): Action | undefined {
+    if (key?.startsWith(`${namespace}:client-auth-failures:`)) {
+      if (script.includes("GET")) return "clientAuthCheck";
+      if (script.includes("INCR")) return "clientAuthRecord";
+      if (script === "return redis.call('DEL',KEYS[1])") return "clientAuthClear";
+      return;
+    }
+    if (key?.startsWith(`${prefix}logout:`)) return "logout";
+    if (script.includes("GETDEL")) return "takeCode";
+    if (script.includes("return 'removed'")) return "removeToken";
+    if (key?.startsWith(`${prefix}token:`) && script.includes("'NX'")) return "saveToken";
+  }
   const adapter = {
     async eval(script: string, count: number, ...args: string[]) {
-      const action = args[0]?.startsWith(`${prefix}logout:`)
-        ? "logout"
-        : script.includes("GETDEL")
-          ? "takeCode"
-          : script.includes("return 'removed'")
-            ? "removeToken"
-            : args[0]?.startsWith(`${prefix}token:`) && script.includes("'NX'")
-              ? "saveToken"
-              : undefined;
+      const action = identifyAction(script, args[0]);
       const current = action && fault?.action === action ? fault : undefined;
       if (current) fault = undefined;
       if (current && !current.after) throw new Error("Injected OIDC request failure");

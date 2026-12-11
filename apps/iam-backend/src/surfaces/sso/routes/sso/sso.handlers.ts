@@ -4,19 +4,17 @@ import {
   type ClientSnapshotValue,
 } from "@backend/identity/client-snapshot";
 import {
-  decodeCustomSsoClientCode,
   expireSessionCookies,
   GLOBAL_SESSION_COOKIE_NAME,
   mapRetryableUnavailableError,
-  parseHttpBasicAuthHeader,
 } from "@backend/platform/http/http";
 import {
   createSubjectAccessHttpAdapter,
   type SubjectAccessHttpRunOptions,
 } from "@backend/platform/http/http/subject-access";
 import type { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
-import { InvalidRedirectUriError, InvalidSsoClientError } from "@backend/protocols/custom-sso/sso";
-import { ClientCodeSchema, ClientSsoProtocol, ClientStatus, isRootRelativeNavigation } from "@iam/contracts-core";
+import { InvalidRedirectUriError } from "@backend/protocols/custom-sso/sso";
+import { ClientSsoProtocol, ClientStatus, isRootRelativeNavigation } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";
@@ -176,18 +174,4 @@ async function runCustomSsoHttpBoundary<T>(
       retryAfterSeconds: options.retryAfterSeconds,
     });
   }
-}
-
-export function parseBasicClientCredentials(authorization: string | undefined) {
-  const basic = authorization === undefined ? null : parseHttpBasicAuthHeader(authorization);
-  if (!basic) throw new InvalidSsoClientError("非法Client");
-  const clientCode = ClientCodeSchema.safeParse(decodeCustomSsoClientCode(basic.username));
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters after transport decoding.
-  if (!clientCode.success || /[\x00-\x1F\x7F]/u.test(clientCode.data)) {
-    throw new InvalidSsoClientError("非法Client");
-  }
-  return {
-    clientCode: clientCode.data,
-    clientSecret: basic.password,
-  };
 }

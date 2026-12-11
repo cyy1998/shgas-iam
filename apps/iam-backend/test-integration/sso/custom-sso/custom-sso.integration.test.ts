@@ -28,6 +28,18 @@ const redisHarness = useSsoRedis();
 const pkceVerifier = "v".repeat(43);
 const pkceChallenge = computePkceS256Challenge(pkceVerifier);
 
+function expectExchangeNotAttempted(response: Response) {
+  expect(response.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
+  expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+  expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+}
+
+function expectClientAuthFailure(response: Response) {
+  expect(response.status).toBe(401);
+  expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="Custom SSO"');
+  expectExchangeNotAttempted(response);
+}
+
 test("Custom SSO exchanges a Code using an encoded Unicode Basic client", async () => {
   const client = "应用+client:é";
   const f = await businessFixture(redisHarness(), { businessClientCode: client, listen: true });
@@ -914,7 +926,7 @@ test("five client authentication failures block by Client Code and IP before Cod
       f.exchange(code, secret, undefined, undefined, undefined, forwardedFor);
     for (let attempt = 0; attempt < 5; attempt++) {
       const failed = await exchange(ip, "wrong");
-      expect(failed.status).toBe(400);
+      expectClientAuthFailure(failed);
       expect(await failed.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient });
     }
 
@@ -924,8 +936,7 @@ test("five client authentication failures block by Client Code and IP before Cod
     const retryAfter = Number(blocked.headers.get("Retry-After"));
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(60);
-    expect(blocked.headers.get("X-IAM-Code-Consumption")).toBeNull();
-    expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBeNull();
+    expectExchangeNotAttempted(blocked);
     expect(await f.codes.inspectCode("app", code)).toEqual(original);
     expect(await f.scope.inspect(target)).toEqual(before);
 
@@ -944,10 +955,11 @@ test("untrusted forwarded IPs cannot bypass the real peer's client authenticatio
     const code = await f.authorize();
     for (let attempt = 1; attempt <= 5; attempt++) {
       const failed = await f.exchange(code, "wrong", undefined, undefined, undefined, `192.0.2.${attempt}`);
-      expect(failed.status).toBe(400);
+      expectClientAuthFailure(failed);
     }
     const blocked = await f.exchange(code, undefined, undefined, undefined, undefined, "192.0.2.10");
     expect(blocked.status).toBe(429);
+    expectExchangeNotAttempted(blocked);
     expect(await f.codes.inspectCode("app", code)).not.toBeNull();
   } finally {
     await f.close();
@@ -960,7 +972,7 @@ test("successful HTTP exchange clears prior client authentication failures in Re
     for (let round = 0; round < 2; round++) {
       const code = await f.authorize();
       for (let attempt = 0; attempt < 4; attempt++) {
-        expect((await f.exchange(code, "wrong")).status).toBe(400);
+        expectClientAuthFailure(await f.exchange(code, "wrong"));
       }
       expect((await f.exchange(code)).status).toBe(200);
     }
@@ -976,13 +988,13 @@ test("unavailable limiter Redis returns retryable 503 before touching Code or Cl
     const target = await f.target(code);
     const original = await f.codes.inspectCode("app", code);
     const before = await f.scope.inspect(target);
-    await f.clientAuthRedis.close();
+    f.codes.failAction("clientAuthCheck");
 
     const failed = await f.exchange(code);
     expect(failed.status).toBe(503);
     expect(failed.headers.get("Retry-After")).toBe("3");
     expect(await failed.json()).toMatchObject({ code: CommonErrorCode.InternalError, data: null });
-    expect(failed.headers.get("X-IAM-Code-Consumption")).toBeNull();
+    expectExchangeNotAttempted(failed);
     expect(await f.codes.inspectCode("app", code)).toEqual(original);
     expect(await f.scope.inspect(target)).toEqual(before);
   } finally {
@@ -995,7 +1007,7 @@ test("limiter Redis failure during successful delivery compensates the prepared 
   try {
     const code = await f.authorize();
     const target = await f.target(code);
-    f.duringFacts(() => f.clientAuthRedis.close());
+    f.codes.failAction("clientAuthClear");
 
     const failed = await f.exchange(code);
     expect(failed.status).toBe(503);
@@ -1056,18 +1068,19 @@ test("business authentication and location rejection leave Code and exact relati
     const target = await f.target(code);
     const original = await f.codes.inspectCode("app", code);
     const [id, userSessionId, clientSessionId] = code.split(".");
-    for (const { submitted, secret, client, status, located } of [
-      { submitted: code, secret: "wrong", status: 400 },
+    for (const { submitted, secret, client, status } of [
+      { submitted: code, secret: "wrong", status: 401 },
       { submitted: code, secret: "unknown", status: 503 },
-      { submitted: code, client: "other", status: 400, located: true },
-      { submitted: "malformed", status: 400, located: true },
-      { submitted: `${id}.${randomUUID()}.${clientSessionId}`, status: 400, located: true },
-      { submitted: `${id}.${userSessionId}.${randomUUID()}`, status: 400, located: true },
+      { submitted: code, client: "other", status: 400 },
+      { submitted: "malformed", status: 400 },
+      { submitted: `${id}.${randomUUID()}.${clientSessionId}`, status: 400 },
+      { submitted: `${id}.${userSessionId}.${randomUUID()}`, status: 400 },
     ]) {
       const response = await f.exchange(submitted, secret, "", "https://app.example/callback", client);
       expect(response.status).toBe(status);
-      expect(response.headers.get("X-IAM-Code-Consumption")).toBe(located ? "not_attempted" : null);
-      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe(located ? "not_attempted" : null);
+      expectExchangeNotAttempted(response);
+      if (status === 401) expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="Custom SSO"');
+      if (status === 503) expect(response.headers.get("Retry-After")).toBe("3");
       expect((await f.scope.inspect(target)).record?.state).toBe("active");
       expect(await f.codes.inspectCode("app", code)).toEqual(original);
     }
@@ -1167,8 +1180,8 @@ test.each(["disabled", "wrong-protocol"] as const)(
       for (let attempt = 0; attempt < 6; attempt++) {
         const response = await f.exchange(code);
         expect(response.status).toBe(400);
-        expect(response.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
-        expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+        expect(response.headers.get("WWW-Authenticate")).toBeNull();
+        expectExchangeNotAttempted(response);
       }
       expect(await f.codes.inspectCode("app", code)).toEqual(original);
       expect((await f.scope.inspect(target)).record?.state).toBe("active");
@@ -1245,6 +1258,7 @@ for (const after of [false, true]) {
             {
               clientCode: "app",
               clientSecret: "business-secret",
+              clientIp: "127.0.0.1",
               code,
               redirectUri: "https://app.example/callback",
             },
@@ -1369,6 +1383,7 @@ test("failed Token compensation reports a known corrupt ClientSession revocation
           {
             clientCode: "app",
             clientSecret: "business-secret",
+            clientIp: "127.0.0.1",
             code,
             redirectUri: "https://app.example/callback",
           },
@@ -1442,7 +1457,7 @@ test.each(["terminated", "unknown"] as const)(
     try {
       const code = await f.authorize();
       const target = await f.target(code);
-      f.duringFacts(() => f.clientAuthRedis.close());
+      f.codes.failAction("clientAuthClear");
       f.codes.beforeAction("removeToken", async () => {
         await removal.wait();
         throw new Error("Token removal rejected after deadline");

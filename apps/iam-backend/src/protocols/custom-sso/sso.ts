@@ -2,8 +2,11 @@ export {
   InvalidRedirectUriError,
   InvalidSsoClientError,
 } from "./authorization.error";
-export { type CustomSsoClientAuthRateLimiter, createCustomSsoClientAuthRateLimiter } from "./client-auth-rate-limit";
-export type { CustomSsoLoggerPort } from "./custom-sso.port";
+export {
+  CustomSsoClientAuthError,
+  CustomSsoClientAuthRateLimitedError,
+  type CustomSsoClientAuthRateLimitOptions,
+} from "./client-auth-rate-limit";
 export {
   type CustomSsoAuthorization,
   type CustomSsoAuthorizationOptions,

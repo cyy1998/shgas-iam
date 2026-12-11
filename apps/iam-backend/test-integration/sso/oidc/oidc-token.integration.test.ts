@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { createMaintenanceInventory, createMaintenanceVerifier } from "@backend/identity/session-kernel/maintenance";
 import type { OidcTokenResponse } from "@backend/protocols/oidc/sso";
-import { createOidcClientAuthRateLimiter, OidcExchangeFailure } from "@backend/protocols/oidc/sso";
+import { OidcExchangeFailure } from "@backend/protocols/oidc/sso";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { captureRejection, createDeferredLatch } from "@iam/test-support/assertions";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
@@ -474,8 +474,9 @@ for (const confidential of [false, true]) {
             f.oidcTokens!.forOperation(operation, f.issuer).exchange(
               {
                 clientId: f.clientId,
-                authentication: confidential ? "client_secret_basic" : "none",
-                clientSecret: confidential ? "current secret:+" : undefined,
+                ...(confidential
+                  ? { authentication: "client_secret_basic", clientSecret: "current secret:+", clientIp: "192.0.2.10" }
+                  : { authentication: "none" }),
                 code: issued.code,
                 grantType: "authorization_code",
                 redirectUri: issued.record.redirectUri,
@@ -915,15 +916,18 @@ test("OIDC HTTP associates safe protocol and exchange reports with request and t
 });
 
 test("live Client authentication failures are outside the OIDC artifact inventory and verifier", async () => {
-  const f = await fixture(redisHarness());
-  const limiter = createOidcClientAuthRateLimiter({
-    redis: f.oidcState.redis,
-    namespace: f.oidcState.namespace,
-  });
+  const f = await setup({ confidential: true, clientAuthWindowSeconds: 60 });
   try {
-    for (let attempt = 0; attempt < 5; attempt++) await limiter.recordFailure(f.clientId, "192.0.2.30");
-    const blocked = await limiter.isBlocked(f.clientId, "192.0.2.30");
-    expect(blocked).toBe(true);
+    const ip = { "X-Forwarded-For": "192.0.2.30" };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const failure = await f.exchange("", {}, { ...ip, Authorization: f.basic("wrong") });
+      expect(failure.status).toBe(401);
+      expect(await failure.json()).toMatchObject({ error: "invalid_client" });
+      expect(f.protocolReports.at(-1)).not.toHaveProperty("reason");
+    }
+    const blocked = await f.exchange("", {}, ip);
+    expect(blocked.status).toBe(401);
+    expect(f.protocolReports.at(-1)).toMatchObject({ reason: "client_auth_rate_limited" });
     const inventory = createMaintenanceInventory(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`);
     let cursor = "0";
     let matching = 0;
@@ -937,10 +941,10 @@ test("live Client authentication failures are outside the OIDC artifact inventor
     expect({ matching, unknown }).toEqual({ matching: 0, unknown: 0 });
     const verified = await createMaintenanceVerifier(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`).verify();
     expect(verified).toEqual({ matching: 0 });
-    const stillBlocked = await limiter.isBlocked(f.clientId, "192.0.2.30");
-    expect(stillBlocked).toBe(true);
+    const stillBlocked = await f.exchange("", {}, ip);
+    expect(stillBlocked.status).toBe(401);
+    expect(f.protocolReports.at(-1)).toMatchObject({ reason: "client_auth_rate_limited" });
   } finally {
-    await limiter.clear(f.clientId, "192.0.2.30");
     await f.close();
   }
 });
@@ -998,7 +1002,7 @@ test("Confidential HTTP clear failure compensates the prepared Access Token", as
     const badSecret = await f.exchange(pending.code, {}, { Authorization: f.basic("wrong") });
     expect(badSecret.status).toBe(401);
     const traceId = "1234567890abcdef1234567890abcdef";
-    f.state.failClientAuthClear = true;
+    f.oidcState.failNext("clientAuthClear");
     const failed = await f.exchange(
       pending.code,
       {},

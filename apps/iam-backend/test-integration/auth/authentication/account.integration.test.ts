@@ -231,6 +231,7 @@ async function fixture(
         clientCode: "app",
         code: granted.code,
         clientSecret: internalSecret,
+        clientIp: "127.0.0.1",
         redirectUri: redirect,
       }),
     );
