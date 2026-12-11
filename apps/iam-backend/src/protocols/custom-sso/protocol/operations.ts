@@ -333,15 +333,13 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               includeCustomAttributes: true,
             });
             const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
-            const accessLifetime = await sessions.getIssuanceLifetime(
-              access.observation,
-              refreshEnabled ? (config.refreshToken?.accessTokenTtlSeconds ?? defaultRefreshAccessTtl) : tokenTtl,
-            );
+            const effectiveRefreshTtl = config.refreshToken?.ttlSeconds ?? defaultRefreshTtl;
+            const effectiveAccessTtl = refreshEnabled
+              ? Math.min(config.refreshToken?.accessTokenTtlSeconds ?? defaultRefreshAccessTtl, effectiveRefreshTtl)
+              : tokenTtl;
+            const accessLifetime = await sessions.getIssuanceLifetime(access.observation, effectiveAccessTtl);
             const refreshLifetime = refreshEnabled
-              ? await sessions.getIssuanceLifetime(
-                  access.observation,
-                  config.refreshToken?.ttlSeconds ?? defaultRefreshTtl,
-                )
+              ? await sessions.getIssuanceLifetime(access.observation, effectiveRefreshTtl)
               : undefined;
             if (accessLifetime.remainingSeconds <= 0 || (refreshLifetime && refreshLifetime.remainingSeconds <= 0))
               throw new AuthzUnauthorizedError();
@@ -436,12 +434,12 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
           deliver?: (result: CustomSsoRefreshResult) => Promise<T> | T,
         ): Promise<T | CustomSsoRefreshResult> {
           const { clientCode, clientSecret, refreshToken } = input;
-          const authenticated = await options.credentials.authenticate(clientCode, clientSecret);
-          if (!authenticated || authenticated.clientCode !== clientCode) throw new InvalidSsoClientError();
-
           let outcome: CustomSsoRefreshOutcome = "not_attempted";
           let effect: CustomSsoRefreshEffect = { kind: "none" };
           try {
+            const authenticated = await options.credentials.authenticate(clientCode, clientSecret);
+            if (!authenticated || authenticated.clientCode !== clientCode) throw new InvalidSsoClientError();
+
             const { ssoConfig: config } = await acquireCustomSsoClient(options.clients, clientCode);
             if (!isClientSsoRefreshTokenEnabled(config)) throw new BadRequestError("应用未启用 Refresh Token");
             if (input.invalidParameters || !refreshToken) throw new BadRequestError("非法刷新参数");
@@ -476,14 +474,13 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               if (renewed.status !== "renewed") throw new AuthzUnauthorizedError();
               activeObservation = renewed.value;
             }
-            const accessLifetime = await sessions.getIssuanceLifetime(
-              activeObservation,
+            const effectiveRefreshTtl = config.refreshToken?.ttlSeconds ?? defaultRefreshTtl;
+            const effectiveAccessTtl = Math.min(
               config.refreshToken?.accessTokenTtlSeconds ?? defaultRefreshAccessTtl,
+              effectiveRefreshTtl,
             );
-            const refreshLifetime = await sessions.getIssuanceLifetime(
-              activeObservation,
-              config.refreshToken?.ttlSeconds ?? defaultRefreshTtl,
-            );
+            const accessLifetime = await sessions.getIssuanceLifetime(activeObservation, effectiveAccessTtl);
+            const refreshLifetime = await sessions.getIssuanceLifetime(activeObservation, effectiveRefreshTtl);
             if (accessLifetime.remainingSeconds <= 0 || refreshLifetime.remainingSeconds <= 0)
               throw new AuthzUnauthorizedError();
 
@@ -560,6 +557,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
               throw failure;
             }
           } catch (failure) {
+            if (failure instanceof InvalidSsoClientError) throw failure;
             if (
               failure instanceof CustomSsoStateUnavailableError &&
               failure.outcome === "corrupt" &&

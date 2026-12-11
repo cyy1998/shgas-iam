@@ -39,7 +39,6 @@ export function createTokenRefreshHandler(deps: TokenRefreshHandlerOptions): Han
   const { clientAuthRateLimiter, retryAfterSeconds } = deps;
   const boundary = createSubjectAccessHttpAdapter();
   async function handleRefresh(c: Context) {
-    let refreshStarted = false;
     try {
       const credentials = parseBasicClientCredentials(c.req.header("Authorization"));
       const { clientCode } = credentials;
@@ -62,7 +61,6 @@ export function createTokenRefreshHandler(deps: TokenRefreshHandlerOptions): Han
         form.getAll("refresh_token").length !== 1 ||
         [...form.keys()].some((key) => key !== "refresh_token");
 
-      refreshStarted = true;
       const response = await deps.operations
         .run((operation) =>
           deps.custom
@@ -109,7 +107,7 @@ export function createTokenRefreshHandler(deps: TokenRefreshHandlerOptions): Han
           httpStatus: HttpStatusCodes.UNAUTHORIZED,
         });
       }
-      if (!refreshStarted) setNotAttemptedHeaders(c);
+      setNotAttemptedHeaders(c);
       throw mapRetryableUnavailableError(error, { retryAfterSeconds });
     }
   }

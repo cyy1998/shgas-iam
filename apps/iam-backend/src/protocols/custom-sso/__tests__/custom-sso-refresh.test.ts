@@ -17,7 +17,17 @@ import {
 
 const bearer = `cr_${"r".repeat(43)}`;
 
-function fixture({ enabled = true, maintenance = false, validSecret = true } = {}) {
+function fixture({
+  enabled = true,
+  maintenance = false,
+  validSecret = true,
+  authError,
+}: {
+  enabled?: boolean;
+  maintenance?: boolean;
+  validSecret?: boolean;
+  authError?: Error;
+} = {}) {
   const evalState = mock(async (): Promise<unknown> => JSON.stringify({ kind: "missing" }));
   const redis = { eval: evalState };
   const kernel = createSessionKernel<SubjectAccessOperation>({
@@ -48,7 +58,12 @@ function fixture({ enabled = true, maintenance = false, validSecret = true } = {
     redis,
     namespace: "protocol",
     kernel,
-    credentials: { authenticate: async () => (validSecret ? { clientCode: "app" } : null) },
+    credentials: {
+      authenticate: async () => {
+        if (authError) throw authError;
+        return validSecret ? { clientCode: "app" } : null;
+      },
+    },
     clients: { acquire },
     projection: {
       async resolve() {
@@ -116,3 +131,17 @@ test.each([
     });
   },
 );
+
+test("credential lookup storage failure wraps as not_attempted CustomSsoRefreshFailure", async () => {
+  const authError = new Error("Credential DB unavailable");
+  const f = fixture({ authError });
+  const failure = await f.rejectRefresh();
+  expect(failure).toBeInstanceOf(CustomSsoRefreshFailure);
+  expect(failure).toMatchObject({
+    outcome: "not_attempted",
+    effect: { kind: "none" },
+    failure: authError,
+  });
+  expect(f.acquire).not.toHaveBeenCalled();
+  expect(f.evalState).not.toHaveBeenCalled();
+});

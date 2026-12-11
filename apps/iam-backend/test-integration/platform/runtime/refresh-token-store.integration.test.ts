@@ -464,3 +464,71 @@ test("replay retention outlives sliding rotations and caps grace at newAccessExp
   });
   expect(await redis.exists(keys.refresh(rt3), keys.access(at3))).toBe(0);
 });
+
+test("maxGraceExpiresAt caps grace below access expiry and used-token replay revokes live access after family expiry", async () => {
+  const { redis, store, family, keys } = await fixture();
+  const cappedFamilyId = randomUUID();
+  const rt1 = store.generateBearer();
+  const at1 = `at_${randomUUID()}`;
+  const now = Date.now();
+  const rootDeadline = now + 60_000;
+  expect(
+    await store.issueFamily({
+      ...family,
+      familyId: cappedFamilyId,
+      refreshToken: rt1,
+      currentAccessDigest: store.digest(at1),
+      metadata: {},
+      expiresAt: now + 30_000,
+      replayRetentionExpiresAt: rootDeadline,
+    }),
+  ).toMatchObject({ kind: "issued", generation: 1 });
+
+  const rt2 = store.generateBearer();
+  const at2 = `at_${randomUUID()}`;
+  const rotated = await store.rotateOrClaimGrace({
+    familyId: cappedFamilyId,
+    clientId: family.clientId,
+    userSessionInstance: family.userSessionInstance,
+    clientSessionInstance: family.clientSessionInstance,
+    oldRefreshToken: rt1,
+    newRefreshToken: rt2,
+    newAccessTokenDigest: store.digest(at2),
+    newAccessTokenValue: JSON.stringify({ access: at2 }),
+    newAccessExpiresAt: now + 30_000,
+    newRefreshExpiresAt: now + 180,
+    maxGraceExpiresAt: now + 90,
+    graceFingerprint: "openid",
+    gracePayload: { accessToken: at2, refreshToken: rt2 },
+    nextMetadata: {},
+  });
+  expect(rotated.kind).toBe("rotated");
+
+  await Bun.sleep(120);
+  // Grace capped by maxGraceExpiresAt (90ms) expired even though access token (30s) and RT2 (180ms) are still live.
+  expect((await store.inspect(rt1, family.clientId)).kind).toBe("replayed");
+
+  await Bun.sleep(100);
+  // Now RT2 / family.expiresAt (180ms) has ALSO expired, while AT2 (30s) is still live in Redis.
+  expect(["missing", "expired"]).toContain((await store.inspect(rt2, family.clientId)).kind);
+  expect((await store.inspect(rt1, family.clientId)).kind).toBe("replayed");
+  expect(await redis.exists(keys.access(at2))).toBe(1);
+
+  const replayed = await store.rotateOrClaimGrace({
+    familyId: cappedFamilyId,
+    clientId: family.clientId,
+    userSessionInstance: family.userSessionInstance,
+    clientSessionInstance: family.clientSessionInstance,
+    oldRefreshToken: rt1,
+    newRefreshToken: store.generateBearer(),
+    newAccessTokenDigest: store.digest(`at_${randomUUID()}`),
+    newAccessTokenValue: JSON.stringify({ access: "unused" }),
+    newAccessExpiresAt: Date.now() + 30_000,
+    newRefreshExpiresAt: Date.now() + 30_000,
+    graceFingerprint: "openid",
+    gracePayload: { accessToken: "unused", refreshToken: "unused" },
+    nextMetadata: {},
+  });
+  expect(replayed).toMatchObject({ kind: "replayed", familyId: cappedFamilyId, revokedCurrentAccess: true });
+  expect(await redis.exists(keys.access(at2))).toBe(0);
+});

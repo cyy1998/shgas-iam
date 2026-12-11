@@ -131,6 +131,13 @@ test("records invalid Basic credentials before parameter validation and enforces
   expect(blocked.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
   expect(await blocked.json()).toMatchObject({ code: AuthErrorCode.SsoClientAuthRateLimited });
   expect(f.issue).not.toHaveBeenCalled();
+
+  f.limiter.isBlocked.mockRejectedValueOnce(new AuthzMaintenanceError());
+  const unavailable = await f.refresh();
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
+  expect(unavailable.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+  expect(unavailable.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
 });
 
 test("maps replay and maintenance failures to distinct HTTP outcomes and reports", async () => {

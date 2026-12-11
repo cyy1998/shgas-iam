@@ -547,3 +547,104 @@ test("replaying an authorization code at a peer issuer does not revoke the origi
   const refreshed = await readTokens(await f.refresh(refreshBearer(first)));
   expect((await f.userInfo(refreshed.access_token)).status).toBe(200);
 });
+
+test("legacy code tombstone without issuer still blocks cross-issuer access-token revocation", async () => {
+  const f = await setup();
+  const code = await f.authorize();
+  const first = await readTokens(await f.redeem(code));
+
+  // Simulate a pre-upgrade code-used tombstone that omitted the issuer field.
+  const keys = await fixture.redis.keys(`${fixture.oidcNamespace}:oidc:v1:code-used:*`);
+  expect(keys.length).toBeGreaterThan(0);
+  for (const key of keys) {
+    const raw = await fixture.redis.get(key);
+    if (!raw) continue;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if ("issuer" in parsed || "refreshFamilyId" in parsed) {
+      delete parsed.issuer;
+      delete parsed.refreshFamilyId;
+      const pttl = await fixture.redis.pttl(key);
+      if (pttl > 0) await fixture.redis.set(key, JSON.stringify(parsed), "PX", pttl);
+    }
+  }
+
+  const peerReplay = await fetch(`${f.peerIssuer}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+    body: new URLSearchParams({
+      client_id: f.clientId,
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }),
+  });
+  await expectError(peerReplay, 400, "invalid_grant");
+  expect((await f.userInfo(first.access_token)).status).toBe(200);
+
+  const sameIssuerReplay = await f.redeem(code);
+  await expectError(sameIssuerReplay, 400, "invalid_grant");
+  await expectError(await f.userInfo(first.access_token), 401, "invalid_token");
+});
+
+test("reordered equivalent OIDC scopes converge on the same grace response", async () => {
+  const f = await setup();
+  const first = await readTokens(await f.redeem(await f.authorize("openid profile phone")));
+  const rotated = await readTokens(await f.refresh(refreshBearer(first), "openid profile"));
+  const reorderedRetry = await readTokens(await f.refresh(refreshBearer(first), "profile openid"));
+  expect(reorderedRetry).toEqual(rotated);
+});
+
+test("client overriding only refresh ttlSeconds caps effective access token expires_in", async () => {
+  const identity = await fixture.createIdentity({
+    refreshToken: { enabled: true, ttlSeconds: 20 },
+  });
+  const issuer = `${fixture.origins.internal}/oidc`;
+  const browser = createBrowserRequest();
+  expect(
+    (
+      await browser.request(`${fixture.origins.internal}/__fixture/login`, {
+        method: "POST",
+        headers: { "X-Fixture-Login-Key": identity.fixtureLoginKey },
+      })
+    ).status,
+  ).toBe(200);
+  const auth = await browser.request(
+    `${issuer}/auth?${new URLSearchParams({
+      client_id: identity.publicClientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: "openid profile",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    })}`,
+  );
+  const code = new URL(auth.headers.get("Location") ?? "").searchParams.get("code");
+  if (!code) throw new Error("Expected authorization code");
+  const initial = await readTokens(
+    await fetch(`${issuer}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+      body: new URLSearchParams({
+        client_id: identity.publicClientId,
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      }),
+    }),
+  );
+  expect(initial.expires_in).toBeLessThanOrEqual(20);
+  const refreshed = await readTokens(
+    await fetch(`${issuer}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+      body: new URLSearchParams({
+        client_id: identity.publicClientId,
+        grant_type: "refresh_token",
+        refresh_token: refreshBearer(initial),
+      }),
+    }),
+  );
+  expect(refreshed.expires_in).toBeLessThanOrEqual(20);
+});

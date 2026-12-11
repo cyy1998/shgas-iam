@@ -136,6 +136,7 @@ const rotationInput = familyIdentity
     newAccessTokenValue: z.string().min(1),
     newAccessExpiresAt: positiveInteger,
     newRefreshExpiresAt: positiveInteger,
+    maxGraceExpiresAt: positiveInteger.optional(),
     graceFingerprint: identity,
     nextMetadata: metadata,
   });
@@ -217,10 +218,10 @@ local function revoke(family, kind)
   deleteGrace(family)
   return reply(kind, {familyId=family.familyId, revokedCurrentRefresh=refresh == 1, revokedCurrentAccess=access == 1})
 end
-local function unavailable(record)
+local function unavailable(record, deadline)
   if record == false then return 'corrupt' end
   if not record then return 'missing' end
-  if record.expiresAt <= now then return 'expired' end
+  if deadline <= now then return 'expired' end
 end
 local function generation(family)
   return {familyId=family.familyId, generation=family.currentGeneration, now=now, expiresAt=family.expiresAt}
@@ -251,7 +252,7 @@ end
 
 if request.action == 'revoke' or request.action == 'compensate' then
   local family = readFamily(request.familyId)
-  local failure = unavailable(family)
+  local failure = unavailable(family, family and family.replayRetentionExpiresAt)
   if failure then return reply(failure) end
   if family.status == 'revoked' then return reply('family_revoked', {familyId=family.familyId}) end
   if request.action == 'compensate' and family.currentGeneration == 1 then
@@ -263,13 +264,14 @@ if request.action == 'revoke' or request.action == 'compensate' then
 end
 
 local token = readToken(request.digest)
-local failure = unavailable(token)
+local failure = unavailable(token, token and token.expiresAt)
 if failure then return reply(failure) end
 if token.clientId ~= request.clientId or (request.familyId and token.familyId ~= request.familyId) then
   return reply('mismatch')
 end
 local family = readFamily(token.familyId)
-failure = unavailable(family)
+local familyDeadline = family and (token.status == 'active' and family.expiresAt or family.replayRetentionExpiresAt)
+failure = unavailable(family, familyDeadline)
 if failure then return reply(failure) end
 if family.clientId ~= token.clientId then return reply('corrupt') end
 if request.action == 'rotate' and (family.userSessionInstance ~= request.userSessionInstance
@@ -313,7 +315,8 @@ family.metadata, family.expiresAt = request.nextMetadata, request.newRefreshExpi
 family.replayRetentionExpiresAt = retentionExp
 family.graceUntil, family.graceFingerprint = nil, nil
 if request.graceWindowMs > 0 then
-  local graceUntil = math.min(family.expiresAt, request.newAccessExpiresAt, now + request.graceWindowMs)
+  local graceCap = request.maxGraceExpiresAt or request.newAccessExpiresAt
+  local graceUntil = math.min(family.expiresAt, request.newAccessExpiresAt, graceCap, now + request.graceWindowMs)
   if graceUntil > now then
     family.graceUntil = graceUntil
     family.graceFingerprint = request.graceFingerprint

@@ -306,19 +306,22 @@ export function createOidcTokens(options: OidcTokenOptions) {
           if (taken.issuer !== undefined && taken.issuer !== issuer) {
             throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
           }
-          const familyId = taken.refreshFamilyId;
-          const [status, familyStatus] = await Promise.all([
-            bounded(() => tokens.revokeByDigest(taken.tokenDigest), "unknown"),
+          const familyId = taken.issuer === issuer ? taken.refreshFamilyId : undefined;
+          const [tokenOutcome, familyStatus] = await Promise.all([
+            bounded(() => tokens.revokeByDigest(taken.tokenDigest, issuer), "unknown"),
             familyId === undefined
               ? undefined
               : bounded(async () => (await refreshTokens.revokeFamily(familyId)).kind, "unknown"),
           ]);
+          if (tokenOutcome === "mismatch") {
+            throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
+          }
           throw new OidcExchangeFailure(
             invalidGrant(),
             "missing",
             familyStatus === undefined
-              ? { kind: "replay_token_revoked", status }
-              : { kind: "code_replay_family_revoked", status, familyStatus },
+              ? { kind: "replay_token_revoked", status: tokenOutcome }
+              : { kind: "code_replay_family_revoked", status: tokenOutcome, familyStatus },
           );
         }
 
@@ -359,13 +362,14 @@ export function createOidcTokens(options: OidcTokenOptions) {
             throw invalidGrant();
           }
           const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
-          const lifetime = await sessions.getIssuanceLifetime(
-            observed,
-            refreshEnabled ? (config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl) : ttl,
-          );
+          const effectiveRefreshTtl = config.refreshToken?.ttlSeconds ?? refreshTtl;
+          const effectiveAccessTtl = refreshEnabled
+            ? Math.min(config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl, effectiveRefreshTtl)
+            : ttl;
+          const lifetime = await sessions.getIssuanceLifetime(observed, effectiveAccessTtl);
           if (lifetime.remainingSeconds <= 0) throw invalidGrant();
           const refreshLifetime = refreshEnabled
-            ? await sessions.getIssuanceLifetime(observed, config.refreshToken?.ttlSeconds ?? refreshTtl)
+            ? await sessions.getIssuanceLifetime(observed, effectiveRefreshTtl)
             : undefined;
           if (refreshLifetime && refreshLifetime.remainingSeconds <= 0) throw invalidGrant();
 
@@ -445,14 +449,13 @@ export function createOidcTokens(options: OidcTokenOptions) {
           if (renewed.status !== "renewed") throw invalidGrant();
           observed = renewed.value;
         }
-        const lifetime = await sessions.getIssuanceLifetime(
-          observed,
+        const effectiveRefreshTtl = config.refreshToken?.ttlSeconds ?? refreshTtl;
+        const effectiveAccessTtl = Math.min(
           config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl,
+          effectiveRefreshTtl,
         );
-        const refreshLifetime = await sessions.getIssuanceLifetime(
-          observed,
-          config.refreshToken?.ttlSeconds ?? refreshTtl,
-        );
+        const lifetime = await sessions.getIssuanceLifetime(observed, effectiveAccessTtl);
+        const refreshLifetime = await sessions.getIssuanceLifetime(observed, effectiveRefreshTtl);
         if (lifetime.remainingSeconds <= 0 || refreshLifetime.remainingSeconds <= 0) throw invalidGrant();
 
         const prepared = await prepareTokens(observed, scope, lifetime, undefined, {
@@ -462,6 +465,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
         const { record } = prepared;
         const newRefreshToken = refreshTokens.generateBearer();
         const response = { ...prepared.response, refresh_token: newRefreshToken };
+        const canonicalScope = [...new Set(scope.split(" ").filter(Boolean))].sort().join(" ");
         let result: Awaited<ReturnType<typeof refreshTokens.rotateOrClaimGrace>>;
         try {
           result = await refreshTokens.rotateOrClaimGrace({
@@ -475,7 +479,8 @@ export function createOidcTokens(options: OidcTokenOptions) {
             newAccessTokenValue: JSON.stringify(tokenRecordSchema.parse(record)),
             newAccessExpiresAt: lifetime.expiresAt,
             newRefreshExpiresAt: refreshLifetime.expiresAt,
-            graceFingerprint: `${issuer}|${scope}`,
+            maxGraceExpiresAt: Math.floor(lifetime.expiresAt / 1000) * 1000,
+            graceFingerprint: `${issuer}|${canonicalScope}`,
             nextMetadata: {
               issuer,
               scope: family.metadata.scope,

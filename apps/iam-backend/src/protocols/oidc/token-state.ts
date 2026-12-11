@@ -28,6 +28,15 @@ export const tokenRecordSchema = z
   .strict();
 export type OidcTokenRecord = z.infer<typeof tokenRecordSchema>;
 const removeResultSchema = z.enum(["removed", "missing", "replaced"]);
+const revokeByDigestResultSchema = z.enum(["removed", "missing", "mismatch", "corrupt"]);
+const REVOKE_BY_DIGEST_LUA = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 'missing' end
+local ok, record = pcall(cjson.decode, raw)
+if not ok or type(record) ~= 'table' or type(record.issuer) ~= 'string' then return 'corrupt' end
+if record.issuer ~= ARGV[1] then return 'mismatch' end
+return redis.call('DEL', KEYS[1]) == 1 and 'removed' or 'missing'
+`;
 
 export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
   const prefix = `${statePrefix(namespace)}token:`;
@@ -52,12 +61,15 @@ export function createOidcTokenState(redis: OidcStateRedis, namespace: string) {
       if (!result.success) throw new OidcStateUnavailableError("corrupt");
       return result.data;
     },
-    async revokeByDigest(tokenDigest: string) {
-      if (!digestSchema.safeParse(tokenDigest).success) throw new OidcStateUnavailableError("corrupt");
-      const result = await execute("return redis.call('DEL',KEYS[1])", tokenDigest);
-      if (result === 1) return "removed";
-      if (result === 0) return "missing";
-      throw new OidcStateUnavailableError("corrupt");
+    async revokeByDigest(tokenDigest: string, expectedIssuer: string) {
+      if (!digestSchema.safeParse(tokenDigest).success || !z.url().safeParse(expectedIssuer).success) {
+        throw new OidcStateUnavailableError("corrupt");
+      }
+      const result = revokeByDigestResultSchema.safeParse(
+        await execute(REVOKE_BY_DIGEST_LUA, tokenDigest, expectedIssuer),
+      );
+      if (!result.success || result.data === "corrupt") throw new OidcStateUnavailableError("corrupt");
+      return result.data;
     },
     async read(bearer: string) {
       if (!/^oa_[\w-]{43}$/u.test(bearer)) return null;
