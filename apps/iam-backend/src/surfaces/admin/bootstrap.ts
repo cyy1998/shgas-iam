@@ -16,15 +16,7 @@ import {
   createAdminAuthorizationPolicy,
   createHrAdministrationScopeResolver,
 } from "@backend/directory/authorization/admin";
-import {
-  type ClientSsoServiceDeps,
-  createClientAdmin,
-  createClientAdmissionRepository,
-  createClientAdmissionService,
-  createClientRepository,
-  createClientSsoRepository,
-  createClientSsoService,
-} from "@backend/directory/client/admin";
+import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
 import { createCustomAttributeAdmin, createCustomAttributeRepository } from "@backend/directory/custom-attribute/admin";
 import { createDelegationService } from "@backend/directory/delegation";
 import {
@@ -63,12 +55,7 @@ import {
   createUserDocumentRecorder,
   createUserDocumentWriteResources,
 } from "@backend/documents/jobs/documents/user/write-resources";
-import {
-  type ClientCacheInvalidationRuntime,
-  type ClientSnapshotRedis,
-  createClientCacheInvalidationRuntime,
-  createClientSnapshotRuntime,
-} from "@backend/identity/client-snapshot";
+import { createClientCacheInvalidationRuntime, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createLoginRestriction, type LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import type { SessionKernel } from "@backend/identity/session-kernel";
@@ -398,107 +385,6 @@ export function createRootSecurityComposition(
   return { authentication, operations, revocation, lifecycleRevocation, sessionManagement, user };
 }
 
-export function createClientAdmissionManagement(
-  options: {
-    db: Database;
-    adminClientCodes: readonly string[];
-    invalidation: { invalidateClient: ClientSsoServiceDeps["invalidateRuntimeSnapshot"] };
-    logger: AfterCommitLoggerPort;
-  },
-  uow = createSourceUnitOfWork(options.db, options.logger),
-) {
-  return createClientAdmissionService({
-    client: createClientAdmissionRepository(options.db),
-    evaluate: createApplicationAdmissionEvaluator(options.db).evaluate,
-    validateFilter(input) {
-      const parsed = UserDocumentFilterSchema.safeParse(input);
-      return parsed.success ? parsed.data : undefined;
-    },
-    adminClientCodes: options.adminClientCodes,
-    invalidateRuntimeSnapshot: options.invalidation.invalidateClient,
-    uow,
-  });
-}
-
-export function createClientSsoManagement(
-  options: {
-    db: Database;
-    logger: AfterCommitLoggerPort;
-    invalidation: { invalidateClient: ClientSsoServiceDeps["invalidateRuntimeSnapshot"] };
-    sessionTermination?: ClientSsoServiceDeps["sessionTermination"];
-  },
-  uow = createSourceUnitOfWork(options.db, options.logger),
-) {
-  return createClientSsoService({
-    sessionTermination: options.sessionTermination,
-    client: createClientSsoRepository(options.db),
-    uow,
-    invalidateRuntimeSnapshot: options.invalidation.invalidateClient,
-  });
-}
-
-function createClientSsoDualInvalidation(db: DbClient, clientCache: ClientCacheInvalidationRuntime) {
-  const genericClients = createClientRepository(db);
-
-  async function invalidateGenericClient(clientCode: string) {
-    const client = await genericClients.getAnyClientByCode(clientCode);
-    if (client) await clientCache.invalidateClient(client);
-  }
-
-  return {
-    async invalidateClient(clientCode: string) {
-      await Promise.all([clientCache.invalidateRuntimeSnapshot(clientCode), invalidateGenericClient(clientCode)]);
-    },
-  };
-}
-
-function createClientSsoDualCacheManagement(
-  options: {
-    db: Database;
-    clientCache: ClientCacheInvalidationRuntime;
-    logger: AfterCommitLoggerPort;
-    sessionTermination?: ClientSsoServiceDeps["sessionTermination"];
-  },
-  uow = createSourceUnitOfWork(options.db, options.logger),
-) {
-  return createClientSsoManagement(
-    {
-      db: options.db,
-      logger: options.logger,
-      sessionTermination: options.sessionTermination,
-      invalidation: createClientSsoDualInvalidation(options.db, options.clientCache),
-    },
-    uow,
-  );
-}
-
-export function createClientSsoSnapshotManagement(
-  options: {
-    db: Database;
-    clientCache?: ClientCacheInvalidationRuntime;
-    redis: ClientSnapshotRedis;
-    ttlSeconds?: number;
-    logger: AfterCommitLoggerPort;
-    sessionTermination?: ClientSsoServiceDeps["sessionTermination"];
-  },
-  uow = createSourceUnitOfWork(options.db, options.logger),
-) {
-  const { db, redis, logger } = options;
-  const clientCache = options.clientCache ?? createClientCacheInvalidationRuntime({ redis, logger });
-  return {
-    management: createClientSsoDualCacheManagement(
-      {
-        db,
-        clientCache,
-        logger,
-        sessionTermination: options.sessionTermination,
-      },
-      uow,
-    ),
-    snapshots: createClientSnapshotRuntime({ db, redis, logger, ttlSeconds: options.ttlSeconds }),
-  };
-}
-
 export function createAdminApiRepositories(client: DbClient) {
   return {
     audit: createAuditRepository(client),
@@ -593,31 +479,30 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
     session.runtime,
   );
 
-  const { management: clientSso, snapshots: clientSnapshots } = createClientSsoSnapshotManagement(
-    {
-      db: options.db,
-      clientCache: runtime.clientCache,
-      redis: runtime.redis,
-      ttlSeconds: runtime.config.clientCacheTtlSeconds,
-      logger: runtime.logger,
-      sessionTermination: {
-        async revokeClientSessions(clientCode) {
-          const result = await rootSecurity.revocation.revokeClientSessions(clientCode);
-          if (result.unfinished.length > 0) throw new Error("Client session termination was not confirmed");
-          return result;
-        },
+  const clientAdmin = createClientAdmin({
+    clientRepository: repositories.client,
+    uow: source.uow,
+    clientCache: runtime.clientCache,
+    sessionTermination: {
+      async revokeClientSessions(clientCode) {
+        const result = await rootSecurity.revocation.revokeClientSessions(clientCode);
+        if (result.unfinished.length > 0) throw new Error("Client session termination was not confirmed");
+        return result;
       },
     },
-    source.uow,
-  );
-  const clientService = createClientAdmin({
-    clientRepository: repositories.client,
-    invalidateClient: runtime.clientCache.invalidateClient,
-    invalidateUpdatedClient: runtime.clientCache.invalidateUpdatedClient,
-    invalidateRuntimeSnapshot: runtime.clientCache.invalidateRuntimeSnapshot,
-    saveClientDetails: clientSso.save,
-    deleteClient: clientSso.deleteClient,
-    uow: source.uow,
+    admission: {
+      evaluate: createApplicationAdmissionEvaluator(options.db).evaluate,
+      validateFilter(input) {
+        return UserDocumentFilterSchema.safeParse(input).data;
+      },
+      adminClientCodes: runtime.config.auth.adminClientCodes,
+    },
+  });
+  const clientSnapshots = createClientSnapshotRuntime({
+    db: options.db,
+    redis: runtime.redis,
+    logger: runtime.logger,
+    ttlSeconds: runtime.config.clientCacheTtlSeconds,
   });
 
   const organizationResponsibilityService = createOrganizationResponsibilityService({
@@ -637,17 +522,9 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
         await createAdminAuditWriter(createAuditWriterRepository(tx)).recordAuditLog(event);
       },
     }),
-    client: clientService,
-    clientAdmission: createClientAdmissionManagement(
-      {
-        db: options.db,
-        adminClientCodes: runtime.config.auth.adminClientCodes,
-        invalidation: { invalidateClient: runtime.clientCache.invalidateRuntimeSnapshot },
-        logger: runtime.logger,
-      },
-      source.uow,
-    ),
-    clientSso,
+    client: clientAdmin,
+    clientSso: clientAdmin.sso,
+    clientAdmission: clientAdmin.admission,
     clientSnapshots,
     customAttribute: createCustomAttributeAdmin(source, repositories.customAttribute),
     employment: employmentService,

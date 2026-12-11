@@ -1,22 +1,21 @@
 import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import { buildAdminResourceAudit } from "@backend/directory/admin/audit";
-import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
+import type { AdminClientRecord } from "./admin-types";
+
+export function clientAuditTarget(client: Pick<AdminClientRecord, "id" | "clientCode" | "clientName">) {
+  return { type: "client", id: client.id, code: client.clientCode, name: client.clientName } as const;
+}
 
 export function buildAdminClientAudit(
   action: string,
-  clientDto: GenericClientRuntimeDto,
+  clientDto: Pick<AdminClientRecord, "id" | "clientCode" | "clientName" | "status">,
   details: Record<string, unknown>,
   auditContext?: AdminAuditContext,
 ): AuditLogInput {
   return buildAdminResourceAudit(
     action,
-    {
-      type: "client",
-      id: clientDto.id,
-      code: clientDto.clientCode,
-      name: clientDto.clientName,
-    },
+    clientAuditTarget(clientDto),
     {
       clientCode: clientDto.clientCode,
       clientName: clientDto.clientName,

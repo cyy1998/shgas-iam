@@ -1,13 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createAdminAuditService } from "@backend/directory/admin/audit";
-import {
-  bindClientSsoTransaction,
-  createAdminClientCommands,
-  createClientRepository,
-  createClientSsoRepository,
-  createClientSsoService,
-} from "@backend/directory/client/admin";
+import { bindClientAdminTransaction, createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
 import {
   type ClientCacheInvalidationRuntime,
   createClientCacheInvalidationRuntime,
@@ -46,7 +40,6 @@ import {
   createAdminApiCommands,
   createAdminApiRepositories,
   createAdminSourceCommandDependencies,
-  createClientSsoSnapshotManagement,
   createRootSecurityComposition,
 } from "@backend/surfaces/admin/bootstrap";
 import { router } from "@backend/surfaces/admin/lib/trpc";
@@ -314,13 +307,13 @@ function clientSsoManagement(
   f: RootSecurityFixture,
   { db = getPg().db, clientCache }: { db?: Database; clientCache?: ClientCacheInvalidationRuntime } = {},
 ) {
-  return createClientSsoSnapshotManagement({
-    db,
-    clientCache,
-    redis: f.redis,
-    logger: f.logger,
+  const { sso: management } = createClientAdmin({
+    clientRepository: createClientRepository(db),
+    uow: createSourceUnitOfWork(db, f.logger),
+    clientCache: clientCache ?? createClientCacheInvalidationRuntime({ redis: f.redis, logger: f.logger }),
     sessionTermination: f.lifecycleRevocation,
   });
+  return { management, snapshots: createClientSnapshotRuntime({ db, redis: f.redis, logger: f.logger }) };
 }
 
 function authenticatedApp(f: RootSecurityFixture, roles = ["iam:admin"]) {
@@ -937,11 +930,9 @@ test.each(["confirmed", "unknown"] as const)(
       expect(beforeRotation).toMatchObject({ clientSecret: "original-internal-secret" });
       await f.redis.set("client-cache:v1:secret:rotated-internal-secret", "stale-new-alias", "EX", 30);
       const commitFailure = new Error("COMMIT acknowledgement lost");
-      const service = createAdminClientCommands({
+      const service = createClientAdmin({
         clientRepository: createClientRepository(getPg().db),
-        ...clientCache,
-        saveClientDetails: management.save,
-        deleteClient: management.deleteClient,
+        clientCache,
         uow: createUnitOfWork({
           db:
             commit === "confirmed"
@@ -958,7 +949,7 @@ test.each(["confirmed", "unknown"] as const)(
       });
 
       const [result] = await Promise.allSettled([
-        service.updateClientById({ id: before.id, clientSecret: "rotated-internal-secret" }),
+        service.updateClient(code, { clientSecret: "rotated-internal-secret" }),
       ]);
       expect(result).toEqual(
         commit === "confirmed"
@@ -1362,19 +1353,19 @@ test("an audit rollback or unconfirmed Client deletion leaves cached data and se
     const warm = await snapshots.client.acquire(code);
     expect(warm.kind).toBe("present");
     const auditFailure = new Error("Injected audit rejection");
-    const auditRejected = createClientSsoService(
+    const auditRejected = createClientAdmin(
       {
-        client: createClientSsoRepository(getPg().db),
+        clientRepository: createClientRepository(getPg().db),
         uow: createSourceUnitOfWork(getPg().db, f.logger),
-        invalidateRuntimeSnapshot: snapshots.invalidateClient,
+        clientCache: createClientCacheInvalidationRuntime({ redis: f.redis, logger: f.logger }),
         createCredential: () => {
           throw new Error("Deletion cannot rotate credentials");
         },
         sessionTermination: f.lifecycleRevocation,
       },
       (tx) => ({
-        ...bindClientSsoTransaction(tx),
-        audit: {
+        ...bindClientAdminTransaction(tx),
+        auditService: {
           async recordAuditLog() {
             throw auditFailure;
           },

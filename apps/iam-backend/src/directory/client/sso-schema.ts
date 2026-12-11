@@ -3,14 +3,6 @@ import { selectClientSchema } from "@backend/platform/db/schema/public";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
 
-export const ClientSsoAdminRecordSchema = ClientSsoRuntimeDtoSchema.extend({
-  url: selectClientSchema.shape.url,
-  description: selectClientSchema.shape.description,
-  ssoSecret: selectClientSchema.shape.ssoSecret,
-  ssoCredentialId: selectClientSchema.shape.ssoCredentialId,
-  ssoSecretUpdatedAt: selectClientSchema.shape.ssoSecretUpdatedAt,
-});
-
 export const ClientSsoAdminDtoSchema = ClientSsoRuntimeDtoSchema.extend({
   url: selectClientSchema.shape.url,
   description: selectClientSchema.shape.description,
@@ -18,14 +10,13 @@ export const ClientSsoAdminDtoSchema = ClientSsoRuntimeDtoSchema.extend({
 });
 
 export function toClientSsoAdminDto(input: unknown) {
-  const record = ClientSsoAdminRecordSchema.parse(input);
-  return ClientSsoAdminDtoSchema.parse({ ...record, hasSsoSecret: record.ssoSecret !== null });
+  return ClientSsoAdminDtoSchema.parse(input);
 }
 
 export const ClientSsoTargetSchema = z.object({ clientCode: ClientCodeSchema }).strict();
 export const ClientSsoSelectSchema = z.object({ config: ValidatedClientSsoConfigSchema.nullable() }).strict();
 export const ClientSsoEnabledSchema = z.object({ enabled: z.boolean() }).strict();
-export const ClientSsoSaveSchema = ClientSsoAdminRecordSchema.pick({
+export const ClientSsoSaveSchema = ClientSsoAdminDtoSchema.pick({
   clientName: true,
   url: true,
   description: true,

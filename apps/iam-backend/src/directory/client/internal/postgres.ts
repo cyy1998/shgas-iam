@@ -6,15 +6,15 @@ import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus } from "@iam/contracts-core";
 import { and, count, eq, exists, isNotNull, ne, or, sql } from "drizzle-orm";
 import { toAdminClientRecord } from "../admin-schema";
-import { ClientSsoAdminDtoSchema, ClientSsoAdminRecordSchema } from "../sso-schema";
+import { toClientSsoAdminDto } from "../sso-schema";
 import type {
+  AdminClientRecord,
+  ClientAdmissionFilter,
   ClientCreateDto,
-  ClientInputDto,
   ClientPaginationQueryDto,
+  ClientSsoStorageUpdate,
   ClientUpdateDto,
-  ClientWriteTarget,
 } from "./admin-types";
-import type { ClientSsoStorageUpdate } from "./sso-types";
 
 type ClientSql = Omit<SqlSession, "rollback" | "setTransaction">;
 
@@ -32,6 +32,7 @@ const clientSsoColumns = {
   description: clients.description,
   ssoConfig: clients.ssoConfig,
   ssoEnabled: clients.ssoEnabled,
+  hasSsoSecret: isNotNull(clients.ssoSecret),
 };
 
 const clientColumns = {
@@ -39,7 +40,28 @@ const clientColumns = {
   clientSecret: clients.clientSecret,
   createTime: clients.createTime,
   updateTime: clients.updateTime,
-  hasSsoSecret: isNotNull(clients.ssoSecret),
+};
+
+const ssoCredentialColumns = {
+  id: clients.id,
+  clientCode: clients.clientCode,
+  clientName: clients.clientName,
+  ssoSecret: clients.ssoSecret,
+  ssoCredentialId: clients.ssoCredentialId,
+  ssoSecretUpdatedAt: clients.ssoSecretUpdatedAt,
+};
+
+const admissionColumns = {
+  enabled: clients.admissionEnabled,
+  filter: clients.admissionFilter,
+};
+
+const admissionLockColumns = {
+  id: clients.id,
+  clientCode: clients.clientCode,
+  clientName: clients.clientName,
+  clientSecret: clients.clientSecret,
+  ...admissionColumns,
 };
 
 export function createClientRepository(db: ClientSql) {
@@ -71,30 +93,27 @@ export function createClientRepository(db: ClientSql) {
       const row = firstRow(await db.select(clientColumns).from(clients).where(undeletedClientByCode(clientCode)));
       return row === null ? null : toAdminClientRecord(row);
     },
-    async lockClientByCode(clientCode: string) {
-      const row = firstRow(
-        await db.select(clientColumns).from(clients).where(undeletedClientByCode(clientCode)).for("update"),
-      );
-      return row === null ? null : toAdminClientRecord(row);
+    async getSsoDetail(clientCode: string) {
+      const row = firstRow(await db.select(clientSsoColumns).from(clients).where(undeletedClientByCode(clientCode)));
+      return row === null ? null : toClientSsoAdminDto(row);
     },
-    async getAnyClientByCode(clientCode: string) {
-      const row = firstRow(await db.select(clientColumns).from(clients).where(eq(clients.clientCode, clientCode)));
-      return row === null ? null : toAdminClientRecord(row);
+    async getSsoCredential(clientCode: string) {
+      return firstRow(await db.select(ssoCredentialColumns).from(clients).where(undeletedClientByCode(clientCode)));
+    },
+    async getAdmission(clientCode: string) {
+      return firstRow(await db.select(admissionColumns).from(clients).where(undeletedClientByCode(clientCode)));
+    },
+    async findSubjectIdentifier(userId: number) {
+      const [row] = await db
+        .select({ subjectIdentifier: users.subjectIdentifier })
+        .from(users)
+        .where(and(eq(users.id, userId), eq(users.isDelete, false)));
+      return row?.subjectIdentifier ?? null;
     },
     async findAnyClientIdByCode(clientCode: string) {
       return firstRow(
         await db.select({ id: clients.id }).from(clients).where(eq(clients.clientCode, clientCode)).limit(1),
       );
-    },
-    async lockClientById(id: number) {
-      const row = firstRow(
-        await db
-          .select(clientColumns)
-          .from(clients)
-          .where(and(eq(clients.id, id), eq(clients.isDelete, false)))
-          .for("update"),
-      );
-      return row === null ? null : toAdminClientRecord(row);
     },
     async searchClientsPaged(dto: ClientPaginationQueryDto) {
       const where = clientsSearchWhere(dto);
@@ -113,83 +132,54 @@ export function createClientRepository(db: ClientSql) {
         total: firstRow(totalRows)?.value ?? 0,
       };
     },
-    async updateClientByCode(clientCode: string, data: ClientUpdateDto) {
-      const rows = await db
-        .update(clients)
-        .set(toClientStorageUpdate(data))
-        .where(undeletedClientByCode(clientCode))
-        .returning(clientColumns);
-      const row = firstRow(rows);
-      return row === null ? null : toAdminClientRecord(row);
-    },
-  };
-}
-
-export type ClientRepository = ReturnType<typeof createClientRepository>;
-
-function clientsSearchWhere(dto: ClientPaginationQueryDto) {
-  const { fuzzyConditions, exactConditions } = dto.conditions;
-  const text = fuzzyConditions.text;
-  return and(
-    text !== undefined
-      ? or(
-          ilikeContainsIf(clients.clientCode, text),
-          ilikeContainsIf(clients.clientName, text),
-          ilikeContainsIf(clients.url, text),
-          ilikeContainsIf(clients.description, text),
-        )
-      : undefined,
-    inArrayIf(clients.status, exactConditions.statuses),
-    exactConditions.ssoEnabled === undefined ? undefined : eq(clients.ssoEnabled, exactConditions.ssoEnabled),
-    exactConditions.ssoProtocols === undefined
-      ? undefined
-      : exactConditions.ssoProtocols.length === 0
-        ? sql`false`
-        : or(...exactConditions.ssoProtocols.map((protocol) => sql`${clients.ssoConfig}->>'protocol' = ${protocol}`)),
-    eq(clients.isDelete, false),
-  );
-}
-
-function toClientStorageUpdate(data: ClientUpdateDto | Omit<ClientInputDto, "clientCode" | "id">) {
-  const { extAttributes, ...update } = compactUpdate(data);
-  if (extAttributes === undefined) return update;
-  return {
-    ...update,
-    extAttributes: sql`${JSON.stringify(extAttributes)}::text::jsonb`,
-  };
-}
-
-const ssoColumns = {
-  ...clientSsoColumns,
-  ssoSecret: clients.ssoSecret,
-  ssoCredentialId: clients.ssoCredentialId,
-  ssoSecretUpdatedAt: clients.ssoSecretUpdatedAt,
-};
-
-const detailColumns = {
-  ...clientSsoColumns,
-  hasSsoSecret: isNotNull(clients.ssoSecret),
-};
-
-export function createClientSsoRepository(db: ClientSql) {
-  const parse = (rows: unknown[]) => (rows[0] === undefined ? null : ClientSsoAdminRecordSchema.parse(rows[0]));
-  return {
-    async getDetail(clientCode: string) {
-      const rows = await db.select(detailColumns).from(clients).where(undeletedClientByCode(clientCode));
-      return rows[0] === undefined ? null : ClientSsoAdminDtoSchema.parse(rows[0]);
-    },
-    async get(clientCode: string) {
-      return parse(await db.select(ssoColumns).from(clients).where(undeletedClientByCode(clientCode)));
-    },
-    async lock(target: ClientWriteTarget, includeDeleted = false) {
-      const matchTarget = typeof target === "string" ? eq(clients.clientCode, target) : eq(clients.id, target.id);
-      return parse(
+    async lockClient(clientCode: string, includeDeleted = false) {
+      const row = firstRow(
         await db
-          .select(ssoColumns)
+          .select(clientColumns)
           .from(clients)
-          .where(and(matchTarget, includeDeleted ? undefined : eq(clients.isDelete, false)))
+          .where(includeDeleted ? eq(clients.clientCode, clientCode) : undeletedClientByCode(clientCode))
           .for("update"),
       );
+      return row === null ? null : toAdminClientRecord(row);
+    },
+    async lockClientAdmission(clientCode: string) {
+      return firstRow(
+        await db.select(admissionLockColumns).from(clients).where(undeletedClientByCode(clientCode)).for("update"),
+      );
+    },
+    async updateInternalApiSecret(
+      clientCode: string,
+      data: Pick<ClientUpdateDto, "extAttributes"> & { clientSecret: string },
+    ) {
+      const row = firstRow(
+        await db
+          .update(clients)
+          .set(toClientStorageUpdate(data))
+          .where(undeletedClientByCode(clientCode))
+          .returning(clientColumns),
+      );
+      return row === null ? null : toAdminClientRecord(row);
+    },
+    async updateSsoFields(clientCode: string, patch: ClientSsoStorageUpdate) {
+      try {
+        const row = firstRow(
+          await db.update(clients).set(patch).where(undeletedClientByCode(clientCode)).returning(clientColumns),
+        );
+        return row === null ? null : toAdminClientRecord(row);
+      } catch {
+        throw new Error("Client SSO storage update failed");
+      }
+    },
+    async updateAdmission(
+      clientCode: string,
+      patch: { admissionFilter: ClientAdmissionFilter } | { admissionEnabled: boolean },
+    ) {
+      const rows = await db
+        .update(clients)
+        .set(patch)
+        .where(undeletedClientByCode(clientCode))
+        .returning({ id: clients.id });
+      return rows.length === 1;
     },
     async getDeletionBlockers(clientId: number) {
       const openDelegations = db
@@ -220,67 +210,39 @@ export function createClientSsoRepository(db: ClientSql) {
           .returning({ id: clients.id }),
       );
     },
-    async update(clientCode: string, patch: ClientSsoStorageUpdate) {
-      try {
-        return parse(
-          await db.update(clients).set(patch).where(undeletedClientByCode(clientCode)).returning(ssoColumns),
-        );
-      } catch {
-        // Drizzle driver errors may contain SQL parameters, including the new plaintext Secret.
-        throw new Error("Client SSO storage update failed");
-      }
-    },
   };
 }
 
-const admissionColumns = {
-  id: clients.id,
-  clientCode: clients.clientCode,
-  clientName: clients.clientName,
-  enabled: clients.admissionEnabled,
-  filter: clients.admissionFilter,
-};
+export type ClientRepository = ReturnType<typeof createClientRepository>;
 
-export function createClientAdmissionRepository(db: ClientSql) {
-  async function update(
-    clientCode: string,
-    patch:
-      | { admissionFilter: NonNullable<typeof clients.$inferInsert.admissionFilter> }
-      | { admissionEnabled: boolean },
-  ) {
-    const rows = await db
-      .update(clients)
-      .set(patch)
-      .where(undeletedClientByCode(clientCode))
-      .returning({ id: clients.id });
-    return rows.length === 1;
-  }
+function clientsSearchWhere(dto: ClientPaginationQueryDto) {
+  const { fuzzyConditions, exactConditions } = dto.conditions;
+  const text = fuzzyConditions.text;
+  return and(
+    text !== undefined
+      ? or(
+          ilikeContainsIf(clients.clientCode, text),
+          ilikeContainsIf(clients.clientName, text),
+          ilikeContainsIf(clients.url, text),
+          ilikeContainsIf(clients.description, text),
+        )
+      : undefined,
+    inArrayIf(clients.status, exactConditions.statuses),
+    exactConditions.ssoEnabled === undefined ? undefined : eq(clients.ssoEnabled, exactConditions.ssoEnabled),
+    exactConditions.ssoProtocols === undefined
+      ? undefined
+      : exactConditions.ssoProtocols.length === 0
+        ? sql`false`
+        : or(...exactConditions.ssoProtocols.map((protocol) => sql`${clients.ssoConfig}->>'protocol' = ${protocol}`)),
+    eq(clients.isDelete, false),
+  );
+}
 
+function toClientStorageUpdate(data: ClientUpdateDto) {
+  const { extAttributes, ...update } = compactUpdate(data);
+  if (extAttributes === undefined) return update;
   return {
-    async findSubjectIdentifier(userId: number) {
-      const [row] = await db
-        .select({ subjectIdentifier: users.subjectIdentifier })
-        .from(users)
-        .where(and(eq(users.id, userId), eq(users.isDelete, false)));
-      return row?.subjectIdentifier ?? null;
-    },
-    async get(clientCode: string) {
-      const [row] = await db.select(admissionColumns).from(clients).where(undeletedClientByCode(clientCode));
-      return row ?? null;
-    },
-    async lock(clientCode: string) {
-      const [row] = await db
-        .select(admissionColumns)
-        .from(clients)
-        .where(undeletedClientByCode(clientCode))
-        .for("update");
-      return row ?? null;
-    },
-    save(clientCode: string, filter: NonNullable<typeof clients.$inferInsert.admissionFilter>) {
-      return update(clientCode, { admissionFilter: filter });
-    },
-    setEnabled(clientCode: string, enabled: boolean) {
-      return update(clientCode, { admissionEnabled: enabled });
-    },
+    ...update,
+    extAttributes: sql`${JSON.stringify(extAttributes)}::text::jsonb`,
   };
 }

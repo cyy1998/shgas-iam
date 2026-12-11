@@ -1,10 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
-import {
-  bindAdminClientTransaction,
-  createAdminClientCommands,
-  createAdminClientQueries,
-} from "@backend/directory/client/admin";
-import { ClientCodeExistsError, ClientCodeImmutableError, ClientNotFoundError } from "@backend/directory/domain/client";
+import { bindClientAdminTransaction, createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
+import { ClientCodeExistsError, ClientNotFoundError } from "@backend/directory/domain/client";
 import { createRoleCommands, RoleHasAssignmentError } from "@backend/directory/role/admin";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { clients } from "@backend/platform/db/schema/public";
@@ -12,7 +8,6 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient as seedClientRow, seedPosition, seedRole } from "@backend/platform/db/testing/seed";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
-import { createAdminApiRepositories, createClientSsoManagement } from "@backend/surfaces/admin/bootstrap";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdapter } from "@backend/surfaces/admin/routes/admin/client/client.adapter";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
@@ -26,7 +21,7 @@ import { createTestSourceCommandDependencies, failAfter } from "../support/admin
 
 const getPg = useDrizzlePostgresTestHarness();
 
-type AdminClientTransactionPorts = ReturnType<typeof bindAdminClientTransaction>;
+type AdminClientTransactionPorts = ReturnType<typeof bindClientAdminTransaction>;
 
 function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClientTransactionPorts = (tx) => tx) {
   const warn = mock(() => undefined);
@@ -45,30 +40,21 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
     enqueueRebuildJobs,
     warn,
   });
-  const management = createClientSsoManagement({
-    db: getPg().db,
-    logger: { warn },
-    invalidation: { invalidateClient },
-    sessionTermination: { revokeClientSessions: revokeClientAllProtocols },
-  });
   const roleService = createRoleCommands(uow);
-  const { client: clientRepository } = createAdminApiRepositories(getPg().db);
-  const service = {
-    ...createAdminClientQueries(clientRepository),
-    ...createAdminClientCommands(
-      {
-        clientRepository,
-        invalidateClient: mock(async () => undefined),
-        invalidateUpdatedClient: mock(async () => undefined),
+  const service = createClientAdmin(
+    {
+      clientRepository: createClientRepository(getPg().db),
+      clientCache: {
+        invalidateClient: async () => undefined,
+        invalidateUpdatedClient: async () => undefined,
         invalidateRuntimeSnapshot: invalidateClient,
-        saveClientDetails: management.save,
-        deleteClient: management.deleteClient,
-        uow: createSourceUnitOfWork(getPg().db, { warn }),
       },
-      (tx) => decorate(bindAdminClientTransaction(tx)),
-    ),
-  };
-  return { service, management, roleService, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs, warn };
+      sessionTermination: { revokeClientSessions: revokeClientAllProtocols },
+      uow: createSourceUnitOfWork(getPg().db, { warn }),
+    },
+    (tx) => decorate(bindClientAdminTransaction(tx)),
+  );
+  return { service, roleService, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs, warn };
 }
 
 function input(clientCode = "portal") {
@@ -199,7 +185,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       addTestAdminAuthorizationMiddleware(app);
       mountAdminRpc(app, {
         client: adapter.clientAdminRouter,
-        clientSso: createClientSsoAdapter(candidate.management).trpc,
+        clientSso: createClientSsoAdapter(candidate.service.sso).trpc,
       });
 
       const request = () => requestAdminMutation(app, `admin.${surface}.delete`, { clientCode: "portal" });
@@ -246,12 +232,8 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     });
     expect(unchanged).toEqual({ changed: false, result: null });
     expect(await facts()).toEqual(before);
-    const legacy = await service.updateClientById({
-      id: before.clients[0]!.id,
-      clientCode: "portal",
-      clientName: "Edited",
-    });
-    expect(legacy).toEqual({ changed: true, result: null });
+    const updated = await service.updateClient("portal", { clientName: "Edited" });
+    expect(updated).toEqual({ changed: true, result: null });
     const edited = await facts();
     expect(edited.clients[0]).toMatchObject({ clientCode: "portal", clientName: "Edited" });
     expect(edited.audits).toHaveLength(2);
@@ -260,47 +242,36 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
-  for (const path of ["code", "legacy"] as const) {
-    test(`same-value explicit credential intent via ${path} is audited without changing persisted facts`, async () => {
-      const row = await seedClient();
-      const { service, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs } = createCommand();
-      const result =
-        path === "code"
-          ? await service.updateClient(row.clientCode, { clientSecret: row.clientSecret })
-          : await service.updateClientById({ id: row.id, clientSecret: row.clientSecret });
-      expect(result).toEqual({ changed: false, result: null });
-      const after = await facts();
-      expect(after.clients).toEqual([row]);
-      expect(after.audits).toHaveLength(1);
-      expect(after.audits[0]).toMatchObject({
-        action: "admin.client.update",
-        details: { changed: false, patch: { clientSecretRotated: false } },
-      });
-      expect(JSON.stringify(after.audits)).not.toContain(`"clientSecret":"${row.clientSecret}"`);
-      expect(after.dirty).toEqual([]);
-      expect(invalidateClient).toHaveBeenCalledTimes(1);
-      expect(revokeClientAllProtocols).not.toHaveBeenCalled();
-      expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    });
-  }
-
-  test("invalid update shapes fail with 400 and legacy code cannot be renamed", async () => {
+  test("same-value explicit credential intent is audited without changing persisted facts", async () => {
     const row = await seedClient();
+    const { service, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs } = createCommand();
+    const result = await service.updateClient(row.clientCode, { clientSecret: row.clientSecret });
+    expect(result).toEqual({ changed: false, result: null });
+    const after = await facts();
+    expect(after.clients).toEqual([row]);
+    expect(after.audits).toHaveLength(1);
+    expect(after.audits[0]).toMatchObject({
+      action: "admin.client.update",
+      details: { changed: false, patch: { clientSecretRotated: false } },
+    });
+    expect(JSON.stringify(after.audits)).not.toContain(`"clientSecret":"${row.clientSecret}"`);
+    expect(after.dirty).toEqual([]);
+    expect(invalidateClient).toHaveBeenCalledTimes(1);
+    expect(revokeClientAllProtocols).not.toHaveBeenCalled();
+    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
+  });
+
+  test("invalid update shapes fail with 400", async () => {
+    await seedClient();
     const { service, invalidateClient } = createCommand();
     const before = await facts();
     for (const command of [
       () => service.updateClient("portal", {}),
       () => service.updateClient("portal", { extAttributes: {} }),
       () => service.updateClient("portal", { clientSecret: "rotated-secret", clientName: "Other" }),
-      () => service.updateClientById({ id: row.id }),
-      () => service.updateClientById({ id: row.id, clientCode: "portal" }),
     ]) {
       expect(await captureRejection(command())).toBeInstanceOf(BadRequestError);
     }
-    const renamed = await captureRejection(
-      service.updateClientById({ id: row.id, clientCode: "renamed", clientName: "Other" }),
-    );
-    expect(renamed).toBeInstanceOf(ClientCodeImmutableError);
     expect(await facts()).toEqual(before);
     expect(invalidateClient).not.toHaveBeenCalled();
   });
@@ -337,11 +308,10 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     expect(invalidateClient).toHaveBeenCalledTimes(1);
   });
 
-  test("missing code and id commands return 404 without audit or invalidation", async () => {
+  test("commands for a missing Client Code return 404 without audit or invalidation", async () => {
     const { service, invalidateClient } = createCommand();
     for (const command of [
       () => service.updateClient("missing", { clientName: "New" }),
-      () => service.updateClientById({ id: 12345, clientName: "New" }),
       () => service.updateClientStatus("missing", ClientStatus.Disable),
       () => service.deleteClient("missing"),
     ]) {
@@ -415,27 +385,25 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
   });
 
   test("zero-row Client writes fail without successful audit or propagation", async () => {
-    const row = await seedClient();
+    await seedClient();
     const { service, invalidateClient } = createCommand();
     await getPg()
       .sql`create function client_test_zero_row() returns trigger language plpgsql as $$ begin return null; end $$`;
     await getPg()
       .sql`create trigger client_test_zero_row before insert or update on client for each row execute function client_test_zero_row()`;
     try {
-      for (const operation of ["create", "code", "id", "credential", "disable", "delete"] as const) {
+      for (const operation of ["create", "code", "credential", "disable", "delete"] as const) {
         const before = await facts();
         const error = await captureRejection(
           operation === "create"
             ? service.createClient(input("new-client"))
             : operation === "code"
               ? service.updateClient("portal", { clientName: "New" })
-              : operation === "id"
-                ? service.updateClientById({ id: row.id, clientName: "New" })
-                : operation === "credential"
-                  ? service.updateClient("portal", { clientSecret: "rotated-secret" })
-                  : operation === "disable"
-                    ? service.updateClientStatus("portal", ClientStatus.Disable)
-                    : service.deleteClient("portal"),
+              : operation === "credential"
+                ? service.updateClient("portal", { clientSecret: "rotated-secret" })
+                : operation === "disable"
+                  ? service.updateClientStatus("portal", ClientStatus.Disable)
+                  : service.deleteClient("portal"),
         );
         expect(error).toBeInstanceOf(Error);
         expect(error).not.toBeInstanceOf(ClientCodeExistsError);

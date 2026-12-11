@@ -1,5 +1,8 @@
 import { beforeEach, expect, test } from "bun:test";
+import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
 import { publishUserDocument } from "@backend/documents/core/testing";
+import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
+import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
 import {
   clients,
@@ -18,7 +21,7 @@ import {
   seedRole,
   seedRoleAssignment,
 } from "@backend/platform/db/testing/seed";
-import { createClientAdmissionManagement } from "@backend/surfaces/admin/bootstrap";
+import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
@@ -29,7 +32,12 @@ import {
   requestAdminQuery,
 } from "@backend/surfaces/admin/testing/admin-rpc";
 import {
+  type ClientSsoConfig,
+  ClientSsoConfigSchema,
+  ClientSsoProtocol,
   CommonErrorCode,
+  OidcClientType,
+  OidcScope,
   OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
   OrganizationType,
@@ -61,11 +69,20 @@ function app(
   invalidateClient: (clientCode: string) => Promise<void> = async () => {},
   requestLogger = logger,
 ) {
-  const admission = createClientAdmissionManagement({
-    db: getPg().db,
-    adminClientCodes: ["admin-portal"],
-    invalidation: { invalidateClient },
-    logger,
+  const { db } = getPg();
+  const { admission } = createClientAdmin({
+    clientRepository: createClientRepository(db),
+    uow: createSourceUnitOfWork(db, logger),
+    clientCache: {
+      invalidateRuntimeSnapshot: invalidateClient,
+      invalidateClient: async () => undefined,
+      invalidateUpdatedClient: async () => undefined,
+    },
+    admission: {
+      evaluate: createApplicationAdmissionEvaluator(db).evaluate,
+      validateFilter: (input) => UserDocumentFilterSchema.safeParse(input).data,
+      adminClientCodes: ["admin-portal"],
+    },
   });
   const app = new Hono<AdminBindings>();
   addTestAdminAuthorizationMiddleware(app, { roles });
@@ -470,4 +487,45 @@ test("an invalidation failure preserves a successful policy save and its redacte
   const audits = await getPg().db.query.auditLogs.findMany();
   expect(audits).toHaveLength(1);
   expect(audits[0]?.details).toMatchObject({ changed: true, enabled: false });
+});
+
+test("admission save and toggle succeed for a client row with legacy ssoConfig", async () => {
+  const legacySsoConfig = {
+    protocol: ClientSsoProtocol.Oidc,
+    clientType: OidcClientType.Confidential,
+    redirectUris: ["https://example.test/callback#"],
+    postLogoutRedirectUris: [],
+    allowedScopes: [OidcScope.OpenId],
+  } satisfies ClientSsoConfig;
+  expect(ClientSsoConfigSchema.safeParse(legacySsoConfig).success).toBe(false);
+  await getPg().db.update(clients).set({ ssoConfig: legacySsoConfig }).where(eq(clients.clientCode, "expense"));
+
+  const invalidated: string[] = [];
+  const application = app(["iam:admin"], async (clientCode) => {
+    invalidated.push(clientCode);
+  });
+
+  const saved = await command(application, "save", { filter: formal });
+  expect(saved.status).toBe(200);
+  expect(await readAdminResult(saved)).toEqual({ changed: true, result: { enabled: false, filter: formal } });
+
+  const enabled = await command(application, "setEnabled", { enabled: true });
+  expect(enabled.status).toBe(200);
+  expect(await readAdminResult(enabled)).toEqual({ changed: true, result: { enabled: true } });
+
+  const disabled = await command(application, "setEnabled", { enabled: false });
+  expect(disabled.status).toBe(200);
+  expect(await readAdminResult(disabled)).toEqual({ changed: true, result: { enabled: false } });
+
+  expect(invalidated).toEqual(["expense", "expense", "expense"]);
+  const reopened = await detail(application);
+  expect(await readAdminResult(reopened)).toEqual({ enabled: false, filter: formal, allowedActions });
+  const stored = await getPg().db.query.clients.findFirst({ where: { clientCode: "expense" } });
+  expect(stored?.ssoConfig).toEqual(legacySsoConfig);
+  const audits = await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } });
+  expect(audits.map(({ action, details }) => ({ action, details }))).toEqual([
+    { action: "admin.client.admission.save", details: { changed: true, enabled: false, targetName: "报销" } },
+    { action: "admin.client.admission.enabled", details: { changed: true, enabled: true, targetName: "报销" } },
+    { action: "admin.client.admission.enabled", details: { changed: true, enabled: false, targetName: "报销" } },
+  ]);
 });

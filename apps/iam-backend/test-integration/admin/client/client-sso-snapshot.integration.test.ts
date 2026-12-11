@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
+import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
 import {
+  createClientCacheInvalidationRuntime,
   createClientSecretAuthenticator,
-  createClientSnapshotInvalidation,
   createClientSnapshotRuntime,
+  createGenericClientRuntime,
 } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
@@ -14,13 +17,14 @@ import {
   createSubjectAccessStore,
   requireSubjectAccessOperation,
 } from "@backend/identity/subject-access";
+import type { DbTransaction } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
-import { createClientAdmissionManagement, createClientSsoSnapshotManagement } from "@backend/surfaces/admin/bootstrap";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
@@ -57,11 +61,19 @@ async function withSnapshotRedis(
 }
 
 function snapshotManagement(scope: Awaited<ReturnType<typeof openSnapshotRedis>>) {
-  return createClientSsoSnapshotManagement({
-    db: getPg().db,
-    redis: scope.clients.redis,
-    logger,
+  const { db } = getPg();
+  const { redis } = scope.clients;
+  const clientAdmin = createClientAdmin({
+    clientRepository: createClientRepository(db),
+    uow: createSourceUnitOfWork(db, logger),
+    clientCache: createClientCacheInvalidationRuntime({ redis, logger }),
+    admission: {
+      evaluate: createApplicationAdmissionEvaluator(db).evaluate,
+      validateFilter: (input) => UserDocumentFilterSchema.safeParse(input).data,
+      adminClientCodes: [],
+    },
   });
+  return { clientAdmin, snapshots: createClientSnapshotRuntime({ db, redis, logger }) };
 }
 
 function readSnapshots(redis: Parameters<typeof createClientSnapshotRuntime>[0]["redis"]) {
@@ -87,7 +99,7 @@ const oidc = {
   allowedScopes: [OidcScope.OpenId],
 } as const;
 async function seed(code: string) {
-  await seedClient(getPg().db, {
+  return seedClient(getPg().db, {
     clientCode: code,
     clientName: "Snapshot candidate",
     clientSecret: `INTERNAL-SENTINEL-${code}`,
@@ -113,13 +125,13 @@ test("Custom SSO configuration persists, rejects invalid changes, preserves cred
     const app = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ ...logger, info() {} }));
-    mountAdminRpc(app, { clientSso: createClientSsoAdapter(candidate.management).trpc });
+    mountAdminRpc(app, { clientSso: createClientSsoAdapter(candidate.clientAdmin.sso).trpc });
     const save = (config: unknown) =>
       requestAdminMutation(app, "admin.clientSso.selectProtocol", { clientCode: code, data: { config } });
     const stored = () => db.select().from(clients).where(eq(clients.clientCode, code));
 
     await candidate.snapshots.client.acquire(code);
-    const originalSecret = await candidate.management.readSecret(code);
+    const originalSecret = await candidate.clientAdmin.sso.readSecret(code);
     const response = await save(custom);
     expect(response.status).toBe(200);
     const body = await readAdminResult(response);
@@ -150,7 +162,7 @@ test("Custom SSO configuration persists, rejects invalid changes, preserves cred
       const saved = await save(config);
       expect(saved.status).toBe(200);
     }
-    expect(await candidate.management.readSecret(code)).toEqual(originalSecret);
+    expect(await candidate.clientAdmin.sso.readSecret(code)).toEqual(originalSecret);
     expect((await stored())[0]?.ssoConfig).toEqual(custom);
 
     const acquired = await readSnapshots(scope.clients.observer).client.acquire(code);
@@ -187,8 +199,8 @@ test("rotation authentication uses cached current credentials, retains accepted 
     expect(JSON.stringify(accepted)).not.toContain("SENTINEL");
     const wrong = await authentication.authenticate(code, "wrong");
     expect(wrong).toBeNull();
-    await candidate.management.rotateSecret(code);
-    const current = await candidate.management.readSecret(code);
+    await candidate.clientAdmin.sso.rotateSecret(code);
+    const current = await candidate.clientAdmin.sso.readSecret(code);
     if (!current) throw new Error("Expected the rotated SSO credential");
     const oldRejected = await authentication.authenticate(code, "SSO-SENTINEL");
     expect(oldRejected).toBeNull();
@@ -245,7 +257,7 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     const genericCodeKey = `client-cache:v1:code:${code}`;
     const genericSecretKey = `client-cache:v1:secret:INTERNAL-SENTINEL-${code}`;
     await scope.clients.redis.mset(genericCodeKey, "stale", genericSecretKey, "stale");
-    const noop = await candidate.management.save(code, {
+    const noop = await candidate.clientAdmin.sso.save(code, {
       clientName: "Snapshot candidate",
     });
     expect(noop.changed).toBe(false);
@@ -255,19 +267,19 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     expect(queries).toHaveLength(1);
     await probe.credential.acquire(code);
     expect(queries).toHaveLength(2);
-    await candidate.management.selectProtocol(code, {
+    await candidate.clientAdmin.sso.selectProtocol(code, {
       ...oidc,
       redirectUris: [...oidc.redirectUris],
       postLogoutRedirectUris: [],
       allowedScopes: [...oidc.allowedScopes],
     });
-    await candidate.management.setEnabled(code, true);
+    await candidate.clientAdmin.sso.setEnabled(code, true);
     const enabled = await candidate.snapshots.client.acquire(code);
     expect(enabled).toMatchObject({
       kind: "present",
       value: { ssoEnabled: true, ssoConfig: oidc },
     });
-    await candidate.management.save(code, {
+    await candidate.clientAdmin.sso.save(code, {
       status: ClientStatus.Maintenance,
       clientName: "Renamed application",
     });
@@ -282,8 +294,87 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     });
     const renamed = await probe.client.acquire(code);
     expect(renamed).toMatchObject({ kind: "present", value: { clientName: "Renamed application" } });
-    const detail = await candidate.management.detail(code);
+    const detail = await candidate.clientAdmin.sso.detail(code);
     expect(JSON.stringify(detail)).not.toContain("SENTINEL");
+  });
+});
+
+test("Client writes clear both Redis caches without selecting from PostgreSQL after COMMIT", async () => {
+  await withSnapshotRedis(async (scope) => {
+    const code = scope.clientCode("dual-invalidation");
+    const client = await seed(code);
+    const { redis, observer } = scope.clients;
+    const keys = [
+      `client-cache:v1:client:${code}`,
+      `client-cache:v1:credential:${code}`,
+      `client-cache:v1:code:${code}`,
+      `client-cache:v1:secret:${client.clientSecret}`,
+    ];
+    const queries: string[] = [];
+    const db = drizzle({
+      client: getPg().sql,
+      relations,
+      logger: { logQuery: (query) => queries.push(query) },
+    });
+    const uow = createUnitOfWork({
+      db: {
+        async transaction<T>(work: (tx: DbTransaction) => Promise<T>) {
+          const result = await db.transaction(work);
+          queries.push("COMMIT");
+          return result;
+        },
+      },
+      logger,
+      createTxPorts: (tx, { observability }) => ({ db: tx, observability }),
+    });
+    let cachedDuringTermination: Array<string | null> | undefined;
+    const admin = createClientAdmin({
+      clientRepository: createClientRepository(db),
+      clientCache: createClientCacheInvalidationRuntime({ redis, logger }),
+      uow,
+      sessionTermination: {
+        async revokeClientSessions() {
+          cachedDuringTermination = await observer.mget(...keys);
+        },
+      },
+      admission: {
+        evaluate: createApplicationAdmissionEvaluator(db).evaluate,
+        validateFilter: (input) => UserDocumentFilterSchema.safeParse(input).data,
+        adminClientCodes: [],
+      },
+    });
+    const snapshots = readSnapshots(observer);
+    const generic = createGenericClientRuntime({ db: getPg().db, redis: observer });
+    const writes = {
+      save: () => admin.sso.save(code, { clientName: "Renamed application" }),
+      selectProtocol: () => admin.sso.selectProtocol(code, custom),
+      setEnabled: () => admin.sso.setEnabled(code, true),
+      rotateSecret: () => admin.sso.rotateSecret(code),
+      saveAdmission: () => admin.admission.save(code, { field: "username", op: "eq", value: "allowed" }),
+      setAdmissionEnabled: () => admin.admission.setEnabled(code, true),
+      deleteClient: () => admin.deleteClient(code),
+    };
+    for (const [operation, mutate] of Object.entries(writes)) {
+      await snapshots.client.acquire(code);
+      await snapshots.credential.acquire(code);
+      await generic.getClientByCode(code);
+      expect(await observer.mget(...keys), operation).toEqual(keys.map(() => expect.any(String)));
+
+      queries.length = 0;
+      expect(await mutate(), operation).toMatchObject({ changed: true });
+
+      const commitIndex = queries.indexOf("COMMIT");
+      expect(commitIndex, operation).toBeGreaterThan(0);
+      const lock = queries.find((query) => /^select\b.*\bfor update$/i.test(query));
+      expect(lock, operation).toBeDefined();
+      expect(lock?.replace(/"sso_secret" is not null/gi, ""), operation).not.toContain('"sso_secret"');
+      expect(
+        queries.slice(commitIndex + 1).filter((query) => /^\s*select\b/i.test(query)),
+        operation,
+      ).toEqual([]);
+      expect(await observer.mget(...keys), operation).toEqual([null, null, null, null]);
+    }
+    expect(cachedDuringTermination).toEqual([null, null, null, null]);
   });
 });
 
@@ -301,7 +392,7 @@ test("Admin save returns 200 and records its PostgreSQL audit when Redis invalid
     const app = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(app);
     app.onError(createErrorHandler({ ...logger, info() {} }));
-    mountAdminRpc(app, { clientSso: createClientSsoAdapter(candidate.management).trpc });
+    mountAdminRpc(app, { clientSso: createClientSsoAdapter(candidate.clientAdmin.sso).trpc });
     redis.disconnect();
 
     const response = await requestAdminMutation(app, "admin.clientSso.save", {
@@ -403,12 +494,7 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
           state,
         }),
       );
-    const admission = createClientAdmissionManagement({
-      db: getPg().db,
-      adminClientCodes: [],
-      logger,
-      invalidation: { invalidateClient: createClientSnapshotInvalidation({ redis: scope.clients.redis }) },
-    });
+    const { admission } = snapshotManagement(scope).clientAdmin;
     const admin = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(admin);
     admin.onError(createErrorHandler({ ...logger, info() {} }));

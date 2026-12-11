@@ -24,14 +24,14 @@ test.each([
   ["protocol", { config: oidc, ssoSecret: "forbidden-input" }],
   ["save", { ssoSecret: "forbidden-input", clientSecret: "forbidden-input" }],
 ] as const)("rejects mixed protocol or secret input through tRPC %s before storage", async (operation, data) => {
-  const { service, client } = createClientSsoTestFixture();
+  const { service, lockClient } = createClientSsoTestFixture();
   const app = new Hono<AdminBindings>();
   addTestAdminAuthorizationMiddleware(app);
   mountAdminRpc(app, { clientSso: createClientSsoAdapter(service).trpc });
   const procedure = operation === "protocol" ? "admin.clientSso.selectProtocol" : "admin.clientSso.save";
   const response = await requestAdminMutation(app, procedure, { clientCode: "portal", data });
   expect(response.status).toBe(400);
-  expect(client.lock).not.toHaveBeenCalled();
+  expect(lockClient).not.toHaveBeenCalled();
 });
 
 test("delivers the audited SSO credential with Cache-Control: no-store across single, batch, and JSONL streaming requests", async () => {

@@ -1,8 +1,8 @@
 import { expect, mock, test } from "bun:test";
 import {
-  bindClientSsoTransaction,
-  createClientSsoRepository,
-  createClientSsoService,
+  bindClientAdminTransaction,
+  createClientAdmin,
+  createClientRepository,
   toAdminClientRecord,
   toClientAdminDetailDto,
 } from "@backend/directory/client/admin";
@@ -12,7 +12,6 @@ import { seedClient, useDrizzlePostgresTestHarness } from "@backend/platform/db/
 import { seedRole } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
-import { createClientSsoManagement } from "@backend/surfaces/admin/bootstrap";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
@@ -68,9 +67,19 @@ async function facts() {
   };
 }
 
+const noopCache = {
+  invalidateRuntimeSnapshot: async () => undefined,
+  invalidateClient: async () => undefined,
+  invalidateUpdatedClient: async () => undefined,
+};
+
 function system() {
   const invalidateClient = mock(async (_code: string) => undefined);
-  const service = createClientSsoManagement({ db: getPg().db, logger, invalidation: { invalidateClient } });
+  const service = createClientAdmin({
+    clientRepository: createClientRepository(getPg().db),
+    uow: createSourceUnitOfWork(getPg().db, logger),
+    clientCache: { ...noopCache, invalidateRuntimeSnapshot: invalidateClient },
+  }).sso;
   return { service, ...createClientSsoAdapter(service), invalidateClient };
 }
 
@@ -94,10 +103,10 @@ test.each([
     })
     .returning();
   const revokeClientSessions = mock(async () => undefined);
-  const command = createClientSsoManagement({
-    db: getPg().db,
-    logger,
-    invalidation: { invalidateClient: async () => undefined },
+  const command = createClientAdmin({
+    clientRepository: createClientRepository(getPg().db),
+    uow: createSourceUnitOfWork(getPg().db, logger),
+    clientCache: noopCache,
     sessionTermination: { revokeClientSessions },
   });
   const before = await facts();
@@ -123,10 +132,10 @@ test("Client deletion returns committed success when session termination fails",
   const revokeClientSessions = mock(async () => {
     throw failure;
   });
-  const command = createClientSsoManagement({
-    db: getPg().db,
-    logger: { ...logger, warn },
-    invalidation: { invalidateClient: async () => undefined },
+  const command = createClientAdmin({
+    clientRepository: createClientRepository(getPg().db),
+    uow: createSourceUnitOfWork(getPg().db, { warn }),
+    clientCache: noopCache,
     sessionTermination: { revokeClientSessions },
   });
 
@@ -340,16 +349,16 @@ test("PostgreSQL rejects invalid enabled, union and partial credential storage",
   expect(after.clients[0]!.ssoConfig).toBeNull();
 });
 
-type ClientSsoTransactionPorts = ReturnType<typeof bindClientSsoTransaction>;
+type ClientSsoTransactionPorts = ReturnType<typeof bindClientAdminTransaction>;
 
 function decoratedService(
   decorate: (tx: ClientSsoTransactionPorts) => ClientSsoTransactionPorts,
   generatedSecret = "new-current-secret",
 ) {
-  return createClientSsoService(
+  return createClientAdmin(
     {
-      client: createClientSsoRepository(getPg().db),
-      invalidateRuntimeSnapshot: async () => undefined,
+      clientRepository: createClientRepository(getPg().db),
+      clientCache: noopCache,
       createCredential: () => ({
         secret: generatedSecret,
         id: "55dc321f-2be5-47e1-9873-9bf1f1651eac",
@@ -357,8 +366,8 @@ function decoratedService(
       }),
       uow: createSourceUnitOfWork(getPg().db, logger),
     },
-    (tx) => decorate(bindClientSsoTransaction(tx)),
-  );
+    (tx) => decorate(bindClientAdminTransaction(tx)),
+  ).sso;
 }
 
 async function secretRequest(app: ReturnType<typeof http>, operation: "readSecret" | "rotateSecret") {
@@ -408,7 +417,7 @@ test("actual audit failure never delivers secret or its driver-error cause", asy
   const secret = before.clients[0]!.ssoSecret!;
   const broken = decoratedService((tx) => ({
     ...tx,
-    audit: {
+    auditService: {
       async recordAuditLog() {
         await getPg().sql`select cast(${secret} as integer)`;
       },
@@ -437,10 +446,10 @@ test("Secret rotation and profile save serialize on the same row without overwri
   let first = true;
   const service = decoratedService((tx) => ({
     ...tx,
-    client: {
-      ...tx.client,
-      async lock(code) {
-        const row = await tx.client.lock(code);
+    clientRepository: {
+      ...tx.clientRepository,
+      async lockClient(code, includeDeleted) {
+        const row = await tx.clientRepository.lockClient(code, includeDeleted);
         if (first) {
           first = false;
           acquired();
@@ -464,7 +473,7 @@ test("Secret rotation and profile save serialize on the same row without overwri
   const broken = decoratedService(
     (tx) => ({
       ...tx,
-      audit: {
+      auditService: {
         async recordAuditLog() {
           throw new Error("audit unavailable");
         },
@@ -480,7 +489,7 @@ test("audit failure rolls configuration and initial secret back in the same tran
   const before = await facts();
   const service = decoratedService((tx) => ({
     ...tx,
-    audit: {
+    auditService: {
       recordAuditLog: async () => {
         throw new Error("audit failed");
       },
@@ -502,10 +511,10 @@ test("same-row lock serializes concurrent protocol selection and creates exactly
   let first = true;
   const service = decoratedService((tx) => ({
     ...tx,
-    client: {
-      ...tx.client,
-      lock: async (code) => {
-        const row = await tx.client.lock(code);
+    clientRepository: {
+      ...tx.clientRepository,
+      lockClient: async (code, includeDeleted) => {
+        const row = await tx.clientRepository.lockClient(code, includeDeleted);
         if (first) {
           first = false;
           locked();
@@ -531,9 +540,9 @@ test("unknown COMMIT after actual PG commit preserves the original error without
   await seed();
   const originalError = new Error("commit acknowledgement lost");
   const invalidateClient = mock(async () => undefined);
-  const service = createClientSsoService({
-    client: createClientSsoRepository(getPg().db),
-    invalidateRuntimeSnapshot: invalidateClient,
+  const service = createClientAdmin({
+    clientRepository: createClientRepository(getPg().db),
+    clientCache: { ...noopCache, invalidateRuntimeSnapshot: invalidateClient },
     createCredential: () => ({
       secret: "new-current-secret",
       id: "55dc321f-2be5-47e1-9873-9bf1f1651eac",
@@ -550,7 +559,7 @@ test("unknown COMMIT after actual PG commit preserves the original error without
       createTxPorts: (db, { observability }) => ({ db, observability }),
     }),
   });
-  expect(await captureRejection(service.selectProtocol("portal", oidc))).toBe(originalError);
+  expect(await captureRejection(service.sso.selectProtocol("portal", oidc))).toBe(originalError);
   expect(invalidateClient).not.toHaveBeenCalled();
   const after = await facts();
   expect(after.clients[0]!.ssoConfig).toEqual(oidc);

@@ -70,13 +70,6 @@ export const ClientPaginationQueryDtoSchema = createPageQuerySchema(
     .strict(),
 );
 
-export const ClientInputDtoSchema = z
-  .object(genericClientUpdateSchema.shape)
-  .extend({
-    id: AdminClientRecordSchema.shape.id,
-  })
-  .strict();
-
 export const ClientCreateDtoSchema = z.object(genericClientInsertSchema.shape).strict();
 
 export const ClientUpdateDtoSchema = z.object(genericClientUpdateSchema.omit({ clientCode: true }).shape).strict();
