@@ -78,7 +78,6 @@ export async function endLockedResponsibilityAssignments(
   return changes;
 }
 
-/** Pause enabled locked Assignments and preserve their scheduled end times. */
 export async function pauseLockedResponsibilityAssignments(
   store: LockedAssignmentLifecycleStore,
   selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[],

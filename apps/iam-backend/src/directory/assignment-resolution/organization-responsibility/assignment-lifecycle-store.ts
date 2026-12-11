@@ -38,10 +38,6 @@ export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pic
     return rows;
   }
 
-  async function lockAssignmentsForEmployment(input: { employmentId: number; command: "pause" | "end" }) {
-    return lockAssignmentsForEmployments({ employmentIds: [input.employmentId], command: input.command });
-  }
-
   async function lockAssignmentsForEmployments(input: { employmentIds: readonly number[]; command: "pause" | "end" }) {
     if (input.employmentIds.length === 0) return [];
     // Select once, then lock by identity: a concurrent lifecycle change must be
@@ -101,7 +97,6 @@ export function createOrganizationResponsibilityAssignmentLifecycleStore(db: Pic
       return firstRow(await selectAssignmentsForUpdate([id]));
     },
     lockAssignmentsByIds,
-    lockAssignmentsForEmployment,
     lockAssignmentsForEmployments,
     updateLockedAssignmentLifecycle,
   };

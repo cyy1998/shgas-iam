@@ -80,8 +80,12 @@ export function createEmploymentLifecycle(
   { employmentStore, assignmentStore, auditLogWriter, clock }: EmploymentLifecycleDeps,
   origin: AuditOrigin,
 ) {
-  async function lockAssignments(employmentIds: readonly number[], command: "pause" | "end") {
-    return await assignmentStore.lockAssignmentsForEmployments({ employmentIds, command });
+  async function lockOpenAssignments(employmentIds: readonly number[]) {
+    return await assignmentStore.lockAssignmentsForEmployments({ employmentIds, command: "end" });
+  }
+
+  async function lockEnabledAssignments(employmentIds: readonly number[]) {
+    return await assignmentStore.lockAssignmentsForEmployments({ employmentIds, command: "pause" });
   }
 
   async function cascade(
@@ -188,7 +192,7 @@ export function createEmploymentLifecycle(
   }
 
   async function end(employment: LockedEmployment, command: EndCommand) {
-    const assignments = await lockAssignments([employment.id], "end");
+    const assignments = await lockOpenAssignments([employment.id]);
     const transactionTime = clock.nowDate();
     const operationDate = getEmploymentDate(transactionTime);
     if (command.action === "transfer") {
@@ -203,7 +207,7 @@ export function createEmploymentLifecycle(
   }
 
   async function pause(employment: LockedEmployment) {
-    const assignments = await lockAssignments([employment.id], "pause");
+    const assignments = await lockEnabledAssignments([employment.id]);
     const change = await writeOpen(employment, EmploymentStatus.Pause);
     const assignmentsChanged = await cascade(
       assignments,
@@ -224,8 +228,7 @@ export function createEmploymentLifecycle(
     let status = statusForDate(date);
     let assignments: OrganizationResponsibilityAssignmentWriteTarget[] = [];
     if (status === EmploymentStatus.Disable || mustPauseAssignments(employment.status, status)) {
-      // An edit moving an enabled Employment to Pending can become an end while waiting.
-      assignments = await lockAssignments([employment.id], "end");
+      assignments = await lockOpenAssignments([employment.id]);
       observedAt = clock.nowDate();
       date = getEmploymentDate(observedAt);
       status = statusForDate(date);
@@ -302,10 +305,7 @@ export function createEmploymentLifecycle(
     recheckScope: () => Promise<void>;
   }) {
     const { userId, employments, recheckScope } = input;
-    const assignments = await lockAssignments(
-      employments.map(({ id }) => id),
-      "end",
-    );
+    const assignments = await lockOpenAssignments(employments.map(({ id }) => id));
     await recheckScope();
     const transactionTime = clock.nowDate();
     const operationDate = getEmploymentDate(transactionTime);
@@ -317,7 +317,6 @@ export function createEmploymentLifecycle(
         endedEmployments.push(await writeEnd(employment, operationDate, employment.startTime));
       }
     }
-    // Assignments selected for resignation can still be open after a concurrent Employment end.
     const assignmentsChanged = await cascade(
       assignments,
       { kind: "user", action: "resignation", userId },

@@ -89,7 +89,10 @@ test("ending a locked employment and its open assignments clears the parent guar
       const [locked] = await tx.select().from(employments).where(eq(employments.id, employment.id)).for("update");
       if (!locked) throw new Error("Missing test employment");
       const store = createOrganizationResponsibilityAssignmentLifecycleStore(tx);
-      const pausable = await store.lockAssignmentsForEmployment({ employmentId: employment.id, command: "pause" });
+      const pausable = await store.lockAssignmentsForEmployments({
+        employmentIds: [employment.id],
+        command: "pause",
+      });
       expect(pausable.map(({ id }) => id)).toEqual([enabled]);
       const selected = await store.lockAssignmentsForEmployments({
         employmentIds: [employment.id, employment.id],

@@ -1,9 +1,10 @@
-import { CustomError } from "@backend/platform/runtime/errors";
+import { AuthzUnauthorizedError, CustomError } from "@backend/platform/runtime/errors";
 import { CommonErrorCode } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { isSubjectAccessUnavailableError, SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
 import type { Context } from "hono";
 import { isPositiveRetryAfterSeconds, SUBJECT_ACCESS_UNAVAILABLE_MESSAGE } from "./error-presentation";
+import { mapRetryableUnavailableError } from "./retryable-unavailable";
 import { expireSessionCookies } from "./session-cookie";
 
 export class SubjectAccessSessionInvalidHttpError extends CustomError {
@@ -38,6 +39,13 @@ export interface SubjectAccessHttpRunOptions {
   readonly retryAfterSeconds?: number;
 }
 
+export interface PublicSessionHttpRunOptions {
+  readonly sourceCookies: readonly string[];
+  readonly cookieSecure?: boolean;
+  readonly retryAfterSeconds: number;
+  readonly shouldPreserveCookie: (error: AuthzUnauthorizedError) => boolean;
+}
+
 export function createSubjectAccessHttpAdapter() {
   async function run<T>(
     context: Context,
@@ -65,7 +73,34 @@ export function createSubjectAccessHttpAdapter() {
     }
   }
 
-  return { run };
+  async function runPublicSession<T>(
+    context: Context,
+    options: PublicSessionHttpRunOptions,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await run(
+        context,
+        {
+          clearCookiesOnInvalidSession: options.sourceCookies,
+          cookieSecure: options.cookieSecure,
+          retryAfterSeconds: options.retryAfterSeconds,
+        },
+        operation,
+      );
+    } catch (error) {
+      if (
+        error instanceof AuthzUnauthorizedError &&
+        options.sourceCookies.length > 0 &&
+        !options.shouldPreserveCookie(error)
+      ) {
+        expireSessionCookies(context, options.sourceCookies, { secure: options.cookieSecure });
+      }
+      throw mapRetryableUnavailableError(error, { retryAfterSeconds: options.retryAfterSeconds });
+    }
+  }
+
+  return { run, runPublicSession };
 }
 
 function isCookieName(value: string) {

@@ -190,17 +190,6 @@ export function createAuthUserFacts(db: Database | SqlSession) {
         rethrowUserWriteError(error, "mobile");
       }
     },
-    async updateEnabledUserStatus(userId: number, status: UserStatus) {
-      return (
-        firstRow(
-          await db
-            .update(users)
-            .set({ status, accessVersion: status === UserStatus.Enable ? undefined : nextUserAccessVersion })
-            .where(and(eq(users.id, userId), eq(users.status, UserStatus.Enable), eq(users.isDelete, false)))
-            .returning(),
-        ) ?? null
-      );
-    },
   };
 }
 

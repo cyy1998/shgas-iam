@@ -3,8 +3,7 @@ import { ClientCodeSchema } from "@iam/contracts-core";
 import type { Context, Next } from "hono";
 import { getCookie } from "hono/cookie";
 import { customSsoLocalSessionCookieName, decodeCustomSsoClientCode } from "../http/custom-sso-transport";
-import { mapRetryableUnavailableError } from "../http/retryable-unavailable";
-import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "../http/session-cookie";
+import { GLOBAL_SESSION_COOKIE_NAME } from "../http/session-cookie";
 import { createSubjectAccessHttpAdapter } from "../http/subject-access";
 import type { AuthenticatedSubjectVariables } from "../types/lib";
 
@@ -33,27 +32,16 @@ export function createPublicAuthenticationHandler(deps: PublicAuthenticationDeps
     if (token === undefined) throw new AuthzUnauthorizedError("未登录");
     const sourceCookies = sessionCookie === undefined ? [] : [sessionCookieName];
 
-    let authentication: AuthenticatedSubjectVariables;
-    try {
-      authentication = await subjectAccessHttp.run(
-        c,
-        {
-          clearCookiesOnInvalidSession: sourceCookies,
-          retryAfterSeconds: deps.retryAfterSeconds,
-          cookieSecure: deps.cookieSecure,
-        },
-        () => deps.authenticate(token, clientCode),
-      );
-    } catch (error) {
-      if (
-        error instanceof AuthzUnauthorizedError &&
-        sourceCookies.length > 0 &&
-        !deps.shouldPreserveSessionCookie(error, clientCode)
-      ) {
-        expireSessionCookies(c, sourceCookies, { secure: deps.cookieSecure });
-      }
-      throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
-    }
+    const authentication = await subjectAccessHttp.runPublicSession(
+      c,
+      {
+        sourceCookies,
+        cookieSecure: deps.cookieSecure,
+        retryAfterSeconds: deps.retryAfterSeconds,
+        shouldPreserveCookie: (error) => deps.shouldPreserveSessionCookie(error, clientCode),
+      },
+      () => deps.authenticate(token, clientCode),
+    );
     c.set("subjectIdentifier", authentication.subjectIdentifier);
     c.set("authenticatedClientCode", authentication.authenticatedClientCode);
     await next();

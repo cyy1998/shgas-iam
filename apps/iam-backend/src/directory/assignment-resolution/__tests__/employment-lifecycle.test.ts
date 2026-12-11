@@ -100,7 +100,6 @@ test("a period edit uses the Beijing date after locking Assignments to distingui
     period: { startTime: "2026-01-03", endTime: "2026-01-04" },
     description: "edited",
   });
-  // On January 3 this period becomes active. The locked selection must stay enabled.
   expect(result.change.toStatus).toBe(EmploymentStatus.Enable);
   expect(f.updateLockedAssignmentLifecycle).not.toHaveBeenCalled();
 

@@ -106,6 +106,10 @@ export function createPublicCredentialOperations(deps: PublicCredentialOperation
     return user && { id: user.id, mobile };
   }
 
+  async function isAbsentUser(username: string) {
+    return (await deps.users.findUserIdentityByUsername(username)) === null;
+  }
+
   async function maskedMobile(
     username: string,
     evidence: HumanVerificationEvidence,
@@ -116,8 +120,7 @@ export function createPublicCredentialOperations(deps: PublicCredentialOperation
       const mobile = await deps.getPublishedMobileByUsername(username);
       return mobile === null ? null : maskMobile(mobile);
     } catch (error) {
-      // An existing identity can be missing its published profile.
-      if (error instanceof UserNotFoundError && (await deps.users.findUserIdentityByUsername(username)) === null) {
+      if (error instanceof UserNotFoundError && (await isAbsentUser(username))) {
         return null;
       }
       throw error;
@@ -161,7 +164,6 @@ export function createPublicCredentialOperations(deps: PublicCredentialOperation
         );
       }
     }
-    // Every accepted request reports the same policy wait, regardless of delivery.
     return { retryAfterSeconds: cooldownSeconds };
   }
 
@@ -190,7 +192,6 @@ export function createPublicCredentialOperations(deps: PublicCredentialOperation
       });
       throw new InvalidVerificationCodeError();
     } finally {
-      // Release only this attempt. If Redis is unavailable, the slot expires with the window.
       if (!failed) await deps.redis.zrem(key, attempt).catch(() => undefined);
     }
   }

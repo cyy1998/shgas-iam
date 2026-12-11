@@ -5,13 +5,14 @@ import { createUserDocumentInvalidation } from "@backend/documents/core/user/pro
 import { createSmsChallengeService } from "@backend/identity/authentication/sms-challenge";
 import { createUserSelfCommands, type UserSelfCommandsDeps } from "@backend/identity/credentials";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import { auditLogs, userDocumentOutboxEntries } from "@backend/platform/db/schema/public";
+import { auditLogs, userDocumentOutboxEntries, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedUser } from "@backend/platform/db/testing/seed";
 import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { UserStatus } from "@iam/contracts-core";
 import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
+import { eq } from "drizzle-orm";
 import Redis from "ioredis";
 import { authTestEnv, useAuthRedis } from "../support/auth-testkit";
 
@@ -31,7 +32,6 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
   const scope = { purpose: "bind_mobile", userId: user.id, phone } as const;
   const code = "004217";
   const { smsChallenge, redis, closeRedis } = createSmsFixture();
-  const userRepository = createAuthUserFacts(getDatabase().db);
   const service = makeUserService(
     {
       ...smsChallenge,
@@ -51,7 +51,11 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
     const pending = service.setMobile(user.id, phone, code);
     try {
       await Promise.race([consumed.promise, pending]);
-      const paused = await userRepository.updateEnabledUserStatus(user.id, UserStatus.Pause);
+      const [paused] = await pg.db
+        .update(users)
+        .set({ status: UserStatus.Pause })
+        .where(eq(users.id, user.id))
+        .returning({ status: users.status });
       expect(paused?.status).toBe(UserStatus.Pause);
       continueWrite.resolve();
       const [failed] = await Promise.allSettled([pending]);
