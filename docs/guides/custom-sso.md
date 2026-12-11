@@ -13,15 +13,16 @@
 
 ## 发现、端点与 Client 配置
 
-`{IAM_ORIGIN}` 为实际访问入口（如 `https://iam.example.com`）。先请求 `GET {IAM_ORIGIN}/sso/.well-known/authentication-configuration` 获取 `authorizationEndpoint`、`logoutEndpoint`、`thirdPartyOAEndpoint`（多入口部署时各入口各自发现）。
+`{IAM_ORIGIN}` 为实际访问入口（如 `https://iam.example.com`）。先请求 `GET {IAM_ORIGIN}/sso/.well-known/authentication-configuration` 获取 `authorizationEndpoint`、`tokenRefreshEndpoint`、`logoutEndpoint`、`thirdPartyOAEndpoint`（多入口部署时各入口各自发现）。
 
-| 端点                     | 方法与用途                                                           |
-| ------------------------ | -------------------------------------------------------------------- |
-| `/sso/authorize`         | `GET`，发起授权。                                                    |
-| `/sso/token`             | `POST`，凭 SSO Secret 用 Code 换取 Token、主体信息与可选的 `state`。 |
-| `/api/iam/sso/user-info` | `GET`，按当前 Client 披露配置读取主体。                              |
-| `/api/iam/sso/authz`     | `GET`，反向代理鉴权与最小用户 Header。                               |
-| `/sso/logout`            | `GET`，退出 IAM 登录及其关联在线访问。                               |
+| 端点                     | 方法与用途                                                               |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `/sso/authorize`         | `GET`，发起授权。                                                        |
+| `/sso/token`             | `POST`，凭 SSO Secret 用 Code 换取 Token、主体信息与可选的 `state`。     |
+| `/sso/token/refresh`     | `POST`，凭 SSO Secret 和 Refresh Token 换取新的 `sid` 与 Refresh Token。 |
+| `/api/iam/sso/user-info` | `GET`，按当前 Client 披露配置读取主体。                                  |
+| `/api/iam/sso/authz`     | `GET`，反向代理鉴权与最小用户 Header。                                   |
+| `/sso/logout`            | `GET`，退出 IAM 登录及其关联在线访问。                                   |
 
 管理员为已启用且未删除的 Client 保存 `callbackEndpoints`、`validRedirectUrls` 和 `subjectClaims`，然后开启 Custom SSO。披露字段须包含 `subjectIdentifier`。通过[管理后台](admin.md#凭据获取与轮换)读取该 Client 的 SSO Secret，仅交付实际调用兑换端点的服务。
 
@@ -56,7 +57,7 @@
 
 需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
 
-Code 仅消费一次，不重放。`UserSession` 期限固定；Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限最小值，不提供 refresh 或滑动续期。新接入不要在 query 中传递 IAM 登录 Token。
+Code 仅消费一次。`UserSession` 期限固定。Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限的最小值。新接入不要在 query 中传递 IAM 登录 Token。
 
 ## 业务后端兑换
 
@@ -91,15 +92,34 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 
 `data.state` 是 IAM 在授权时绑定到 Code 的值。授权省略 `state` 时，响应也省略该字段。应用若用 `state` 关联登录请求，应以 `data.state` 与发起授权前保存的值核对。
 
+Client 启用 `refreshToken.enabled` 后，`POST /sso/token` 的 `data` 还包含 `refreshToken` 和 `refreshTtl`（秒）。由调用兑换端点的业务后端保存 Refresh Token 和 SSO Secret。
+
 `data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
 
 首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换会清除该 Client Code 和来源 IP 的失败记录。
 
 IAM 在消费前检查凭据、应用状态、参数格式与原会话归属。消费后核对 `redirect_uri` 与原落地地址完全一致，并确认原回调仍在当前登记列表内。Code 已消费或消费结果未知时，弃用旧 Code 并重新授权。
 
-识别到 Code 重放时，IAM 只尝试撤销该 Code 签发的 Token。保存或交付 Token 失败时，IAM 尝试删除该枚 Token，仅在补偿结果未知时尝试撤销原 `ClientSession`。
+识别到 Code 重放时，IAM 尝试撤销该 Code 签发的 Token 及其 Refresh Token 族。保存或交付 Token 失败时，IAM 尝试清理此次签发的凭据，仅在补偿结果未知时尝试撤销原 `ClientSession`。
 
 可选响应头 `X-IAM-Code-Consumption` 表示消费结果。`X-IAM-Token-Compensation` 表示 Token 补偿或重放撤销的结果。`X-IAM-Client-Session-Revocation` 表示原应用会话的撤销结果。
+
+## 在线刷新
+
+由业务后端请求同一入口发现的 `tokenRefreshEndpoint`。开启刷新由各 Client 决定，现有 `iam-sso-callback` 插件仍按兑换结果中的 `sid` 和 `ttl` 设置 Cookie。
+
+```http
+POST {IAM_ORIGIN}/sso/token/refresh
+Authorization: Basic {base64(transportClientCode:ssoSecret)}
+Content-Type: application/x-www-form-urlencoded
+
+refresh_token={urlencoded_refresh_token}
+```
+
+- 成功响应的 `data` 包含新的 `sid`、`ttl`、`refreshToken` 和 `refreshTtl`。用这组凭据替换旧值。UserInfo、`authz` 和退出入口只接受相应的会话凭据。
+- 默认 5 秒内可重试同一 Refresh Token 并取回原响应，前提是后继令牌尚未使用。宽限结束后检测到重放时，IAM 返回 `401` 并尝试撤销令牌族与当前 `sid`。遇到明确失效时重新授权。
+- 刷新与 Code 兑换共享 Client Code 和来源 IP 的认证失败限流。认证限流返回 `429`，维护返回 `503`，均带 `Retry-After`。限流及维护检查发生在令牌消费前。
+- 响应带 `Cache-Control: no-store`。刷新失败时可读取 `X-IAM-Refresh-Outcome` 判断消费结果，`X-IAM-Token-Compensation` 和 `X-IAM-Client-Session-Revocation` 分别报告补偿及应用会话撤销状态。
 
 ## APISIX 网关回调
 

@@ -59,6 +59,52 @@ test("SSO API uses numeric defaults when environment overrides are blank", () =>
   });
 });
 
+const refreshDefaults = {
+  refreshAccessTokenTtlSeconds: 900,
+  refreshTokenTtlSeconds: 86_400,
+  refreshTokenGraceWindowMs: 5_000,
+};
+
+test.each([undefined, "", " \t "])("SSO API defaults to online refresh settings for %j", (value) => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS: value,
+    IAM_SSO_API_OIDC_REFRESH_ACCESS_TOKEN_TTL_SECONDS: value,
+    IAM_SSO_API_OIDC_REFRESH_TOKEN_TTL_SECONDS: value,
+    IAM_SSO_API_CUSTOM_SSO_REFRESH_ACCESS_TOKEN_TTL_SECONDS: value,
+    IAM_SSO_API_CUSTOM_SSO_REFRESH_TOKEN_TTL_SECONDS: value,
+    IAM_SSO_API_TOKEN_REFRESH_ENDPOINT: value,
+  });
+
+  expect(env.customSso).toMatchObject(refreshDefaults);
+  expect(env.oidc).toMatchObject(refreshDefaults);
+  expect(env.sso.tokenRefreshEndpoint).toBe("/sso/token/refresh");
+});
+
+test("SSO API configures each protocol's refresh TTLs and accepts a zero grace window", () => {
+  const env = parseSsoApiEnv({
+    ...minimum,
+    IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS: "0",
+    IAM_SSO_API_OIDC_REFRESH_ACCESS_TOKEN_TTL_SECONDS: "100",
+    IAM_SSO_API_OIDC_REFRESH_TOKEN_TTL_SECONDS: "200",
+    IAM_SSO_API_CUSTOM_SSO_REFRESH_ACCESS_TOKEN_TTL_SECONDS: "300",
+    IAM_SSO_API_CUSTOM_SSO_REFRESH_TOKEN_TTL_SECONDS: "400",
+    IAM_SSO_API_TOKEN_REFRESH_ENDPOINT: "/api/sso/token/refresh",
+  });
+
+  expect(env.oidc).toMatchObject({
+    refreshAccessTokenTtlSeconds: 100,
+    refreshTokenTtlSeconds: 200,
+    refreshTokenGraceWindowMs: 0,
+  });
+  expect(env.customSso).toMatchObject({
+    refreshAccessTokenTtlSeconds: 300,
+    refreshTokenTtlSeconds: 400,
+    refreshTokenGraceWindowMs: 0,
+  });
+  expect(env.sso.tokenRefreshEndpoint).toBe("/api/sso/token/refresh");
+});
+
 test("SSO API rejects an unrecognized OIDC cookie security flag", () => {
   expect(() => parseSsoApiEnv({ ...minimum, NODE_ENV: "production", IAM_SSO_API_OIDC_COOKIE_SECURE: "tru" })).toThrow(
     "IAM_SSO_API_OIDC_COOKIE_SECURE",
@@ -70,6 +116,12 @@ test.each([
   ["IAM_SSO_API_OIDC_TOKEN_TTL_SECONDS", "1.0"],
   ["IAM_SSO_API_AUTH_CODE_TTL_SECONDS", "60s"],
   ["IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS", "0"],
+  ["IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS", "-1"],
+  ["IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS", "60001"],
+  ["IAM_SSO_API_OIDC_REFRESH_ACCESS_TOKEN_TTL_SECONDS", "0"],
+  ["IAM_SSO_API_OIDC_REFRESH_TOKEN_TTL_SECONDS", "1.5"],
+  ["IAM_SSO_API_CUSTOM_SSO_REFRESH_ACCESS_TOKEN_TTL_SECONDS", "1s"],
+  ["IAM_SSO_API_CUSTOM_SSO_REFRESH_TOKEN_TTL_SECONDS", "0"],
 ])("SSO API rejects %s=%s", (key, value) => {
   expect(() => parseSsoApiEnv({ ...minimum, [key]: value })).toThrow(key);
 });
@@ -134,11 +186,13 @@ test("SSO API trims JWK values before handing them to the signing-key owner", ()
 test.each([
   "IAM_SSO_API_LOGIN_ENDPOINT",
   "IAM_SSO_API_AUTHORIZATION_ENDPOINT",
+  "IAM_SSO_API_TOKEN_REFRESH_ENDPOINT",
   "IAM_SSO_API_LOGOUT_ENDPOINT",
   "IAM_SSO_API_THIRDPARTY_OA_ENDPOINT",
 ])("SSO API requires safe root-relative navigation for %s", (key) => {
   for (const value of [
     "//example.com",
+    "https://example.com/refresh",
     "/sso/my login",
     " /sso/authorize",
     "/sso/authorize ",

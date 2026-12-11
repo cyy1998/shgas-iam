@@ -39,12 +39,16 @@ test.each(["production", "development"])("SSO API protocol route surface in %s",
     }
     const discovery = await request("/oidc/.well-known/openid-configuration");
     expect(discovery.status).toBe(200);
-    expect(await discovery.json()).toMatchObject({ issuer: `${origin}/oidc` });
+    expect(await discovery.json()).toMatchObject({
+      issuer: `${origin}/oidc`,
+      grant_types_supported: ["authorization_code", "refresh_token"],
+    });
     const configuration = await request("/sso/.well-known/authentication-configuration");
     expect(configuration.status).toBe(200);
     expect(await configuration.json()).toMatchObject({
       data: {
         authorizationEndpoint: `${origin}/sso/authorize`,
+        tokenRefreshEndpoint: `${origin}/sso/token/refresh`,
         logoutEndpoint: `${origin}/sso/logout`,
         thirdPartyOAEndpoint: `${origin}/sso/thirdparty/oa`,
       },
@@ -61,6 +65,7 @@ test.each(["production", "development"])("SSO API protocol route surface in %s",
       openapi: "3.1.0",
       paths: {
         "/sso/token": { post: expect.any(Object) },
+        "/sso/token/refresh": { post: expect.any(Object) },
         "/sso/authz": { get: expect.any(Object) },
         "/sso/user-info": { get: expect.any(Object) },
       },
