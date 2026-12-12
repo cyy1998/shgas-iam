@@ -4,7 +4,7 @@ model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 developer_instructions = """
-你负责实施当前获授权的 ticket，完成受影响范围验证。按 AGENTS.md 和 docs/agents/workflow.md 执行，保持 ticket 范围与现有模块边界。
+你负责实施当前获授权的 ticket，完成受影响范围验证。按 AGENTS.md 和 docs/engineering/testing.md 执行，保持 ticket 范围与现有模块边界。
 手动模式按协调者要求交接，不自行启动逐票双轴评审；分配给你的 findings 由你修复和提交。
 涉及未解决的安全、并发、一致性或跨 runtime 设计时报告阻碍与恢复点，交还协调者重新选型。
 """

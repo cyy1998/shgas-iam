@@ -29,11 +29,13 @@ apps/iam-backend/src/platform/db/schema/
 
 ```typescript
 import type { DbClient } from "@backend/platform/db"; // 由调用方注入连接或事务
-import { users } from "@backend/platform/db/schema"; // Schema 定义
+import { users } from "@backend/platform/db/schema/public"; // Schema 定义
 import { createInsertSchema, createSelectSchema } from "drizzle-orm/zod";
 ```
 
 不要再从 `drizzle-zod` 导入 validator helper；v1 RC 使用 `drizzle-orm/zod`。
+
+`@backend/platform/db/schema` 与 `@backend/platform/db/schema/core` 会重导出 `roleAssignments`，受 `scripts/architecture-guard.ts`（`role-resolution-owner`）限制，仅限 `platform/db/relations/**` 等内部聚合入口使用（`role-assignments` 专用入口仅限 Role Assignment schema owner）；常规消费方必须从 `@backend/platform/db/schema/public` 导入。
 
 ### 命名约定
 
@@ -81,7 +83,7 @@ export const users = adminSchema.table("users", {
 
 ```typescript
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
-import { systemUsers } from "@backend/platform/db/schema";
+import { systemUsers } from "@backend/platform/db/schema/public";
 
 export const selectSystemUserSchema = createSelectSchema(systemUsers);
 export const insertSystemUserSchema = createInsertSchema(systemUsers).omit({
@@ -169,8 +171,8 @@ for (const item of items) {
 1. 在 `apps/iam-backend/src/platform/db/schema/<domain>/` 下创建文件
 2. 使用 `snakeCase.table` 定义表结构（继承 baseColumns）
 3. 创建 selectSchema、insertSchema、updateSchema
-4. 同步维护领域导出与 `apps/iam-backend/src/platform/db/schema/index.ts` 的顶层导出
-5. 如有关系，新增 `apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts` 并在 relations index 注册
+4. 同步维护领域导出、`apps/iam-backend/src/platform/db/schema/index.ts` 的顶层导出，以及面向常规消费方的 `apps/iam-backend/src/platform/db/schema/public.ts` 公开导出（`core/` 新增普通表与 Zod schema 须显式补入 `public.ts`，`log/` 已由 `export * from "./log"` 覆盖；受限表如 `roleAssignments` 仅公开 Zod schema、不向普通消费方导出表定义）
+5. 如有关系，新增 `apps/iam-backend/src/platform/db/relations/{core,log}/<feature>.ts`，并在 `apps/iam-backend/src/platform/db/relations/{core,log}/index.ts` 中注册（`relations/index.ts` 已 spread 两个分组入口）
 6. 运行 `pnpm --filter @iam/backend db:push`（开发环境）
 
 ### 修改现有表
@@ -202,6 +204,6 @@ pnpm --filter @iam/backend db:migrate  # 执行迁移
 - 不要修改已执行的迁移文件和 `meta/` 文件夹；未执行的迁移文件可以修改或删除后重新生成
 - 使用枚举时确保 TS 枚举和 DB 枚举保持同步
 - 外键选择：物理外键（需级联）vs 逻辑外键（应用层维护）
-- 索引设计：不确定时先询问，避免过度设计
+- 索引设计：结合真实查询模式与写放大权衡，避免推测性索引；高成本索引变更在 PR 中说明取舍
 - JSONB、数组、timestamp、bytea 等列在升级 rc.1 后需要做重点烟测
 - 只有在关键查询验证通过后，才考虑在 `drizzle()` 初始化中开启 `jit: true`

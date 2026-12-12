@@ -8,7 +8,7 @@ argument-hint: 关系定义/查询写法/迁移指导
 
 ## 版本信息
 
-- **当前版本**: `drizzle-orm@1.0.0-rc.2`
+- **当前版本**: `drizzle-orm@1.0.0-rc.6`
 - **官方文档**: v1 RC 以 Relations v2 / RQB v2 为主线
 - **关键变化**: Relations 定义方式、对象式查询 API、多对多 `through()`、schema 层 casing、opt-in JIT mappers
 
@@ -75,7 +75,7 @@ export const users = adminSchema.table("users", {
 ```typescript
 // apps/iam-backend/src/platform/db/relations/index.ts
 import { defineRelations } from "drizzle-orm";
-import * as schema from "@backend/platform/db/schema";
+import * as schema from "../schema";
 
 export const relations = defineRelations(schema, (r) => ({
   users: {
@@ -92,50 +92,84 @@ export const relations = defineRelations(schema, (r) => ({
 
 ### 本项目的分片模式
 
-本项目使用 `defineRelations` + 按文件拆分函数 + spread 注册：
+本项目按 `relations/{core,log}/<feature>.ts` 拆分关系函数，使用 `relations/types.ts` 导出的 `RelationsHelper` 与 `RelationsConfig`（`satisfies RelationsConfig`），先在 `relations/core/index.ts` 或 `relations/log/index.ts` 注册，再由 `relations/index.ts` 汇总 spread 到 `defineRelations`：
+
+```typescript
+// apps/iam-backend/src/platform/db/relations/types.ts
+import type { ExtractTablesFromSchema, RelationsBuilder, RelationsBuilderConfig } from "drizzle-orm";
+import type * as schema from "../schema";
+
+export type Schema = ExtractTablesFromSchema<typeof schema>;
+export type RelationsConfig = RelationsBuilderConfig<Schema>;
+export type RelationsHelper = RelationsBuilder<Schema>;
+```
 
 ```typescript
 // apps/iam-backend/src/platform/db/relations/index.ts
 import { defineRelations } from "drizzle-orm";
-import * as schema from "@backend/platform/db/schema";
-import { userRolesRelations } from "./admin/user-roles";
+import * as schema from "../schema";
+import { coreRelations } from "./core";
+import { logRelations } from "./log";
 
 export const relations = defineRelations(schema, (r) => ({
-  ...userRolesRelations(r),
+  ...coreRelations(r),
+  ...logRelations(r),
 }));
 ```
 
 ```typescript
-// apps/iam-backend/src/platform/db/relations/admin/user-roles.ts
-import type { ExtractTablesFromSchema, RelationsBuilder } from "drizzle-orm";
-import type * as schema from "@backend/platform/db/schema";
-import { Status } from "@backend/platform/db/schema";
+// apps/iam-backend/src/platform/db/relations/core/index.ts
+import type { RelationsConfig, RelationsHelper } from "../types";
+import { usersRelations } from "./users";
+// ...其他 core 关系模块
 
-type Schema = ExtractTablesFromSchema<typeof schema>;
+export function coreRelations(r: RelationsHelper) {
+  return {
+    // ...
+    ...usersRelations(r),
+  } satisfies RelationsConfig;
+}
+```
 
-export const userRolesRelations = (r: RelationsBuilder<Schema>) => ({
-  systemUsers: {
-    roles: r.many.systemRoles({
-      from: r.systemUsers.id.through(r.systemUserRoles.userId),
-      to: r.systemRoles.id.through(r.systemUserRoles.roleId),
-    }),
-    enabledRoles: r.many.systemRoles({
-      from: r.systemUsers.id.through(r.systemUserRoles.userId),
-      to: r.systemRoles.id.through(r.systemUserRoles.roleId),
-      where: { status: Status.ENABLED },
-    }),
-  },
-  systemRoles: {
-    users: r.many.systemUsers(),
-  },
-});
+```typescript
+// apps/iam-backend/src/platform/db/relations/core/users.ts
+import type { RelationsConfig, RelationsHelper } from "../types";
+
+export function usersRelations(r: RelationsHelper) {
+  return {
+    users: {
+      employments: r.many.employments({
+        from: r.users.id,
+        to: r.employments.userId,
+      }),
+      document: r.one.userDocuments({
+        from: r.users.id,
+        to: r.userDocuments.userId,
+      }),
+      rebuildState: r.one.userDocumentRebuildStates({
+        from: r.users.id,
+        to: r.userDocumentRebuildStates.userId,
+      }),
+      delegationTo: r.many.clientDelegations({
+        from: r.users.id,
+        to: r.clientDelegations.delegatorUserId,
+        alias: "delegationTo",
+      }),
+      delegationFrom: r.many.clientDelegations({
+        from: r.users.id,
+        to: r.clientDelegations.delegateeUserId,
+        alias: "delegationFrom",
+      }),
+    },
+  } satisfies RelationsConfig;
+}
 ```
 
 **关键模式**：
-- 类型使用 `ExtractTablesFromSchema<typeof schema>` + `RelationsBuilder<Schema>`
-- 返回对象直接 spread 到 `defineRelations` 中
-- 按 `apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts` 组织文件
-- 同一表的关系分散在多个 part 时，spread 会覆盖同名 key；必要时在 `index.ts` 手动合并同一表对象
+- `relations/types.ts` 集中导出 `Schema`、`RelationsConfig` 与 `RelationsHelper`；各关系文件从 `../types` 导入并用 `satisfies RelationsConfig` 校验返回对象
+- 按 `apps/iam-backend/src/platform/db/relations/{core,log}/<feature>.ts` 组织文件，在 `relations/core/index.ts` 或 `relations/log/index.ts` 中 spread 注册，`relations/index.ts` 已负责 spread 两个分组
+- `platform/db/relations/` 内部文件（如 `relations/index.ts`、`relations/types.ts`）通过相对路径 `../schema` 引用聚合 schema；查询层代码必须从 `@backend/platform/db/schema/public` 导入表定义（`@backend/platform/db/schema` 受 `scripts/architecture-guard.ts` 限制）
+- 同一表的关系分散在多个文件时，spread 会覆盖同名 key；必要时在对应分组的 `index.ts` 手动合并同一表对象
 
 ### 一对一 / 一对多
 
@@ -341,7 +375,7 @@ db.query.posts.findMany({
 
 ```typescript
 import { eq } from "drizzle-orm";
-import { posts } from "@backend/platform/db/schema";
+import { posts } from "@backend/platform/db/schema/public";
 
 db.query.users.findMany({
   with: { posts: true },
@@ -408,31 +442,30 @@ const response = await db.query.users.findMany({
 
 ## 新增 Relations 文件步骤
 
-1. 创建 `apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts`
-2. 定义类型化函数，返回关系对象
-3. 在 `apps/iam-backend/src/platform/db/relations/index.ts` 中 spread 注册
+1. 创建 `apps/iam-backend/src/platform/db/relations/{core,log}/<feature>.ts`
+2. 从 `../types` 导入 `RelationsConfig` 与 `RelationsHelper`，定义返回 `satisfies RelationsConfig` 的函数
+3. 在 `apps/iam-backend/src/platform/db/relations/{core,log}/index.ts` 中 spread 注册（`relations/index.ts` 已 spread `coreRelations(r)` 与 `logRelations(r)`）
 
 ```typescript
-// apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts
-import type { ExtractTablesFromSchema, RelationsBuilder } from "drizzle-orm";
-import type * as schema from "@backend/platform/db/schema";
+// apps/iam-backend/src/platform/db/relations/core/<feature>.ts
+import type { RelationsConfig, RelationsHelper } from "../types";
 
-type Schema = ExtractTablesFromSchema<typeof schema>;
-
-export const featureRelations = (r: RelationsBuilder<Schema>) => ({
-  parentTable: {
-    children: r.many.childTable({
-      from: r.parentTable.id,
-      to: r.childTable.parentTableId,
-    }),
-  },
-  childTable: {
-    parent: r.one.parentTable({
-      from: r.childTable.parentTableId,
-      to: r.parentTable.id,
-    }),
-  },
-});
+export function featureRelations(r: RelationsHelper) {
+  return {
+    parentTable: {
+      children: r.many.childTable({
+        from: r.parentTable.id,
+        to: r.childTable.parentTableId,
+      }),
+    },
+    childTable: {
+      parent: r.one.parentTable({
+        from: r.childTable.parentTableId,
+        to: r.parentTable.id,
+      }),
+    },
+  } satisfies RelationsConfig;
+}
 ```
 
 ## 从旧版迁移速查

@@ -243,26 +243,25 @@ status: myStatusEnum().default(MyStatus.ACTIVE).notNull()
 ### 一对多关系
 
 ```typescript
-// apps/iam-backend/src/platform/db/relations/{tier}/{feature}.ts
-import type { ExtractTablesFromSchema, RelationsBuilder } from "drizzle-orm";
-import type * as schema from "@backend/platform/db/schema";
+// apps/iam-backend/src/platform/db/relations/core/<feature>.ts
+import type { RelationsConfig, RelationsHelper } from "../types";
 
-type Schema = ExtractTablesFromSchema<typeof schema>;
-
-export const categoryRelations = (r: RelationsBuilder<Schema>) => ({
-  categories: {
-    products: r.many.products({
-      from: r.categories.id,
-      to: r.products.categoryId,
-    }),
-  },
-  products: {
-    category: r.one.categories({
-      from: r.products.categoryId,
-      to: r.categories.id,
-    }),
-  },
-});
+export function categoryRelations(r: RelationsHelper) {
+  return {
+    categories: {
+      products: r.many.products({
+        from: r.categories.id,
+        to: r.products.categoryId,
+      }),
+    },
+    products: {
+      category: r.one.categories({
+        from: r.products.categoryId,
+        to: r.categories.id,
+      }),
+    },
+  } satisfies RelationsConfig;
+}
 ```
 
 ### 多对多关系（关联表 + through）
@@ -278,17 +277,19 @@ export const userRoles = pgTable("user_roles", {
 ]);
 
 // Relations: 使用 through 直接定义多对多
-export const userRolesRelations = (r: RelationsBuilder<Schema>) => ({
-  users: {
-    roles: r.many.roles({
-      from: r.users.id.through(r.userRoles.userId),
-      to: r.roles.id.through(r.userRoles.roleId),
-    }),
-  },
-  roles: {
-    users: r.many.users(),
-  },
-});
+export function userRolesRelations(r: RelationsHelper) {
+  return {
+    users: {
+      roles: r.many.roles({
+        from: r.users.id.through(r.userRoles.userId),
+        to: r.roles.id.through(r.userRoles.roleId),
+      }),
+    },
+    roles: {
+      users: r.many.users(),
+    },
+  } satisfies RelationsConfig;
+}
 ```
 
 ## JSONB 使用规范

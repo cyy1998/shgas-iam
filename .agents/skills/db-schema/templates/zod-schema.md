@@ -10,7 +10,7 @@
 ```typescript
 // {feature}.schema.ts
 import { z } from "zod";
-import { insert{Feature}sSchema, select{Feature}sSchema } from "@backend/platform/db/schema";
+import { insert{Feature}sSchema, select{Feature}sSchema } from "@backend/platform/db/schema/public";
 import { Status } from "@/lib/enums";
 
 /** 基础字段（共享，避免 Create/Patch 重复定义） */

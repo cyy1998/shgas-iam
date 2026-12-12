@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet vertical slices, each declaring the tickets that **block** it.
 
-Use the GitHub tracker and label conventions in [AGENTS.md](../../../AGENTS.md). Follow `../shgas-afk/docs/workflow/issues-and-afk.md` for issue and AFK operations.
+Use the GitHub tracker and label conventions in [AGENTS.md](../../../AGENTS.md). Follow `../shgas-afk/docs/workflow/issues-and-afk.md` for issue and AFK operations. When that sibling repo is absent in a worktree or sandbox, read [issues-and-afk.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/issues-and-afk.md) or run `gh api repos/cyy1998/shgas-afk/contents/docs/workflow/issues-and-afk.md --jq '.content | @base64d'`.
 
 ## Process
 
@@ -37,7 +37,7 @@ Break the work into **tracer bullet** tickets.
 
 Give each ticket its **blocking edges**: the other tickets that must complete before it can start. A ticket with no blockers can start immediately.
 
-**Wide refactors are the exception to vertical slicing.** A **wide refactor** is one mechanical change (rename a column, retype a shared symbol) whose **blast radius** fans across the whole codebase, so a single edit breaks thousands of call sites at once and no vertical slice can land green. Don't force it into a tracer bullet; sequence it as **expand–contract**. First expand: add the new form beside the old so nothing breaks. Then migrate the call sites over in batches sized by blast radius (per package, per directory), each batch its own ticket blocked by the expand, keeping CI green batch to batch because the old form still exists. Finally contract: delete the old form once no caller remains, in a ticket blocked by every migrate batch. When even the batches can't stay green alone, keep the sequence but let them share an integration branch that all block a final integrate-and-verify ticket; green is promised only there.
+**Wide refactors are the exception to vertical slicing.** Reserve **expand-contract** strictly for truly multi-ticket wide refactors where one mechanical change (rename a column, retype a shared symbol) fans across the codebase so a single edit cannot land green. Don't force that refactor into a tracer bullet; sequence it as **expand-contract**. First expand: add the new form beside the old so nothing breaks. Then migrate the call sites over in batches sized by blast radius (per package, per directory), each batch its own ticket blocked by the expand, keeping CI green batch to batch because the old form still exists. Finally contract: delete the old form once no caller remains, in a ticket blocked by every migrate batch. When even the batches can't stay green alone, keep the sequence but let them share an integration branch that all block a final integrate-and-verify ticket; green is promised only there. For internal API reshapes that fit in one PR or wave with no external consumers, migrate all callers and delete the legacy API in one wave per [principles.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/principles.md) instead of leaving compatibility shims.
 
 ### 4. Quiz the user
 
