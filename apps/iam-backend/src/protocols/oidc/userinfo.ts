@@ -45,8 +45,7 @@ export function createOidcUserInfo(options: {
             allowOrigin?.();
           }
           const claims: OptionalSubjectClaim[] = [];
-          const granted = new Set(token.scope.split(" ").filter(Boolean));
-          const scopes = new Set(config.allowedScopes.filter((scope) => granted.has(scope)));
+          const scopes = new Set(token.scope.split(" ").filter(Boolean));
           const hasProfile = scopes.has(OidcScope.Profile);
           if (hasProfile) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
           if (scopes.has(OidcScope.Phone)) claims.push(SubjectClaim.ProfilePhone);

@@ -1,21 +1,17 @@
-import {
-  createFixedWindowCounter,
-  hashFixedWindowKeyParts,
-  parseFixedWindowCounterConfig,
-} from "@backend/platform/runtime/redis/fixed-window-counter";
+import { createClientAuthFailureLimiter } from "@backend/platform/runtime/redis/client-auth-rate-limit";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
 
-/** The first failed Secret authentication starts a fixed window for this Client and IP. */
 export function createOidcClientAuthRateLimiter(options: {
   redis: OidcStateRedis;
   namespace: string;
   limit?: number;
   windowSeconds?: number;
 }) {
-  const { namespace, limit, windowSeconds } = parseFixedWindowCounterConfig(options);
-  const counter = createFixedWindowCounter(
-    {
+  return createClientAuthFailureLimiter({
+    ...options,
+    keyPrefix: "client-auth-failures",
+    redis: {
       async eval(...args) {
         try {
           return await options.redis.eval(...args);
@@ -24,15 +20,5 @@ export function createOidcClientAuthRateLimiter(options: {
         }
       },
     },
-    { limit, windowSeconds },
-  );
-  function key(clientId: string, ip: string) {
-    const identity = hashFixedWindowKeyParts(clientId, ip);
-    return `${namespace}:client-auth-failures:${identity}`;
-  }
-  return {
-    isBlocked: (clientId: string, ip: string) => counter.isAtLimit(key(clientId, ip)),
-    recordFailure: (clientId: string, ip: string) => counter.increment(key(clientId, ip)),
-    clear: (clientId: string, ip: string) => counter.clear(key(clientId, ip)),
-  };
+  });
 }

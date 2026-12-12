@@ -66,12 +66,20 @@ test("an unauthorized root enters interactive login and clears the stale Cookie"
 });
 
 test.each([
+  ["response_type", "", "invalid_request"],
   ["response_type", "token", "unsupported_response_type"],
   ["response_mode", "json", "unsupported_response_mode"],
   ["scope", "profile", "invalid_scope"],
   ["code_challenge_method", "plain", "invalid_request"],
   ["code_challenge", "short", "invalid_request"],
+  ["code_challenge", "a".repeat(44), "invalid_request"],
+  ["code_challenge", `${"a".repeat(42)}~`, "invalid_request"],
+  ["nonce", "", "invalid_request"],
+  ["nonce", " ", "invalid_request"],
+  ["nonce", "nonce\u0000", "invalid_request"],
   ["prompt", "none login", "invalid_request"],
+  ["prompt", "none extension", "invalid_request"],
+  ["prompt", "none none", "invalid_request"],
   ["request_uri", "https://rp.example/request", "request_uri_not_supported"],
 ])("rejects %s=%s with a protocol error and no saved continuation", async (parameter, value, errorCode) => {
   const f = fixture();
@@ -133,14 +141,50 @@ test.each([0, 1, Number.MAX_SAFE_INTEGER])("saves max_age %s when state is omitt
   expect(f.writes[0]).not.toHaveProperty("authorization.state");
 });
 
-test.each(["duplicate", "unregistered redirect"])("rejects %s without a redirect response", async (variant) => {
+test.each(["client_id", "redirect_uri", "unregistered redirect"])(
+  "rejects an ambiguous or unregistered destination (%s) without a redirect response",
+  async (variant) => {
+    const f = fixture();
+    const parameters = authorizationParameters("rp");
+    if (variant === "unregistered redirect") parameters.set("redirect_uri", `${redirectUri}?added=1`);
+    else parameters.append(variant, "duplicate");
+    const rejection = await captureRejection(f.authorize(parameters));
+    expect(rejection).toBeInstanceOf(OidcProtocolError);
+    expect(rejection).toMatchObject({ errorCode: "invalid_request", response: undefined });
+    expect(f.writes).toEqual([]);
+  },
+);
+
+test("redirects to the registered URI when response_type is absent", async () => {
   const f = fixture();
   const parameters = authorizationParameters("rp");
-  if (variant === "duplicate") parameters.append("state", "second");
-  else parameters.set("redirect_uri", `${redirectUri}?added=1`);
+  parameters.delete("response_type");
+  expect(await captureRejection(f.authorize(parameters))).toMatchObject({
+    errorCode: "invalid_request",
+    response: { redirectUri, parameters: { state: "original-state" } },
+  });
+  expect(f.writes).toEqual([]);
+});
+
+test.each([
+  ["state", "fragment", undefined],
+  ["response_mode", "query", "original-state"],
+  ["scope", "fragment", "original-state"],
+] as const)("redirects duplicate %s only after validating the callback", async (key, mode, state) => {
+  const f = fixture();
+  const parameters = authorizationParameters("rp");
+  parameters.set("response_mode", "fragment");
+  parameters.append(key, "second");
   const rejection = await captureRejection(f.authorize(parameters));
-  expect(rejection).toBeInstanceOf(OidcProtocolError);
-  expect(rejection).toMatchObject({ errorCode: "invalid_request", response: undefined });
+  expect(rejection).toMatchObject({
+    errorCode: "invalid_request",
+    response: {
+      redirectUri,
+      responseMode: mode,
+      parameters: { iss: issuer, error: "invalid_request", ...(state === undefined ? {} : { state }) },
+    },
+  });
+  if (state === undefined) expect(rejection).not.toHaveProperty("response.parameters.state");
   expect(f.writes).toEqual([]);
 });
 

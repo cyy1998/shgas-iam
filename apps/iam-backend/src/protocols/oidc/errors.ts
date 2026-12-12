@@ -7,17 +7,18 @@ export class OidcProtocolError extends Error {
   constructor(
     readonly errorCode: string,
     readonly description: string,
-    readonly status: 400 | 401 | 429 | 503 = 400,
+    readonly status: 400 | 401 | 403 | 429 | 503 = 400,
     readonly response?: OidcAuthorizationResponse,
     readonly clearGlobalSessionCookie = false,
     readonly reason?: OidcProtocolErrorReason,
+    readonly retryAfterSeconds?: number,
   ) {
     super(description);
     this.name = "OidcProtocolError";
   }
 }
 
-export type OidcCodeConsumption = "not_attempted" | "consumed" | "missing" | "unknown";
+export type OidcCodeConsumption = "not_attempted" | "consumed" | "missing" | "corrupt" | "unknown";
 type TokenRevocationStatus = "removed" | "missing" | "unknown";
 export type OidcFamilyRevocationStatus = "removed" | "revoked" | "family_revoked" | "missing" | "expired" | "unknown";
 

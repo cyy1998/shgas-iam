@@ -104,6 +104,38 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     expect((await use(f)).status).toBe(401);
   });
 
+  it.each(["127.0.0.1", "[::1]"])(
+    "requires exact post_logout_redirect_uri matching for Public loopback %s",
+    async (host) => {
+      const registered = `http://${host}/signed-out?kept=yes`;
+      const f = await setup(registered);
+      const unregisteredPort = await begin(
+        f,
+        f.logoutParameters({ post_logout_redirect_uri: `http://${host}:49213/signed-out?kept=yes` }),
+      );
+      expect(unregisteredPort.response.status).toBe(400);
+      expect(JSON.parse(unregisteredPort.html)).toMatchObject({ error: "invalid_request" });
+      const exact = await begin(f, f.logoutParameters({ post_logout_redirect_uri: registered }));
+      expect(exact.response.status).toBe(200);
+      const response = await confirm(f, exact.xsrf);
+      expect(response.status).toBe(303);
+      const target = new URL(registered);
+      target.searchParams.set("state", logoutState);
+      expect(response.headers.get("Location")).toBe(target.href);
+    },
+  );
+
+  it("rejects an explicitly empty logout hint even when client_id matches", async () => {
+    const f = await setup();
+    const start = await begin(f, f.logoutParameters({ id_token_hint: "" }));
+    expect(start.response.status).toBe(400);
+    expect(JSON.parse(start.html)).toMatchObject({
+      error: "invalid_request",
+      error_description: "Invalid id_token_hint",
+    });
+    expect(await rootStatus(f)).toBe("resolved");
+  });
+
   it.each([false, true])("keeps default logout navigation relative when confirmed=%s", async (yes) => {
     const f = await setup();
     const start = await begin(f, new URLSearchParams());

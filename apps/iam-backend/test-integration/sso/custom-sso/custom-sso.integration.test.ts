@@ -114,6 +114,8 @@ test("Custom SSO rejects malformed PKCE and reauthentication parameters before r
       { code_challenge_method: "S256" },
       { code_challenge: pkceChallenge, code_challenge_method: "plain" },
       { code_challenge: "short", code_challenge_method: "S256" },
+      { code_challenge: "x".repeat(44), code_challenge_method: "S256" },
+      { code_challenge: `${"x".repeat(42)}~`, code_challenge_method: "S256" },
       { prompt: "" },
       { prompt: "none login" },
       { prompt: "consent" },

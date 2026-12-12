@@ -1,7 +1,7 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { isValidPkceChallenge } from "@backend/platform/runtime/pkce";
+import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
@@ -48,6 +48,11 @@ function invalid(description: string): never {
   throw new OidcProtocolError("invalid_request", description);
 }
 
+function isNonBlankProtocolValue(value: string): boolean {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters from the request.
+  return value.trim().length > 0 && !/[\x00-\x1F\x7F]/u.test(value);
+}
+
 function callbackParameters(issuer: string, state: string | undefined) {
   return { iss: issuer, ...(state === undefined ? {} : { state }) };
 }
@@ -81,8 +86,6 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
       async function accept(parameters: URLSearchParams) {
         // Only known parameters participate. Disabled claims/resource and arbitrary extensions stay ignored.
         const known = [
-          "client_id",
-          "redirect_uri",
           "response_type",
           "response_mode",
           "scope",
@@ -97,24 +100,26 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           "request_uri",
           "registration",
         ];
-        for (const key of known) {
-          if (parameters.getAll(key).length > 1) invalid(`Duplicate parameter: ${key}`);
+        const isDuplicate = (key: string) => parameters.getAll(key).length > 1;
+        for (const key of ["client_id", "redirect_uri"]) {
+          if (isDuplicate(key)) invalid(`Duplicate parameter: ${key}`);
         }
         const clientId = parameters.get("client_id");
         if (!clientId || !ClientCodeSchema.safeParse(clientId).success) invalid("client_id is required");
         const observedClient = await client(clientId);
         const config = observedClient.ssoConfig;
-        const redirectUri = parameters.get("redirect_uri");
+        const redirectUri = parameters.get("redirect_uri") ?? "";
         if (!redirectUri || !matchesRegisteredOidcRedirectUri(config, redirectUri))
           invalid("redirect_uri must match a registered URI");
-        const responseMode = OidcResponseModeSchema.safeParse(parameters.get("response_mode") ?? "query");
+        const responseMode = OidcResponseModeSchema.safeParse(
+          isDuplicate("response_mode") ? "query" : (parameters.get("response_mode") ?? "query"),
+        );
         const rawState = parameters.get("state");
         const stateValue =
-          // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters from the request.
-          rawState !== null && rawState.trim().length > 0 && !/[\x00-\x1F\x7F]/u.test(rawState) ? rawState : undefined;
+          rawState !== null && !isDuplicate("state") && isNonBlankProtocolValue(rawState) ? rawState : undefined;
         function reject(error: string, description: string): never {
           throw new OidcProtocolError(error, description, 400, {
-            redirectUri: redirectUri!,
+            redirectUri,
             responseMode: responseMode.success ? responseMode.data : "query",
             parameters: {
               ...callbackParameters(issuer, stateValue),
@@ -123,14 +128,18 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
             },
           });
         }
+        for (const key of known) {
+          if (isDuplicate(key)) reject("invalid_request", `Duplicate parameter: ${key}`);
+        }
         if (rawState !== null && stateValue === undefined)
           reject("invalid_request", "state must be non-blank and contain no control characters");
         if (!responseMode.success) reject("unsupported_response_mode", "Unsupported response_mode");
         for (const key of ["request", "request_uri", "registration"]) {
           if (parameters.has(key)) reject(`${key}_not_supported`, `${key} is not supported`);
         }
-        if (parameters.get("response_type") !== "code")
-          reject("unsupported_response_type", "Only response_type=code is supported");
+        const responseType = parameters.get("response_type");
+        if (!responseType) reject("invalid_request", "response_type is required");
+        if (responseType !== "code") reject("unsupported_response_type", "Only response_type=code is supported");
         const requestedScopes = [...new Set((parameters.get("scope") ?? "").split(" ").filter(Boolean))];
         if (!requestedScopes.includes("openid")) reject("invalid_scope", "Requested scope must include openid");
         const allowedScopes = new Set<string>(config.allowedScopes);
@@ -139,15 +148,16 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         const challenge = parameters.get("code_challenge");
         const challengeMethod = parameters.get("code_challenge_method");
         const usePkce = isClientSsoPkceRequired(config) || challenge !== null || challengeMethod !== null;
-        if (usePkce && (challenge === null || challengeMethod !== "S256" || !isValidPkceChallenge(challenge))) {
+        if (usePkce && (challenge === null || challengeMethod !== "S256" || !isValidPkceS256Challenge(challenge))) {
           reject("invalid_request", "S256 PKCE is required");
         }
-        const prompts = [...new Set((parameters.get("prompt") ?? "").split(" "))].filter(
-          (prompt) => prompt === "none" || prompt === "login" || prompt === "consent" || prompt === "select_account",
-        );
-        if (prompts.includes("none") && prompts.length > 1) {
+        const rawPrompts = (parameters.get("prompt") ?? "").split(" ").filter(Boolean);
+        if (rawPrompts.includes("none") && rawPrompts.length > 1) {
           reject("invalid_request", "Unsupported prompt combination");
         }
+        const prompts = [...new Set(rawPrompts)].filter(
+          (prompt) => prompt === "none" || prompt === "login" || prompt === "consent" || prompt === "select_account",
+        );
         if (prompts.includes("consent")) reject("consent_required", "Interactive consent is not supported");
         if (prompts.includes("select_account"))
           reject("account_selection_required", "Account selection is not supported");
@@ -155,6 +165,9 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
         const maxAge = rawMaxAge === null ? undefined : Number(rawMaxAge);
         if (rawMaxAge !== null && (!/^(?:0|[1-9]\d*)$/u.test(rawMaxAge) || !Number.isSafeInteger(maxAge)))
           reject("invalid_request", "max_age must be a non-negative integer");
+        const nonce = parameters.get("nonce");
+        if (nonce !== null && !isNonBlankProtocolValue(nonce))
+          reject("invalid_request", "nonce must be non-blank and contain no control characters");
         const rawHint = parameters.get("id_token_hint");
         let hintedSubject: string | undefined;
         if (rawHint !== null) {
@@ -175,7 +188,7 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
           responseMode: responseMode.data,
           ...(challenge === null ? {} : { codeChallenge: challenge, codeChallengeMethod: "S256" }),
           prompt: prompts.join(" "),
-          ...(parameters.has("nonce") ? { nonce: parameters.get("nonce")! } : {}),
+          ...(nonce === null ? {} : { nonce }),
           ...(maxAge === undefined ? {} : { maxAge }),
         };
         return { accepted, observedClient, hintedSubject };

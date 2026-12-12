@@ -32,7 +32,7 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 - **入口隔离**。多入口部署通过独立配置的 SSO API 实例提供各自的 OIDC issuer。接入方须固定入口。OA 与微信可信登录的源应用和目标应用可不同。
 - **协议重认证**。OIDC 与 Custom SSO 在 `prompt=login` 或 `max_age` 要求更新认证时展示登录表单。OIDC 的 `id_token_hint` 与当前主体不一致时也要求登录。静默请求 `prompt=none` 需要登录时返回 `login_required`，Custom SSO 将错误直接送达 `redirectUrl`。会话更新规则见[登录与应用会话](login-and-session.md#登录与应用会话)。
 - **一次消费与失败补偿**。OIDC 和 Custom SSO 的 Code 均只消费一次。重放时 IAM 尝试撤销该 Code 签发的 Token 及其 Refresh Token 族。只有兑换失败后 Token 补偿结果未知时，IAM 才尝试撤销原 `ClientSession`。Code 已消费或结果未知时，返回应用重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
-- **Custom SSO 回调与兑换**。IAM 从 Client 的 `callbackEndpoints` 选择并绑定回调地址。应用后端或 APISIX 的 `iam-sso-callback` 插件接收 Code，再使用 SSO Secret 调用 `POST /sso/token`。网关插件把会话 Cookie 写入回调所在域。
+- **Custom SSO 回调与兑换**。IAM 从 Client 的 `callbackEndpoints` 选择并绑定回调地址。应用后端或 APISIX 的 `iam-sso-callback` 插件接收 Code，再使用 SSO Secret 调用 `POST /sso/token`。网关插件把会话 Cookie 写入回调所在域，并支持按需发布 `mode: login`（S256 PKCE）和 `mode: refresh`（在线刷新）路由。
 - **登录续接**。需要登录时，Custom SSO 将原授权参数保存在服务端，并通过 `/portal/login?ssoReturn=…` 交付一个续接句柄。登录后浏览器访问 `GET /sso/resume?ssoReturn=…` 完成原授权。OIDC 使用 `oidcReturn` 和 `GET /oidc/resume`。
 - **企微扫码续接**。桌面浏览器经同源 `GET /api/iam/auth/capabilities` 确认扫码已启用，再访问 Auth API 的 `/api/iam/auth/wechat-qr*`。桌面请求的续接参数为 `protocol=custom_sso&ssoReturn=…` 或 `protocol=oidc&oidcReturn=…`。SSO API 将配套的 `custom_sso_continuation` 和 `oidc_interaction_binding` Cookie 设为 `Path=/`，浏览器可将 Cookie 发给同源 Auth API。手机访问公网 HTTPS 的 `/sso/wechat-qr/mobile/*`，该入口可与桌面入口共用实例或独立部署。
 - **扫码结果交付**。只有绑定浏览器可领取一次扫码结果。OIDC 完成证明绑定本次扫码认证的根会话，续接期限保持原值。交付完成证明前发生错误时，服务端尝试撤销为本次扫码新建且尚未交付的根会话，已提交的企微绑定仍保留。
@@ -41,11 +41,11 @@ SSO Secret 仅通过受权专用接口在独立审计提交确认后返回原文
 
 OIDC 与 Custom SSO 的 Client 默认关闭刷新。管理员可按 Client 设置 `refreshToken.enabled: true`，并可分别配置访问凭据和 Refresh Token 的 TTL。在线刷新同时受 IAM 根会话与应用会话期限约束。IAM 退出后，后续刷新立即失败。
 
-每次刷新轮换 Refresh Token。同参重试可在短宽限期内取得同一份由 AEAD 认证加密保护的响应，默认窗口为 5 秒。后继令牌一经使用，上一代的宽限立即结束。检测到已消费令牌的重放时，IAM 会撤销其令牌族及当前访问凭据。请求方式见 [OIDC 刷新](../guides/oidc.md#在线刷新)和 [Custom SSO 刷新](../guides/custom-sso.md#在线刷新)。
+每次刷新轮换 Refresh Token。同参重试可在短宽限期内取得同一份由 AEAD 认证加密保护的响应，默认窗口为 5 秒。后继令牌一经使用，上一代的宽限立即结束。检测到已消费令牌的重放时，IAM 会撤销其令牌族、当前访问凭据及最近记录的 64 个仍有效的历史访问凭据。请求方式见 [OIDC 刷新](../guides/oidc.md#在线刷新)和 [Custom SSO 刷新](../guides/custom-sso.md#在线刷新)。
 
 ## 用户信息共享
 
-- **OIDC UserInfo**。`/oidc/me` 从已发布 Subject Facts 按 `token.scope ∩ config.allowedScopes` 披露资料。仅有 `openid` 时返回 `{ sub }`。`iam:custom_attributes` 由 `profile` 控制。授权请求中的未知或未配置的非 `openid` scope 会被忽略。ID Token 的内容在签发时固定。
+- **OIDC UserInfo**。`/oidc/me` 从当前已发布 Subject Facts 按已签发 Access Token 的 `scope` 披露资料。Client 的 `allowedScopes` 在新授权和刷新时生效。仅有 `openid` 时返回 `{ sub }`。`iam:custom_attributes` 由 `profile` 控制。授权请求中的未知或未配置的非 `openid` scope 会被忽略。ID Token 的内容在签发时固定。
 - **Custom SSO 在线披露**。按 Client 当前披露配置从已发布 Subject Facts 裁剪，旧有效 Token 亦可读取新增披露字段与已发布自定义属性。两种协议均先展开组合角色，再按归属披露。
 - **资料发布与账号访问**。资料、角色与自定义属性经后台异步发布。重建长期失败时，旧合法数据仍可能交付。账号操作许可独立检查账号状态与会话访问版本，账号事实缓存默认 15 秒。必要资料暂不可得时整次交付失败。接入方负责刷新与清理本地资料副本。
 

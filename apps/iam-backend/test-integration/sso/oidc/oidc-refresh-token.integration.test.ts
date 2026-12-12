@@ -195,7 +195,7 @@ test("ten concurrent refresh requests get one response and can rotate again", as
 });
 
 test.each(["next generation used", "grace expired"])(
-  "replay revokes the current refresh and access tokens when %s",
+  "replay revokes the refresh family and all tracked access tokens when %s",
   async (reason) => {
     const f = await setup();
     const first = await readTokens(await f.redeem(await f.authorize()));
@@ -208,9 +208,15 @@ test.each(["next generation used", "grace expired"])(
       const digest = createHash("sha256").update(rt1).digest("hex");
       await expireRedisKey(fixture.redis, `${fixture.oidcNamespace}:oidc:v1:rgrace:${digest}`, 5000);
     }
+    const accessTokens = new Set([first.access_token, second.access_token, current.access_token]);
+    for (const token of accessTokens) {
+      expect((await f.userInfo(token)).status).toBe(200);
+    }
     await expectError(await f.refresh(rt1), 400, "invalid_grant");
     await expectError(await f.refresh(refreshBearer(current)), 400, "invalid_grant");
-    await expectError(await f.userInfo(current.access_token), 401, "invalid_token");
+    for (const token of accessTokens) {
+      await expectError(await f.userInfo(token), 401, "invalid_token");
+    }
   },
 );
 
@@ -225,25 +231,34 @@ test("code replay revokes both the access token it issued and the family's curre
   await expectError(await f.refresh(refreshBearer(second)), 400, "invalid_grant");
 });
 
-test("maintenance and confidential auth failures leave refresh available for recovery", async () => {
-  const f = await setup(OidcTokenEndpointAuthMethod.ClientSecretBasic);
-  const bearer = refreshBearer(await readTokens(await f.redeem(await f.authorize())));
-  await f.updateClient({ status: ClientStatus.Maintenance });
-  const maintenance = await f.refresh(bearer);
-  expect(maintenance.headers.get("Retry-After")).toBe("3");
-  await expectError(maintenance, 503, "temporarily_unavailable");
-  await f.updateClient({ status: ClientStatus.Enable });
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await expectError(await f.refresh(bearer, undefined, "wrong-secret"), 401, "invalid_client");
-  }
-  await expectError(await f.refresh(bearer), 429, "invalid_client");
-  await expireRedisKey(
-    fixture.redis,
-    `${fixture.oidcNamespace}:client-auth-failures:${hashFixedWindowKeyParts(f.clientId, "127.0.0.1")}`,
-    60_000,
-  );
-  expect(refreshBearer(await readTokens(await f.refresh(bearer)))).not.toBe(bearer);
-});
+test.each([OidcTokenEndpointAuthMethod.ClientSecretBasic, OidcTokenEndpointAuthMethod.ClientSecretPost])(
+  "maintenance and %s failures leave refresh available for recovery",
+  async (method) => {
+    const f = await setup(method);
+    const bearer = refreshBearer(await readTokens(await f.redeem(await f.authorize())));
+    await f.updateClient({ status: ClientStatus.Maintenance });
+    const maintenance = await f.refresh(bearer);
+    expect(maintenance.headers.get("Retry-After")).toBe("3");
+    await expectError(maintenance, 503, "temporarily_unavailable");
+    await f.updateClient({ status: ClientStatus.Enable });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const invalid = await f.refresh(bearer, undefined, "wrong-secret");
+      const basic = method === OidcTokenEndpointAuthMethod.ClientSecretBasic;
+      expect(invalid.headers.get("WWW-Authenticate")).toBe(basic ? 'Basic realm="oidc"' : null);
+      await expectError(invalid, basic ? 401 : 400, "invalid_client");
+    }
+    const blocked = await f.refresh(bearer);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(blocked.headers.get("WWW-Authenticate")).toBeNull();
+    await expectError(blocked, 429, "invalid_client");
+    await expireRedisKey(
+      fixture.redis,
+      `${fixture.oidcNamespace}:client-auth-failures:${hashFixedWindowKeyParts(f.clientId, "127.0.0.1")}`,
+      60_000,
+    );
+    expect(refreshBearer(await readTokens(await f.refresh(bearer)))).not.toBe(bearer);
+  },
+);
 
 test("refresh narrows access scope per RFC 6749 §6 and refuses ungranted scope without consuming", async () => {
   const f = await setup();
@@ -275,9 +290,10 @@ test("a narrower grace retry cannot claim a response issued for a different scop
   expect((await f.userInfo(second.access_token)).status).toBe(200);
 });
 
-test("omitted scope follows current Client policy and explicit removed scope fails without consuming", async () => {
+test("narrowing Client scopes applies on refresh and preserves scope of the first Access Token", async () => {
   const f = await setup();
-  const rt1 = refreshBearer(await readTokens(await f.redeem(await f.authorize())));
+  const first = await readTokens(await f.redeem(await f.authorize()));
+  const rt1 = refreshBearer(first);
   await f.updateClient({
     ssoConfig: {
       protocol: ClientSsoProtocol.Oidc,
@@ -288,6 +304,9 @@ test("omitted scope follows current Client policy and explicit removed scope fai
       refreshToken: { enabled: true },
     },
   });
+  const existing = await f.userInfo(first.access_token);
+  expect(existing.status).toBe(200);
+  expect(await existing.json()).toMatchObject({ sub: f.subjectIdentifier, preferred_username: f.username });
   await expectError(await f.refresh(rt1, "openid profile"), 400, "invalid_scope");
   const second = await readTokens(await f.refresh(rt1));
   expect(second.scope).toBe("openid");
@@ -424,7 +443,7 @@ test.each([0, 5000])(
       expect(failure).toMatchObject({ effect: { kind: "refresh_family_compensated", familyStatus: "revoked" } });
       await expectError(await f.refresh(refreshBearer(prepared)), 400, "invalid_grant");
       await expectError(await f.userInfo(prepared.access_token), 401, "invalid_token");
-      expect((await f.userInfo(first.access_token)).status).toBe(200);
+      await expectError(await f.userInfo(first.access_token), 401, "invalid_token");
     }
   },
 );

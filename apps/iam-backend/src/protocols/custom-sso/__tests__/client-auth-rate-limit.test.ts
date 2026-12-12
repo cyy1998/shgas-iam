@@ -6,9 +6,9 @@ test("scopes the Redis counter to the namespace, Client Code and IP and reports 
   const evaluate = mock(async (_script: string, _keyCount: number, _key: string, ..._args: string[]) => 0);
   const limiter = createCustomSsoClientAuthRateLimiter({ redis: { eval: evaluate }, namespace: "test" });
   const ip = "192.0.2.10";
-  expect(await limiter.isBlocked("client", ip)).toEqual({ blocked: false });
+  expect(await limiter.checkBlocked("client", ip)).toEqual({ blocked: false });
   evaluate.mockResolvedValueOnce(13);
-  expect(await limiter.isBlocked("client", ip)).toEqual({ blocked: true, retryAfterSeconds: 13 });
+  expect(await limiter.checkBlocked("client", ip)).toEqual({ blocked: true, retryAfterSeconds: 13 });
   await limiter.recordFailure("client", ip);
   await limiter.clear("client", ip);
 
@@ -22,12 +22,12 @@ test("scopes the Redis counter to the namespace, Client Code and IP and reports 
     [1, key],
   ]);
 
-  await limiter.isBlocked("other", ip);
-  await limiter.isBlocked("client", "192.0.2.11");
+  await limiter.checkBlocked("other", ip);
+  await limiter.checkBlocked("client", "192.0.2.11");
   expect(new Set(evaluate.mock.calls.map(([, , key]) => key)).size).toBe(3);
 });
 
-test.each(["isBlocked", "recordFailure", "clear"] as const)(
+test.each(["checkBlocked", "recordFailure", "clear"] as const)(
   "classifies a Redis %s failure as retryable without exposing its cause",
   async (action) => {
     const limiter = createCustomSsoClientAuthRateLimiter({
@@ -60,7 +60,7 @@ test("rejects an invalid TTL reply as retryable", async () => {
   });
   let failure: unknown;
   try {
-    await limiter.isBlocked("client", "192.0.2.10");
+    await limiter.checkBlocked("client", "192.0.2.10");
   } catch (error) {
     failure = error;
   }

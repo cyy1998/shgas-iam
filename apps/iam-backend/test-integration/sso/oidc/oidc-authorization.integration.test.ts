@@ -398,7 +398,11 @@ const rejectedParameters = [
   ["scope", "profile", "invalid_scope"],
   ["code_challenge_method", "plain", "invalid_request"],
   ["code_challenge", "short", "invalid_request"],
+  ["code_challenge", "x".repeat(44), "invalid_request"],
+  ["code_challenge", `${"x".repeat(42)}.`, "invalid_request"],
+  ["nonce", "", "invalid_request"],
   ["prompt", "none login", "invalid_request"],
+  ["prompt", "none extension", "invalid_request"],
   ["prompt", "none consent extension", "invalid_request"],
   ["prompt", "consent", "consent_required"],
   ["prompt", "select_account extension", "account_selection_required"],
@@ -406,6 +410,7 @@ const rejectedParameters = [
   ["id_token_hint", "invalid-hint", "invalid_request"],
   ["max_age", "-1", "invalid_request"],
   ["max_age", "0.5", "invalid_request"],
+  ["response_type", "", "invalid_request"],
   ["response_type", "token", "unsupported_response_type"],
   ["response_mode", "jwt", "unsupported_response_mode"],
   ["request", "jwt", "request_not_supported"],
@@ -428,7 +433,7 @@ test("OIDC sends standard parameter errors to the registered origin without stor
   }
 });
 
-test("OIDC unsafe redirects, duplicate input and wrong encoding remain local standard errors", async () => {
+test("OIDC only redirects duplicate parameter errors to a verified destination", async () => {
   const f = await fixture(redisHarness());
   try {
     const unsafeParameters: Array<Record<string, string>> = [
@@ -444,8 +449,28 @@ test("OIDC unsafe redirects, duplicate input and wrong encoding remain local sta
       expect(body).toHaveProperty("error");
       expect(body).not.toHaveProperty("data");
     }
-    const duplicate = await f.request(`/oidc/auth?${f.parameters()}&state=second`);
-    expect(duplicate.status).toBe(400);
+    for (const key of ["client_id", "redirect_uri"]) {
+      const parameters = f.parameters();
+      parameters.append(key, "duplicate");
+      const duplicate = await f.request(`/oidc/auth?${parameters}`, { headers: { Accept: "text/html" } });
+      expect(duplicate.status).toBe(400);
+      expect(duplicate.headers.get("Location")).toBeNull();
+      expect(duplicate.headers.get("Content-Type")).toStartWith("text/html");
+    }
+    const duplicatedState = await f.request(`/oidc/auth?${f.parameters({ state: "first" })}&state=second`);
+    expect(duplicatedState.status).toBe(303);
+    const stateError = redirectLocation(duplicatedState);
+    expect(stateError.searchParams.get("error")).toBe("invalid_request");
+    expect(stateError.searchParams.has("state")).toBe(false);
+
+    const duplicatedMode = await f.request(
+      `/oidc/auth?${f.parameters({ response_mode: "fragment", state: "first" })}&response_mode=form_post`,
+    );
+    expect(duplicatedMode.status).toBe(303);
+    const modeError = redirectLocation(duplicatedMode);
+    expect(modeError.hash).toBe("");
+    expect(modeError.searchParams.get("error")).toBe("invalid_request");
+    expect(modeError.searchParams.get("state")).toBe("first");
     const encoding = await f.request("/oidc/auth", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -474,7 +499,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
       claims: "not-json",
       resource: "bad-resource",
       unknown: "ignored",
-      prompt: "extension none extension none",
+      prompt: "extension extension",
       scope: "openid profile openid email offline_access address phone",
       max_age: "100",
     });

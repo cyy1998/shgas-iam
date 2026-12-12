@@ -185,7 +185,10 @@ test.each([OidcTokenEndpointAuthMethod.ClientSecretBasic, OidcTokenEndpointAuthM
     tokens.setStatus(ClientStatus.Maintenance);
     const denied = await captureRejection(tokens.exchange({ ...input, clientSecret: "wrong" }));
     expect(denied).toBeInstanceOf(OidcProtocolError);
-    expect(denied).toMatchObject({ errorCode: "invalid_client", status: 401 });
+    expect(denied).toMatchObject({
+      errorCode: "invalid_client",
+      status: authentication === OidcTokenEndpointAuthMethod.ClientSecretBasic ? 401 : 400,
+    });
     expect(events).toEqual(["checked", "recorded"]);
     expect(await tokens.failures()).toBe("1");
 
@@ -224,13 +227,15 @@ test("the same Redis limit blocks code and refresh exchanges before looking up a
   tokens.evalRedis.mockClear();
   tokens.acquire.mockClear();
   tokens.authenticate.mockClear();
-  for (const [grantType, status] of [
-    ["authorization_code", 401],
-    ["refresh_token", 429],
-  ] as const) {
+  for (const grantType of ["authorization_code", "refresh_token"]) {
     const blocked = await captureRejection(tokens.exchange({ code, grantType, refreshToken: `or_${"r".repeat(43)}` }));
     expect(blocked).toBeInstanceOf(OidcProtocolError);
-    expect(blocked).toMatchObject({ errorCode: "invalid_client", reason: "client_auth_rate_limited", status });
+    expect(blocked).toMatchObject({
+      errorCode: "invalid_client",
+      reason: "client_auth_rate_limited",
+      status: 429,
+      retryAfterSeconds: expect.any(Number),
+    });
   }
   expect(tokens.acquire).not.toHaveBeenCalled();
   expect(tokens.authenticate).not.toHaveBeenCalled();

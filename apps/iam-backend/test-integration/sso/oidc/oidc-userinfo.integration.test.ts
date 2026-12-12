@@ -111,6 +111,16 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
         status: 400,
         code: "invalid_request",
       },
+      {
+        path: "/oidc/me",
+        options: {
+          method: "POST",
+          headers: { Authorization: `Bearer ${issued.access_token}` },
+          body: new URLSearchParams({ access_token: "" }),
+        },
+        status: 400,
+        code: "invalid_request",
+      },
     ];
     for (const input of invalidRequests) {
       const response = await f.request(input.path, input.options);
@@ -123,7 +133,7 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
   }
 });
 
-test("UserInfo intersects granted and current scopes without renewing the Token or session", async () => {
+test("UserInfo uses the Access Token scope after Client policy changes without renewing the Token or session", async () => {
   const f = await userInfoFixture(redisHarness());
   try {
     const subjectOnly = await f.issue();
@@ -152,10 +162,13 @@ test("UserInfo intersects granted and current scopes without renewing the Token 
     expect(f.state.reads - before.reads).toBe(1);
     expect(f.state.acquisitions - before.acquisitions).toBe(1);
     await f.scopes([OidcScope.OpenId, OidcScope.Phone]);
-    f.state.factFailure = true;
-    const removed = await f.me(issued.access_token);
-    expect(removed.status).toBe(200);
-    expect(await removed.json()).toEqual({ sub: f.subjectIdentifier });
+    const afterRemoval = await f.me(issued.access_token);
+    expect(afterRemoval.status).toBe(200);
+    expect(await afterRemoval.json()).toEqual({
+      sub: f.subjectIdentifier,
+      preferred_username: "test",
+      name: "测试",
+    });
     expect(await f.oidcState.readToken(issued.access_token)).toEqual(originalToken);
     expect(await f.scope.inspect(issued.target)).toEqual(originalSession);
     const idClaims = JSON.parse(Buffer.from(issued.id_token.split(".")[1]!, "base64url").toString());
@@ -225,6 +238,10 @@ test("UserInfo protocol/enablement/maintenance changes recover original Token un
       await f.setClient((value) => ({ ...value, ...change }));
       const denied = await f.me(issued.access_token);
       expect(denied.status).toBe("status" in change ? 503 : 401);
+      if ("status" in change) {
+        expect(denied.headers.get("WWW-Authenticate")).toBeNull();
+        expect(denied.headers.get("Retry-After")).toBe("3");
+      }
       expect(await denied.json()).toMatchObject({
         error: "status" in change ? "temporarily_unavailable" : "invalid_token",
       });
