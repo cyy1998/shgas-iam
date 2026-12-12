@@ -24,7 +24,8 @@ Gateway API 使用 `IAM_GATEWAY_IMAGE`，由 `apps/gateway/Dockerfile` 构建。
 - **可选追踪**：若启用 OTel，在环境配置中指定外部统一监控平台提供的可达 OTLP 接收端，并对扫码与第三方回调关闭采样。更新已有网关时同步核对挂载配置与已发布的 manifest。
 - **共享插件继承**：更新已有 scope 时保留环境现有 `real-ip`（仅信任实际前置代理最小 CIDR）、限流与 CORS，通过 `plugin_config: api` 让高优先级拆分路由继承同一套策略。
 - **Custom SSO 回调**。挂载 `APISIX_CUSTOM_PLUGINS_PATH` 对应的插件目录，在 APISIX 配置中设置 `apisix.extra_lua_path: "/usr/local/apisix/custom-plugins/?.lua"`，并将 `iam-sso-callback` 加入 `plugins`。为每个入口发布 `/portal/sso/callback` 和 `/iam-admin/sso/callback` 的 GET 终止路由。各路由按 `http_host` 匹配，分别使用 `iam` 或 `iam-admin` 的 SSO Secret，以及对应入口 SSO API 的 `/sso/token`。回调地址须匹配 Client 的 `callbackEndpoints`。业务应用按同一方式发布自己的回调。见[路由示例](../guides/gateway.md#发布-custom-sso-回调)。
-- **回调凭据与日志**。将 SSO Secret 通过私有发布变量交付并限制 APISIX 管理面和 etcd 的读取权限。轮换时同步更新所有引用该 Secret 的回调路由并重新发布。回调路径的日志与追踪须省略 query、Cookie 及认证头。
+- **可选的 Custom SSO 登录和刷新**。在业务入口按需发布同一插件的 `mode: login` GET 与 `mode: refresh` POST 终止路由。启用 PKCE 时同时更新登录和回调路由。启用在线刷新时核对 Client 已启用 Refresh Token，再发布回调和刷新路由，保证两处的刷新 Cookie 路径一致。见[路由配置](../guides/gateway.md#启用-pkce-或在线刷新)。
+- **SSO 凭据与日志**。将 SSO Secret 通过私有发布变量交付并限制 APISIX 管理面和 etcd 的读取权限。轮换时同步更新所有引用该 Secret 的回调和刷新路由并重新发布。登录、回调和刷新路径的日志与追踪须省略 query、Cookie 及认证头。
 - **管理入口**。只将 `/api/iam/rpc/*` 转发到 Admin API，并去掉 `/api/iam` 前缀。Admin API 的 `/ready` 由容器本地探测。
 - **规范路径与兼容**：规范入口为 `/api/iam/sso/user-info`、`/api/iam/sso/authz` 与 `/api/iam/internal/authz`（APISIX 仍为旧路径 `/api/iam/public/user-info`、`/api/iam/auth/authz`、`/api/iam/auth/internal-authz` 提供重写兼容）。
 
@@ -104,6 +105,8 @@ preview_gateway
 | 请求关联        | 经正式入口请求受控 API，核对 `X-Request-Id` 与后端日志中的 `requestId`。带有效 `traceparent` 再验证后端记录同一 `traceId`                       |
 
 Admin API 回读成功不替代数据面检查；任一入口未通过前暂缓放流。
+
+启用 PKCE 后从业务登录路由发起授权，确认回调成功且清除 verifier Cookie。启用在线刷新后从业务域发起 POST，确认会话和刷新 Cookie 均轮换，响应体仅含期限。确认业务 API 的请求路径在刷新 Cookie 的适用范围之外。
 
 ## 失败与恢复
 

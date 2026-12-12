@@ -263,8 +263,27 @@ describe("iam-sso-callback manifest validation", () => {
     client_secret: "${TENDER_SSO_SECRET}",
     token_endpoint: "https://iam.example.test/sso/token",
   };
+  const login = {
+    mode: "login",
+    client_code: "tender",
+    authorize_endpoint: "https://iam.example.test/sso/authorize",
+    pkce_enabled: true,
+    pkce_cookie_path: "/callback",
+  };
+  const refresh = {
+    mode: "refresh",
+    client_code: "tender",
+    client_secret: callback.client_secret,
+    token_refresh_endpoint: "https://iam.example.test/sso/token/refresh",
+    refresh_cookie_path: "/refresh",
+  };
+  const modes = [
+    { ...callback, mode: "callback", pkce_enabled: true, refresh_token_cookie: true, refresh_cookie_path: "/refresh" },
+    login,
+    refresh,
+  ];
 
-  function callbackRoute(plugin: typeof callback) {
+  function callbackRoute(plugin: Record<string, unknown>) {
     return {
       key: "callback",
       uri: "/callback",
@@ -310,6 +329,21 @@ describe("iam-sso-callback manifest validation", () => {
     expect(validateManifest(manifest)).toEqual([]);
   });
 
+  it.each(modes)("accepts the app's $mode route", (plugin) => {
+    const manifest = materializeManifest({ service: {}, routes: [callbackRoute(plugin)] }, "test:tender");
+    expect(validateManifest(manifest)).toEqual([]);
+  });
+
+  it("rejects plaintext client_secret on a refresh route", () => {
+    const manifest = materializeManifest(
+      { service: {}, routes: [callbackRoute({ ...refresh, client_secret: "synthetic-plaintext" })] },
+      "test:tender",
+    );
+    expect(validateManifest(manifest)).toEqual([
+      { code: "SECRET_REFERENCE_REQUIRED", file: "request", path: "routes[0].plugins.iam-sso-callback.client_secret" },
+    ]);
+  });
+
   it("renders nested keys without resolving secret values", () => {
     const rendered = renderEnvKeysOnly(
       [{ "${FIELD}": "${TENDER_SSO_SECRET}", value: ["${UNSET}"] }],
@@ -327,8 +361,8 @@ describe("iam-sso-callback manifest validation", () => {
     },
   );
 
-  it("rejects a foreign client_code in every resource kind that holds plugins", () => {
-    const foreign = { ...callback, client_code: "iam-admin" };
+  it.each(modes)("rejects a foreign client_code in every resource kind for $mode", (plugin) => {
+    const foreign = { ...plugin, client_code: "iam-admin" };
     const plugins = { "iam-sso-callback": foreign };
     const manifest = materializeManifest(
       {

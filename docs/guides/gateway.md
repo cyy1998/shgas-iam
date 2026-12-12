@@ -69,14 +69,57 @@ routes:
         token_endpoint: "${IAM_SSO_TOKEN_ENDPOINT}"
 ```
 
-- `client_secret` 只接受 `${VAR}`。将 Client 当前的 SSO Secret 放入对应的私有发布变量。`secret://` 和 `vault://` 引用会触发 `SECRET_REFERENCE_REQUIRED`。
-- 将 `token_endpoint` 指向网关可达的对应 IAM SSO API `/sso/token`。插件将 `X-Real-IP` 和 `X-Forwarded-For` 都设为 APISIX 的 `ngx.var.remote_addr`。
+- 现有路由默认使用 `mode: callback`。将 `token_endpoint` 指向网关可达的对应 IAM SSO API `/sso/token`。
+- `callback` 和 `refresh` 的 `client_secret` 只接受 `${VAR}`。将 Client 当前的 SSO Secret 放入对应的私有发布变量。`secret://` 和 `vault://` 引用会触发 `SECRET_REFERENCE_REQUIRED`。
+- 插件调用兑换和刷新端点时将 `X-Real-IP` 和 `X-Forwarded-For` 都设为 APISIX 的 `ngx.var.remote_addr`。
 - 插件移除落地地址已有的 `state`，仅用 IAM 兑换响应中的 `data.state` 写入新值。开启 `append_token_query` 时，插件也用 `data.sid` 写入 `token`，替换已有同名参数。其余查询参数及 fragment 保留。
-- 应用 scope 的 `client_code` 须匹配 scope 应用名，否则校验返回 `IAM_SSO_CALLBACK_CLIENT_SCOPE_FORBIDDEN`。`<env>:iam` 可以发布其他 Client 的回调。
+- 各模式的 `client_code` 须匹配 scope 应用名，否则校验返回 `IAM_SSO_CALLBACK_CLIENT_SCOPE_FORBIDDEN`。`<env>:iam` 可以为其他 Client 发布路由。
 - 插件默认仅允许落地地址与 APISIX 看到的请求协议和 Host 同 origin。前置代理终止 TLS 或业务需要跨 origin 跳转时，显式配置 `allowed_redirect_origins`，只登记受信任的完整 origin。Cookie 始终写在回调域。
 - `cookie_secure` 默认 `auto`，依据 APISIX 的 HTTPS 请求或 `X-Forwarded-Proto: https` 设置 `Secure`。仅从受信任的前置代理接受转发头，也可在 HTTPS 入口将 `cookie_secure` 显式设为 `true`。保留 `append_token_query` 的默认值 `false`。
 
 各入口分别配置对应的 Host 和兑换端点。完整示例见[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml)。
+
+### 启用 PKCE 或在线刷新
+
+按需将以下终止路由添加到同一 manifest 的 `routes`。`login` 和 `refresh` 可以独立启用。示例复用回调的 Host 和共享插件配置。
+
+```yaml
+- key: sso-login
+  uri: /tender/sso/login
+  methods: [GET]
+  priority: 10
+  terminal: true
+  vars: [[http_host, "==", "${TENDER_HOST}"]]
+  plugin_config: api
+  plugins:
+    iam-sso-callback:
+      mode: login
+      client_code: tender
+      authorize_endpoint: "${IAM_SSO_AUTHORIZE_ENDPOINT}"
+      callback_endpoint: "${TENDER_SSO_CALLBACK_ENDPOINT}"
+      pkce_enabled: true
+      pkce_cookie_path: /tender/sso/callback
+- key: sso-refresh
+  uri: /tender/sso/refresh
+  methods: [POST]
+  priority: 10
+  terminal: true
+  vars: [[http_host, "==", "${TENDER_HOST}"]]
+  plugin_config: api
+  plugins:
+    iam-sso-callback:
+      mode: refresh
+      client_code: tender
+      client_secret: "${TENDER_SSO_SECRET}"
+      token_refresh_endpoint: "${IAM_SSO_TOKEN_REFRESH_ENDPOINT}"
+      refresh_cookie_path: /tender/sso/refresh
+```
+
+- 启用 S256 PKCE 时，将 `authorize_endpoint` 指向对应入口的 `/sso/authorize`，并将可选的 `callback_endpoint` 设为 Client 已登记的完整回调地址。浏览器通过 GET 访问登录路由，传入 `redirectUrl` 及可选的 `state`、`prompt`、`max_age`。登录路由省略 `client_secret`。
+- 同时在 `login` 和 `callback` 设置 `pkce_enabled: true`。两处使用相同的 `pkce_cookie_path`，建议设为回调路由的 URI。路径默认 `/`。`pkce_ttl_seconds` 默认为 600 秒，可在登录路由上设置 60 至 1800 秒。verifier 按授权事务分 Cookie 存储，并发标签页互不覆盖。
+- 启用在线刷新时，在 Client 开启 `refreshToken.enabled`，将 `token_refresh_endpoint` 指向对应入口的 `/sso/token/refresh`。回调路由默认 `refresh_token_cookie: false`，仅在显式设置 `refresh_token_cookie: true` 且配置非根路径的 `refresh_cookie_path` 时才写入 Refresh Token Cookie。
+- 在 `callback` 和 `refresh` 配置相同的非根 `refresh_cookie_path`，建议设为刷新路由的 URI，防止浏览器将 Refresh Token Cookie 发送给同主机的业务 API。
+- 浏览器向刷新路由发送 POST。网关拒绝 `Sec-Fetch-Site: cross-site`。请求带 `Origin` 时，默认要求它匹配当前请求 origin。配置 `allowed_redirect_origins` 时，网关改用该列表校验。后端刷新返回 401 时网关清除会话和刷新 Cookie。429、503 及其他 5xx 保留 Cookie。
 
 ## 校验、预览、发布
 

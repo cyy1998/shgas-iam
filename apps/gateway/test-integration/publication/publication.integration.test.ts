@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { ClientStatus } from "@iam/contracts-core";
 import { stringify } from "yaml";
 import { ApisixAdminClient } from "../../src/apisix-admin-client";
@@ -45,7 +46,7 @@ function comparable(state: Record<ResourceKind, ManifestObject[]>) {
 
 const getDatabase = useGatewayTestDatabase();
 
-test("real APISIX accepts the Custom SSO callback route and rejects an invalid plugin timeout", async () => {
+test("real APISIX validates Custom SSO plugin modes on terminal routes", async () => {
   await withApisixFixture(async (fixture) => {
     const database = getDatabase();
     await seedGatewayClient(database, {
@@ -62,58 +63,121 @@ test("real APISIX accepts the Custom SSO callback route and rejects an invalid p
         writer: remote,
       }),
     });
-    const publish = (timeout_ms: number) =>
+    const callback = {
+      client_code: "tender",
+      client_secret: "${TENDER_SSO_SECRET}",
+      token_endpoint: "https://iam.example.test/sso/token",
+      timeout_ms: 5000,
+    };
+    const login = {
+      mode: "login",
+      client_code: "tender",
+      authorize_endpoint: "https://iam.example.test/sso/authorize",
+      callback_endpoint: "https://tender.example.test/sso/callback",
+      pkce_enabled: true,
+      pkce_cookie_path: "/sso/callback",
+    };
+    const refresh = {
+      mode: "refresh",
+      client_code: "tender",
+      client_secret: callback.client_secret,
+      token_refresh_endpoint: "https://iam.example.test/sso/token/refresh",
+      refresh_cookie_path: "/sso/refresh",
+    };
+    const pkceCallback = {
+      ...callback,
+      mode: "callback",
+      pkce_enabled: true,
+      pkce_cookie_path: login.pkce_cookie_path,
+      refresh_token_cookie: true,
+      refresh_cookie_path: refresh.refresh_cookie_path,
+    };
+    const route = (key: string, method: string, plugin: ManifestObject) => ({
+      key,
+      uri: `/sso/${key}`,
+      methods: [method],
+      terminal: true,
+      plugins: { "iam-sso-callback": plugin },
+    });
+    const publish = (routes: ManifestObject[]) =>
       app.request("/apply", {
         method: "POST",
         headers: { "content-type": "application/json", apikey: "publication-test-api-key" },
         body: JSON.stringify({
           scope: "test:tender",
           variables: { TENDER_SSO_SECRET: "callback-test-secret" },
-          yaml: stringify({
-            service: {},
-            routes: [
-              {
-                key: "callback",
-                uri: "/sso/callback",
-                terminal: true,
-                plugins: {
-                  "iam-sso-callback": {
-                    client_code: "tender",
-                    client_secret: "${TENDER_SSO_SECRET}",
-                    token_endpoint: "https://iam.example.test/sso/token",
-                    timeout_ms,
-                  },
-                },
-              },
-            ],
-          }),
+          yaml: stringify({ service: {}, routes }),
         }),
       });
 
-    const published = await publish(5000);
+    const routes = [
+      route("legacy-callback", "GET", callback),
+      route("callback", "GET", pkceCallback),
+      route("login", "GET", login),
+      route("refresh", "POST", refresh),
+    ];
+    const published = await publish(routes);
     expect(published.status).toBe(200);
     const before = await remote.read();
-    expect(before.routes).toMatchObject([
-      {
-        id: "tender.callback.test",
+    for (const { key, methods, plugins } of routes) {
+      const plugin = plugins["iam-sso-callback"];
+      expect(before.routes.find(({ id }) => id === `tender.${key}.test`)).toMatchObject({
+        methods,
         plugins: {
-          "iam-sso-callback": {
-            client_code: "tender",
-            client_secret: "callback-test-secret",
-            timeout_ms: 5000,
-          },
+          "iam-sso-callback": plugin.client_secret ? { ...plugin, client_secret: "callback-test-secret" } : plugin,
         },
-      },
-    ]);
+      });
+    }
 
-    const rejected = await publish(499);
-    const body = await rejected.json();
-    expect(rejected.status).toBe(502);
-    expect(body).toMatchObject({ code: "GATEWAY_APPLY_ROLLED_BACK", data: { outcome: "rolled_back" } });
-    const after = await remote.read();
-    expect(comparable(after)).toEqual(comparable(before));
+    const invalidRoutes = [
+      route("legacy-callback", "GET", { ...callback, timeout_ms: 499 }),
+      route("callback", "GET", { ...pkceCallback, authorize_endpoint: login.authorize_endpoint }),
+      route("callback", "GET", { ...callback, refresh_token_cookie: true }),
+      route("callback", "GET", { ...callback, refresh_token_cookie: true, refresh_cookie_path: "/" }),
+      route("login", "GET", { ...login, client_secret: callback.client_secret }),
+      route("login", "GET", { ...login, refresh_token_cookie: true }),
+      route("login", "GET", { mode: "login", client_code: login.client_code }),
+      route("refresh", "POST", {
+        mode: "refresh",
+        client_code: refresh.client_code,
+        client_secret: refresh.client_secret,
+      }),
+      route("refresh", "POST", {
+        mode: "refresh",
+        client_code: refresh.client_code,
+        client_secret: refresh.client_secret,
+        token_refresh_endpoint: refresh.token_refresh_endpoint,
+      }),
+      route("refresh", "POST", { ...refresh, refresh_cookie_path: "/" }),
+      route("refresh", "POST", { ...refresh, pkce_enabled: true }),
+      route("refresh", "POST", { ...refresh, mode: "rotate" }),
+    ];
+    for (const invalid of invalidRoutes) {
+      const rejected = await publish(routes.map((current) => (current.key === invalid.key ? invalid : current)));
+      const body = await rejected.json();
+      expect(rejected.status).toBe(502);
+      expect(body).toMatchObject({ code: "GATEWAY_APPLY_ROLLED_BACK", data: { outcome: "rolled_back" } });
+      const after = await remote.read();
+      expect(comparable(after)).toEqual(comparable(before));
+    }
   });
 }, 180_000);
+
+test("iam-sso-callback Lua runtime verifies schema, multi-tab PKCE, opt-in refresh cookies and CSRF", async () => {
+  const repoRoot = resolve(import.meta.dir, "../../../..");
+  const script = resolve(import.meta.dir, "iam-sso-callback.resty.sh");
+  const process = Bun.spawn(["bash", script], {
+    cwd: repoRoot,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(process.stdout).text(),
+    new Response(process.stderr).text(),
+    process.exited,
+  ]);
+  expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
+}, 60_000);
 
 test("real APISIX restores seven writable pre-states after prune failure and preserves unrelated resources", async () => {
   await withApisixFixture(async (fixture) => {

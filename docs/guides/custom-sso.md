@@ -53,7 +53,7 @@
 
 - `prompt=login` 要求重新验证身份。`max_age` 指定允许距上次认证的秒数，使用无前导零的十进制非负安全整数。`0` 要求重新认证。超过 `max_age` 时进入统一登录页。同用户且访问上下文相同时刷新原根会话的 `authTime` 与 `amr`，保留 `global_session`、到期时间及其他应用会话。换号会新建根会话并尽力撤销旧根。
 - `prompt=none` 下，IAM 将明确的失败结果通过 `302` 送达已校验的 `redirectUrl`，并回传请求中的 `state`（如有）。会话无效或 `max_age` 要求重新认证时返回 `error=login_required`，准入不匹配时返回 `error=access_denied`。`callbackEndpoint` 继续接收带 Code 的成功回调，既有 `iam-sso-callback` 插件可处理该格式。
-- 业务后端可为单次授权启用 PKCE。生成并保留 `code_verifier`，同时在授权请求中传 `code_challenge=Base64URL(SHA-256(verifier))`（无填充）及 `code_challenge_method=S256`。缺少其中一个参数、challenge 格式无效或使用其他方法时返回 `400`。使用 APISIX 回调插件时省略这组参数。
+- 业务后端可为单次授权启用 PKCE。生成并保留 `code_verifier`，同时在授权请求中传 `code_challenge=Base64URL(SHA-256(verifier))`（无填充）及 `code_challenge_method=S256`。缺少其中一个参数、challenge 格式无效或使用其他方法时返回 `400`。使用 APISIX 的应用可通过[网关登录路由](#apisix-网关回调)生成并保存 verifier。
 
 需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
 
@@ -92,7 +92,7 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 
 `data.state` 是 IAM 在授权时绑定到 Code 的值。授权省略 `state` 时，响应也省略该字段。应用若用 `state` 关联登录请求，应以 `data.state` 与发起授权前保存的值核对。
 
-Client 启用 `refreshToken.enabled` 后，`POST /sso/token` 的 `data` 还包含 `refreshToken` 和 `refreshTtl`（秒）。由调用兑换端点的业务后端保存 Refresh Token 和 SSO Secret。
+Client 启用 `refreshToken.enabled` 后，`POST /sso/token` 的 `data` 还包含 `refreshToken` 和 `refreshTtl`（秒）。直连兑换端点时，由业务后端保存 Refresh Token 和 SSO Secret。
 
 `data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
 
@@ -106,7 +106,7 @@ IAM 在消费前检查凭据、应用状态、参数格式与原会话归属。�
 
 ## 在线刷新
 
-由业务后端请求同一入口发现的 `tokenRefreshEndpoint`。开启刷新由各 Client 决定，现有 `iam-sso-callback` 插件仍按兑换结果中的 `sid` 和 `ttl` 设置 Cookie。
+由业务后端请求同一入口发现的 `tokenRefreshEndpoint`。开启刷新由各 Client 决定。使用 APISIX 的应用可由浏览器向[网关刷新路由](#apisix-网关回调)发起 POST。
 
 ```http
 POST {IAM_ORIGIN}/sso/token/refresh
@@ -117,7 +117,7 @@ refresh_token={urlencoded_refresh_token}
 ```
 
 - 成功响应的 `data` 包含新的 `sid`、`ttl`、`refreshToken` 和 `refreshTtl`。用这组凭据替换旧值。UserInfo、`authz` 和退出入口只接受相应的会话凭据。
-- 默认 5 秒内可重试同一 Refresh Token 并取回原响应，前提是后继令牌尚未使用。宽限结束后检测到重放时，IAM 返回 `401` 并尝试撤销令牌族与当前 `sid`。遇到明确失效时重新授权。
+- 默认 5 秒内可重试同一 Refresh Token 并取回原响应，前提是后继令牌尚未使用。宽限结束后检测到重放时，IAM 返回 `401` 并尝试撤销令牌族、当前 `sid` 及最近记录的 64 个仍有效的历史 `sid`。遇到明确失效时重新授权。
 - 刷新与 Code 兑换共享 Client Code 和来源 IP 的认证失败限流，并保持一致的认证错误语义：Basic 认证失败返回 `401` 与 `WWW-Authenticate`，认证限流返回 `429`，维护返回 `503`（均带 `Retry-After`），认证后禁用或协议不匹配返回 `400` 且不计入限流。限流及维护检查发生在令牌消费前，成功刷新同样清除共享失败记录。
 - 响应带 `Cache-Control: no-store`。刷新失败时可读取 `X-IAM-Refresh-Outcome` 判断消费结果，`X-IAM-Token-Compensation` 和 `X-IAM-Client-Session-Revocation` 分别报告补偿及应用会话撤销状态。
 
@@ -128,6 +128,12 @@ refresh_token={urlencoded_refresh_token}
 `client_secret` 必须用 `${VAR}` 引用私有发布变量。兑换请求的 `X-Real-IP` 和 `X-Forwarded-For` 均取 APISIX 的 `ngx.var.remote_addr`。
 
 插件完成兑换后写入业务域 host-only Cookie `local_{transportClientCode}_session`，设置 `HttpOnly`、`SameSite=Lax`、`Path=/` 和按 `ttl` 计算的期限。HTTPS 部署应确保 Cookie 带 `Secure`。插件返回 `302` 到原落地地址。插件移除 `redirectUrl` 中已有的 `state`，仅用兑换响应的 `data.state` 写入新值。开启 `append_token_query` 时，插件也以兑换得到的 `sid` 写入 `token`，替换已有同名参数。插件返回兑换错误时，回到应用重新授权。
+
+**S256 PKCE**。发布 `mode: login` 的 GET 终止路由，在登录和回调路由上同时启用 `pkce_enabled`。浏览器先访问应用的登录路由并传入 `redirectUrl`。插件生成 challenge，按授权事务将 verifier 保存到短期 HttpOnly Cookie `local_{transportClientCode}_pkce_{tx}`，再跳转到 IAM 授权入口（调用方省略 `state` 时，插件会生成内部事务句柄并在回调重定向落地地址前剥离）。同一应用的多个并发登录标签页互不覆盖。回调路由按回调 `state` 读取对应 Cookie 并与 Code 一起兑换，仅在兑换成功或返回非 429 的 4xx 时清理该事务的 verifier Cookie。两条路由使用相同的 `pkce_cookie_path`，建议设为回调路由的 URI。
+
+**在线刷新**。在 Client 启用 `refreshToken.enabled`，在回调路由显式设置 `refresh_token_cookie: true` 并配置非根路径的 `refresh_cookie_path`，同时发布 `mode: refresh` 的 POST 终止路由。既有回调路由默认不写 Refresh Token Cookie，避免将其发往同主机其他业务接口。回调和刷新使用相同的非根 `refresh_cookie_path`，建议设为刷新路由的 URI。浏览器从应用同 origin 发送 POST，Cookie `local_{transportClientCode}_refresh` 随请求发送。成功时网关轮换会话和刷新 Cookie，响应体的 `data` 仅包含 `ttl` 和 `refreshTtl`。
+
+刷新返回 401 时重新发起授权。IAM 确认刷新失败并返回 401 时，网关同时清除会话和刷新 Cookie。收到 429 或 503 时保留当前 Cookie，按 `Retry-After` 等待。网关拒绝浏览器跨站刷新，并校验存在的 `Origin`。路径配置见[启用 PKCE 或在线刷新](gateway.md#启用-pkce-或在线刷新)。
 
 ## 用户信息与 Gateway 鉴权
 
