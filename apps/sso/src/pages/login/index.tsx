@@ -16,21 +16,18 @@ import { useHumanVerification } from "@sso/features/human-verification/useHumanV
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { mobileSet, sendMobileBindingCode } from "@sso/services/account";
 import { login, mobileLogin } from "@sso/services/auth";
-import { parseLoginContinuation } from "@sso/services/login-continuation";
 import { sendMessage } from "@sso/services/open";
 import { PHONE_REGEX } from "@sso/utils/form-check";
 import { ServiceError } from "@sso/utils/service-error";
 import { Alert, Button, Form, Modal, message, Tabs } from "antd";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { LoginGuardNotice } from "./components/LoginGuardNotice";
 import { PasswordLoginForm, type PasswordLoginValues } from "./components/PasswordLoginForm";
 import { SmsLoginForm, type SmsLoginValues } from "./components/SmsLoginForm";
 import { UnsafeEntryNotice } from "./components/UnsafeEntryNotice";
 import { WechatQrLogin } from "./components/WechatQrLogin";
-import { useAuthCapabilities } from "./hooks/useAuthCapabilities";
-import { useLoginPageGuard } from "./hooks/useLoginPageGuard";
-import { useLoginRedirect } from "./hooks/useLoginRedirect";
+import { useLoginEntry } from "./hooks/useLoginEntry";
 import "./index.less";
 
 type LoginMode = "PWD" | "SMS" | "BMN";
@@ -44,35 +41,12 @@ export default function LoginPage() {
     return loginType === "SMS" || loginType === "PWD" ? loginType : "PWD";
   });
   const [showWechatQr, setShowWechatQr] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const submission = useRef<"idle" | "submitting" | "continuing">("idle");
-  const beginSubmission = useCallback(() => {
-    if (submission.current !== "idle") return false;
-    submission.current = "submitting";
-    setSubmitting(true);
-    return true;
-  }, []);
-  const endSubmission = useCallback(() => {
-    if (submission.current === "continuing") return;
-    submission.current = "idle";
-    setSubmitting(false);
-  }, []);
   const [smsSending, setSmsSending] = useState(false);
   const [pwdForm] = Form.useForm<PasswordLoginValues>();
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
-  const entry = useMemo(() => parseLoginContinuation(search), [search]);
-  const continuation = entry.kind === "ready" ? entry.continuation : null;
-  const redirectAfterLogin = useLoginRedirect(continuation);
-  const loginGuard = useLoginPageGuard(continuation, redirectAfterLogin);
-  const authCapabilities = useAuthCapabilities(continuation !== null);
-  const canWechatQr = loginGuard.status === "login" && loginGuard.verified && authCapabilities.wechatQrEnabled;
-  const canSwitchLogin = canWechatQr && mode !== "BMN";
+  const { entry, retry, submission, submitting } = useLoginEntry(search);
+  const canSwitchLogin = entry.status === "login" && entry.canWechatQr && mode !== "BMN";
   const wechatQrActive = canSwitchLogin && showWechatQr;
-
-  const continueAfterLogin = useCallback(() => {
-    submission.current = "continuing";
-    redirectAfterLogin();
-  }, [redirectAfterLogin]);
 
   const reportLoginError = (error: unknown, method: "password" | "sms") => {
     if (
@@ -100,57 +74,44 @@ export default function LoginPage() {
   };
 
   const handlePwdLogin = async (values: PasswordLoginValues) => {
-    if (!beginSubmission()) return;
     try {
-      const body = {
-        username: values.username.trim(),
-        password: values.password,
-      };
-      const data = await withHumanVerification("passwordLogin", (capToken, imageCaptchaProof) =>
-        login({ ...body, capToken }, { imageCaptchaProof }),
-      );
-      if (!data.isMobileSet) {
-        setMode("BMN");
-        return;
-      }
-      continueAfterLogin();
+      await submission.run(async ({ isCurrent, continueNow }) => {
+        const data = await withHumanVerification("passwordLogin", (capToken, imageCaptchaProof) =>
+          login({ username: values.username.trim(), password: values.password, capToken }, { imageCaptchaProof }),
+        );
+        if (!isCurrent()) return;
+        if (data.isMobileSet) continueNow();
+        else setMode("BMN");
+      });
     } catch (error) {
       reportLoginError(error, "password");
-    } finally {
-      endSubmission();
     }
   };
 
   const handleSmsLogin = async (values: SmsLoginValues) => {
-    if (!beginSubmission()) return;
     try {
-      const body = {
-        phoneNumber: values.phoneNumber.trim(),
-        code: values.code.trim(),
-      };
-      await withHumanVerification("mobileLogin", (capToken, imageCaptchaProof) =>
-        mobileLogin({ ...body, capToken }, { imageCaptchaProof }),
-      );
-      continueAfterLogin();
+      await submission.run(async ({ continueNow }) => {
+        await withHumanVerification("mobileLogin", (capToken, imageCaptchaProof) =>
+          mobileLogin(
+            { phoneNumber: values.phoneNumber.trim(), code: values.code.trim(), capToken },
+            { imageCaptchaProof },
+          ),
+        );
+        continueNow();
+      });
     } catch (error) {
       reportLoginError(error, "sms");
-    } finally {
-      endSubmission();
     }
   };
 
   const handleBindMobile = async (values: SmsLoginValues) => {
-    if (!beginSubmission()) return;
     try {
-      await mobileSet({
-        phoneNumber: values.phoneNumber.trim(),
-        code: values.code.trim(),
+      await submission.run(async ({ continueNow }) => {
+        await mobileSet({ phoneNumber: values.phoneNumber.trim(), code: values.code.trim() });
+        continueNow();
       });
-      continueAfterLogin();
     } catch (error) {
       reportSmsSubmissionError(error, "重新获取验证码");
-    } finally {
-      endSubmission();
     }
   };
 
@@ -161,7 +122,7 @@ export default function LoginPage() {
   };
 
   const sendSms = async (phoneNumber?: string) => {
-    if (isCounting || submitting || smsSending) return;
+    if (isCounting || submission.isSubmitting() || smsSending) return;
     if (!phoneNumber || !PHONE_REGEX.test(phoneNumber)) {
       message.error("请填写正确的手机号");
       return;
@@ -185,14 +146,10 @@ export default function LoginPage() {
     }
   };
 
-  if (entry.kind === "unsafe") return <UnsafeEntryNotice />;
-  if (entry.kind === "invalid") return <LoginGuardNotice status="invalid_request" onRetry={loginGuard.retry} />;
-  if (loginGuard.status !== "login") {
-    return <LoginGuardNotice status={loginGuard.status} onRetry={loginGuard.retry} />;
-  }
+  if (entry.status === "unsafe") return <UnsafeEntryNotice />;
+  if (entry.status !== "login") return <LoginGuardNotice status={entry.status} onRetry={retry} />;
 
-  const { application } = loginGuard;
-  const clientLabel = application ? application.clientName.trim() || application.clientCode : APP_TITLE;
+  const { clientLabel, continuation, reauth, canWechatQr } = entry;
 
   return (
     <div className="login-page">
@@ -236,7 +193,7 @@ export default function LoginPage() {
                 iconPlacement="end"
                 disabled={submitting}
                 onClick={() => {
-                  if (submission.current !== "idle") return;
+                  if (submission.isSubmitting()) return;
                   cancelVerification();
                   setShowWechatQr(!wechatQrActive);
                 }}
@@ -254,7 +211,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {loginGuard.reauth && mode !== "BMN" && (
+          {reauth && mode !== "BMN" && (
             <Alert type="info" showIcon title={`「${clientLabel}」要求重新验证身份，请选择一种登录方式继续。`} />
           )}
 
@@ -266,7 +223,7 @@ export default function LoginPage() {
             <Tabs
               activeKey={mode}
               onChange={(key) => {
-                if (submission.current !== "idle" || (key !== "PWD" && key !== "SMS")) return;
+                if (submission.isSubmitting() || (key !== "PWD" && key !== "SMS")) return;
                 cancelVerification();
                 setMode(key);
               }}
@@ -278,17 +235,7 @@ export default function LoginPage() {
             />
           )}
 
-          {canWechatQr && (
-            <WechatQrLogin
-              key={`${entry.continuation.protocol}:${entry.continuation.handle}`}
-              active={wechatQrActive}
-              continuation={entry.continuation}
-              onContinue={continueAfterLogin}
-              submitting={submitting}
-              beginSubmission={beginSubmission}
-              endSubmission={endSubmission}
-            />
-          )}
+          {canWechatQr && <WechatQrLogin active={wechatQrActive} continuation={continuation} submission={submission} />}
 
           {mode === "PWD" && !wechatQrActive && (
             <PasswordLoginForm
@@ -318,7 +265,7 @@ export default function LoginPage() {
           )}
 
           {mode === "BMN" && (
-            <Button className="skip-btn" type="link" disabled={submitting} onClick={redirectAfterLogin}>
+            <Button className="skip-btn" type="link" disabled={submitting} onClick={submission.continueNow}>
               跳过
             </Button>
           )}
