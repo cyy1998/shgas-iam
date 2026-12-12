@@ -1,6 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { INTERNAL_QUERY_POOL_MAX } from "../../database-pool-limits";
 
 export const INTERNAL_HANDLER_TIMEOUT_MS = 5_000;
+
+const activeQueryBudgetGuard = new AsyncLocalStorage<() => void>();
+export const getActiveQueryBudgetGuard = () => activeQueryBudgetGuard.getStore();
 
 export function createInternalHandlerBudget(budgetMs = INTERNAL_HANDLER_TIMEOUT_MS) {
   let active = 0;
@@ -48,7 +52,7 @@ export function createInternalHandlerBudget(budgetMs = INTERNAL_HANDLER_TIMEOUT_
             expire();
             return;
           }
-          const result = await operation(startQuery);
+          const result = await activeQueryBudgetGuard.run(startQuery, () => operation(startQuery));
           if (performance.now() >= deadline) expire();
           else resolve(result);
         } catch (error) {

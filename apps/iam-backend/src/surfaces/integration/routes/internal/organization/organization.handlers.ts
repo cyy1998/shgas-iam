@@ -4,7 +4,7 @@ import {
   type InternalOrganizationCommands,
 } from "@backend/directory/organization/internal-commands";
 import {
-  type OrganizationDocumentQueryService,
+  type OrganizationDocumentQuery,
   OrganizationDocumentUnavailableError,
 } from "@backend/documents/core/organization";
 import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
@@ -24,7 +24,7 @@ export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS
 export interface CreateOrganizationHandlersDeps {
   handlerBudgetMs?: number;
   auditLogWriter: AuditLogWriterPort;
-  organizationDocument: Pick<OrganizationDocumentQueryService, "searchParsed" | "getByCode">;
+  organizationDocument: Pick<OrganizationDocumentQuery, "searchParsed" | "getByCode">;
   organizationService: InternalOrganizationCommands & {
     hasEnabledOrganizationByCode: (orgCode: string) => Promise<boolean>;
   };
@@ -36,7 +36,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
   const organizationsSearchDsl: OrganizationRouteHandler<"organizationsSearchDsl"> = async (c) => {
     const input = c.req.valid("json");
     const data = await runWithinBudget(
-      (startQuery) => deps.organizationDocument.searchParsed(input, startQuery),
+      () => deps.organizationDocument.searchParsed(input),
       (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
@@ -44,7 +44,7 @@ export function createOrganizationHandlers(deps: CreateOrganizationHandlersDeps)
   const organizationGetByCode: OrganizationRouteHandler<"organizationGetByCode"> = async (c) => {
     const { orgCode } = c.req.valid("param");
     const data = await runWithinBudget(
-      (startQuery) => deps.organizationDocument.getByCode(orgCode, startQuery),
+      () => deps.organizationDocument.getByCode(orgCode),
       (failureStage) => new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);

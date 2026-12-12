@@ -1,6 +1,27 @@
-import { expect, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createOrganizationDocumentJobProducer } from "../job-producer";
+import Redis from "ioredis";
+import { createOrganizationDocumentJobProducer, createOrganizationDocumentWriteResources } from "../write-resources";
+
+test("logs only the error type when the Organization Document write queue emits an error", async () => {
+  const connect = spyOn(Redis.prototype, "connect").mockResolvedValue(undefined);
+  const logger = { error: mock<(context: { errorType: string }, message: string) => void>() };
+  const resources = createOrganizationDocumentWriteResources({
+    redis: { host: "127.0.0.1", port: 6379, db: 0 },
+    logger,
+  });
+
+  try {
+    resources.queue.emit("error", new TypeError("redis://queue:private-password@redis.internal:6379"));
+    expect(logger.error.mock.calls).toEqual([[{ errorType: "TypeError" }, "organization document write queue error"]]);
+  } finally {
+    try {
+      await resources.close();
+    } finally {
+      connect.mockRestore();
+    }
+  }
+});
 
 test("maps validated Outbox and rebuild payloads while preserving the owner report shape", async () => {
   const attempts: Array<{ name: string; data: unknown }> = [];

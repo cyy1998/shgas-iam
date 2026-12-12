@@ -1,22 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { publishUserDocument, seedUserDocumentV2 } from "@backend/documents/core/testing";
-import {
-  createInternalUserDocumentQueryRepository,
-  createInternalUserDocumentQueryService,
-} from "@backend/documents/core/user";
 import { and, is, not, predicate } from "@backend/documents/core/user/__tests__/filter-fixture";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
-import {
-  compileUserDocumentFilter,
-  createUserDocumentQueryRepository,
-  createUserDocumentQueryService,
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
-} from "@backend/documents/core/user/query";
+import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
+import { compileUserDocumentFilter, createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
 import type { DbTransaction } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
@@ -56,7 +44,7 @@ function testPublishedUser(name: string, work: (db: DbTransaction) => Promise<vo
 testPublishedUser(
   "role-only selection distinguishes a missing Client bucket from malformed persisted buckets",
   async (db) => {
-    const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+    const search = createInternalUserDocumentQuery(db);
     const request = { select: ["employments.roles"], paginate: true, pageSize: 1 };
 
     const missing = await search.searchDocuments(request, "unassigned");
@@ -79,7 +67,7 @@ testPublishedUser(
 );
 
 testPublishedUser("partial selections reject missing required containers and omit optional attributes", async (db) => {
-  const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+  const search = createInternalUserDocumentQuery(db);
   const optional = await search.searchDocuments({ select: ["employments.position.customAttributes"] }, "__proto__");
   expect(optional.items).toEqual([{ employments: [{ position: {} }, { position: {} }] }]);
 
@@ -105,10 +93,8 @@ testPublishedUser(
     is_virtual, is_entity, path, path_codes)
   VALUES (1, 2, 7, true, 'HOLDER', 'Holder', ${OrganizationType.Department}, 1, 1, false, true,
     '[{"code":"HOLDER","name":"Holder","type":"部门","level":1,"distanceToTarget":0}]', ARRAY['HOLDER'])`);
-    const users = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
-    const organizations = createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(db),
-    });
+    const users = createInternalUserDocumentQuery(db);
+    const organizations = createOrganizationDocumentQuery(db);
     const request = { select: ["customAttributes"], paginate: true, pageSize: 1 };
     for (const [attributes, expected] of [
       [null, {}],
@@ -142,11 +128,8 @@ testPublishedUser(
   "one publication drives scoped search and totals, strict detail, admission, login and Subject Facts",
   async (db) => {
     const { subjectIdentifier, username, userId, sourceVersion, mobile, clientCodes } = fixture;
-    const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
-    const detail = createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(db),
-    });
-    const login = createUserDocumentQueryService({ documentRepository: createUserDocumentQueryRepository(db) });
+    const search = createInternalUserDocumentQuery(db);
+    const login = createUserLoginQuery(db);
     const admission = createApplicationAdmissionEvaluator(db);
     const facts = createSubjectFactsReader({
       db,
@@ -203,7 +186,7 @@ testPublishedUser(
         clientCode,
       );
       expect(result.total).toBe(1);
-      const exact = await detail.getDetailByUsername(username, clientCode);
+      const exact = await search.getDetailByUsername(username, clientCode);
       expect(result.items).toEqual([exact]);
       expect(exact.employments.map(({ roles }) => roles)).toEqual([
         [role, "global:reader"],
@@ -240,7 +223,7 @@ testPublishedUser(
       filter: employment(roles("containsAny", "role-1")),
     });
     expect(drifted).toBe("match");
-    const strict = await detail.getDetailByUsername(username, clientCode).catch((error: unknown) => error);
+    const strict = await search.getDetailByUsername(username, clientCode).catch((error: unknown) => error);
     expect(strict).toMatchObject({ httpStatus: 503 });
     await db.execute(querySql`UPDATE user_document SET employment_roles = jsonb_set(employment_roles,
   ARRAY['clients', 'c:__proto__'], '[]'::jsonb)`);
@@ -261,7 +244,7 @@ testPublishedUser(
     const username = "x".repeat(64);
     await db.execute(querySql`UPDATE user_document SET username = ${username}, name = ${value},
   public_employments = jsonb_set(public_employments, '{0,position,name}', to_jsonb(${value}::text))`);
-    const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+    const search = createInternalUserDocumentQuery(db);
     const invalid = ["\0", "\ud800"];
     const cases: [unknown, number][] = [
       [predicate("username", "in", [`${username}x`]), 0],
@@ -323,10 +306,8 @@ function observeSearch(harness: DrizzlePostgresTestHarness) {
       },
     },
   });
-  const service = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
-  const organizations = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(db),
-  });
+  const service = createInternalUserDocumentQuery(db);
+  const organizations = createOrganizationDocumentQuery(db);
   return { statements, organizations, search: (request: unknown) => service.searchDocuments(request, "bench") };
 }
 

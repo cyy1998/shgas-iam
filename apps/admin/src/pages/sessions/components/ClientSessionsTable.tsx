@@ -1,11 +1,10 @@
-import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import {
   listSessions,
   type SessionListItem,
   SessionManagementError,
   SessionManagementErrorKind,
 } from "@admin/services/session-management";
-import { resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Space } from "antd";
 import { type RefObject, useState } from "react";
@@ -23,13 +22,18 @@ type ClientSessionsTableProps = {
 
 export default function ClientSessionsTable(props: ClientSessionsTableProps) {
   const [rows, setRows] = useState<SessionListItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const [canRevoke, setCanRevoke] = useState(false);
-  const tableRequests = useRequestSequence();
+  const { loadError, reload, runRequest } = usePaginatedTableQuery({
+    actionRef: props.actionRef,
+    mapError: (cause) =>
+      cause instanceof SessionManagementError && cause.kind === SessionManagementErrorKind.LoginStateUnavailable
+        ? "登录状态服务暂时不可用"
+        : "应用会话加载失败",
+  });
 
   return (
     <Space orientation="vertical" style={{ width: "100%" }}>
-      {error ? <Alert showIcon type="error" title={error} /> : null}
+      {loadError ? <Alert showIcon type="error" title={loadError} /> : null}
       <ProTable<SessionListItem>
         size="small"
         actionRef={props.actionRef}
@@ -40,7 +44,7 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
         dataSource={rows}
         scroll={{ x: 720 }}
         pagination={{ defaultPageSize: 20, pageSizeOptions: [20, 50, 100] }}
-        locale={{ emptyText: error ? "加载失败" : "暂无应用会话" }}
+        locale={{ emptyText: loadError ? "加载失败" : "暂无应用会话" }}
         columns={[
           {
             title: "应用",
@@ -84,54 +88,35 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
             ),
           },
         ]}
-        request={async ({ current = 1, pageSize = 20 }) => {
-          const request = tableRequests.start();
+        request={(params) => {
           const updateCapability = props.beginCapabilityRead();
-          try {
-            const response = await listSessions({
-              conditions: {
-                kind: "clientSession",
-                userSessionId: props.userSessionId,
+          return runRequest(
+            params,
+            (page) =>
+              listSessions({
+                ...page,
+                conditions: {
+                  kind: "clientSession",
+                  userSessionId: props.userSessionId,
+                },
+              }),
+            {
+              onSuccess: (response) => {
+                setRows(response.result);
+                const allowed = response.allowedActions?.revoke === true;
+                setCanRevoke(allowed);
+                updateCapability(allowed);
               },
-              pageNum: current,
-              pageSize,
-            });
-            if (!request.isCurrent()) return { data: [], total: 0, success: false };
-            setRows(response.result);
-            setError(null);
-            const allowed = response.allowedActions?.revoke === true;
-            setCanRevoke(allowed);
-            updateCapability(allowed);
-            const fallback = resolveEmptyPageFallback({
-              current,
-              pageSize,
-              total: response.total,
-              itemCount: response.result.length,
-            });
-            if (fallback !== null && fallback < current) {
-              props.actionRef.current?.setPageInfo?.({ current: fallback, total: response.total });
-              return { data: [], total: response.total, success: false };
-            }
-            return {
-              data: response.result,
-              total: response.total,
-              success: true,
-            };
-          } catch (cause) {
-            if (!request.isCurrent()) return { data: [], total: 0, success: false };
-            setRows([]);
-            setCanRevoke(false);
-            updateCapability(false);
-            setError(
-              cause instanceof SessionManagementError && cause.kind === SessionManagementErrorKind.LoginStateUnavailable
-                ? "登录状态服务暂时不可用"
-                : "应用会话加载失败",
-            );
-            return { data: [], total: 0, success: false };
-          }
+              onError: () => {
+                setRows([]);
+                setCanRevoke(false);
+                updateCapability(false);
+              },
+            },
+          );
         }}
         toolBarRender={() => [
-          <Button key="refresh" onClick={() => props.actionRef.current?.reload()}>
+          <Button key="refresh" onClick={reload}>
             刷新应用会话
           </Button>,
         ]}

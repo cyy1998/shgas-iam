@@ -4,10 +4,7 @@ import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organizat
 import { createOrganizationRecords, type OrganizationRecords } from "@backend/directory/organization/internal/records";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
 import { hasEnabledOrganizationByCode } from "@backend/directory/organization/internal-queries";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
 import {
   createOrganizationDocumentProcessor,
@@ -140,9 +137,7 @@ function createOrganizationApp(options?: OrganizationAppOptions) {
   const handlers = createOrganizationHandlers({
     auditLogWriter,
     organizationService,
-    organizationDocument: createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(harness.db),
-    }),
+    organizationDocument: createOrganizationDocumentQuery(harness.db),
   });
   return createApp(appConfig, {
     env: { NODE_ENV: "test" },

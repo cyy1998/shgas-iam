@@ -1,3 +1,8 @@
-export * from "./job-producer";
 export * from "./worker-module";
-export { createUserDocumentWriteResources } from "./write-resources";
+export {
+  createUserDocumentJobProducer,
+  createUserDocumentRecorder,
+  createUserDocumentWriteResources,
+  type UserDocumentJobProducer,
+  type UserDocumentRebuildJobQueuePort,
+} from "./write-resources";

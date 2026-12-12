@@ -14,7 +14,7 @@ import {
   createOrganizationDocumentJobProducer,
   type OrganizationDocumentJobName,
   type OrganizationDocumentJobPayload,
-} from "./job-producer";
+} from "./write-resources";
 
 export const ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY = "organization-document";
 

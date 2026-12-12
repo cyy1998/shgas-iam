@@ -3,15 +3,14 @@ import StatusTag from "@admin/components/StatusTag";
 import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
 import { formatEmploymentOrgPath } from "@admin/features/employment/employment-select-options";
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
-import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";
-import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { type EmploymentStatus, getEmploymentStatusOptions, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { Alert, Button, Empty, Input, Select, Tag } from "antd";
-import { type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 
 type PresetFromUrl = {
@@ -49,24 +48,12 @@ function formatPosition(row: EmploymentVo) {
 export default function EmploymentsPage() {
   const access = useAccess();
   const actionRef = useRef<ActionType>(undefined);
-  const tableRequests = useRequestSequence();
+  const { filters, params, applyFilters, loadError, reload, runRequest } = usePaginatedTableQuery<EmploymentFilters>({
+    actionRef,
+  });
 
   const [searchText, setSearchText] = useState("");
-  const [filterRequest, setFilterRequest] = useState<{ filters: EmploymentFilters; revision: number }>({
-    filters: {},
-    revision: 0,
-  });
-  const { filters } = filterRequest;
-  const [loadError, setLoadError] = useState<string>();
 
-  const applyFilters = (next: SetStateAction<EmploymentFilters>) => {
-    tableRequests.invalidate();
-    resetTableToFirstPage(actionRef);
-    setFilterRequest(({ filters, revision }) => ({
-      filters: typeof next === "function" ? next(filters) : next,
-      revision: revision + 1,
-    }));
-  };
   const searchOrgCodeRef = useRef<string | undefined>(undefined);
   const location = useLocation();
 
@@ -159,17 +146,17 @@ export default function EmploymentsPage() {
           showIcon
           title="雇佣列表加载失败"
           description={loadError}
-          action={<Button onClick={() => actionRef.current?.reload()}>重试</Button>}
+          action={<Button onClick={reload}>重试</Button>}
         />
       )}
-      <ProTable<EmploymentVo, typeof filterRequest>
+      <ProTable<EmploymentVo, typeof params>
         className="iam-admin-list"
         defaultSize="small"
         actionRef={actionRef}
         rowKey="id"
         columns={columns}
         search={false}
-        params={filterRequest}
+        params={params}
         headerTitle={
           <div className="iam-admin-filters">
             <Input.Search
@@ -238,20 +225,10 @@ export default function EmploymentsPage() {
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loadError ? "暂时无法显示雇佣" : "暂无雇佣"} />
           ),
         }}
-        request={async ({
-          current = 1,
-          pageSize = 20,
-          filters: { userText: text, status, isPrimary, organizationOrgCode },
-        }) => {
-          const request = tableRequests.start();
-          const isCurrentPageRequest = () => {
-            const page = actionRef.current?.pageInfo;
-            return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
-          };
-          try {
-            const data = await searchEmployments({
-              pageNum: current,
-              pageSize,
+        request={({ current, pageSize, filters: { userText: text, status, isPrimary, organizationOrgCode } }) =>
+          runRequest({ current, pageSize }, (page) =>
+            searchEmployments({
+              ...page,
               conditions: {
                 fuzzyConditions: text ? { userText: text } : {},
                 exactConditions: {
@@ -262,30 +239,9 @@ export default function EmploymentsPage() {
                     : undefined,
                 },
               },
-            });
-            if (!isCurrentPageRequest()) return { success: false };
-            const lastPage = resolveEmptyPageFallback({
-              current,
-              pageSize,
-              total: data.total,
-              itemCount: data.result.length,
-            });
-            if (lastPage !== null && lastPage < current) {
-              actionRef.current?.setPageInfo?.({ current: lastPage });
-              return { success: false };
-            }
-            setLoadError(undefined);
-            return {
-              data: data.result,
-              total: data.total,
-              success: true,
-            };
-          } catch (err) {
-            if (!isCurrentPageRequest()) return { success: false };
-            setLoadError(err instanceof Error ? err.message : "请稍后重试");
-            return { data: [], total: 0, success: false };
-          }
-        }}
+            }),
+          )
+        }
         toolBarRender={() =>
           access.canCreateEmployment
             ? [
@@ -324,7 +280,7 @@ export default function EmploymentsPage() {
           setFormPresetUsername(null);
           setFormPresetName(null);
           setFormPresetOrgCode(null);
-          actionRef.current?.reload();
+          reload();
         }}
       />
 
@@ -332,7 +288,7 @@ export default function EmploymentsPage() {
         open={drawerId !== null}
         employmentId={drawerId}
         onClose={() => setDrawerId(null)}
-        onChanged={() => actionRef.current?.reload()}
+        onChanged={reload}
       />
     </PageContainer>
   );

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { UserDocumentJobPayload } from "@backend/documents/core/user/worker";
 import { MAX_USER_DOCUMENT_REBUILD_BATCH_SIZE, UserDocumentJobName } from "@backend/documents/core/user/worker";
 import { UserDocumentRebuildReason } from "@backend/platform/db/schema/public";
-import { createUserDocumentJobProducer } from "../job-producer";
+import { createUserDocumentJobProducer } from "../write-resources";
 
 test("chunks rebuild wakes while reporting target coverage to repair", async () => {
   const jobs: Array<{ name: UserDocumentJobName; data: UserDocumentJobPayload }> = [];

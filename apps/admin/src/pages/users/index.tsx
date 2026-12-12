@@ -1,16 +1,15 @@
 import { useAccess } from "@admin/app/access";
 import StatusTag from "@admin/components/StatusTag";
 import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
-import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import UserDetailDrawer from "@admin/pages/users/components/UserDetailDrawer";
 import UserFormModal from "@admin/pages/users/components/UserFormModal";
 import { searchUsers, type UserVo } from "@admin/services/user";
-import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { FilterOutlined, PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { getUserStatusOptions, getUserTypeOptions, type UserStatus, type UserType } from "@iam/contracts-core";
 import { Alert, Button, Empty, Grid, Input, Select } from "antd";
-import { type SetStateAction, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import styles from "./UsersPage.module.less";
 
 type UserFilters = { user?: string; status?: UserStatus; userType?: UserType };
@@ -19,28 +18,16 @@ export default function UsersPage() {
   const access = useAccess();
   const screens = Grid.useBreakpoint();
   const actionRef = useRef<ActionType>(undefined);
-  const tableRequests = useRequestSequence();
+  const { filters, params, applyFilters, loadError, reload, runRequest } = usePaginatedTableQuery<UserFilters>({
+    actionRef,
+  });
 
   const [createFormOpen, setCreateFormOpen] = useState(false);
   const [definitionsOpen, setDefinitionsOpen] = useState(false);
   const [drawerUsername, setDrawerUsername] = useState<string | null>(null);
-  const [filterRequest, setFilterRequest] = useState<{ filters: UserFilters; revision: number }>({
-    filters: {},
-    revision: 0,
-  });
-  const { filters } = filterRequest;
   const [searchText, setSearchText] = useState("");
   const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const [loadError, setLoadError] = useState<string>();
 
-  const applyFilters = (next: SetStateAction<UserFilters>) => {
-    tableRequests.invalidate();
-    resetTableToFirstPage(actionRef);
-    setFilterRequest(({ filters, revision }) => ({
-      filters: typeof next === "function" ? next(filters) : next,
-      revision: revision + 1,
-    }));
-  };
   const hasFilters = Boolean(filters.user || filters.status !== undefined || filters.userType);
 
   const columns: ProColumns<UserVo>[] = [
@@ -163,17 +150,17 @@ export default function UsersPage() {
             showIcon
             title="用户列表加载失败"
             description={loadError}
-            action={<Button onClick={() => actionRef.current?.reload()}>重试</Button>}
+            action={<Button onClick={reload}>重试</Button>}
           />
         )}
-        <ProTable<UserVo, typeof filterRequest>
+        <ProTable<UserVo, typeof params>
           defaultSize="small"
           actionRef={actionRef}
           rowKey="username"
           columns={columns}
           search={false}
           options={screens.sm ? undefined : { density: false, setting: false }}
-          params={filterRequest}
+          params={params}
           headerTitle={filterControls}
           toolBarRender={() =>
             access.canCreateUser
@@ -202,16 +189,10 @@ export default function UsersPage() {
               />
             ),
           }}
-          request={async ({ current = 1, pageSize = 20, filters: { user: text, status, userType } }) => {
-            const request = tableRequests.start();
-            const isCurrentPageRequest = () => {
-              const page = actionRef.current?.pageInfo;
-              return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
-            };
-            try {
-              const data = await searchUsers({
-                pageNum: current,
-                pageSize,
+          request={({ current, pageSize, filters: { user: text, status, userType } }) =>
+            runRequest({ current, pageSize }, (page) =>
+              searchUsers({
+                ...page,
                 conditions: {
                   fuzzyConditions: text ? { text } : {},
                   exactConditions: {
@@ -219,30 +200,9 @@ export default function UsersPage() {
                     userTypes: userType ? [userType] : undefined,
                   },
                 },
-              });
-              if (!isCurrentPageRequest()) return { success: false };
-              const lastPage = resolveEmptyPageFallback({
-                current,
-                pageSize,
-                total: data.total,
-                itemCount: data.result.length,
-              });
-              if (lastPage !== null && lastPage < current) {
-                actionRef.current?.setPageInfo?.({ current: lastPage });
-                return { success: false };
-              }
-              setLoadError(undefined);
-              return {
-                data: data.result,
-                total: data.total,
-                success: true,
-              };
-            } catch (err) {
-              if (!isCurrentPageRequest()) return { success: false };
-              setLoadError(err instanceof Error ? err.message : "请稍后重试");
-              return { data: [], total: 0, success: false };
-            }
-          }}
+              }),
+            )
+          }
         />
       </section>
 
@@ -260,7 +220,7 @@ export default function UsersPage() {
         onSuccess={(username) => {
           if (username) setDrawerUsername(username);
           setCreateFormOpen(false);
-          actionRef.current?.reload();
+          reload();
         }}
       />
 
@@ -268,7 +228,7 @@ export default function UsersPage() {
         open={drawerUsername !== null}
         username={drawerUsername}
         onClose={() => setDrawerUsername(null)}
-        onChanged={() => actionRef.current?.reload()}
+        onChanged={reload}
       />
     </PageContainer>
   );

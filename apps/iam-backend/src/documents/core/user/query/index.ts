@@ -8,26 +8,16 @@ export {
   UserDocumentSearchRequestSchema,
 } from "../document-query";
 export {
-  createUserDocumentQueryRepository,
-  type UserDocumentQueryRepository,
-} from "./user-document-query.repository";
+  createInternalUserDocumentQuery,
+  type InternalUserDocumentQuery,
+  USER_DOCUMENT_RESULT_LIMIT,
+} from "./internal-user-query";
 export {
-  createUserDocumentQueryService,
-  type UserDocumentQueryService,
-  type UserDocumentQueryServiceDeps,
-} from "./user-document-query.service";
+  InternalUserDocumentDetailIntegrityError,
+  InternalUserDocumentSearchUnavailableError,
+} from "./internal-user-query.error";
 export {
   UserDocumentFilterValidationError,
   UserDocumentSearchResultTooLargeError,
   UserDocumentSearchUnavailableError,
 } from "./user-document-search.error";
-export {
-  createUserDocumentSearchRepository,
-  USER_DOCUMENT_RESULT_LIMIT,
-  type UserDocumentSearchRepository,
-} from "./user-document-search.repository";
-export {
-  createUserDocumentSearchService,
-  type UserDocumentSearchService,
-  type UserDocumentSearchServiceDeps,
-} from "./user-document-search.service";

@@ -1,4 +1,5 @@
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   deletePosition,
@@ -8,7 +9,6 @@ import {
   searchPositions,
   updatePositionStatus,
 } from "@admin/services/position";
-import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import type { ActionType } from "@ant-design/pro-components";
 import { Modal, message } from "antd";
 import { useRef, useState } from "react";
@@ -18,7 +18,15 @@ type PositionOpenRequest = { posCode: string; mode: "details" | "edit" };
 
 export function usePositionsController() {
   const actionRef = useRef<ActionType>(undefined);
-  const tableRequests = useRequestSequence();
+  const {
+    params: filterRequest,
+    applyFilters,
+    loadError,
+    reload,
+    runRequest,
+  } = usePaginatedTableQuery<PositionFilters>({
+    actionRef,
+  });
   const openRequests = useRequestSequence();
   const statusLock = useKeyedLock<string>();
 
@@ -26,17 +34,6 @@ export function usePositionsController() {
   const [editing, setEditing] = useState<PositionDetailVo | null>(null);
   const [detail, setDetail] = useState<PositionDetailVo | null>(null);
   const [loadingPosition, setLoadingPosition] = useState<PositionOpenRequest | null>(null);
-  const [filterRequest, setFilterRequest] = useState<{ filters: PositionFilters; revision: number }>({
-    filters: {},
-    revision: 0,
-  });
-  const [loadError, setLoadError] = useState<string>();
-
-  const applyFilters = (filters: PositionFilters) => {
-    tableRequests.invalidate();
-    resetTableToFirstPage(actionRef);
-    setFilterRequest(({ revision }) => ({ filters, revision: revision + 1 }));
-  };
 
   const handleError = (err: unknown) => {
     message.error(err instanceof Error ? err.message : "操作失败");
@@ -79,7 +76,7 @@ export function usePositionsController() {
         try {
           const outcome = await deletePosition(row.posCode);
           message.success(outcome.changed ? "已删除" : "无需修改");
-          actionRef.current?.reload();
+          reload();
         } catch (err) {
           handleError(err);
         }
@@ -99,7 +96,7 @@ export function usePositionsController() {
         return;
       }
       try {
-        await actionRef.current?.reload();
+        await reload();
       } catch {
         message.warning("操作已完成，但列表刷新失败");
       }
@@ -108,52 +105,24 @@ export function usePositionsController() {
     }
   };
 
-  const requestPositions = async ({
-    current = 1,
-    pageSize = 20,
+  const requestPositions = ({
+    current,
+    pageSize,
     filters: { text },
   }: {
     current?: number;
     pageSize?: number;
     filters: PositionFilters;
-  }) => {
-    const request = tableRequests.start();
-    const isCurrentPageRequest = () => {
-      const page = actionRef.current?.pageInfo;
-      return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
-    };
-    try {
-      const data = await searchPositions({
-        pageNum: current,
-        pageSize,
+  }) =>
+    runRequest({ current, pageSize }, (page) =>
+      searchPositions({
+        ...page,
         conditions: {
           fuzzyConditions: text ? { text } : {},
           exactConditions: {},
         },
-      });
-      if (!isCurrentPageRequest()) return { success: false };
-      const lastPage = resolveEmptyPageFallback({
-        current,
-        pageSize,
-        total: data.total,
-        itemCount: data.result.length,
-      });
-      if (lastPage !== null && lastPage < current) {
-        actionRef.current?.setPageInfo?.({ current: lastPage });
-        return { success: false };
-      }
-      setLoadError(undefined);
-      return {
-        data: data.result,
-        total: data.total,
-        success: true,
-      };
-    } catch (err) {
-      if (!isCurrentPageRequest()) return { success: false };
-      setLoadError(err instanceof Error ? err.message : "请稍后重试");
-      return { data: [], total: 0, success: false };
-    }
-  };
+      }),
+    );
 
   const openCreate = () => {
     cancelPositionRequest();
@@ -181,7 +150,7 @@ export function usePositionsController() {
     applyFilters,
     requestPositions,
     loadError,
-    reload: () => actionRef.current?.reload(),
+    reload,
     detail,
     closeDetail,
     openCreate,

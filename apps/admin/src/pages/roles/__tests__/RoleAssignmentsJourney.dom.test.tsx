@@ -130,4 +130,42 @@ describe("Role assignments", () => {
     expect(await screen.findByText(/详情不可用/)).toBeVisible();
     expect(await panel.findByText("总部")).toBeVisible();
   });
+
+  it("ignores stale filter errors on reset and refreshes rows across repeated resets", async () => {
+    const staleFilter = Promise.withResolvers<ReturnType<typeof rpcFailure>>();
+    const firstReset = Promise.withResolvers<{ result: (typeof assignment)[]; total: number }>();
+    const freshRow = { ...assignment, id: 12, target: { name: "最新分部", code: "FRESH" } };
+    let searchCount = 0;
+    server.use(
+      mockAdminRpc({
+        "admin.role.search": () => ({ result: [role], total: 1 }),
+        "admin.role.detail": () => role,
+        "admin.role.assignments.search": ({ query: { conditions } }) => {
+          searchCount += 1;
+          if (searchCount === 1) return { result: [assignment], total: 1 };
+          if (conditions?.fuzzyConditions?.text === "旧条件") return staleFilter.promise;
+          if (searchCount === 3) return firstReset.promise;
+          return { result: [freshRow], total: 1 };
+        },
+      }).handler,
+    );
+    const { user } = await assignments();
+    const panel = within(screen.getByRole("region", { name: "分配对象" }));
+    expect(await panel.findByText("总部")).toBeVisible();
+
+    await user.type(panel.getByPlaceholderText("搜索对象名称或编码"), "旧条件");
+    await user.click(panel.getByRole("button", { name: /查\s*询/ }));
+    await waitFor(() => expect(searchCount).toBe(2));
+
+    await user.click(panel.getByRole("button", { name: /重\s*置/ }));
+    staleFilter.resolve(rpcFailure(500, undefined, "过期筛选失败"));
+    await waitFor(() => expect(searchCount).toBe(3));
+    expect(screen.queryByText("过期筛选失败")).not.toBeInTheDocument();
+
+    await user.click(panel.getByRole("button", { name: /重\s*置/ }));
+    firstReset.resolve({ result: [{ ...assignment, id: 13, target: { name: "过期重置", code: "OLD" } }], total: 1 });
+    expect(await panel.findByText("最新分部")).toBeVisible();
+    expect(panel.queryByText("过期重置")).not.toBeInTheDocument();
+    expect(searchCount).toBe(4);
+  });
 });

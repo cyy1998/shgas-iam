@@ -1,5 +1,4 @@
 import { expect, mock, test } from "bun:test";
-import { createUserDocumentSearchService } from "@backend/documents/core/user/query";
 import createApp from "@backend/platform/http/core/create-app";
 import { describeDirectoryReadError } from "@backend/surfaces/integration/routes/internal/_directory-read-diagnostic";
 import { createUserHandlers } from "@backend/surfaces/integration/routes/internal/user/user.handlers";
@@ -10,13 +9,8 @@ import { createMiddleware } from "hono/factory";
 import pino from "pino";
 
 test("maps the canonical Filter request through the production Internal HTTP route", async () => {
-  const searchCurrentDocuments = mock(async () => ({ rows: [], total: 0 }));
-  const query = createUserDocumentSearchService({
-    documentRepository: {
-      searchCurrentDocuments,
-    },
-  });
-  const app = createProductionApp(query);
+  const searchParsedDocuments = mock(emptySearch);
+  const app = createProductionApp({ searchParsedDocuments });
 
   const valid = await request(app, {
     filter: {
@@ -62,19 +56,11 @@ test("maps the canonical Filter request through the production Internal HTTP rou
   expect(await whitespaceBody.json()).toMatchObject({ code: "COMMON.VALIDATION_FAILED" });
   expect(excessiveRawValues.status).toBe(422);
   expect(callerControlledExecution.status).toBe(422);
-  expect(searchCurrentDocuments).toHaveBeenCalledTimes(2);
+  expect(searchParsedDocuments).toHaveBeenCalledTimes(2);
 });
 
 test("returns 422 for retired authorization paths while role conditions remain searchable", async () => {
-  const app = createProductionApp(
-    createUserDocumentSearchService({
-      documentRepository: {
-        async searchCurrentDocuments() {
-          return { rows: [], total: 0 };
-        },
-      },
-    }),
-  );
+  const app = createProductionApp({ searchParsedDocuments: emptySearch });
 
   const roles = await request(app, {
     filter: { exists: { path: "employments", where: { field: "roles", op: "containsAny", value: ["reader"] } } },
@@ -89,8 +75,8 @@ test("returns 422 for retired authorization paths while role conditions remain s
 });
 
 test("rejects retired document wrappers and subtree operators through Internal HTTP", async () => {
-  const searchCurrentDocuments = mock(async () => ({ rows: [], total: 0 }));
-  const app = createProductionApp(createUserDocumentSearchService({ documentRepository: { searchCurrentDocuments } }));
+  const searchParsedDocuments = mock(emptySearch);
+  const app = createProductionApp({ searchParsedDocuments });
   for (const filter of [
     { field: "user.username", op: "eq", value: "alice" },
     {
@@ -116,16 +102,12 @@ test("rejects retired document wrappers and subtree operators through Internal H
     expect(response.status).toBe(422);
     expect(body).toMatchObject({ code: "COMMON.VALIDATION_FAILED" });
   }
-  expect(searchCurrentDocuments).not.toHaveBeenCalled();
+  expect(searchParsedDocuments).not.toHaveBeenCalled();
 });
 
 test("preserves Profile HTTP depth and node budgets before executing the query", async () => {
-  const searchCurrentDocuments = mock(async () => ({ rows: [], total: 0 }));
-  const app = createProductionApp(
-    createUserDocumentSearchService({
-      documentRepository: { searchCurrentDocuments },
-    }),
-  );
+  const searchParsedDocuments = mock(emptySearch);
+  const app = createProductionApp({ searchParsedDocuments });
   const condition = { field: "username", op: "eq", value: "alice" };
   let atDepthLimit: unknown = condition;
   for (let depth = 1; depth < 8; depth++) atDepthLimit = { not: atDepthLimit };
@@ -146,16 +128,11 @@ test("preserves Profile HTTP depth and node budgets before executing the query",
     expect(response.status).toBe(422);
     expect(body).toMatchObject({ code: "COMMON.VALIDATION_FAILED" });
   }
-  expect(searchCurrentDocuments).toHaveBeenCalledTimes(1);
+  expect(searchParsedDocuments).toHaveBeenCalledTimes(1);
 });
 
 test("describes one generic recursive Filter AST without enumerating field and operator pairs", async () => {
-  const query = createUserDocumentSearchService({
-    documentRepository: {
-      searchCurrentDocuments: mock(async () => ({ rows: [], total: 0 })),
-    },
-  });
-  const app = createProductionApp(query);
+  const app = createProductionApp({ searchParsedDocuments: emptySearch });
 
   const response = await app.request("http://localhost/internal/doc");
   const document = (await response.json()) as {
@@ -294,9 +271,15 @@ test("logs queue timeouts for user search and detail without admitting the expir
   }
 });
 
+type UserDocumentQuery = Parameters<typeof createUserHandlers>[0]["userDocumentQuery"];
+
+async function emptySearch() {
+  return { items: [], total: 0, page: null, pageSize: null };
+}
+
 function createProductionApp(
-  query: Pick<ReturnType<typeof createUserDocumentSearchService>, "searchParsedDocuments">,
-  detail: Parameters<typeof createUserHandlers>[0]["internalUserDocumentQuery"] = {
+  query: Pick<UserDocumentQuery, "searchParsedDocuments">,
+  detail: Pick<UserDocumentQuery, "getDetailByUsername"> = {
     async getDetailByUsername() {
       throw new Error("unexpected detail query");
     },
@@ -305,8 +288,7 @@ function createProductionApp(
 ) {
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
-    internalUserDocumentQuery: detail,
-    userDocumentSearch: query,
+    userDocumentQuery: { ...query, ...detail },
   });
   return createApp(appConfig, {
     env: { NODE_ENV: "test" },

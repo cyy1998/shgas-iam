@@ -1,8 +1,5 @@
 import { expect } from "bun:test";
-import {
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
-} from "@backend/documents/core/user/query";
+import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { createDocumentFactsReader } from "@backend/documents/core/user/subject-facts";
 import type { RebuildUserDocumentJobPayload } from "@backend/documents/core/user/worker";
 import {
@@ -34,7 +31,7 @@ export function createUserDocumentPublicationFixture(db: Database) {
     },
     subjectFactsCache: { invalidate: async () => {} },
   });
-  const query = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(db) });
+  const query = createInternalUserDocumentQuery(db);
   const repair = { staleBefore: new Date(0), limit: 20 };
   return {
     facts,

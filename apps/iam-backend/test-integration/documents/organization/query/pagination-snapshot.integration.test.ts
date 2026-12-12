@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
+  createOrganizationDocumentQuery,
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
 } from "@backend/documents/core/organization";
 import { relations } from "@backend/platform/db/relations";
@@ -32,9 +31,7 @@ test.each([
       await publishGeneration(++generation);
       knownStates.push(expectedPage(generation, page));
     });
-    const query = createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(drizzle({ client: gate.client, relations })),
-    });
+    const query = createOrganizationDocumentQuery(drizzle({ client: gate.client, relations }));
     const failures: unknown[] = [];
     try {
       const result = await query.search({ paginate: true, page, pageSize: 1, select: ["name"] });

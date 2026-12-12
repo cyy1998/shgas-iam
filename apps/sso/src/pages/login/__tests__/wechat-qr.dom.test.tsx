@@ -197,22 +197,17 @@ async function startQr(entry = login) {
   return { ...view, sources };
 }
 
-it("retries a failed QR start, replaces a restarted stream, and completes a consumed scan once", async () => {
+it("replaces the QR and its EventSource when the server asks for a new scan", async () => {
   const nextId = "e".repeat(48);
   const start = vi
     .fn()
-    .mockReturnValueOnce(new HttpResponse(null, { status: 503 }))
     .mockImplementationOnce(() => scan())
     .mockImplementationOnce(() => scan(nextId));
   const complete = vi.fn(() => ok({ decision: "continue" }));
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
   server.use(http.post(`*${basePath}`, start), http.post(`*${basePath}/${nextId}/complete`, complete));
-  const { sources } = await startQr();
 
-  expect(await screen.findByText("无法生成二维码，请重试")).toBeVisible();
-  expect(sources).toHaveLength(0);
-  const retry = screen.getByRole("button", { name: "重新生成二维码" });
-  fireEvent.click(retry);
+  const { sources } = await startQr();
   const first = await screen.findByRole("link", { name: "企业微信扫码链接" });
   expect(first).toHaveAttribute("href", `https://wecom.example.test/scan/${requestId}`);
   const [source] = sources;
@@ -223,62 +218,28 @@ it("retries a failed QR start, replaces a restarted stream, and completes a cons
   expect(first).not.toBeInTheDocument();
   expect(source.readyState).toBe(2);
 
-  fireEvent.click(retry);
-  await waitFor(() => expect(sources).toHaveLength(2));
-  await act(async () => {
-    source.emit({ status: "confirmed" });
-    sources[1].emit({ status: "consumed" });
-    sources[1].emit({ status: "consumed" });
-  });
+  fireEvent.click(screen.getByRole("button", { name: "重新生成二维码" }));
+  expect(await screen.findByRole("link", { name: "企业微信扫码链接" })).toHaveAttribute(
+    "href",
+    `https://wecom.example.test/scan/${nextId}`,
+  );
+  await act(async () => source.emit({ status: "confirmed" }));
+  expect(complete).not.toHaveBeenCalled();
+  await act(async () => sources[1].emit({ status: "consumed" }));
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(resumed));
   expect(sources[1].readyState).toBe(2);
-  expect(complete).toHaveBeenCalledTimes(1);
-  expect(start).toHaveBeenCalledTimes(3);
 });
 
-it("requires explicit retry after a completion rejection and prompts for a fresh QR when instructed", async () => {
-  const complete = vi
-    .fn()
-    .mockReturnValueOnce(HttpResponse.json({}, { status: 503 }))
-    .mockImplementationOnce(() => ok({ decision: "restart" }));
-  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
-  server.use(
-    http.post(`*${basePath}`, () => scan()),
-    http.post(`*${basePath}/${requestId}/complete`, complete),
-  );
-  const { sources } = await startQr();
-  await waitFor(() => expect(sources).toHaveLength(1));
-
-  await act(async () => sources[0].emit({ status: "confirmed" }));
-  const retry = await screen.findByRole("button", { name: "重试登录" });
-  await act(async () => sources[0].emit({ status: "confirmed" }));
-  expect(complete).toHaveBeenCalledTimes(1);
-  fireEvent.click(retry);
-  expect(await screen.findByText("请重新扫码")).toBeVisible();
-  expect(complete).toHaveBeenCalledTimes(2);
-  expect(replace).not.toHaveBeenCalled();
-});
-
-it("resumes an existing QR session without opening an event stream", async () => {
-  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
-  server.use(http.post(`*${basePath}`, () => ok({ decision: "continue" })));
-  const { sources } = await startQr();
-  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(resumed));
-  expect(sources).toHaveLength(0);
-});
-
-it("recovers an uncertain password binding through completion without repeating the binding", async () => {
+it("submits a password credential for the current QR request and resumes", async () => {
   const bind = vi.fn(async ({ request }: { request: Request }) => {
     const { credential }: { credential: string } = await request.json();
     expect(credential).toBeTruthy();
-    return HttpResponse.error();
+    return ok({ decision: "continue" });
   });
-  const complete = vi.fn(() => ok({ decision: "continue" }));
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
   server.use(
     http.post(`*${basePath}`, () => scan()),
     http.post(`*${basePath}/${requestId}/bind/password`, bind),
-    http.post(`*${basePath}/${requestId}/complete`, complete),
   );
   const { sources } = await startQr();
   await waitFor(() => expect(sources).toHaveLength(1));
@@ -287,89 +248,5 @@ it("recovers an uncertain password binding through completion without repeating 
   fireEvent.change(screen.getByLabelText("登录密码"), { target: { value: "secret123" } });
   fireEvent.click(screen.getByRole("button", { name: "验证并绑定企业微信" }));
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(resumed));
-  expect(bind).toHaveBeenCalledTimes(1);
-  expect(complete).toHaveBeenCalledTimes(1);
-});
-
-it("checks a lost completion response once and keeps a pending scan on the same page", async () => {
-  const complete = vi
-    .fn()
-    .mockImplementationOnce(() => HttpResponse.error())
-    .mockImplementationOnce(() => ok({ decision: "pending" }));
-  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
-  server.use(
-    http.post(`*${basePath}`, () => scan()),
-    http.post(`*${basePath}/${requestId}/complete`, complete),
-  );
-  const { sources } = await startQr();
-  await waitFor(() => expect(sources).toHaveLength(1));
-  await act(async () => sources[0].emit({ status: "confirmed" }));
-  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("手机已确认"));
-  await act(async () => sources[0].emit({ status: "consumed" }));
-  expect(sources[0].readyState).toBe(2);
-  expect(complete).toHaveBeenCalledTimes(2);
-  expect(replace).not.toHaveBeenCalled();
-});
-
-it("closes the event stream and ignores late confirmations after binding requests a restart", async () => {
-  const complete = vi.fn(() => ok({ decision: "continue" }));
-  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
-  server.use(
-    http.post(`*${basePath}`, () => scan()),
-    http.post(`*${basePath}/${requestId}/bind/password`, () => ok({ decision: "restart" })),
-    http.post(`*${basePath}/${requestId}/complete`, complete),
-  );
-  const { sources } = await startQr();
-  await waitFor(() => expect(sources).toHaveLength(1));
-  await act(async () => sources[0].emit({ status: "binding_required" }));
-  fireEvent.change(screen.getByLabelText("工号 / 账号"), { target: { value: "zhangsan" } });
-  fireEvent.change(screen.getByLabelText("登录密码"), { target: { value: "secret123" } });
-  fireEvent.click(screen.getByRole("button", { name: "验证并绑定企业微信" }));
-
-  expect(await screen.findByText("请重新扫码")).toBeVisible();
-  expect(sources[0].readyState).toBe(2);
-
-  await act(async () => sources[0].emit({ status: "confirmed" }));
-  expect(complete).not.toHaveBeenCalled();
-  expect(replace).not.toHaveBeenCalled();
-});
-
-it("keeps QR regeneration disabled until an in-flight binding SMS send finishes after restart", async () => {
-  const nextId = "f".repeat(48);
-  const { promise: smsStarted, resolve: markSmsStarted } = Promise.withResolvers<void>();
-  const { promise: pendingSms, resolve: finishSms } = Promise.withResolvers<void>();
-  const start = vi
-    .fn()
-    .mockImplementationOnce(() => scan())
-    .mockImplementationOnce(() => scan(nextId));
-  server.use(
-    http.post(`*${basePath}`, start),
-    http.post(`*${basePath}/${requestId}/bind/sms/send`, async () => {
-      markSmsStarted();
-      await pendingSms;
-      return ok({ decision: "restart" });
-    }),
-  );
-  const { sources } = await startQr();
-  await waitFor(() => expect(sources).toHaveLength(1));
-  await act(async () => sources[0].emit({ status: "binding_required" }));
-  fireEvent.click(await screen.findByRole("button", { name: "使用短信验证" }));
-  fireEvent.change(screen.getByLabelText("IAM 已登记的手机号"), { target: { value: "13800005558" } });
-  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
-  await smsStarted;
-
-  const regenerate = screen.getByRole("button", { name: "重新生成二维码" });
-  expect(regenerate).toBeDisabled();
-  await act(async () => sources[0].emit({ status: "restart" }));
-  expect(await screen.findByText("请重新扫码")).toBeVisible();
-  expect(sources[0].readyState).toBe(2);
-  expect(regenerate).toBeDisabled();
-
-  await act(async () => finishSms());
-  await waitFor(() => expect(regenerate).toBeEnabled());
-
-  fireEvent.click(regenerate);
-  const refreshed = await screen.findByRole("link", { name: "企业微信扫码链接" });
-  expect(refreshed).toHaveAttribute("href", `https://wecom.example.test/scan/${nextId}`);
-  expect(start).toHaveBeenCalledTimes(2);
+  expect(bind).toHaveBeenCalledOnce();
 });

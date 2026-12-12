@@ -18,7 +18,7 @@ import type { Database } from "@backend/platform/db";
 import type { BullMqRedisConfig, CreateJobQueueInput, CreateJobWorkerInput, JobQueue } from "../../index";
 import { createJobQueue, createJobWorker } from "../../index";
 import { createDocumentWorkerLifecycle } from "../../worker-lifecycle";
-import { createUserDocumentJobProducer } from "./job-producer";
+import { createUserDocumentJobProducer } from "./write-resources";
 
 export const USER_DOCUMENT_WORKER_MODULE_KEY = "user-document";
 

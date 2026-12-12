@@ -1,10 +1,10 @@
 import { expect, mock, test } from "bun:test";
 import { CommonErrorCode, UserStatus } from "@iam/contracts-core";
-import { DirectoryErrorCode } from "@iam/contracts-directory";
+import { userDocumentSelection } from "@iam/contracts-directory";
 import { and, withinEmployment as employment, is, not, or, predicate, within } from "../../__tests__/filter-fixture";
 import { UserDocumentSearchRequestSchema } from "../../document-query";
-import { createUserDocumentSearchRepository } from "../user-document-search.repository";
-import { createUserDocumentSearchService } from "../user-document-search.service";
+import { createInternalUserDocumentQuery } from "../internal-user-query";
+import { prepareUserDocumentProjection } from "../user-document-search.projection";
 
 test("rejects an extremely deep filter without overflowing the public schema parser", () => {
   let filter: unknown = is("status", UserStatus.Enable);
@@ -29,34 +29,6 @@ test("deduplicates membership values before applying the distinct value budget",
   expect<unknown>(arrayResult.success && arrayResult.data.filter).toEqual(
     employment(predicate("roles", "containsAll", ["role-effective"])),
   );
-});
-
-test("maps repository failures to the stable sanitized unavailable error", async () => {
-  const service = createUserDocumentSearchService({
-    documentRepository: {
-      searchCurrentDocuments: mock(async () => {
-        throw new Error("postgresql://user:secret@database/internal-detail");
-      }),
-    },
-  });
-
-  const error = await service
-    .searchDocuments(
-      {
-        filter: is("status", UserStatus.Enable),
-      },
-      "internal",
-    )
-    .catch((error) => error);
-
-  expect(error).toMatchObject({
-    name: "UserDocumentSearchUnavailableError",
-    code: DirectoryErrorCode.UserSearchUnavailable,
-    httpStatus: 503,
-    message: "用户搜索暂时不可用",
-  });
-  expect(error).not.toHaveProperty("cause");
-  expect(JSON.stringify(error)).not.toContain("secret");
 });
 
 function nestedNot(depth: number): unknown {
@@ -126,70 +98,50 @@ test.each([
     ] as const
   ).map(([label, filter]) => [label, { filter }] as const),
 ] as const)("rejects %s before reading profiles", async (_, request) => {
-  const { query, select } = createValidationQuery();
+  const read = mock(() => {
+    throw new Error("Invalid filters must fail before reading profiles");
+  });
+  const query = createInternalUserDocumentQuery(read);
   const error = await query.searchDocuments(request, "internal").catch((error) => error);
   expect(error).toMatchObject({
     code: CommonErrorCode.ValidationFailed,
     httpStatus: 422,
     name: "UserDocumentFilterValidationError",
   });
-  expect(select).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
 });
 
-function createValidationQuery() {
-  const select = mock(() => {
-    throw new Error("Invalid filters must fail before reading profiles");
-  });
-  const query = createUserDocumentSearchService({
-    documentRepository: createUserDocumentSearchRepository({ select } as never),
-  });
-  return { query, select };
-}
-
-test("reuses whole employment subtrees and the single nonempty role array", async () => {
+test("reuses whole employment subtrees and the single nonempty role array", () => {
   const position = { code: "position", name: "Position" };
   const organization = { code: "org", name: "Organization", path: [] };
   const publicEmployments = [{ isPrimary: true, organization, position, responsibilities: [] }];
   const globalRoles = [["global:reader"]];
-  const query = createUserDocumentSearchService({
-    documentRepository: {
-      searchCurrentDocuments: async () => ({
-        rows: [
-          {
-            userId: 1,
-            searchVisible: true,
-            publicEmployments,
-            globalRoles,
-            clientRoleSlots: null,
-            clientRoleBucketExists: false,
-            clientRoleBucketType: null,
-            customAttributes: null,
-            attributesPresent: false,
-          },
-        ],
-        total: 1,
-      }),
-    },
-  });
+  const row = {
+    userId: 1,
+    searchVisible: true,
+    publicEmployments,
+    globalRoles,
+    clientRoleSlots: null,
+    clientRoleBucketExists: false,
+    clientRoleBucketType: null,
+    customAttributes: null,
+    attributesPresent: false,
+  };
+  const project = (fields: string[]) =>
+    prepareUserDocumentProjection(userDocumentSelection.compileSelection(fields))(row);
 
-  const publicOnly = await query.searchDocuments(
-    {
-      select: [
-        "employments.isPrimary",
-        "employments.organization",
-        "employments.position",
-        "employments.responsibilities",
-      ],
-    },
-    "client",
-  );
-  expect(publicOnly.items[0]?.employments).toBe(publicEmployments);
+  const publicOnly = project([
+    "employments.isPrimary",
+    "employments.organization",
+    "employments.position",
+    "employments.responsibilities",
+  ]);
+  expect(publicOnly.employments).toBe(publicEmployments);
 
-  const withRoles = await query.searchDocuments({ select: ["employments", "employments.position.code"] }, "client");
-  expect(withRoles.items[0]?.employments?.[0]?.organization).toBe(organization);
-  expect(withRoles.items[0]?.employments?.[0]?.position).toBe(position);
-  expect(withRoles.items[0]?.employments?.[0]?.roles).toBe(globalRoles[0]);
+  const withRoles = project(["employments", "employments.position.code"]);
+  expect(withRoles.employments?.[0]?.organization).toBe(organization);
+  expect(withRoles.employments?.[0]?.position).toBe(position);
+  expect(withRoles.employments?.[0]?.roles).toBe(globalRoles[0]);
 
-  const attributes = await query.searchDocuments({ select: ["customAttributes"] }, "client");
-  expect(attributes.items).toEqual([{}]);
+  expect(project(["customAttributes"])).toEqual({});
 });

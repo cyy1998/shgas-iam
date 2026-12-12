@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
+import { organizationDocumentSelection } from "@iam/contracts-directory";
 import { parseOrganizationDocumentRow } from "../../columns";
-import { createOrganizationDocumentQueryService } from "../organization-document.service";
+import { projectOrganizationFields } from "../organization-document.projection";
 
-test("directory detail and search expose the same published paused organization and strip storage fields", async () => {
+test("a complete organization projection reuses the public path and strips storage fields", () => {
   const document = {
     code: "ROOT",
     name: "Published name",
@@ -26,26 +27,10 @@ test("directory detail and search expose the same published paused organization 
     attributesPresent: false,
     pathJsonNullAbsent: true,
   };
-  const query = createOrganizationDocumentQueryService({
-    repository: {
-      async searchCurrentDocuments() {
-        return { rows: [row], total: 1 };
-      },
-      async getCurrentDocumentByCode() {
-        return row;
-      },
-    },
-  });
-  const result = await query.getByCode("ROOT");
-  const matches = await query.search({
-    select: Object.keys(OrganizationDocumentSchema.shape),
-    filter: { field: "code", op: "eq", value: "ROOT" },
-  });
-  expect(matches.items).toEqual([result]);
-  expect(matches.items[0]?.path).toBe(document.path);
-  expect(result).not.toHaveProperty("id");
-  expect(result.path[0]).not.toHaveProperty("id");
-  expect(result.status).toBe(OrganizationStatus.Pause);
+  const plan = organizationDocumentSelection.compileSelection(Object.keys(OrganizationDocumentSchema.shape));
+  const result = projectOrganizationFields(row, plan);
+  expect(result).toEqual(document);
+  expect(result.path).toBe(document.path);
   expect(() =>
     parseOrganizationDocumentRow({
       ...row,

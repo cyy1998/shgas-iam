@@ -1,11 +1,10 @@
 import StatusTag from "@admin/components/StatusTag";
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
-import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import RoleDetailDrawer from "@admin/pages/roles/components/RoleDetailDrawer";
 import RoleFormModal from "@admin/pages/roles/components/RoleFormModal";
 import { requestClientOptions } from "@admin/pages/roles/role-selectors";
 import { deleteRole, type RoleVo, searchRoles, updateRoleStatus } from "@admin/services/role";
-import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import {
@@ -18,36 +17,20 @@ import {
   roleTypeToString,
 } from "@iam/contracts-core";
 import { Button, Dropdown, Input, Modal, message, Select } from "antd";
-import { type SetStateAction, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 type RoleFilters = { text?: string; clientCode?: string; roleType?: RoleType; status?: RoleStatus };
 
 export default function RolesPage() {
   const actionRef = useRef<ActionType>(undefined);
-  const tableRequests = useRequestSequence();
+  const { filters, params, applyFilters, reload, runRequest } = usePaginatedTableQuery<RoleFilters>({ actionRef });
   const statusLock = useKeyedLock<string>();
   const [formOpen, setFormOpen] = useState(false);
   const [drawerRoleCode, setDrawerRoleCode] = useState<string | null>(null);
   const [drawerEditing, setDrawerEditing] = useState(false);
   const [searchText, setSearchText] = useState("");
-  const [filterRequest, setFilterRequest] = useState<{ filters: RoleFilters; revision: number }>({
-    filters: {},
-    revision: 0,
-  });
-  const { filters } = filterRequest;
-
-  const applyFilters = (next: SetStateAction<RoleFilters>) => {
-    tableRequests.invalidate();
-    resetTableToFirstPage(actionRef);
-    setFilterRequest(({ filters, revision }) => ({
-      filters: typeof next === "function" ? next(filters) : next,
-      revision: revision + 1,
-    }));
-  };
 
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
-
-  const reload = () => actionRef.current?.reload();
 
   const onCreate = () => {
     setFormOpen(true);
@@ -181,14 +164,14 @@ export default function RolesPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
-      <ProTable<RoleVo, typeof filterRequest>
+      <ProTable<RoleVo, typeof params>
         className="iam-admin-list"
         defaultSize="small"
         actionRef={actionRef}
         rowKey="roleCode"
         columns={columns}
         search={false}
-        params={filterRequest}
+        params={params}
         headerTitle={
           <div className="iam-admin-filters">
             <Input.Search
@@ -250,43 +233,20 @@ export default function RolesPage() {
         }
         scroll={{ x: 1240 }}
         pagination={{ defaultPageSize: 20, hideOnSinglePage: true, showSizeChanger: true }}
-        request={async ({ current = 1, pageSize = 20, filters: { text, clientCode, roleType, status } }) => {
-          const request = tableRequests.start();
-          const isCurrentPageRequest = () => {
-            const page = actionRef.current?.pageInfo;
-            return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
-          };
-          try {
-            const data = await searchRoles({
-              pageNum: current,
-              pageSize,
-              conditions: {
-                fuzzyConditions: text ? { text } : {},
-                exactConditions: { clientCode: clientCode || undefined, roleType, status },
-              },
-            });
-            if (!isCurrentPageRequest()) return { success: false };
-            const fallback = resolveEmptyPageFallback({
-              current,
-              pageSize,
-              total: data.total,
-              itemCount: data.result.length,
-            });
-            if (fallback !== null && fallback < current) {
-              actionRef.current?.setPageInfo?.({ current: fallback, total: data.total });
-              return { data: [], total: data.total, success: false };
-            }
-            return {
-              data: data.result,
-              total: data.total,
-              success: true,
-            };
-          } catch (err) {
-            if (!isCurrentPageRequest()) return { success: false };
-            handleError(err);
-            return { data: [], total: 0, success: false };
-          }
-        }}
+        request={({ current, pageSize, filters: { text, clientCode, roleType, status } }) =>
+          runRequest(
+            { current, pageSize },
+            (page) =>
+              searchRoles({
+                ...page,
+                conditions: {
+                  fuzzyConditions: text ? { text } : {},
+                  exactConditions: { clientCode: clientCode || undefined, roleType, status },
+                },
+              }),
+            { onError: handleError },
+          )
+        }
         toolBarRender={() => [
           <Button key="create" type="primary" icon={<PlusOutlined />} onClick={onCreate}>
             新建角色

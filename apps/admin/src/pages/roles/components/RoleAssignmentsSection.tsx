@@ -1,6 +1,7 @@
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import { roleAssignmentTargetTypeOptions } from "@admin/pages/roles/role-selectors";
 import {
   deleteRoleAssignment,
@@ -8,7 +9,6 @@ import {
   searchRoleAssignments,
   updateRoleAssignmentScope,
 } from "@admin/services/role";
-import { resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { RoleAssignmentTargetType } from "@iam/contracts-core";
@@ -34,11 +34,15 @@ type Props = {
 export default function RoleAssignmentsSection({ roleCode, assignmentCount, saving, onChanged, onError }: Props) {
   const { token } = theme.useToken();
   const assignmentActionRef = useRef<ActionType>(undefined);
+  const { params, applyFilters, reload, runRequest } = usePaginatedTableQuery({
+    actionRef: assignmentActionRef,
+    defaultPageSize: 10,
+  });
   const assignmentScopeLock = useKeyedLock<number>();
   const [assignmentFormOpen, setAssignmentFormOpen] = useState(false);
 
   const reloadAssignments = () => {
-    assignmentActionRef.current?.reload();
+    reload();
     onChanged();
   };
 
@@ -180,8 +184,9 @@ export default function RoleAssignmentsSection({ roleCode, assignmentCount, savi
             </Button>
           </DetailHeaderActions>
         </div>
-        <ProTable<RoleAssignmentVo, AssignmentFilters>
+        <ProTable<RoleAssignmentVo, AssignmentFilters & typeof params>
           actionRef={assignmentActionRef}
+          params={params}
           rowKey="id"
           size="small"
           columns={assignmentColumns}
@@ -214,47 +219,28 @@ export default function RoleAssignmentsSection({ roleCode, assignmentCount, savi
           options={false}
           toolBarRender={false}
           pagination={{ defaultPageSize: 10, showSizeChanger: true }}
-          request={async (params) => {
-            try {
-              const { current = 1, pageSize = 10, targetText, targetType, includeDescendants } = params;
-              const includeValue =
-                includeDescendants === undefined
-                  ? undefined
-                  : includeDescendants === true || includeDescendants === "true";
-              const data = await searchRoleAssignments(roleCode, {
-                pageNum: current,
-                pageSize,
-                conditions: {
-                  fuzzyConditions: targetText ? { text: targetText } : {},
-                  exactConditions: {
-                    targetType,
-                    includeDescendants: includeValue,
+          onSubmit={() => applyFilters({})}
+          onReset={() => applyFilters({})}
+          request={({ current, pageSize, targetText, targetType, includeDescendants }) => {
+            const includeValue =
+              includeDescendants === undefined
+                ? undefined
+                : includeDescendants === true || includeDescendants === "true";
+            return runRequest(
+              { current, pageSize },
+              (page) =>
+                searchRoleAssignments(roleCode, {
+                  ...page,
+                  conditions: {
+                    fuzzyConditions: targetText ? { text: targetText } : {},
+                    exactConditions: {
+                      targetType,
+                      includeDescendants: includeValue,
+                    },
                   },
-                },
-              });
-              const fallback = resolveEmptyPageFallback({
-                current,
-                pageSize,
-                total: data.total,
-                itemCount: data.result.length,
-              });
-              if (
-                fallback !== null &&
-                fallback < current &&
-                assignmentActionRef.current?.pageInfo?.current === current
-              ) {
-                assignmentActionRef.current.setPageInfo?.({ current: fallback, total: data.total });
-                return { data: [], total: data.total, success: false };
-              }
-              return {
-                data: data.result,
-                total: data.total,
-                success: true,
-              };
-            } catch (err) {
-              onError(err);
-              return { data: [], total: 0, success: false };
-            }
+                }),
+              { onError },
+            );
           }}
         />
       </section>

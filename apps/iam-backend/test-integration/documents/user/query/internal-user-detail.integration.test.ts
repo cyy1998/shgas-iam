@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { publishUserDocument, userDocumentPublicationValues } from "@backend/documents/core/testing";
 import { publication } from "@backend/documents/core/user/__tests__/document-fixture";
-import { createInternalUserDocumentQueryRepository } from "@backend/documents/core/user/query/internal-user-query.repository";
-import { createInternalUserDocumentQueryService } from "@backend/documents/core/user/query/internal-user-query.service";
-import { createUserDocumentQueryRepository } from "@backend/documents/core/user/query/user-document-query.repository";
-import { createUserDocumentQueryService } from "@backend/documents/core/user/query/user-document-query.service";
+import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
+import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { relations } from "@backend/platform/db/relations";
 import { userDocuments } from "@backend/platform/db/schema/public";
 import { seedUser } from "@backend/platform/db/testing/seed";
@@ -38,12 +36,8 @@ describe("Internal User Document Detail", () => {
         document,
       },
     ]);
-    const detail = createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(harness.db),
-    });
-    const narrow = createUserDocumentQueryService({
-      documentRepository: createUserDocumentQueryRepository(harness.db),
-    });
+    const detail = createInternalUserDocumentQuery(harness.db);
+    const narrow = createUserLoginQuery(harness.db);
     const result = await detail.getDetailByUsername("alice", "internal-only");
     const login = await narrow.getLoginProfileByUserId(1);
     expect(result).toEqual(document);
@@ -55,7 +49,7 @@ describe("Internal User Document Detail", () => {
     await seedUser(db, { id: 1, subjectIdentifier: subject, username: "alice", name: "Current Alice" });
 
     const published = await publishUserDocument(db, 1);
-    const narrow = createUserDocumentQueryService({ documentRepository: createUserDocumentQueryRepository(db) });
+    const narrow = createUserLoginQuery(db);
     const login = await narrow.getLoginProfileByUserId(1);
 
     expect(published).toMatchObject({ userId: 1, subjectIdentifier: subject, sourceVersion: "1" });
@@ -72,33 +66,55 @@ describe("Internal User Document Detail", () => {
       },
       profile(2, 1),
     ]);
-    const service = createUserDocumentQueryService({
-      documentRepository: createUserDocumentQueryRepository(harness.db),
-    });
+    const service = createUserLoginQuery(harness.db);
     const login = await service.getLoginProfileByUserId(1);
     const mobile = await service.getMobileByUsername("user-1");
-    const fullDocumentError = await createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(harness.db),
-    })
+    const fullDocumentError = await createInternalUserDocumentQuery(harness.db)
       .getDetailByUsername("user-1", "internal")
       .catch((error) => error);
     const oldSchemaError = await service.getLoginProfileByUserId(2).catch((error) => error);
     expect(login).toEqual({ username: "user-1", name: "User 1", mobile: "13800000000" });
     expect(mobile).toBe("13800000000");
-    expect(fullDocumentError).toMatchObject({ httpStatus: 503 });
-    expect(oldSchemaError).toMatchObject({ code: DirectoryErrorCode.UserNotFound, httpStatus: 404 });
+    expect(fullDocumentError).toMatchObject({
+      code: DirectoryErrorCode.UserSearchUnavailable,
+      httpStatus: 503,
+      message: "已发布的 User Document Detail 不符合严格契约",
+      diagnostic: { failureStage: "integrity", failurePath: "document" },
+    });
+    expect(oldSchemaError).toMatchObject({
+      code: DirectoryErrorCode.UserNotFound,
+      httpStatus: 404,
+      message: "用户画像不存在",
+    });
+    const oldMobileError = await service.getMobileByUsername("user-2").catch((error: unknown) => error);
+    const missingProfile = await service.getLoginProfileByUserId(3).catch((error: unknown) => error);
+    const missingMobile = await service.getMobileByUsername("user-3").catch((error: unknown) => error);
+    for (const error of [oldMobileError, missingProfile, missingMobile]) {
+      expect(error).toMatchObject({
+        code: DirectoryErrorCode.UserNotFound,
+        httpStatus: 404,
+        message: "用户画像不存在",
+      });
+    }
   });
 
   test("narrow reads preserve SQL NULL mobile and detect ambiguous usernames", async () => {
     await harness.db.insert(userDocuments).values(profile(1, 2));
-    const service = createUserDocumentQueryService({
-      documentRepository: createUserDocumentQueryRepository(harness.db),
-    });
+    const service = createUserLoginQuery(harness.db);
     const mobile = await service.getMobileByUsername("user-1");
     expect(mobile).toBeNull();
     await harness.db.insert(userDocuments).values({ ...profile(2, 2), username: "user-1" });
     const ambiguous = await service.getMobileByUsername("user-1").catch((error) => error);
-    expect(ambiguous).toBeInstanceOf(Error);
+    expect(ambiguous).toMatchObject({ message: "Published directory contains duplicate usernames" });
+    const detail = await createInternalUserDocumentQuery(harness.db)
+      .getDetailByUsername("user-1", "internal")
+      .catch((error: unknown) => error);
+    expect(detail).toMatchObject({
+      name: "InternalUserDocumentSearchUnavailableError",
+      code: DirectoryErrorCode.UserSearchUnavailable,
+      httpStatus: 503,
+      diagnostic: { failureStage: "integrity", failurePath: "username" },
+    });
   });
 
   test("the current username and mobile lookups can use the partial username index in a generic plan", async () => {
@@ -115,8 +131,8 @@ describe("Internal User Document Detail", () => {
       relations,
       logger: { logQuery: (text, params) => statements.push({ text, params }) },
     });
-    await createUserDocumentQueryRepository(db).getCurrentMobileByUsername("user-121");
-    await createInternalUserDocumentQueryRepository(db).getCurrentByUsername("user-121");
+    await createUserLoginQuery(db).getMobileByUsername("user-121");
+    await createInternalUserDocumentQuery(db).getDetailByUsername("user-121", "internal");
     expect(statements).toHaveLength(2);
     expect(statements[0]?.text).not.toMatch(/custom_attributes|public_employments|employment_roles/u);
     await harness.sql.begin(async (tx) => {
@@ -142,17 +158,36 @@ describe("Internal User Document Detail", () => {
 
   test("reads only the strict current Detail by username", async () => {
     await harness.db.insert(userDocuments).values([profile(1, 2), profile(2, 1)]);
-    const service = createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(harness.db),
-    });
+    const service = createInternalUserDocumentQuery(harness.db);
 
     const current = await service.getDetailByUsername("user-1", "internal");
-    const staleError = await service.getDetailByUsername("user-2", "internal").catch((error) => error);
+    const staleError = await service.getDetailByUsername("user-2", "internal").catch((error: unknown) => error);
+    const missingError = await service.getDetailByUsername("user-3", "internal").catch((error: unknown) => error);
 
     expect(current).toMatchObject({ username: "user-1", employments: [] });
-    expect(staleError).toMatchObject({
-      code: DirectoryErrorCode.UserNotFound,
-      httpStatus: 404,
+    for (const error of [staleError, missingError]) {
+      expect(error).toMatchObject({
+        code: DirectoryErrorCode.UserNotFound,
+        httpStatus: 404,
+        message: "当前用户目录不可见",
+      });
+    }
+  });
+
+  test("maps invalid authenticated Client codes at the search and detail boundaries", async () => {
+    await harness.db.insert(userDocuments).values(profile(1, 2));
+    const query = createInternalUserDocumentQuery(harness.db);
+    const search = await query.searchDocuments({}, "").catch((error: unknown) => error);
+    const detail = await query.getDetailByUsername("user-1", "").catch((error: unknown) => error);
+    expect(search).toMatchObject({
+      name: "UserDocumentSearchUnavailableError",
+      httpStatus: 503,
+      diagnostic: { failureStage: "query", errorClass: "ZodError" },
+    });
+    expect(detail).toMatchObject({
+      name: "InternalUserDocumentDetailIntegrityError",
+      httpStatus: 503,
+      diagnostic: { failureStage: "integrity", errorClass: "ZodError" },
     });
   });
 });

@@ -4,7 +4,7 @@ export type LoginContinuation =
   | { readonly protocol: "oidc"; readonly handle: string }
   | { readonly protocol: "custom_sso"; readonly handle: string };
 
-type LoginEntry =
+export type LoginEntry =
   | { readonly kind: "unsafe" }
   | { readonly kind: "invalid" }
   | { readonly kind: "ready"; readonly continuation: LoginContinuation };

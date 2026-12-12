@@ -1,7 +1,6 @@
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import type { AuditLogSearchConditions, AuditLogVo } from "@admin/services/audit";
 import { searchAuditLogs } from "@admin/services/audit";
-import { resetTableToFirstPage } from "@admin/utils/table-pagination";
 import type { ActionType, ProColumns } from "@ant-design/pro-components";
 import { ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Space, Tag, Typography } from "antd";
@@ -76,7 +75,7 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
   useLayoutEffect(() => {
     const previous = previousQuery.current;
     if (previous.fixedConditionsKey !== fixedConditionsKey || previous.filtersKey !== filtersKey) {
-      resetTableToFirstPage(actionRef);
+      actionRef.current?.setPageInfo?.({ current: 1 });
       if (previous.fixedConditionsKey !== fixedConditionsKey) setSelectedLog(null);
       previousQuery.current = { fixedConditionsKey, filtersKey };
     }
