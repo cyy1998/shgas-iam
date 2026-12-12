@@ -1,12 +1,7 @@
-import type { SubjectClaimName } from "@iam/contracts-core";
-import {
-  OrganizationLevel,
-  OrganizationPathNodeSchema,
-  OrganizationReferenceSchema,
-  SubjectClaim,
-} from "@iam/contracts-core";
-import { PublishedCustomAttributesSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
+import { PublishedCustomAttributesSchema } from "../custom-attributes";
+import { OrganizationLevel } from "../enums/organization.level";
+import { OrganizationPathNodeSchema, OrganizationReferenceSchema } from "../organization-reference";
 import type {
   ClientAuthorization,
   ClientSubjectProjection,
@@ -16,6 +11,8 @@ import type {
   ResolveClientSubjectInput,
 } from "../subject-projection";
 import { EmploymentResponsibilitySnapshotSchema, parseSubjectClaimSelection } from "../subject-projection";
+import type { SubjectClaimName } from "./client";
+import { SubjectClaim } from "./client";
 
 const CUSTOM_SSO_SUBJECT_WIRE_VERSION = 5;
 

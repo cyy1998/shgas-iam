@@ -1,6 +1,6 @@
-import { CommonErrorCode } from "@iam/contracts-core";
-import type { ApiEnvelope } from "./response";
-import * as resp from "./response";
+import { CommonErrorCode } from "../../enums/api-error-code";
+import type { ApiEnvelope } from "../response";
+import * as resp from "../response";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 type IsEqual<TActual, TExpected> =
