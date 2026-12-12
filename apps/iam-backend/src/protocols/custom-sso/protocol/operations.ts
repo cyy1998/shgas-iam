@@ -358,6 +358,7 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
                 userSessionInstance: record.userSessionInstance,
                 clientSessionInstance: record.clientSessionInstance,
                 currentAccessDigest: digest,
+                currentAccessExpiresAt: accessLifetime.expiresAt,
                 metadata: {},
                 expiresAt: refreshLifetime.expiresAt,
                 replayRetentionExpiresAt: access.observation.userSession.expiresAt,

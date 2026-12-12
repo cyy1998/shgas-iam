@@ -227,6 +227,20 @@ test("maps replay and maintenance failures to distinct HTTP outcomes and reports
   );
 });
 
+test("a retriable refresh delivery failure reports no token compensation", async () => {
+  const f = fixture();
+  const failure = new CustomSsoRefreshFailure(new Error("Delivery failed"), "consumed", {
+    kind: "refresh_delivery_retriable",
+  });
+  f.issue.mockRejectedValueOnce(failure);
+
+  const response = await f.refresh();
+  expect(response.status).toBe(500);
+  expect(response.headers.get("X-IAM-Refresh-Outcome")).toBe("consumed");
+  expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
+  expect(f.reportRefreshFailure).toHaveBeenCalledWith(failure, { requestId: "refresh-request", traceId: null });
+});
+
 test("documents form-only refresh with required response fields and optional discovery", async () => {
   const f = fixture({ tokenRefreshEndpoint: "/sso/token/refresh" });
   const response = await f.app.request("/doc");

@@ -43,6 +43,7 @@ type RefreshFamilyRevocation = Awaited<ReturnType<RefreshTokenState["revokeFamil
 export type CustomSsoRefreshEffect =
   | { kind: "none" }
   | { kind: "family_compensated"; status: RefreshFamilyRevocation }
+  | { kind: "refresh_delivery_retriable" }
   | {
       kind: "replay_family_revoked";
       status: Awaited<ReturnType<RefreshTokenState["revokeOnReplay"]>>["kind"] | "unknown";
@@ -190,13 +191,11 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
       throw failure;
     }
     switch (rotated.kind) {
-      case "grace_hit":
-        outcome = "consumed";
-        return await deliverAndClear(rotated.payload);
       case "replayed":
         outcome = "consumed";
         effect = { kind: "replay_family_revoked", status: "revoked" };
         throw new AuthzUnauthorizedError();
+      case "grace_hit":
       case "rotated":
         outcome = "consumed";
         break;
@@ -206,9 +205,11 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
     }
 
     try {
-      return await deliverAndClear(result);
+      return await deliverAndClear(rotated.kind === "grace_hit" ? rotated.payload : result);
     } catch (failure) {
-      if (defaults.graceWindowMs === 0) {
+      if (defaults.graceWindowMs > 0) {
+        effect = { kind: "refresh_delivery_retriable" };
+      } else {
         const compensated = await bounded(() => refreshTokens.revokeFamily(family.familyId), "unknown");
         if (compensated === "unknown") {
           const { clientSession } = activeObservation;

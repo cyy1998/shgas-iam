@@ -256,7 +256,6 @@ test("rotation preserves the callback contract, renews the ClientSession up to t
   const f = await fixture({ clientSessionTtlSeconds: 180 });
   try {
     const initial = await f.issue();
-    // iam-sso-callback.lua reads only sid, ttl and state from the exchange response.
     expect(initial).toMatchObject({ sid: expect.stringMatching(/^cs_[\w-]+$/u), ttl: 7, state });
     expect(initial.refreshToken).toMatch(/^cr_[\w-]{43}$/u);
     expect(initial.refreshTtl).toBeGreaterThan(initial.ttl);
@@ -301,21 +300,22 @@ test("ten concurrent refreshes converge to the same successor and it remains usa
 });
 
 test.each(["zero grace", "evicted by next token", "grace expired"] as const)(
-  "replay revokes the current Refresh Token and SID after %s",
+  "replay revokes the Refresh Token family and all tracked SIDs after %s",
   async (mode) => {
     const f = await fixture({ graceWindowMs: mode === "zero grace" ? 0 : undefined });
     try {
       const initial = await f.issue();
-      let current = await rotated(await f.refresh(initial.refreshToken));
-      if (mode === "evicted by next token") current = await rotated(await f.refresh(current.refreshToken));
+      const second = await rotated(await f.refresh(initial.refreshToken));
+      const current = mode === "evicted by next token" ? await rotated(await f.refresh(second.refreshToken)) : second;
       if (mode === "grace expired") await f.expireGrace(initial.refreshToken);
-      expect((await f.use(current.sid)).status).toBe(200);
+      const sids = new Set([initial.sid, second.sid, current.sid]);
+      for (const sid of sids) expect((await f.use(sid)).status).toBe(200);
 
       const replayed = await f.refresh(initial.refreshToken);
       expect(replayed.status).toBe(401);
       expect(replayed.headers.get("X-IAM-Refresh-Outcome")).toBe("consumed");
       expect(replayed.headers.get("X-IAM-Token-Compensation")).toBe("revoked");
-      expect((await f.use(current.sid)).status).toBe(401);
+      for (const sid of sids) expect((await f.use(sid)).status).toBe(401);
       expect((await f.refresh(current.refreshToken)).status).toBe(401);
     } finally {
       await f.close();
@@ -555,7 +555,7 @@ test("exchange delivery failure compensates both issued credentials", async () =
 });
 
 test.each([
-  { graceWindowMs: 5_000, revokeUnavailable: false, effect: { kind: "none" } },
+  { graceWindowMs: 5_000, revokeUnavailable: false, effect: { kind: "refresh_delivery_retriable" } },
   { graceWindowMs: 0, revokeUnavailable: false, effect: { kind: "family_compensated", status: "revoked" } },
   {
     graceWindowMs: 0,

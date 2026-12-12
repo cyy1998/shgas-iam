@@ -34,6 +34,7 @@ async function fixture(graceWindowMs = 5000) {
   };
   const keys = {
     family: `${prefix}rfam:${familyId}`,
+    accessHistory: `${prefix}rfam_at:${familyId}`,
     refresh: (bearer: string) => `${prefix}rt:${store.digest(bearer)}`,
     access: (bearer: string) => `${prefix}token:${store.digest(bearer)}`,
     grace: (bearer: string) => `${prefix}rgrace:${store.digest(bearer)}`,
@@ -180,7 +181,7 @@ test("ten concurrent requests without grace commit one rotation and revoke it on
   expect(activeKeys).toBe(0);
 });
 
-test("using the successor ends predecessor grace and an older replay revokes the latest credentials", async () => {
+test("using the successor ends predecessor grace and replay revokes credentials across generations", async () => {
   const { redis, store, keys, first, family, candidate } = await fixture();
   const second = candidate(first.refreshToken);
   const third = candidate(second.newRefreshToken);
@@ -192,11 +193,10 @@ test("using the successor ends predecessor grace and an older replay revokes the
   expect(previousGrace).toBe(0);
   const beforeReplay = await store.inspect(first.refreshToken, family.clientId);
   expect(beforeReplay.kind).toBe("replayed");
-  const stillActive = await redis.exists(
-    keys.refresh(third.newRefreshToken),
-    keys.access(third.gracePayload.accessToken),
+  const accessKeys = [first.accessToken, second.gracePayload.accessToken, third.gracePayload.accessToken].map(
+    keys.access,
   );
-  expect(stillActive).toBe(2);
+  expect(await redis.exists(keys.refresh(third.newRefreshToken), ...accessKeys)).toBe(4);
   const wrongClient = await store.revokeOnReplay(first.refreshToken, "wrong-client");
   expect(wrongClient).toEqual({ kind: "mismatch" });
   const replay = await store.rotateOrClaimGrace(candidate(first.refreshToken));
@@ -207,13 +207,30 @@ test("using the successor ends predecessor grace and an older replay revokes the
     revokedCurrentAccess: true,
   });
   const remaining = await redis.exists(
+    keys.accessHistory,
     keys.refresh(third.newRefreshToken),
-    keys.access(third.gracePayload.accessToken),
     keys.grace(second.newRefreshToken),
+    ...accessKeys,
   );
   expect(remaining).toBe(0);
   const revoked = await store.inspect(first.refreshToken, family.clientId);
   expect(revoked).toMatchObject({ kind: "family_revoked", family: { status: "revoked", currentGeneration: 3 } });
+});
+
+test("replay revokes the newest 64 live predecessor access tokens and the current token", async () => {
+  const { redis, store, keys, first, family, candidate } = await fixture(0);
+  const accessKeys = [keys.access(first.accessToken)];
+  let refreshToken = first.refreshToken;
+  for (let generation = 2; generation <= 66; generation++) {
+    const next = candidate(refreshToken);
+    expect(await store.rotateOrClaimGrace(next)).toMatchObject({ kind: "rotated", generation });
+    accessKeys.push(keys.access(next.gracePayload.accessToken));
+    refreshToken = next.newRefreshToken;
+  }
+  expect(await redis.exists(...accessKeys)).toBe(66);
+  expect(await store.revokeOnReplay(first.refreshToken, family.clientId)).toMatchObject({ kind: "revoked" });
+  expect(await redis.exists(...accessKeys.slice(1))).toBe(0);
+  expect(await redis.exists(keys.access(first.accessToken))).toBe(1);
 });
 
 test("revokeOnReplay atomically revokes current credentials once Redis grace expires", async () => {
@@ -261,6 +278,7 @@ test("Redis values contain no bearer plaintext, all keys expire, and a different
   expect(allKeys.sort()).toEqual(
     [
       keys.family,
+      keys.accessHistory,
       keys.access(first.accessToken),
       keys.access(second.gracePayload.accessToken),
       keys.refresh(first.refreshToken),
@@ -268,6 +286,9 @@ test("Redis values contain no bearer plaintext, all keys expire, and a different
       keys.grace(first.refreshToken),
     ].sort(),
   );
+  const storedFamily = JSON.parse((await redis.get(keys.family)) ?? "{}") as Record<string, unknown>;
+  expect(storedFamily).not.toHaveProperty("currentAccessExpiresAt");
+  expect(storedFamily).not.toHaveProperty("activeAccessTokens");
   const values = await redis.mget(...allKeys);
   const raw = JSON.stringify(values);
   for (const bearer of [
@@ -335,6 +356,7 @@ test("revokeFamily deletes current credentials and grace while retaining the fam
   const repeated = await store.revokeFamily(family.familyId);
   expect(repeated).toEqual({ kind: "family_revoked", familyId: family.familyId });
   const remaining = await redis.exists(
+    keys.accessHistory,
     keys.refresh(second.newRefreshToken),
     keys.access(second.gracePayload.accessToken),
     keys.grace(first.refreshToken),
@@ -390,7 +412,7 @@ test("invalid bearer formats and expired issue or rotation inputs cannot create 
 });
 
 test("replay retention outlives sliding rotations and caps grace at newAccessExpiresAt", async () => {
-  const { redis, store, keys, family, candidate } = await fixture(5_000);
+  const { redis, prefix, store, keys, family, candidate } = await fixture(5_000);
   const now = Date.now();
   const rootDeadline = now + 60_000;
   // Re-issue a family with short initial refresh TTL (180ms) and longer root replay retention (60s).
@@ -440,6 +462,7 @@ test("replay retention outlives sliding rotations and caps grace at newAccessExp
   // Rotate RT2 -> RT3 before replaying RT1 to prove early RT1 still kills later sliding RT3.
   const rt3 = store.generateBearer();
   const at3 = `at_${crypto.randomUUID()}`;
+  const thirdAccessExpiresAt = Date.now() + 30_000;
   const r3 = await store.rotateOrClaimGrace({
     familyId: slidingFamilyId,
     clientId: family.clientId,
@@ -449,13 +472,21 @@ test("replay retention outlives sliding rotations and caps grace at newAccessExp
     newRefreshToken: rt3,
     newAccessTokenDigest: store.digest(at3),
     newAccessTokenValue: JSON.stringify({ access: at3 }),
-    newAccessExpiresAt: Date.now() + 30_000,
+    newAccessExpiresAt: thirdAccessExpiresAt,
     newRefreshExpiresAt: Date.now() + 40_000,
     graceFingerprint: "openid",
     gracePayload: { accessToken: at3, refreshToken: rt3 },
     nextMetadata: { issuer: "https://iam.example/oidc", scope: "openid" },
   });
   expect(r3.kind).toBe("rotated");
+  const active = await store.inspect(rt3, family.clientId);
+  expect(active).toMatchObject({ kind: "active", family: { currentGeneration: 3 } });
+  const rawHistory = await redis.get(`${prefix}rfam_at:${slidingFamilyId}`);
+  expect(JSON.parse(rawHistory ?? "{}")).toEqual({
+    version: 1,
+    currentAccessDigest: store.digest(at3),
+    currentAccessExpiresAt: thirdAccessExpiresAt,
+  });
 
   const replayed = await store.rotateOrClaimGrace({
     ...candidate(rt1),
@@ -640,4 +671,152 @@ test("uses caller-supplied accessTokenKeyPrefix instead of hardcoding token:", a
   const revoked = await store.revokeFamily(familyId);
   expect(revoked).toMatchObject({ kind: "revoked", revokedCurrentAccess: true });
   expect(await redis.exists(`${customAccessPrefix}${store.digest(at2)}`)).toBe(0);
+});
+
+test("keeps rfam strictly v1 across mixed old/new rotations and cleans up rfam_at on compensation", async () => {
+  const { redis, prefix, store, family, keys, first, candidate } = await fixture(0);
+  const compFamilyId = randomUUID();
+  const compRt = store.generateBearer();
+  const compAt = `at_${randomUUID()}`;
+  const now = Date.now();
+  await store.issueFamily({
+    ...family,
+    familyId: compFamilyId,
+    refreshToken: compRt,
+    currentAccessDigest: store.digest(compAt),
+    currentAccessExpiresAt: now + 30_000,
+    metadata: {},
+    expiresAt: now + 60_000,
+  });
+  expect(await redis.exists(`${prefix}rfam_at:${compFamilyId}`)).toBe(1);
+  expect(await store.compensateIssuedFamily(compFamilyId, compRt)).toEqual({
+    kind: "removed",
+    familyId: compFamilyId,
+  });
+  expect(await redis.exists(`${prefix}rfam_at:${compFamilyId}`)).toBe(0);
+
+  const second = candidate(first.refreshToken);
+  expect((await store.rotateOrClaimGrace(second)).kind).toBe("rotated");
+  const oldPodAccess = `at_${randomUUID()}`;
+  const oldPodRefresh = store.generateBearer();
+  await redis.set(keys.access(oldPodAccess), JSON.stringify({ oldPod: true }), "PXAT", now + 30_000);
+  const rawFamily = JSON.parse((await redis.get(keys.family)) ?? "{}") as Record<string, unknown>;
+  expect(Object.keys(rawFamily).sort()).toEqual([
+    "clientId",
+    "clientSessionId",
+    "clientSessionInstance",
+    "createdAt",
+    "currentAccessDigest",
+    "currentDigest",
+    "currentGeneration",
+    "expiresAt",
+    "familyId",
+    "metadata",
+    "previousDigest",
+    "replayRetentionExpiresAt",
+    "status",
+    "userSessionId",
+    "userSessionInstance",
+    "version",
+  ]);
+  const oldPodRefreshDigest = store.digest(oldPodRefresh);
+  await redis.set(
+    keys.family,
+    JSON.stringify({
+      ...rawFamily,
+      currentGeneration: 3,
+      previousDigest: rawFamily.currentDigest,
+      currentDigest: oldPodRefreshDigest,
+      currentAccessDigest: store.digest(oldPodAccess),
+    }),
+    "KEEPTTL",
+  );
+  await redis.set(
+    keys.refresh(oldPodRefresh),
+    JSON.stringify({
+      version: 1,
+      familyId: family.familyId,
+      generation: 3,
+      status: "active",
+      clientId: family.clientId,
+      digest: oldPodRefreshDigest,
+      issuedAt: now,
+      expiresAt: rawFamily.expiresAt,
+    }),
+    "PXAT",
+    Number(rawFamily.expiresAt),
+  );
+
+  const fourth = candidate(oldPodRefresh);
+  expect((await store.rotateOrClaimGrace(fourth)).kind).toBe("rotated");
+  const allAccessKeys = [
+    keys.access(first.accessToken),
+    keys.access(second.gracePayload.accessToken),
+    keys.access(oldPodAccess),
+    keys.access(fourth.gracePayload.accessToken),
+  ];
+  expect(await redis.exists(...allAccessKeys)).toBe(4);
+  expect((await store.revokeOnReplay(first.refreshToken, family.clientId)).kind).toBe("revoked");
+  expect(await redis.exists(keys.accessHistory, ...allAccessKeys)).toBe(0);
+});
+
+test("idempotently drains surviving rfam_at after an old-pod revocation and reports corrupt rfam_at after revoking current tokens", async () => {
+  const oldRevoked = await fixture(0);
+  const second = oldRevoked.candidate(oldRevoked.first.refreshToken);
+  expect((await oldRevoked.store.rotateOrClaimGrace(second)).kind).toBe("rotated");
+  const rawFamily = JSON.parse((await oldRevoked.redis.get(oldRevoked.keys.family)) ?? "{}") as Record<string, unknown>;
+  await oldRevoked.redis.set(oldRevoked.keys.family, JSON.stringify({ ...rawFamily, status: "revoked" }), "KEEPTTL");
+  await oldRevoked.redis.del(
+    oldRevoked.keys.refresh(second.newRefreshToken),
+    oldRevoked.keys.access(second.gracePayload.accessToken),
+  );
+  expect(
+    await oldRevoked.redis.exists(oldRevoked.keys.accessHistory, oldRevoked.keys.access(oldRevoked.first.accessToken)),
+  ).toBe(2);
+  expect(await oldRevoked.store.inspect(oldRevoked.first.refreshToken, oldRevoked.family.clientId)).toMatchObject({
+    kind: "family_revoked",
+  });
+  expect(await oldRevoked.redis.exists(oldRevoked.keys.accessHistory)).toBe(1);
+  expect(await oldRevoked.store.revokeOnReplay(oldRevoked.first.refreshToken, oldRevoked.family.clientId)).toEqual({
+    kind: "family_revoked",
+    familyId: oldRevoked.family.familyId,
+  });
+  expect(
+    await oldRevoked.redis.exists(oldRevoked.keys.accessHistory, oldRevoked.keys.access(oldRevoked.first.accessToken)),
+  ).toBe(0);
+
+  for (const mode of ["corrupt-json", "wrong-type"] as const) {
+    const broken = await fixture(0);
+    const rotated = broken.candidate(broken.first.refreshToken);
+    expect((await broken.store.rotateOrClaimGrace(rotated)).kind).toBe("rotated");
+    if (mode === "corrupt-json") {
+      await broken.redis.set(broken.keys.accessHistory, "{broken", "KEEPTTL");
+    } else {
+      await broken.redis.del(broken.keys.accessHistory);
+      await broken.redis.rpush(broken.keys.accessHistory, "unexpected-list");
+    }
+    const rotateFailure = await captureRejection(
+      broken.store.rotateOrClaimGrace(broken.candidate(rotated.newRefreshToken)),
+    );
+    expect(rotateFailure).toBeInstanceOf(RefreshTokenStateUnavailableError);
+    expect(rotateFailure).toMatchObject({ outcome: "corrupt" });
+    expect((await broken.store.inspect(rotated.newRefreshToken, broken.family.clientId)).kind).toBe("active");
+
+    const revokeFailure = await captureRejection(broken.store.revokeFamily(broken.family.familyId));
+    expect(revokeFailure).toBeInstanceOf(RefreshTokenStateUnavailableError);
+    expect(revokeFailure).toMatchObject({ outcome: "corrupt" });
+    expect(
+      await broken.redis.exists(
+        broken.keys.accessHistory,
+        broken.keys.refresh(rotated.newRefreshToken),
+        broken.keys.access(rotated.gracePayload.accessToken),
+      ),
+    ).toBe(0);
+    expect(await broken.store.inspect(rotated.newRefreshToken, broken.family.clientId)).toMatchObject({
+      kind: "missing",
+    });
+    expect(await broken.store.inspect(broken.first.refreshToken, broken.family.clientId)).toMatchObject({
+      kind: "family_revoked",
+    });
+  }
 });

@@ -45,7 +45,7 @@ function setFailureHeaders(c: Context, header: OutcomeHeader, outcome: string, e
   );
   c.header(
     "X-IAM-Token-Compensation",
-    effect.kind === "none" ? "not_attempted" : effect.kind === "client_session_revoked" ? "unknown" : effect.status,
+    effect.kind === "client_session_revoked" ? "unknown" : "status" in effect ? effect.status : "not_attempted",
   );
 }
 
