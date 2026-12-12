@@ -27,9 +27,18 @@
 
 ## 工作流与 Issue 路由
 
-- 开始新改动前先执行 `git fetch origin main`，始终以最新 `origin/main` 为基线切出新分支或 worktree（用户显式指定在现有未合并分支续作时除外）；推送与提交 PR 前若 `origin/main` 已前进，先变基至最新 `origin/main`。
+- 开始新改动前先执行 `git fetch origin main`，始终以最新 `origin/main` 为基线切出新分支或 worktree（用户显式指定在现有未合并分支续作时除外）；推送与提交 PR 前若 `origin/main` 已前进，先变基至最新 `origin/main`。仅允许在本人未合入的个人 PR 分支变基后使用 `git push --force-with-lease`（锁定上次推送 SHA），严禁对 `main` 或共享分支强推。
 - 通用工作流优先读 `../shgas-afk/docs/workflow/`。选型、分支与 PR 见 [README.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/README.md)，Issue 与 AFK 见 [issues-and-afk.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/issues-and-afk.md)，工程原则见 [principles.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/principles.md)。
-- 提交 PR 优先使用 `pstack` 自带的 PR 技能与流程（如 `poteto-mode` 的 `Opening a PR`、`make-pr-easy-to-review`），标题与正文沿用中文默认约定；仅在无 `pstack` 环境或用户显式点名 `pr` 时回退到 `.agents/skills/pr/SKILL.md`。
-- Tracker 为 GitHub `cyy1998/shgas-iam`，默认分支 `main`，PR 不接收需求。所有 `gh` 命令显式传 `--repo cyy1998/shgas-iam`。AFK 按 [.sandcastle/repo.yaml](.sandcastle/repo.yaml) 接入，保持控制面 `draftPr: false`。
+- 交互会话优先使用 `t3-pstack`（`poteto-mode`、`Opening a PR`、`make-pr-easy-to-review`），PR 标题与正文默认用中文，采用 `pstack` 的 40 行内结构（`## Why`、`## What changed`、`## Scope`、`## Tradeoffs`、`## Blast Radius`、`## Verification`，空节省略）；仅在无 `pstack` 环境或用户显式点名 `pr` 时回退 `.agents/skills/pr/SKILL.md`。当 `shgas-afk/docs/workflow/README.md` 与本仓交互式 `pstack` 约定存在差异（如 `pr` 模板、个人 PR 分支 `--force-with-lease`、用户已明示任务时的提 PR 确认）时，交互会话以本仓 `AGENTS.md` 为准。
+- 无人值守 `shgas-afk` 按 [.sandcastle/repo.yaml](.sandcastle/repo.yaml) 与 `.sandcastle/prompts/` 运行，保持控制面 `draftPr: false`；无特权沙箱不含 `docker.sock`，不运行 `pnpm test:e2e` 与 `verify-iam`，以定向验证加远端 `ci-gate` 为准。
+- Tracker 为 GitHub `cyy1998/shgas-iam`，默认分支 `main`，PR 不接收需求。所有支持 `--repo` 的 `gh` 子命令（如 `gh issue`、`gh pr`）显式传 `--repo cyy1998/shgas-iam`；`gh api` 通过显式 `repos/<owner>/<repo>/...` 端点指定目标仓库。
 - 发布多票 Spec 时先建完整原生任务图并推送分支，再给全部子 Ticket 打 `ready-for-agent`，最后给父 Spec 打同一标签。
-- 用户点名仓库 skill 时读取 `.agents/skills/<name>/SKILL.md`。
+
+## t3-pstack 仓库上位覆写
+
+1. 格式与类型：代码与 Markdown 代码块统一 2 空格缩进（不用 Tab）；`apps/admin` 与 `apps/sso` 源码遵循 Biome `type`-only（禁用 `interface`）。
+2. 注释与类型契约：`/no-comments`（Comment Sicko）须豁免 `*.type-contract.ts` 与 `*.typecheck.ts` 中的 `@ts-expect-error` 负向类型边界断言。
+3. 文档索引：在 `docs/` 下新增或移动 `.md` 须同步登记到 [docs/index.md](docs/index.md#文档清单) 的 `## 文档清单` 并通过 `pnpm check:docs`。
+4. GitHub 与合入边界：所有支持 `--repo` 的 `gh` 子命令显式传 `--repo cyy1998/shgas-iam`，`gh api` 通过显式 `repos/<owner>/<repo>/...` 端点指定目标仓库（均不改用 `origin pr`）；不创建代码变更 Draft PR；合入 PR、手动关票与部署仅由维护者执行（不执行 `shipping` 自动合入或 `--auto`）。
+5. 宿主机测试串行：共享宿主机 `iam-test-infra` 的本地会话与并行 worktree 须串行执行 `pnpm verify`、全量 `pnpm test:integration`、`pnpm test:e2e` 与 `verify-iam`。
+6. Skill 归属与选址：项目级 skill 统一位于 `.agents/skills/`（不写入 `.claude/skills/` 或 `.kiro/skills/`）。缺陷排查、TDD、冲突解决、原型、会话交接与复盘默认使用 `t3-pstack`；GitHub 任务图与评审链路（`to-spec`、`to-tickets`、`wayfinder`、`triage`、`grill-with-docs`、`code-review`、`implement`、`implement-spec`、`pr` 回退）以及领域与验证 skill（`db-schema`、`drizzle-v1`、`verify-iam`）按用户点名或文档指引读取 `.agents/skills/<name>/SKILL.md`。

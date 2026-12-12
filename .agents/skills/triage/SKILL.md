@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Move issues on the project issue tracker through a small state machine of triage roles.
 
-If this repo treats external pull requests as a request surface (see the issue-tracker config), triage covers them too: **a PR is an issue with attached code**, using the same roles, same states, and same machine, with a few deltas marked "for a PR" below. Resolve a bare `#42` to an issue or PR per the tracker config.
+This repo sets `PRs as a request surface: no` (`PR 不接收需求` per [AGENTS.md](../../../AGENTS.md)), so default triage discovery covers GitHub Issues only. Because GitHub Issues and PRs share numbering, for any bare `#42` check `gh pr view 42 --repo cyy1998/shgas-iam` first; if it resolves to a PR, stop before commenting or labeling and confirm with the maintainer (only triage a PR when the maintainer explicitly asks, treating it as an issue with attached code with the deltas marked "for a PR" below). Otherwise inspect it via `gh issue view 42 --repo cyy1998/shgas-iam`.
 
 Every comment or issue posted to the issue tracker during triage **must** start with this disclaimer:
 
@@ -19,7 +19,7 @@ Every comment or issue posted to the issue tracker during triage **must** start 
 ## Reference docs
 
 - [AGENT-BRIEF.md](AGENT-BRIEF.md): how to write durable agent briefs
-- [OUT-OF-SCOPE.md](OUT-OF-SCOPE.md): how the `.out-of-scope/` knowledge base works
+- [OUT-OF-SCOPE.md](OUT-OF-SCOPE.md): optional `.out-of-scope/` knowledge base format (used only if `.out-of-scope/` exists in this repo, or when the maintainer explicitly asks to initialize it)
 
 ## Roles
 
@@ -36,11 +36,11 @@ Five **state** roles:
 - `ready-for-human`: needs human implementation
 - `wontfix`: will not be actioned
 
-For a PR, the same states read against the attached code: `ready-for-agent` means a brief is attached and an agent should take the next step on the diff; `ready-for-human` means it's ready for a human to merge.
+When the maintainer explicitly names a PR, the same states read against the attached code: `ready-for-agent` means a brief is attached and an agent should take the next step on the diff; `ready-for-human` means it is ready for a human to merge.
 
 Every triaged issue should carry exactly one category role and one state role. If state roles conflict, flag it and ask the maintainer before doing anything else.
 
-These are canonical role names. Use [AGENTS.md](../../../AGENTS.md) for the tracker and `../shgas-afk/docs/workflow/issues-and-afk.md` for the label mapping.
+These are canonical role names. Use [AGENTS.md](../../../AGENTS.md) for the tracker and `../shgas-afk/docs/workflow/issues-and-afk.md` for the label mapping. When that sibling repo is absent in a worktree or sandbox, read [issues-and-afk.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/issues-and-afk.md) or run `gh api repos/cyy1998/shgas-afk/contents/docs/workflow/issues-and-afk.md --jq '.content | @base64d'`.
 
 State transitions: an unlabeled issue normally goes to `needs-triage` first; from there it moves to `needs-info`, `ready-for-agent`, `ready-for-human`, or `wontfix`. `needs-info` returns to `needs-triage` once the reporter replies. The maintainer can override at any time; flag transitions that look unusual and ask before proceeding.
 
@@ -61,13 +61,13 @@ Query the issue tracker and present three buckets, oldest first:
 2. **`needs-triage`**: evaluation in progress.
 3. **`needs-info` with reporter activity since the last triage notes**: needs re-evaluation.
 
-When PRs are in scope, include external PRs in these buckets and tag each line `[PR]` or `[issue]`. Discovery surfaces only *external* PRs (the tracker config defines who counts as external), so a collaborator's in-flight PR is not triage work. This filter is discovery-only; an explicitly named PR is always triaged regardless of author.
+Because this repo sets `PRs as a request surface: no` (`PR 不接收需求` per [AGENTS.md](../../../AGENTS.md)), default triage discovery queries GitHub Issues only and omits PRs from these buckets. Inspect a PR only when the maintainer explicitly names it (tagging it `[PR]` when listed alongside issues).
 
 Show counts and a one-line summary per item. Let the maintainer pick.
 
 ## Triage a specific issue or PR
 
-1. **Gather context.** Read the full issue or PR (body, comments, labels, author, dates; for a PR, the diff too). Parse any prior triage notes so you don't re-ask resolved questions. Explore the codebase using the project's domain glossary, respecting ADRs in the area. Run two checks against the codebase: (a) **redundancy**: search for an existing implementation of the requested behavior by domain concept (not just the request's wording), and report where you looked. If found, it's an already-implemented `wontfix` (step 5). (b) **prior rejection**: read `.out-of-scope/*.md` and surface any that resembles this request.
+1. **Gather context.** Read the full issue or PR (body, comments, labels, author, dates; for a PR, the diff too). Parse any prior triage notes so you don't re-ask resolved questions. Explore the codebase using the project's domain glossary, respecting ADRs in the area. Run two checks against the codebase: (a) **redundancy**: search for an existing implementation of the requested behavior by domain concept (not just the request's wording), and report where you looked. If found, it's an already-implemented `wontfix` (step 5). (b) **prior rejection**: if `.out-of-scope/` exists in this repo, read `.out-of-scope/*.md` and surface any record that resembles this request. Skip this check when the directory does not exist.
 
 2. **Recommend.** Tell the maintainer your category and state recommendation with reasoning, plus a brief codebase summary relevant to the request (including whether it's already implemented). Wait for direction.
 
@@ -79,15 +79,15 @@ Show counts and a one-line summary per item. Let the maintainer pick.
    - `ready-for-agent`: post an agent brief comment ([AGENT-BRIEF.md](AGENT-BRIEF.md)).
    - `ready-for-human`: same structure as an agent brief, but note why it can't be delegated (judgment calls, external access, design decisions, manual testing).
    - `needs-info`: post triage notes (template below).
-   - For `wontfix`, close the issue, with the comment depending on *why*:
-     - **Already implemented**: the change already exists in the codebase. Point to where it lives; do **not** write to `.out-of-scope/` (that KB is for *rejected* requests, not built ones).
-     - **Rejected (bug)**: give a polite explanation, then close.
-     - **Rejected (enhancement)**: write to `.out-of-scope/`, link to it from a comment, then close ([OUT-OF-SCOPE.md](OUT-OF-SCOPE.md)).
+   - For `wontfix`, apply the `wontfix` label and post the rationale comment depending on *why*, then leave closing the issue to the maintainer (per [AGENTS.md](../../../AGENTS.md), manual issue closing is maintainer-only):
+     - **Already implemented**: the change already exists in the codebase. Point to where it lives; even if `.out-of-scope/` exists, do **not** write to it (that KB is for *rejected* requests, not built ones).
+     - **Rejected (bug)**: give a polite explanation in the comment and hand off closing to the maintainer.
+     - **Rejected (enhancement)**: give a substantive explanation in the comment and hand off closing to the maintainer. If `.out-of-scope/` exists in this repo, also write the record there and link to it ([OUT-OF-SCOPE.md](OUT-OF-SCOPE.md)). Do not create an untracked or unignored root `.out-of-scope/` directory unless the maintainer explicitly asks to initialize it.
    - `needs-triage`: apply the role. Optional comment if there's partial progress.
 
 ## Quick state override
 
-If the maintainer says "move #42 to ready-for-agent", trust them and apply the role directly. Confirm what you're about to do (role changes, comment, close), then act. Skip grilling. If moving to `ready-for-agent` without a grilling session, ask whether they want to write an agent brief.
+If the maintainer says "move #42 to ready-for-agent", trust them and apply the role directly. Confirm what you're about to do (role changes, comment; leave manual issue closing to the maintainer per [AGENTS.md](../../../AGENTS.md)), then act. Skip grilling. If moving to `ready-for-agent` without a grilling session, ask whether they want to write an agent brief.
 
 ## Needs-info template
 

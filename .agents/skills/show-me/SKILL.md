@@ -114,10 +114,10 @@ function expandSkill(command: string): string {
 }
 ```
 
-- For a visual UI, layout, state comparison, or concept too dense for Mermaid, write one focused HTML file — a diagram, an infographic, or a short slide deck, whichever fits the point. Match the product's colors, type, spacing, and components; use real labels and data; support desktop and mobile. Then open it for the user:
+- For a visual UI, layout, state comparison, or concept too dense for Mermaid, write one focused HTML artifact (a diagram, an infographic, or a short slide deck, whichever fits the point). Match the product's colors, type, spacing, and components; use real labels and data; support desktop and mobile. This repository is Linux-only per [ADR-0060](../../../docs/adr/0060-unify-test-architecture-sandbox-and-ci-gate.md). In T3 Code, deliver inline HTML or the file path through `html_preview` followed by `html_render`. On desktop Linux without T3 visual tools, open the file with `xdg-open` only when the user requests it:
 
-```
-Bash(open path/to/show-me-{description}.html)
+```bash
+xdg-open path/to/show-me-{description}.html
 ```
 
 ### guidance

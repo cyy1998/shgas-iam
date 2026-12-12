@@ -1,3 +1,5 @@
 interface:
   display_name: "PR"
   short_description: "Fallback PR body template when pstack is unavailable"
+policy:
+  allow_implicit_invocation: false

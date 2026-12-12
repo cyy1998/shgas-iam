@@ -10,62 +10,34 @@
   - 运行 `pnpm check`；
   - 对本阶段评审修复涉及的改动，补跑受影响范围的定向 Unit 与定向 Integration（`pnpm test:integration -- --workspace <pkg>` 或 `--file <path>`）；
   - 运行 `git diff --check`。
-- 输出 findings 处置摘要、实际命令与结果及未执行项。用 `<pr-title>...</pr-title>` 包裹单行 Conventional Commits 格式的中文 PR 标题（如 `feat(scope): 实现 xxx`），用 `<pr-body>...</pr-body>` 包裹按下方 `pr` 规范与 `GLOSSARY.md` 起草的 PR 正文（关联议题的 `Closes #<number>` 由宿主自动附加并校验，正文内禁止写入超出交付范围的关票指令）。
+- 输出 findings 处置摘要、实际命令与结果及未执行项。用 `<pr-title>...</pr-title>` 包裹单行 Conventional Commits 格式的中文 PR 标题（如 `feat(scope): 实现 xxx`），用 `<pr-body>...</pr-body>` 包裹按下方 PR 正文规范与 `GLOSSARY.md` 起草的 PR 正文（关联议题的 `Closes #<number>` 由宿主自动附加并校验，正文内禁止写入超出交付范围的关票指令）。
 
-## PR 正文规范（源自 `pr` skill）
+## PR 正文规范（对齐 `t3-pstack`）
 
-Use this template inside `<pr-body>...</pr-body>`:
+在 `<pr-body>...</pr-body>` 内输出 40 行以内的中文正文（代码标识符、命令、路径、API 名称与 `GLOSSARY.md` 术语保留原文），跳过寒暄与背景铺垫，按以下固定顺序使用二级标题并省略空节：
 
 ```markdown
-## Summary
+## Why
 
-<diagram, diff-sketch, or tree>
+## What changed
 
-## Evidence
+## Scope
 
-- **Before:** <output/failing test run/previous behavior>
-  **After:** <passing test run/check output/new behavior>
+## Tradeoffs
 
-## Merge Danger
+## Blast Radius
 
-**Door:** <one-way or two-way>
-
-<optional: description>
-
-**Blast Radius:** <one-word or concise description>
-
-<optional: potential ramifications of merge>
+## Verification
 ```
 
-### Sections
+### 各节编写规则
 
-Skip all preambles and keep prose brief. Use the repo's domain language from `GLOSSARY.md` (if it exists).
-
-#### Summary
-
-Pick the smallest view that makes the key point clear:
-
-- Show logic or an algorithm as concise pseudocode.
-- Show runtime control flow as a call tree.
-- Show UI structure as a component tree, including state and module boundaries that matter.
-- Show file responsibility or a broad refactor as a shallow file tree.
-- Show component interaction, control flow, or data flow with Mermaid.
-- Use `diff` when the point is what changes and the surrounding shape already exists (component change, file-layout change, call-tree/call-stack change, or state/control-flow change).
-- Show the whole block when most of it is new, when omitted context would hide ownership or order, or when the reader needs a concrete target shape.
-
-Place each visual next to the short text it supports. Keep only the calls, files, props, states, and boundaries needed. Use one or a few views—don't overwhelm the reader.
-
-#### Evidence
-
-Concrete evidence that the change works. Show a before and after.
-
-- Execution-based evidence is A-tier for non-visual changes: exact commands run, test results, lint/typecheck output, and concise verification details.
-- For visual changes where screenshots exist, reference them; otherwise provide concrete execution evidence.
-
-#### Merge Danger
-
-- **Door**: describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk; changes involving destructive actions, schema/protocol migrations, or hard-to-reverse decisions are one-way doors.
-- **Blast Radius**: the potential impact or scope of the changes introduced by this PR (consider all possibilities: callers, consumers, config/migration compatibility, runtime behavior, etc.).
+- `## Why`：首句直接说明交付目标与动机，不复述完整任务背景。
+- `## What changed`：聚焦实质行为与边界变化，写出真实符号、路径或状态流；仅在有助于理解时附最小结构视图。
+- `## Scope`：说明包含与明确排除的改动范围；边界已清晰且无额外排除项时省略。
+- `## Tradeoffs`：仅记录审阅者会追问的被否决方案与取舍理由；无此类取舍时省略。
+- `## Blast Radius`：说明受影响的调用方、协议或迁移兼容性、运行时行为及回滚成本（可逆或单向变更）。
+- `## Verification`：逐条列出实际执行的命令、结果与未执行项（例如无特权沙箱跳过 `pnpm test:e2e`，由远端 `ci-gate` 覆盖）；不粘贴原始长日志。
 
 ## Review Baseline & Candidate
 

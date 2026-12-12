@@ -9,8 +9,8 @@ ARG APISIX_VERSION=3.16.0-0
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl git ripgrep unzip \
     && rm -rf /var/lib/apt/lists/*
-RUN npm install -g pnpm@12.21.0 @openai/codex@${CODEX_VERSION}
-RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4" \
+RUN npm install -g pnpm@12.26.0 @openai/codex@${CODEX_VERSION}
+RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5" \
     && install -m 0755 /root/.bun/bin/bun /usr/local/bin/bun \
     && rm -rf /root/.bun
 

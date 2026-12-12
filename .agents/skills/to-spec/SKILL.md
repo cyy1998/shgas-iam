@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the user; just synthesize what you already know.
 
-Use the GitHub tracker and label conventions in [AGENTS.md](../../../AGENTS.md). Follow `../shgas-afk/docs/workflow/issues-and-afk.md` for issue and AFK operations.
+Use the GitHub tracker and label conventions in [AGENTS.md](../../../AGENTS.md). Follow `../shgas-afk/docs/workflow/issues-and-afk.md` for issue and AFK operations. When that sibling repo is absent in a worktree or sandbox, read [issues-and-afk.md](https://github.com/cyy1998/shgas-afk/blob/main/docs/workflow/issues-and-afk.md) or run `gh api repos/cyy1998/shgas-afk/contents/docs/workflow/issues-and-afk.md --jq '.content | @base64d'`.
 
 ## Process
 
