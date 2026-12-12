@@ -1,10 +1,10 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
 import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { z } from "zod";
-import type { LoginPrincipalSessions } from "../../login";
 import { buildWechatLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "./login.error";
+import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
 import type { LoginWithWechatInput, LoginWithWechatOptions, WechatLoginUser } from "./login-with-wechat.type";
 import { toSessionOrigin } from "./session-origin";
 

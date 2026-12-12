@@ -1,4 +1,4 @@
-import type { RegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
+import type { RegisterPurveyorContactUseCase } from "@backend/directory/employment/purveyor-registration";
 import {
   type InternalUserDocumentQuery,
   InternalUserDocumentSearchUnavailableError,

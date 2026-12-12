@@ -4,19 +4,16 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
   createDocumentSchema,
-  createFilterEngine,
-  type FilterCompileContext,
   FilterValidationError,
-  jsonbPathEqualsAny,
   searchCollection,
   searchObject,
   searchScalar,
   searchScalarArray,
-  textArray,
 } from "../index";
+import { createSqlFilterEngine, type FilterCompileContext, jsonbPathEqualsAny, textArray } from "../sql";
 
 test("compiles a parsed filter repeatedly without reapplying its value schema", () => {
-  const engine = createFilterEngine(
+  const engine = createSqlFilterEngine(
     searchObject({
       code: searchScalar(
         z.string(),
@@ -50,7 +47,7 @@ test("a caller-defined document supplies its own typed paths and strict document
       rank: searchScalar(z.number().int(), z.number().int()),
     }),
   });
-  const engine = createFilterEngine(structure);
+  const engine = createSqlFilterEngine(structure);
   expect(engine.filterSchema.parse({ field: "record.rank", op: "in", value: [2, 2, 3] })).toEqual({
     field: "record.rank",
     op: "in",
@@ -68,7 +65,7 @@ test("a caller-defined document supplies its own typed paths and strict document
 });
 
 test("caller-defined collections expose relative conditions within an exists scope", () => {
-  const engine = createFilterEngine(
+  const engine = createSqlFilterEngine(
     searchObject({
       entries: searchCollection({
         code: searchScalar(z.string(), z.string()),
@@ -97,7 +94,7 @@ test("caller-defined collections expose relative conditions within an exists sco
 });
 
 test("retired subtree conditions are rejected for objects and scalar fields", () => {
-  const engine = createFilterEngine(
+  const engine = createSqlFilterEngine(
     searchObject({
       organization: searchObject({ code: searchScalar(z.string(), z.string()) }),
     }),
@@ -109,7 +106,7 @@ test("retired subtree conditions are rejected for objects and scalar fields", ()
   }
 });
 
-const engine = createFilterEngine(
+const engine = createSqlFilterEngine(
   searchObject({
     username: searchScalar(z.string().max(64), z.string().max(128)),
     entries: searchCollection({

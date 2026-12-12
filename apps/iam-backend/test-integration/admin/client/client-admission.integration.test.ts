@@ -4,6 +4,7 @@ import { publishUserDocument } from "@backend/documents/core/testing";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
 import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import {
   clients,
   organizationResponsibilityAssignments,
@@ -21,7 +22,6 @@ import {
   seedRole,
   seedRoleAssignment,
 } from "@backend/platform/db/testing/seed";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";

@@ -1,10 +1,5 @@
-import type { Database } from "@backend/platform/db";
-import {
-  type AfterCommitLoggerPort,
-  createSourceUnitOfWork,
-  type SourceUnitOfWork,
-  type SqlSession,
-} from "@backend/platform/unit-of-work";
+import { createSourceUnitOfWork, type Database, type SourceUnitOfWork, type SqlSession } from "@backend/platform/db";
+import type { AfterCommitLoggerPort } from "@backend/platform/unit-of-work";
 
 export function assertSourceUnitOfWorkContract(
   db: Database,

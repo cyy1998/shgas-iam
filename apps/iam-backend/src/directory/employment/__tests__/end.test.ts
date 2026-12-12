@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
+import type { SourceTx } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import type { Employment } from "@backend/platform/db/schema/public";
-import { createUnitOfWork, type SourceTx } from "@backend/platform/unit-of-work";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { OrganizationResponsibilityAssignmentStatus as AssignmentStatus, EmploymentStatus } from "@iam/contracts-core";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { captureRejection } from "@iam/test-support/assertions";

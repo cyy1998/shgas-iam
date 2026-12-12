@@ -57,3 +57,41 @@ export function createAuditLogWriter(deps: CreateAuditLogWriterDeps) {
 }
 
 export type AuditLogWriter = ReturnType<typeof createAuditLogWriter>;
+
+export type AdminAuditContext = Pick<AuditLogInput, "actorType"> &
+  Partial<AuditLogInput> & {
+    principalSessionId?: string | null;
+  };
+
+export function createAdminAuditWriter(auditRepository: CreateAuditLogWriterDeps["auditRepository"]) {
+  return createAuditLogWriter({ auditRepository, sourceApp: "iam-admin", selfTargetActorType: "admin" });
+}
+
+type AdminAuditTarget = {
+  type: string;
+  id?: number | null;
+  code?: string | null;
+  name?: string | null;
+};
+
+const ADMIN_SYSTEM_AUDIT_ACTOR = { actorType: "system", actorSystemKey: "admin-api" } as const;
+
+export function buildAdminResourceAudit(
+  action: string,
+  target: AdminAuditTarget,
+  details: AuditLogInput["details"],
+  auditContext?: AdminAuditContext,
+  eventTime?: Date,
+): AuditLogInput {
+  return {
+    ...(auditContext ?? ADMIN_SYSTEM_AUDIT_ACTOR),
+    ...(eventTime !== undefined && { eventTime }),
+    action,
+    outcome: "success",
+    targetType: target.type,
+    targetId: target.id ?? null,
+    targetCode: target.code ?? null,
+    targetName: target.name ?? null,
+    details,
+  };
+}

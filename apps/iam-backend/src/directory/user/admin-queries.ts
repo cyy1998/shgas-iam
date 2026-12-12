@@ -1,9 +1,12 @@
-import { createPageResult } from "@backend/directory/admin/pagination";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import { selectActiveCustomAttributeValues } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
+import {
+  type EmploymentDetail,
+  EmploymentDetailDtoSchema,
+  toEmploymentDto,
+} from "@backend/directory/domain/employment/schema";
 import { UserDtoSchema, UserNotFoundError } from "@backend/directory/domain/user";
-import type { EmploymentRepository } from "@backend/directory/employment/admin-queries";
-import { EmploymentDetailDtoSchema, toEmploymentDto } from "@backend/directory/employment/admin-schema";
+import { createPageResult } from "@backend/platform/runtime/pagination";
 import { EmploymentStatus } from "@iam/contracts-core";
 import {
   type CustomAttributeDefinition,
@@ -29,12 +32,16 @@ export {
 
 type UserRecord = NonNullable<Awaited<ReturnType<UserFacts["getUserByUsernameForAdmin"]>>>;
 
+interface UserEmploymentQueryPort {
+  getAllEmploymentsByUserIdForAdmin(userId: number, user: UserRecord): Promise<readonly EmploymentDetail[]>;
+}
+
 export interface AdminUserQueryDeps {
   userRepository: Pick<UserFacts, "getUserByUsernameForAdmin" | "listWecomExternalBindings" | "searchUsersFuzzyPaged">;
   customAttributeDefinitions: {
     list: (entityType: CustomAttributeEntityType, enabledOnly?: boolean) => Promise<CustomAttributeDefinition[]>;
   };
-  employmentRepository: Pick<EmploymentRepository, "getAllEmploymentsByUserIdForAdmin">;
+  employmentRepository: UserEmploymentQueryPort;
   roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoleDetails">;
 }
 

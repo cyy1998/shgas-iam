@@ -1,6 +1,6 @@
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import type { AuditLogWrite } from "@iam/contracts-directory/audit";
 import type { Json } from "drizzle-orm";
+import type { SqlSession } from "../index";
 import { auditLogs } from "../schema/log/audit-logs";
 
 export function createAuditRepository(db: Pick<SqlSession, "insert">) {

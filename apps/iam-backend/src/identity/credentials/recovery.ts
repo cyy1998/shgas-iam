@@ -11,16 +11,17 @@ import {
   type SmsChallengeService,
 } from "@backend/identity/authentication/sms-challenge";
 import type { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access";
-import { type AuditLogWriter, createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import type { SourceUnitOfWork } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
+import { type AuditLogWriter, createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
-import type { SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { AuthErrorCode, type PasswordResetResult, type PublicSmsUsage, SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { INTERNAL_SERVER_ERROR, SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import type Redis from "ioredis";
-import { type UserAuditTarget, userAuditTarget } from "../authentication/internal/user-audit-target";
+import { type UserAuditTarget, userAuditTarget } from "../authentication/user-audit-target";
 import { assertStrongPassword, type UserPasswordHelper } from "./password-hasher";
 
 interface AccountRecoveryUser {

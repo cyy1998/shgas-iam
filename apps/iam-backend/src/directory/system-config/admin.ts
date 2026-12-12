@@ -1,18 +1,18 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  buildAdminResourceAudit,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
+import { adminAuditTransactionOptions } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import { DomainBusinessError, DomainHttpStatus } from "@backend/directory/domain/errors";
-import { findPositionByCode } from "@backend/directory/position/internal/lookup";
+import { findPositionByCode } from "@backend/directory/position/internal-queries";
+import type { SourceTx, SqlSession } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { systemConfigSections } from "@backend/platform/db/schema/public";
 import { eq } from "@backend/platform/db/sql";
+import {
+  type AdminAuditContext,
+  buildAdminResourceAudit,
+  createAdminAuditWriter,
+} from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { SourceTx, SqlSession } from "@backend/platform/unit-of-work";
 import {
   AuditActions,
   DirectoryErrorCode,

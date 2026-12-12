@@ -1,10 +1,10 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { type HumanVerification, HumanVerificationAction } from "../../human-verification";
-import type { LoginPrincipalSessions } from "../../login";
 import { buildMobileLoginFailureAudit, buildMobileLoginSuccessAudit } from "../auth.audit";
 import { InvalidVerificationCodeError } from "../sms-challenge/mobile.error";
 import type { SmsChallengeService } from "../sms-challenge/sms-challenge.service";
+import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
 import { runLoginProtectionOperation } from "./login-protection.helper";
 import type { AuthenticationLoginRestriction } from "./login-restriction.type";
 import type { LoginWithMobileInput, LoginWithMobileOptions, MobileLoginUser } from "./login-with-mobile.type";

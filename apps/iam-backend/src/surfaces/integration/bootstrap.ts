@@ -4,11 +4,11 @@ import {
   createClientDelegationResolutionReader,
   createResolveClientDelegationsUseCase,
 } from "@backend/directory/delegation/resolve";
+import { createRegisterPurveyorContactUseCase } from "@backend/directory/employment/purveyor-registration";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
 import { hasEnabledOrganizationByCode } from "@backend/directory/organization/internal-queries";
 import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import { resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
-import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
@@ -24,17 +24,22 @@ import {
   createSubjectAccessSessionStack,
   IamRootClientUnauthorizedError,
 } from "@backend/identity/subject-access";
-import { createDatabasePool, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import {
+  createDatabasePool,
+  createSourceUnitOfWork,
+  type DbTransaction,
+  verifyDatabaseConnection,
+} from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import type { DatabasePoolConfig } from "@backend/platform/runtime/env-schema";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import type { Logger } from "pino";
 import appConfig from "./app.config";
 import {

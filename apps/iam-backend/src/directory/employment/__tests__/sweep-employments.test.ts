@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { createSweep } from "@backend/directory/employment/internal/sweep";
 import { relations } from "@backend/platform/db/relations";
 import { createImmediateUnitOfWork } from "@backend/platform/unit-of-work/testing";
 import { EmploymentStatus } from "@iam/contracts-core";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { createSweep } from "../internal/sweep";
 
 type Transaction = ReturnType<NonNullable<Parameters<typeof createSweep>[1]>>;
 type LockedEmployment = NonNullable<Awaited<ReturnType<Transaction["lockEmployment"]>>>;

@@ -17,10 +17,11 @@ import {
   SmsCooldownError,
   SmsUnavailableError,
 } from "@backend/identity/authentication/sms-challenge";
-import { type AuditLogWriter, createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { SourceTx, SourceUnitOfWork } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
+import { type AuditLogWriter, createAuditLogWriter } from "@backend/platform/runtime/audit";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
-import { type UserAuditTarget, userAuditTarget } from "../authentication/internal/user-audit-target";
+import { type UserAuditTarget, userAuditTarget } from "../authentication/user-audit-target";
 import type { UserPasswordHelper } from "./password-hasher";
 
 interface UserRequestOptions {

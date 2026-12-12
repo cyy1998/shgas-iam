@@ -9,7 +9,7 @@ import type { ClientSessionTarget, RevocationResult, SessionKernel } from "@back
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";

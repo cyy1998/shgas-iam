@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { createAuditLogWriter } from "@backend/platform/db/audit";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { captureRejection } from "@iam/test-support/assertions";
 
 const insertedValues: unknown[] = [];

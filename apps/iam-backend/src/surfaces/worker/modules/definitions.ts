@@ -1,12 +1,11 @@
+import { createOrganizationDocumentWorkerModule } from "@backend/documents/jobs/documents/organization/worker-module";
+import { createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user/worker-module";
 import {
-  createOrganizationDocumentWorkerModule,
   ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/documents/organization/worker-module";
-import {
-  createUserDocumentWorkerModule,
   USER_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/documents/user/worker-module";
-import type { WorkerRuntime } from "@backend/surfaces/worker/bootstrap";
+} from "@backend/documents/jobs/options";
+import type { WorkerRuntime } from "../runtime.types";
+import type { WorkerModuleKey } from "./keys";
 
 type WorkerModuleDependencies = {
   db: Parameters<typeof createUserDocumentWorkerModule>[0]["db"];
@@ -40,9 +39,7 @@ const factories = {
         lockDurationMs: runtime.env.bullMqLockDurationMs,
       },
     }),
-};
-
-export const knownWorkerModuleKeys: ReadonlySet<string> = new Set(Object.keys(factories));
+} satisfies Record<WorkerModuleKey, (deps: WorkerModuleDependencies) => unknown>;
 
 type WorkerModules = { [Key in keyof typeof factories]: ReturnType<(typeof factories)[Key]> };
 

@@ -1,5 +1,5 @@
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
-import type { FilterCondition, FilterExpression, FilterScalarValue, SearchScope } from "./filter-engine";
+import type { FilterCondition, FilterExpression, FilterScalarValue, SearchScope } from "./filter-ast";
 
 export const FILTER_MAX_CANDIDATE_CLAUSES = 64;
 

@@ -1,6 +1,6 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import type { AdminAuthorizationPolicy, HrAdministrationScope } from "@backend/directory/authorization/admin";
 import { getInternalErrorMessage, VALIDATION_FAILURE_MESSAGE } from "@backend/platform/http/http";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import { isApiRuntimeError } from "@backend/platform/runtime/errors";
 import type { AdminAuthenticatedActor } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { CommonErrorCode } from "@iam/contracts-core";

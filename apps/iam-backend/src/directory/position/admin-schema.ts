@@ -1,6 +1,7 @@
 import { DomainBusinessError, DomainHttpStatus } from "@backend/directory/domain";
-import { EmploymentSchema } from "@backend/directory/employment/admin-schema";
-import { insertPositionSchema, selectPositionSchema, updatePositionSchema } from "@backend/platform/db/schema/public";
+import { EmploymentSchema } from "@backend/directory/domain/employment/schema";
+import { PositionDtoSchema } from "@backend/directory/domain/position/schema";
+import { insertPositionSchema, updatePositionSchema } from "@backend/platform/db/schema/public";
 import { PositionStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import {
@@ -11,20 +12,8 @@ import {
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { z } from "zod";
 
-export const PositionDtoSchema = z.object(
-  selectPositionSchema.pick({
-    id: true,
-    posCode: true,
-    posName: true,
-    status: true,
-    description: true,
-    isDelete: true,
-    createTime: true,
-    updateTime: true,
-  }).shape,
-);
-
 export { PositionNotFoundError } from "@backend/directory/domain/employment/errors";
+export { PositionDtoSchema } from "@backend/directory/domain/position/schema";
 
 export class PositionCodeExistsError extends DomainBusinessError {
   constructor(message: string = "岗位编码已存在") {
@@ -45,7 +34,7 @@ export class PositionHasEmploymentError extends DomainBusinessError {
 }
 
 export const PositionDetailSchema = PositionDtoSchema.extend({
-  employments: z.lazy(() => z.array(EmploymentSchema)),
+  employments: z.array(EmploymentSchema),
 });
 
 export const PositionMemberCountDetailSchema = PositionDtoSchema.extend({

@@ -1,4 +1,4 @@
-import type { SqlSession } from "@backend/platform/unit-of-work";
+import type { SqlSession } from "@backend/platform/db";
 import { PositionStatus } from "@iam/contracts-core";
 
 export async function findPositionByCode(

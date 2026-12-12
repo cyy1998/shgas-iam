@@ -3,7 +3,7 @@ import {
   createSourceCommandTestUnitOfWork,
   unexpectedTestCall,
 } from "@backend/directory/admin/__tests__/source-command-fixture";
-import type { EmploymentDetail } from "@backend/directory/employment/admin-schema";
+import type { EmploymentDetail } from "@backend/directory/domain/employment/schema";
 import { createUpdateEmploymentUseCase } from "@backend/directory/employment/internal/update";
 import { captureRejection } from "@iam/test-support/assertions";
 import {

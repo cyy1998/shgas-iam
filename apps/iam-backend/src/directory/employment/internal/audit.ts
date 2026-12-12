@@ -1,4 +1,4 @@
-import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/directory/admin/audit";
+import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/platform/runtime/audit";
 import type { EmploymentStatus } from "@iam/contracts-core";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 

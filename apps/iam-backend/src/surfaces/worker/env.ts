@@ -24,7 +24,7 @@ import {
   repairStaleSecondsSchema,
 } from "@backend/platform/runtime/maintenance";
 import type { RedisClientConfig } from "@backend/platform/runtime/redis/connection";
-import { knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/definitions";
+import { knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/keys";
 import { z } from "zod";
 
 const moduleSelectionRule = "must be all, none, or a comma-separated list of known module keys";

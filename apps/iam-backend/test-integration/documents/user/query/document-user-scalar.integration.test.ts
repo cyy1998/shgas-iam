@@ -11,7 +11,8 @@ import { publication } from "@backend/documents/core/user/__tests__/document-fix
 import { and, is, not, or, predicate, within } from "@backend/documents/core/user/__tests__/filter-fixture";
 import { createUserDocumentRowRepository } from "@backend/documents/core/user/publication/user-document-row.repository";
 import { createUserDocumentBuilder } from "@backend/documents/core/user/worker";
-import { createFilterEngine, searchCollection, searchObject, searchScalar } from "@backend/documents/filter-engine";
+import { searchCollection, searchObject, searchScalar } from "@backend/documents/filter-engine";
+import { createSqlFilterEngine } from "@backend/documents/filter-engine/sql";
 import { relations } from "@backend/platform/db/relations";
 import { userDocuments, users } from "@backend/platform/db/schema/public";
 import { CommonErrorCode, UserDocumentSchema, UserStatus, UserType } from "@iam/contracts-core";
@@ -45,7 +46,7 @@ test("the shared Filter engine compiles caller-defined paths against each suppli
     identifier: searchScalar(z.string(), z.string()),
     chain: searchCollection({ identifier: searchScalar(z.string(), z.string()) }),
   };
-  const engine = createFilterEngine(
+  const engine = createSqlFilterEngine(
     searchObject({
       record: searchObject(organizationFields),
       entries: searchCollection({

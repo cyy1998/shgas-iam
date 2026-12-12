@@ -1,9 +1,4 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
-import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import {
   createOrganizationResponsibilityParentLifecycleGuard,
@@ -26,10 +21,10 @@ import type {
   OrganizationDocumentSourceChange,
   UserDocumentSourceChange,
 } from "@backend/directory/source-changes";
-import type { DbTransaction } from "@backend/platform/db";
+import type { DbTransaction, SourceTx, SourceUnitOfWork } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
+import { type AdminAuditContext, createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { OrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
 import type { OrganizationCreateDto, OrganizationUpdateDto, OrganizationUpdateValues } from "./admin-schema";
 import { buildOrganizationAudit } from "./internal/audit";

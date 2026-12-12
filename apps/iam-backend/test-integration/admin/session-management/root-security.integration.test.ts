@@ -25,7 +25,7 @@ import {
   requireSubjectAccessOperation,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
-import type { Database, DbTransaction } from "@backend/platform/db";
+import { createSourceUnitOfWork, type Database, type DbTransaction } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { clientDelegations, users } from "@backend/platform/db/schema/public";
 import { seedClient, seedEmployment, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -34,7 +34,7 @@ import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
-import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import appConfig from "@backend/surfaces/admin/app.config";
 import {
   createAdminApiCommands,

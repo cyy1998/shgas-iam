@@ -1,10 +1,10 @@
-import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/directory/admin/audit";
 import {
   createEmploymentLifecycle,
   type EndedEmployment,
 } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import type { UserFacts } from "@backend/directory/user/facts";
+import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/platform/runtime/audit";
 import { EmploymentStatus, isOpenEmploymentStatus, type UserStatus } from "@iam/contracts-core";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import type { EmploymentParticipants } from "./participants";

@@ -1,11 +1,11 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { UserType } from "@iam/contracts-core";
 import { sm3 } from "sm-crypto";
-import type { LoginPrincipalSessions } from "../../login";
 import { buildOaLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "./login.error";
+import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
 import type { LoginWithOaInput, LoginWithOaOptions, LoginWithOaResult, OaLoginUser } from "./login-with-oa.type";
 import { toSessionOrigin } from "./session-origin";
 

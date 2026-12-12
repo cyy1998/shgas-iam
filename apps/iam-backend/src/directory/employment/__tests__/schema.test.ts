@@ -4,7 +4,7 @@ import {
   getEmploymentStatusForDate,
 } from "@backend/directory/domain/employment/employment-date";
 import { EmploymentInvalidPeriodError } from "@backend/directory/domain/employment/errors";
-import { toEmploymentDto } from "@backend/directory/employment/admin-schema";
+import { toEmploymentDto } from "@backend/directory/domain/employment/schema";
 import {
   EmploymentStatus,
   OrganizationLevel,
@@ -132,6 +132,22 @@ describe("toEmploymentDto", () => {
         companyNodes: [root, company],
       },
     });
+  });
+
+  test("validates identifiers and text limits before projecting the employment summary", () => {
+    const input = employmentInput();
+    const position = { ...input.position, posCode: "P".repeat(64), posName: "岗".repeat(128) };
+    const description = "A".repeat(500);
+    const dto = toEmploymentDto({ ...input, id: 2_147_483_647, description, position });
+    expect(dto.description).toBe(description);
+    expect(dto.position.posCode).toBe(position.posCode);
+    expect(dto.position.posName).toBe(position.posName);
+
+    expect(() => toEmploymentDto({ ...input, id: 2_147_483_648 })).toThrow();
+    expect(() => toEmploymentDto({ ...input, description: `${description}A` })).toThrow();
+    expect(() => toEmploymentDto({ ...input, position: { ...position, posCode: `${position.posCode}P` } })).toThrow();
+    expect(() => toEmploymentDto({ ...input, position: { ...position, posName: `${position.posName}岗` } })).toThrow();
+    expect(() => toEmploymentDto({ ...input, position: { ...position, status: 99 } })).toThrow();
   });
 
   test("returns empty company nodes when no Company ancestor exists", () => {

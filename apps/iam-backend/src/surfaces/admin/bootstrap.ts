@@ -1,11 +1,6 @@
 import { randomInt } from "node:crypto";
 import process from "node:process";
-import {
-  type AdminAuditService,
-  createAdminAuditService,
-  createAdminAuditWriter,
-  createAuditRepository,
-} from "@backend/directory/admin/audit";
+import { type AdminAuditService, createAdminAuditService, createAuditRepository } from "@backend/directory/admin/audit";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import {
   createRoleAssignmentResolver,
@@ -74,16 +69,23 @@ import {
   type SubjectAccessOperation,
   type SubjectAccessReadPort,
 } from "@backend/identity/subject-access";
-import { createDatabasePool, type Database, type DbClient, verifyDatabaseConnection } from "@backend/platform/db";
-import { type AuditLogWriter, createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
+import {
+  createDatabasePool,
+  createSourceUnitOfWork,
+  type Database,
+  type DbClient,
+  verifyDatabaseConnection,
+} from "@backend/platform/db";
+import { createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
+import { type AuditLogWriter, createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
-import { type AfterCommitLoggerPort, createSourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { AfterCommitLoggerPort } from "@backend/platform/unit-of-work";
 import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/lib/admin-trpc-operation.surface";
 import {
   type CreateAdminRootAuthenticationHandlersDeps,
@@ -373,7 +375,7 @@ export function createRootSecurityComposition(
   const accountQueries = createAdminAccountQueries({
     getPermittedAdminActorIdentityBySubjectIdentifier:
       options.user.userRepository.getPermittedAdminActorIdentityBySubjectIdentifier,
-    roleAssignmentResolver: options.user.roleAssignmentResolver,
+    resolveEffectiveRoleDetails: options.user.roleAssignmentResolver.resolveEffectiveRoleDetails,
   });
   const user = { ...userQueries, ...userCommands };
   const authentication = createAdminRootAuthenticationHandlers({

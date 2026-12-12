@@ -1,7 +1,7 @@
+import type { SqlSession } from "@backend/platform/db";
 import { employments, organizationClosures, organizations, positions, users } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
-import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
-import { and, eq, inArray } from "drizzle-orm";
+import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationStatus, PositionStatus } from "@iam/contracts-core";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 export function openEmploymentRelationship(userId: number, orgId: number, posId: number) {
   return and(
@@ -15,6 +15,29 @@ export function openEmploymentRelationship(userId: number, orgId: number, posId:
 
 export function createPurveyorEmploymentStore(db: SqlSession) {
   return {
+    async getPlacement(orgCode: string, posCode: string) {
+      const [placement] = await db
+        .select({ organizationId: organizations.id, positionId: positions.id })
+        .from(sql`(select 1) as probe`)
+        .leftJoin(
+          organizations,
+          and(
+            eq(organizations.orgCode, orgCode),
+            eq(organizations.status, OrganizationStatus.Enable),
+            eq(organizations.isDelete, false),
+          ),
+        )
+        .leftJoin(
+          positions,
+          and(
+            eq(positions.posCode, posCode),
+            eq(positions.status, PositionStatus.Enable),
+            eq(positions.isDelete, false),
+          ),
+        );
+      if (!placement) throw new Error("Purveyor placement query returned no row");
+      return placement;
+    },
     async getEmploymentByUserOrgPosId(userId: number, orgId: number, posId: number) {
       const [row] = await db
         .select({ id: employments.id })

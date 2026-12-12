@@ -1,7 +1,6 @@
 import { expect, mock, test } from "bun:test";
-import { unexpectedTestCall } from "@backend/directory/admin/__tests__/source-command-fixture";
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import type { CapturedSession } from "@backend/identity/session-kernel";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import { UserStatus } from "@iam/contracts-core";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -17,6 +16,10 @@ import {
   AdminLoginStateUnavailableError,
   AdminSessionCurrentProtectedError,
 } from "../internal/errors";
+
+function unexpectedTestCall(): never {
+  throw new Error("Unexpected call to a test dependency");
+}
 
 const actor = { actorUserId: 7, principalSessionId: "current" };
 const auditContext: AdminAuditContext = { actorType: "admin", actorUserId: 7, requestId: "audit-request" };

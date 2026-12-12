@@ -1,8 +1,8 @@
 import { ClientCodeExistsError } from "@backend/directory/domain/client";
+import type { SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import { clientDelegations, clients, roles, users } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus } from "@iam/contracts-core";
 import { and, count, eq, exists, isNotNull, ne, or, sql } from "drizzle-orm";
 import { toAdminClientRecord } from "../admin-schema";

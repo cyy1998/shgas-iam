@@ -1,7 +1,6 @@
 import { expect, mock, test } from "bun:test";
-import { createDrizzle } from "@backend/platform/db";
+import { createDrizzle, createSourceUnitOfWork } from "@backend/platform/db";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { PositionStatus } from "@iam/contracts-core";
 import { SYSTEM_CONFIG_DEFAULTS, type UpdateSystemConfigSectionInput } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";

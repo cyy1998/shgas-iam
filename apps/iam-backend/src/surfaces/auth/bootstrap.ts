@@ -38,8 +38,13 @@ import {
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 import { createIamRootSessionService, createSubjectAccessSessionStack } from "@backend/identity/subject-access";
-import { createDatabasePool, type Database, verifyDatabaseConnection } from "@backend/platform/db";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import {
+  createDatabasePool,
+  createSourceUnitOfWork,
+  type Database,
+  verifyDatabaseConnection,
+} from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { sensitiveNoStore } from "@backend/platform/http/http";
@@ -50,12 +55,12 @@ import {
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import {
   createCustomSsoPublicTokenAuthenticator,
   createCustomSsoWechatQrContinuation,
@@ -69,7 +74,7 @@ import { createRootAuthHandlers } from "@backend/surfaces/auth/routes/auth/auth.
 import * as authRoutes from "@backend/surfaces/auth/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@backend/surfaces/auth/routes/open/image-captcha.routes";
 import { createOpenHandlers } from "@backend/surfaces/auth/routes/open/open.handlers";
-import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.routes";
+import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.index";
 import { createPublicSourceResolver } from "@backend/surfaces/auth/routes/open/public-source";
 import { createPublicHandlers } from "@backend/surfaces/auth/routes/public/public.handlers";
 import * as accountRoutes from "@backend/surfaces/auth/routes/public/public.routes";

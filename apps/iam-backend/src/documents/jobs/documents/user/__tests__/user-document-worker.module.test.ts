@@ -1,12 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
 import { USER_DOCUMENT_QUEUE_NAME } from "@backend/documents/core/user/worker";
+import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/options";
 import { captureRejection } from "@iam/test-support/assertions";
 import { ZodError } from "zod";
 import {
   type CreateUserDocumentWorkerModuleInput,
   createUserDocumentJobProcessor,
   createUserDocumentWorkerModule,
-  USER_DOCUMENT_WORKER_MODULE_KEY,
 } from "../worker-module";
 
 describe("createUserDocumentJobProcessor", () => {

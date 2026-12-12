@@ -1,5 +1,4 @@
-import type { Database } from "@backend/platform/db";
-import type { createSourceUnitOfWork, SourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { createSourceUnitOfWork, Database, SourceUnitOfWork } from "@backend/platform/db";
 import type { createAdminSourceCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 
 type AssertTrue<T extends true> = T;

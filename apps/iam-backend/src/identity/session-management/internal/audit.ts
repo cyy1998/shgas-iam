@@ -1,4 +1,4 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import type {
   AdminLoginRestrictionReleaseResult,

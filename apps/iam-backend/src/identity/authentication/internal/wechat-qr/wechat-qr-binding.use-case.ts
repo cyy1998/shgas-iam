@@ -1,7 +1,8 @@
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import type { SourcePorts, SourceTx } from "@backend/platform/db";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { SourcePorts, SourceTx, UnitOfWorkPort } from "@backend/platform/unit-of-work";
+import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
 import { CommonErrorCode, UserStatus } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";

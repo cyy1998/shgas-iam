@@ -1,5 +1,5 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import type { AdminAuthorizedOperation, AdminOperationId } from "@backend/directory/authorization/admin";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import { AuthzForbiddenError } from "@backend/platform/runtime/errors";
 import { mapCustomErrorToTRPCError, publicProcedure } from "@backend/surfaces/admin/lib/trpc";
 import type { AdminAuthenticatedActor } from "@backend/surfaces/admin/middlewares/admin-bindings";

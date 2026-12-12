@@ -1,5 +1,4 @@
-import type { Database } from "@backend/platform/db";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
+import { createSourceUnitOfWork, type Database } from "@backend/platform/db";
 import { createSweep, prepareSweepTransaction } from "./internal/sweep";
 
 type EmploymentSweepOptions = Omit<Parameters<typeof createSweep>[0], "uow"> & {

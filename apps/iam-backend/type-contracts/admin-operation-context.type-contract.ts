@@ -1,5 +1,5 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import type { AdminAuthorizedOperation } from "@backend/directory/authorization/admin";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,

@@ -1,11 +1,9 @@
 import type { UserCreateDto } from "@backend/directory/domain/user";
-import { createPurveyorEmploymentStore } from "@backend/directory/employment/internal/relationship";
-import type { DbClient } from "@backend/platform/db";
+import type { DbClient, SqlSession } from "@backend/platform/db";
 import { firstRow } from "@backend/platform/db/query-utils";
-import { organizations, positions, users } from "@backend/platform/db/schema/public";
-import { and, eq, sql } from "@backend/platform/db/sql";
-import type { SqlSession } from "@backend/platform/unit-of-work";
-import { OrganizationStatus, PositionStatus, UserStatus } from "@iam/contracts-core";
+import { users } from "@backend/platform/db/schema/public";
+import { eq, sql } from "@backend/platform/db/sql";
+import { UserStatus } from "@iam/contracts-core";
 import { rethrowUserWriteError } from "./internal/records";
 
 async function lockPurveyorContactMobile(db: SqlSession, mobile: string) {
@@ -16,8 +14,7 @@ async function lockPurveyorContactMobile(db: SqlSession, mobile: string) {
   `);
 }
 
-export function bindPurveyorFacts(db: SqlSession) {
-  const employments = createPurveyorEmploymentStore(db);
+export function bindPurveyorUserFacts(db: SqlSession) {
   return {
     lockPurveyorContactMobile: (mobile: string) => lockPurveyorContactMobile(db, mobile),
     async getUserByMobile(mobile: string) {
@@ -37,31 +34,6 @@ export function bindPurveyorFacts(db: SqlSession) {
         rethrowUserWriteError(error, "registration");
       }
     },
-    async getPlacement(orgCode: string, posCode: string) {
-      const [placement] = await db
-        .select({ organizationId: organizations.id, positionId: positions.id })
-        .from(sql`(select 1) as probe`)
-        .leftJoin(
-          organizations,
-          and(
-            eq(organizations.orgCode, orgCode),
-            eq(organizations.status, OrganizationStatus.Enable),
-            eq(organizations.isDelete, false),
-          ),
-        )
-        .leftJoin(
-          positions,
-          and(
-            eq(positions.posCode, posCode),
-            eq(positions.status, PositionStatus.Enable),
-            eq(positions.isDelete, false),
-          ),
-        );
-      if (!placement) throw new Error("Purveyor placement query returned no row");
-      return placement;
-    },
-    getEmploymentByUserOrgPosId: employments.getEmploymentByUserOrgPosId,
-    setEmployment: employments.setEmployment,
   };
 }
 

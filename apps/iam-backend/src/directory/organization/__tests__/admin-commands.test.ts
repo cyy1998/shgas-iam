@@ -6,8 +6,6 @@ import {
 import type { AdminOrganizationMutationDenial } from "@backend/directory/authorization/admin";
 import { createCustomAttributeRepository } from "@backend/directory/custom-attribute/admin-queries";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
-import { employmentOrganization } from "@backend/directory/employment/__tests__/fixture";
-import { createOrganizationResponsibilityRepository } from "@backend/directory/organization-responsibility/admin-queries";
 import { relations } from "@backend/platform/db/relations";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -16,10 +14,22 @@ import { bindOrganizationParticipants, createOrganizationCommands } from "../adm
 import { createOrganizationQueries, createOrganizationRepository } from "../admin-queries";
 
 const organization = {
-  ...employmentOrganization,
   id: 1,
   orgCode: "ORG",
   orgName: "Organization",
+  level: OrganizationLevel.One,
+  orgType: OrganizationType.Department,
+  status: OrganizationStatus.Enable,
+  parentId: -1,
+  businessParentId: -1,
+  path: "/1",
+  orderNum: 0,
+  isVirtual: false,
+  isEntity: true,
+  isDelete: false,
+  customAttributes: {},
+  createTime: new Date("2026-12-01T00:00:00Z"),
+  updateTime: new Date("2026-12-01T00:00:00Z"),
   parent: null,
   children: [],
 };
@@ -67,7 +77,6 @@ function fixture({
     },
     customAttributeDefinitions: { ...createCustomAttributeRepository(db), list: async () => [] },
     responsibilityReader: {
-      ...createOrganizationResponsibilityRepository(db),
       hasOpenAssignmentTargetingOrganizationSubtree: async () => outsideResponsibility,
       hasOpenAssignmentTargetingOrganizationSubtreeOutsideScope: async () => outsideResponsibility,
     },

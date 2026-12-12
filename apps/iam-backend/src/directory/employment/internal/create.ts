@@ -1,5 +1,4 @@
-import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
-import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import {
@@ -9,7 +8,8 @@ import {
 } from "@backend/directory/domain/employment/employment-date";
 import { EmploymentInvalidPeriodError, EmploymentUserDisabledError } from "@backend/directory/domain/employment/errors";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { SourceTx } from "@backend/platform/unit-of-work";
+import type { SourceTx } from "@backend/platform/db";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import { EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
 import { assertEmploymentMutationScope, assertEmploymentOrganizationScope } from "./organization-scope";

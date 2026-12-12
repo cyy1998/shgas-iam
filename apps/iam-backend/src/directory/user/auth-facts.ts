@@ -1,8 +1,7 @@
-import type { Database } from "@backend/platform/db";
+import type { Database, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { USER_WX_ID_UNIQUE_INDEX, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { createUserStore, nextUserAccessVersion, rethrowUserWriteError } from "./internal/records";

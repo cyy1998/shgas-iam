@@ -1,6 +1,9 @@
 import { expect, mock, test } from "bun:test";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import { createSubjectAccessOperations, SubjectAccessPermissionRequiredError } from "@backend/identity/subject-access";
+import {
+  createSubjectAccessOperations,
+  SubjectAccessPermissionRequiredError,
+} from "@backend/identity/subject-access/operation";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createAdminAccountQueries } from "../admin-queries";
 
@@ -29,7 +32,7 @@ test("permitted Admin actor reads require an active operation before lookup and 
   });
   const queries = createAdminAccountQueries({
     getPermittedAdminActorIdentityBySubjectIdentifier: loadIdentity,
-    roleAssignmentResolver: { resolveEffectiveRoleDetails },
+    resolveEffectiveRoleDetails,
   });
   const read = () => queries.getUserDetailForPermittedAdmin(operation, subjectIdentifier);
 
@@ -53,7 +56,7 @@ test("projects unique actor roles and keeps each carrier's role ownership", asyn
   );
   const queries = createAdminAccountQueries({
     getPermittedAdminActorIdentityBySubjectIdentifier: async () => account,
-    roleAssignmentResolver: { resolveEffectiveRoleDetails },
+    resolveEffectiveRoleDetails,
   });
 
   await operation.acquireForLogin(subjectIdentifier);
@@ -80,7 +83,7 @@ test("skips role resolution for an actor without active employments and rejects 
   const resolveEffectiveRoleDetails = mock(async () => new Map());
   const queries = createAdminAccountQueries({
     getPermittedAdminActorIdentityBySubjectIdentifier: loadIdentity,
-    roleAssignmentResolver: { resolveEffectiveRoleDetails },
+    resolveEffectiveRoleDetails,
   });
 
   await operation.acquireForLogin(subjectIdentifier);
@@ -107,13 +110,11 @@ test("excludes roles from invalid carrier organizations while preserving activeE
         { id: 20, organizationId: 200, hasValidCarrier: true },
       ],
     }),
-    roleAssignmentResolver: {
-      resolveEffectiveRoleDetails: async () =>
-        new Map([
-          [10, [fullAdminRole, hrRole]],
-          [20, [globalRole]],
-        ]),
-    },
+    resolveEffectiveRoleDetails: async () =>
+      new Map([
+        [10, [fullAdminRole, hrRole]],
+        [20, [globalRole]],
+      ]),
   });
 
   await operation.acquireForLogin(subjectIdentifier);

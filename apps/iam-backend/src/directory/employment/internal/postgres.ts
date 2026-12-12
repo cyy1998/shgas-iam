@@ -2,13 +2,13 @@ import { EmploymentAlreadyExistsError } from "@backend/directory/domain/employme
 import {
   findEnabledOrganizationByCode,
   loadOrganizationAncestorPaths,
-} from "@backend/directory/organization/internal/records";
-import { findPositionByCode } from "@backend/directory/position/internal/lookup";
+} from "@backend/directory/organization/internal-queries";
+import { findPositionByCode } from "@backend/directory/position/internal-queries";
+import type { SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import type { Employment, Organization, User } from "@backend/platform/db/schema/public";
 import { employments, organizationClosures, organizations, positions, users } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { type EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationType } from "@iam/contracts-core";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, asc, count, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm";

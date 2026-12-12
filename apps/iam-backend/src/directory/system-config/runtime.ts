@@ -1,7 +1,7 @@
+import type { SqlSession } from "@backend/platform/db";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { systemConfigSections } from "@backend/platform/db/schema/public";
 import { eq } from "@backend/platform/db/sql";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import {
   parseSystemConfigSectionValue,
   SYSTEM_CONFIG_DEFAULTS,

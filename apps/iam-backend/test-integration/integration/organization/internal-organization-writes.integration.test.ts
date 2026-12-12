@@ -12,8 +12,8 @@ import {
   type OrganizationRebuildJobPayload,
 } from "@backend/documents/core/organization/worker";
 import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
-import type { DbTransaction } from "@backend/platform/db";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import {
   auditLogs,
   organizationClosures,
@@ -32,7 +32,7 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@backend/surfaces/integration/routes/internal/organization/organization.handlers";

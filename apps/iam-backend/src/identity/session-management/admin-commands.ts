@@ -1,10 +1,9 @@
-import type { AdminAuditContext, createAdminAuditWriter } from "@backend/directory/admin/audit";
-import type { UserFacts } from "@backend/directory/user/facts";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import type {
   createSubjectAccessSessionRevocation,
   SubjectAccessRevocationSummary,
 } from "@backend/identity/subject-access";
+import type { AdminAuditContext, AuditLogWriter } from "@backend/platform/runtime/audit";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import {
@@ -33,11 +32,11 @@ export { createAdminLifecycleRevocation, createAdminRootResolver } from "./inter
 type SessionRevocation = ReturnType<typeof createSubjectAccessSessionRevocation>;
 
 export interface AdminSessionCommandDeps {
-  recordAuditLog: ReturnType<typeof createAdminAuditWriter>["recordAuditLog"];
+  recordAuditLog: AuditLogWriter["recordAuditLog"];
   revokePrincipalSession: SessionRevocation["revokePrincipalSession"];
   executeCapturedSessions?: SessionRevocation["executeCapturedSessions"];
   revokeUserSessions: SessionRevocation["revokeUserSessions"];
-  getSessionManagementUserSummaries: UserFacts["getSessionManagementUserSummaries"];
+  getSessionManagementUserSummaries: (userIds: readonly number[]) => Promise<readonly { subjectIdentifier: string }[]>;
   clearLoginState: LoginRestriction["clearLoginState"];
   logger: { error: (fields: Record<string, unknown>, message: string) => void };
 }

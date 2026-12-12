@@ -1,5 +1,13 @@
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
+import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { TransactionContext, UnitOfWorkPort, UnitOfWorkTransactionOptions } from "@backend/platform/unit-of-work";
 import type { AdminMutationResult } from "@iam/contracts-directory";
+
+export function adminAuditTransactionOptions(auditContext?: AdminAuditContext): UnitOfWorkTransactionOptions {
+  return {
+    observability: pickObservabilityContext(auditContext),
+  };
+}
 
 /** One UoW owns locking and commit; domains retain all comparisons and side-effect decisions. */
 export function createAdminMutation<Ports extends object>(uow: UnitOfWorkPort<Ports>) {

@@ -5,7 +5,7 @@ import type {
   DocumentRebuildRequest,
   DocumentUpdateClock,
   PreparedDocumentPublication,
-} from "./index";
+} from "./types";
 
 const DEFAULT_BATCH_SIZE = 100;
 const DEFAULT_PUBLICATION_BATCH_BYTES = 1_048_576;

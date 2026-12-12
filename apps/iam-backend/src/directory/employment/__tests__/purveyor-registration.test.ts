@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
-import { createUnitOfWork, type SourcePorts, type SqlSession } from "@backend/platform/unit-of-work";
+import type { SourcePorts, SqlSession } from "@backend/platform/db";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createRegisterPurveyorContactUseCase, type RegisterPurveyorContactOptions } from "../purveyor-registration";

@@ -4,11 +4,10 @@ import {
   type OrganizationCreateDto,
   type OrganizationUpdateDto,
 } from "@backend/directory/domain/organization";
-import type { Database } from "@backend/platform/db";
+import type { Database, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
 import { organizationClosures, organizations } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";

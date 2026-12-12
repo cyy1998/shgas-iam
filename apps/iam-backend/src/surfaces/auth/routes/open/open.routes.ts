@@ -1,4 +1,3 @@
-import { createRouter } from "@backend/platform/http/core/create-router";
 import { commonErrorResponses } from "@backend/platform/http/core/openapi/helpers/common-error-responses";
 import jsonContent from "@backend/platform/http/core/openapi/helpers/json-content";
 import jsonContentRequired from "@backend/platform/http/core/openapi/helpers/json-content-required";
@@ -18,8 +17,6 @@ import {
 import { PublicClientStatusDtoSchema } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { retryAfter, smsSendErrors } from "../sms-send.openapi";
-import type { OpenHandlers } from "./open.handlers";
-import type { OpenBindings } from "./open.type";
 
 const MaskedMobileSchema = z
   .object({
@@ -230,14 +227,3 @@ export const capRedeem = createRoute({
     ),
   },
 });
-
-export function createOpenRoute(handlers: OpenHandlers) {
-  return createRouter<OpenBindings>()
-    .openapi(capabilities, handlers.capabilities)
-    .openapi(clientStatus, handlers.clientStatus)
-    .openapi(capChallenge, handlers.capChallenge)
-    .openapi(capRedeem, handlers.capRedeem)
-    .openapi(maskedMobile, handlers.maskedMobile)
-    .openapi(codeSend, handlers.codeSend)
-    .openapi(passwordReset, handlers.passwordReset);
-}

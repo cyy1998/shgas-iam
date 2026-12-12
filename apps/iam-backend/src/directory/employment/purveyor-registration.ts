@@ -2,12 +2,17 @@ import { maskMobileForAudit } from "@backend/directory/domain/audit";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import { normalizeRegisteredIdentifier } from "@backend/directory/domain/user";
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
-import { bindPurveyorFacts } from "@backend/directory/user/purveyor-facts";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import { bindPurveyorUserFacts } from "@backend/directory/user/purveyor-facts";
+import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/db";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { UserType } from "@iam/contracts-core";
 import type { AuditActor, AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
+import { createPurveyorEmploymentStore } from "./internal/relationship";
+
+export function bindPurveyorFacts(db: SqlSession) {
+  return { ...bindPurveyorUserFacts(db), ...createPurveyorEmploymentStore(db) };
+}
 
 interface RegisterPurveyorContactDeps {
   recordAuditLog: AuditLogWriter["recordAuditLog"];

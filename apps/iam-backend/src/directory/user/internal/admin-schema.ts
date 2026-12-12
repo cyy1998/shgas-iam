@@ -1,3 +1,4 @@
+import { EmploymentDetailDtoSchema } from "@backend/directory/domain/employment/schema";
 import {
   UserSchema as SharedUserSchema,
   UserCreateDtoSchema,
@@ -5,7 +6,6 @@ import {
   UserMobileWriteSchema,
   UserNameWriteSchema,
 } from "@backend/directory/domain/user";
-import { EmploymentDetailDtoSchema } from "@backend/directory/employment/admin-schema";
 import { UserStatus, UserType } from "@iam/contracts-core";
 import {
   CustomAttributeDefinitionSchema,

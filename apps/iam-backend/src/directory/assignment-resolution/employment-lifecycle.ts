@@ -1,22 +1,21 @@
-import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/directory/admin/audit";
 import {
   assertValidEmploymentPeriod,
   type EmploymentPeriod,
   getEmploymentDate,
   getEmploymentStatusForDate,
 } from "@backend/directory/domain/employment/employment-date";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import { type AdminAuditContext, type AuditLogWriter, buildAdminResourceAudit } from "@backend/platform/runtime/audit";
 import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import { ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import {
   buildResponsibilityAssignmentCascadeAuditDetails,
   endLockedResponsibilityAssignments,
+  type LockedAssignmentLifecycleStore,
   type OrganizationResponsibilityAssignmentWriteTarget,
   pauseLockedResponsibilityAssignments,
   type ResponsibilityAssignmentCascadeCause,
 } from "./organization-responsibility/assignment-lifecycle";
-import type { createOrganizationResponsibilityAssignmentLifecycleStore } from "./organization-responsibility/assignment-lifecycle-store";
 
 type LockedEmployment = EmploymentPeriod & {
   id: number;
@@ -40,10 +39,12 @@ export type EmploymentLifecycleDocumentChange = {
   readonly userId: number;
 };
 
-export type EmploymentAssignmentStore = Pick<
-  ReturnType<typeof createOrganizationResponsibilityAssignmentLifecycleStore>,
-  "lockAssignmentsForEmployments" | "updateLockedAssignmentLifecycle"
->;
+export interface EmploymentAssignmentStore extends LockedAssignmentLifecycleStore {
+  lockAssignmentsForEmployments(input: {
+    employmentIds: readonly number[];
+    command: "pause" | "end";
+  }): Promise<OrganizationResponsibilityAssignmentWriteTarget[]>;
+}
 
 type EmploymentLifecycleDeps = {
   employmentStore: {

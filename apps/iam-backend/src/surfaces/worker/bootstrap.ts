@@ -1,7 +1,9 @@
 import { createEmploymentSweep } from "@backend/directory/employment/sweep";
-import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/organization/worker-module";
-import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/documents/user/worker-module";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
+import {
+  ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
+  USER_DOCUMENT_WORKER_MODULE_KEY,
+} from "@backend/documents/jobs/options";
 import { createDatabasePool, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
 import { EnvConfigurationError } from "@backend/platform/runtime/env-schema";
@@ -16,27 +18,9 @@ import {
   selectQueueRegistrations,
   startWorkerModules,
 } from "@backend/surfaces/worker/modules/registry";
-import type Redis from "ioredis";
-import type { Logger } from "pino";
 import { startDocumentRepairSchedule } from "./maintenance/document-repair-schedule";
 import { startEmploymentSchedule } from "./maintenance/employment-schedule";
-
-export type WorkerLogger = Pick<Logger, "debug" | "info" | "warn" | "error" | "child">;
-
-export interface WorkerRuntime {
-  env: WorkerEnv;
-  logger: WorkerLogger;
-  redis: Redis;
-  clock: {
-    now: () => number;
-    nowDate: () => Date;
-  };
-  config: {
-    redis: WorkerEnv["redis"];
-    userDocument: WorkerEnv["userDocument"];
-    organizationDocument: WorkerEnv["organizationDocument"];
-  };
-}
+import type { WorkerLogger, WorkerRuntime } from "./runtime.types";
 
 interface CreateWorkerCompositionOptions {
   env: WorkerEnv;

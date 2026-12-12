@@ -1,4 +1,4 @@
-import type { DocumentOutboxJob } from "./index";
+import type { DocumentOutboxJob } from "./types";
 
 /** Bind one instance to one source transaction; registration never changes durable Outbox rows. */
 export function createDocumentOutboxWakeUp(options: {

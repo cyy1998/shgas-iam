@@ -1,15 +1,17 @@
 import {
-  createFilterEngine,
   type FilterCondition,
   type FilterExpression,
   type FilterForShape,
-  type FilterPathHooks,
-  jsonbPathEqualsAny,
   type ParsedFilter,
   type SearchFactShape,
   searchStructureFromSchema,
-  textArray,
 } from "@backend/documents/filter-engine";
+import {
+  createSqlFilterEngine,
+  type FilterPathHooks,
+  jsonbPathEqualsAny,
+  textArray,
+} from "@backend/documents/filter-engine/sql";
 import { userDocuments as table } from "@backend/platform/db/schema/public";
 import { UserDocumentQueryableSchema } from "@iam/contracts-core";
 import { type SQLWrapper, sql } from "drizzle-orm";
@@ -17,7 +19,7 @@ import { clientRoleBucketKey, clientRoleIndexPrefix, globalRoleIndexKey } from "
 import { userScalarColumns } from "./user-document-search.projection";
 
 const structure = searchStructureFromSchema(UserDocumentQueryableSchema);
-const engine = createFilterEngine(structure);
+const engine = createSqlFilterEngine(structure);
 type UserFilterFields = typeof structure.fields;
 export type UserDocumentFilter = FilterForShape<UserFilterFields>;
 export type ParsedUserDocumentFilter = ParsedFilter<UserFilterFields>;

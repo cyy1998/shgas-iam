@@ -18,7 +18,7 @@ import {
 } from "@iam/contracts-core";
 import { and, eq, getTableName, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { EffectiveRole, EffectiveRoleDetail, ResolveEffectiveRolesInput, RoleAssignmentResolver } from "../index";
+import type { EffectiveRole, EffectiveRoleDetail, ResolveEffectiveRolesInput, RoleAssignmentResolver } from "../types";
 
 type EmploymentRoleRow<Role extends EffectiveRole> = Role & { employmentId: number };
 

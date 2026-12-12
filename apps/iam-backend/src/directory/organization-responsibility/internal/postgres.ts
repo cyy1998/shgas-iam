@@ -11,12 +11,12 @@ import {
   OrganizationResponsibilityTypeCardinalityConflictError,
   OrganizationResponsibilityTypeCodeDuplicateError,
 } from "@backend/directory/domain/organization-responsibility";
-import { loadOrganizationAncestorPaths } from "@backend/directory/organization/internal/records";
+import { loadOrganizationAncestorPaths } from "@backend/directory/organization/internal-queries";
 import type {
   OrganizationResponsibilityAssignmentData,
   OrganizationResponsibilityAssignmentLifecycle,
 } from "@backend/directory/organization-responsibility/admin-schema";
-import type { DbClient } from "@backend/platform/db";
+import type { DbClient, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow, ilikeContainsIf } from "@backend/platform/db/query-utils";
 import {
@@ -29,7 +29,6 @@ import {
   positions,
   users,
 } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import type { EmploymentStatus, OrganizationStatus } from "@iam/contracts-core";
 import {
   OrganizationResponsibilityAssignmentCardinality,

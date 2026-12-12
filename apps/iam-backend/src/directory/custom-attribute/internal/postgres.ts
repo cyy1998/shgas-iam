@@ -1,4 +1,4 @@
-import type { Database } from "@backend/platform/db";
+import type { Database, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import {
@@ -6,7 +6,6 @@ import {
   customAttributeDefinitions as definitions,
 } from "@backend/platform/db/schema/public";
 import { CustomError } from "@backend/platform/runtime/errors";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import type { CustomAttributeDefinition, CustomAttributeEntityType } from "@iam/contracts-core/custom-attributes";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
