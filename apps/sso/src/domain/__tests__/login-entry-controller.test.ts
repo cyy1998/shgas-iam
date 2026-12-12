@@ -1,6 +1,6 @@
 import { APP_TITLE } from "@sso/constants/config";
-import { parseLoginContinuation } from "@sso/services/login-continuation";
 import { expect, it, vi } from "vitest";
+import { parseLoginContinuation } from "../login-continuation";
 import { createLoginEntryController, type LoginEntryPort } from "../login-entry-controller";
 
 const handle = "a".repeat(43);
@@ -112,7 +112,7 @@ it("allows unverified account login with the portal title while keeping QR close
 it.each([
   [oidcSearch, `/oidc/resume?oidcReturn=${handle}`],
   [customSearch, `/sso/resume?ssoReturn=${handle}`],
-])("replaces the location directly when the guard allows %s to continue", async (search, target) => {
+])("navigates directly when the guard allows %s to continue", async (search, target) => {
   const { entry, port, timers } = fixture(`${search}&loginType=SMS`);
   port.checkGuard.mockResolvedValue({ status: "continue" });
   entry.start();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveSafeMaintenanceRetryTarget, resolveSafeSameOriginRedirect } from "../url";
+import { resolveSafeMaintenanceRetryTarget, resolveSafeSameOriginRedirect } from "../redirect-url";
 
 const origin = "https://iam.example";
 
@@ -59,7 +59,7 @@ describe("safe browser navigation", () => {
   it("routes cross-origin maintenance retries to the configured authorize endpoint", async () => {
     vi.stubEnv("IAM_SSO_WEB_SSO_AUTHORIZE_URL", "https://login.example/custom/authorize");
     vi.resetModules();
-    const { resolveSafeMaintenanceRetryTarget: resolveRetryTarget } = await import("../url");
+    const { resolveSafeMaintenanceRetryTarget: resolveRetryTarget } = await import("../redirect-url");
 
     expect(resolveRetryTarget("https://business.example/path", "app", origin)).toBe(
       "https://login.example/custom/authorize?client=app&redirectUrl=https%3A%2F%2Fbusiness.example%2Fpath",

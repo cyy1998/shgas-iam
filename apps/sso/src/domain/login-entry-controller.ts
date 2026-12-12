@@ -1,9 +1,19 @@
-import type { AuthCapabilities } from "@iam/contracts-auth";
+import type { AuthCapabilities, LoginPageGuardResult } from "@iam/contracts-auth";
 import { APP_TITLE } from "@sso/constants/config";
-import { fetchAuthCapabilities } from "@sso/services/auth-capabilities";
-import { type LoginContinuation, type LoginEntry, loginContinuationQuery } from "@sso/services/login-continuation";
-import { checkLoginPageGuard, type LoginPageGuardOutcome } from "@sso/services/login-page-guard";
-import { replaceBrowserLocation } from "@sso/utils/navigation";
+import { type LoginContinuation, type LoginEntry, loginContinuationQuery } from "./login-continuation";
+
+type LoginGuardApplication = Readonly<Pick<LoginPageGuardResult, "clientCode" | "clientName">>;
+
+export type LoginPageGuardOutcome =
+  | { readonly status: "continue" }
+  | {
+      readonly status: "login";
+      readonly verified: boolean;
+      readonly application: LoginGuardApplication | null;
+      readonly reauth: boolean;
+    }
+  | { readonly status: "invalid_request" }
+  | { readonly status: "unavailable" };
 
 export type LoginGuardNoticeStatus = "checking" | "continuing" | "invalid_request" | "unavailable";
 
@@ -18,18 +28,6 @@ export type LoginEntryPort = {
   replaceLocation(url: string): void;
   scheduleTimeout(callback: () => void, delayMs: number): () => void;
 };
-
-export function createBrowserLoginEntryPort(): LoginEntryPort {
-  return {
-    checkGuard: checkLoginPageGuard,
-    fetchCapabilities: fetchAuthCapabilities,
-    replaceLocation: replaceBrowserLocation,
-    scheduleTimeout(callback, delayMs) {
-      const timeout = globalThis.setTimeout(callback, delayMs);
-      return () => globalThis.clearTimeout(timeout);
-    },
-  };
-}
 
 export type SubmissionAttempt = {
   isCurrent(): boolean;

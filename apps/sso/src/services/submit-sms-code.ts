@@ -1,6 +1,6 @@
 import { CommonErrorCode } from "@iam/contracts-core";
+import { ServiceError } from "@sso/domain/service-error";
 import { request } from "@sso/lib/request";
-import { ServiceError } from "@sso/utils/service-error";
 import { imageCaptchaProofOptions } from "./image-captcha";
 
 export async function submitSmsCode<T = void>(

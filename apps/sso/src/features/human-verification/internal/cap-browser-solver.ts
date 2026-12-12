@@ -1,15 +1,6 @@
-import { AuthErrorCode } from "@iam/contracts-auth";
 import { CAP_API_ENDPOINT, CAP_PAKO_URL, CAP_TIMEOUT_MS, CAP_WASM_URL } from "@sso/constants/config";
+import { HumanVerificationCancelled } from "@sso/domain/service-error";
 import type { HumanVerificationAction } from "@sso/types/api";
-import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
-
-type Operation<T> = (capToken?: string, imageCaptchaProof?: string) => Promise<T>;
-
-type HumanVerificationOptions = {
-  promptImageCaptcha?: (ticket: string) => Promise<string | undefined>;
-  signal?: AbortSignal;
-  isCancelled?: () => boolean;
-};
 
 let capQueue = Promise.resolve();
 
@@ -58,7 +49,7 @@ async function solveCapAttempt(action: HumanVerificationAction, signal?: AbortSi
   }
 }
 
-function solveCap(action: HumanVerificationAction, signal?: AbortSignal) {
+export function solveCap(action: HumanVerificationAction, signal?: AbortSignal) {
   // The SDK reads its fetch override from window, so only one solve may own it at a time.
   const attempt = capQueue.then(() => solveCapAttempt(action, signal));
   capQueue = attempt.then(
@@ -66,38 +57,4 @@ function solveCap(action: HumanVerificationAction, signal?: AbortSignal) {
     () => undefined,
   );
   return attempt;
-}
-
-export async function withHumanVerification<T>(
-  action: HumanVerificationAction,
-  operation: Operation<T>,
-  options: HumanVerificationOptions = {},
-): Promise<T> {
-  const isCancelled = () => options.signal?.aborted || options.isCancelled?.();
-  if (isCancelled()) throw new HumanVerificationCancelled();
-  let ticket: string | undefined;
-  try {
-    return await operation();
-  } catch (error) {
-    if (!(error instanceof ServiceError) || error.code !== AuthErrorCode.HumanVerificationRequired) {
-      throw error;
-    }
-    ticket = error.imageCaptchaTicket;
-  }
-
-  let capToken: string;
-  if (isCancelled()) throw new HumanVerificationCancelled();
-  try {
-    capToken = await solveCap(action, options.signal);
-  } catch {
-    if (isCancelled()) throw new HumanVerificationCancelled();
-    if (ticket && options.promptImageCaptcha) {
-      const proof = await options.promptImageCaptcha(ticket);
-      if (!proof || isCancelled()) throw new HumanVerificationCancelled();
-      return await operation(undefined, proof);
-    }
-    throw new ServiceError("安全校验失败，请重试", AuthErrorCode.HumanVerificationRequired);
-  }
-  if (isCancelled()) throw new HumanVerificationCancelled();
-  return await operation(capToken);
 }

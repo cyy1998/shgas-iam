@@ -6,17 +6,22 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import type { PasswordResetResult } from "@iam/contracts-auth";
-import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
 import { BrandHeader } from "@sso/components/BrandHeader";
+import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/components/feedback";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
+import {
+  initialResetState,
+  resetPasswordTransition,
+  resetSmsTarget,
+  returnToLoginTarget,
+} from "@sso/domain/reset-password-workflow";
 import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { getMaskedMobile, passwordReset, sendMessage } from "@sso/services/open";
 import { confirmPasswordRule, passwordRule, smsCodeRule } from "@sso/utils/form-check";
 import { getQuery } from "@sso/utils/url";
 import { Button, Form, Input, Modal, Spin } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer } from "react";
 import { useNavigate } from "react-router";
 import "./index.less";
 
@@ -59,13 +64,11 @@ type Step2 = { code: string; newPassword: string; newPasswordCopy: string };
 export default function ResetPasswordPage() {
   const { verify: withHumanVerification, captcha, cancel: cancelVerification } = useHumanVerification();
   const navigate = useNavigate();
-  const [account, setAccount] = useState<{ username: string; mobile: string }>();
-  const [lookupMissing, setLookupMissing] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<PasswordResetResult>();
-  const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown(
-    account ? JSON.stringify([account.username, account.mobile]) : undefined,
-  );
+  const [state, dispatch] = useReducer(resetPasswordTransition, initialResetState);
+  const account = state.step === "lookup" ? undefined : state.account;
+  const result = state.step === "complete" ? state.result : undefined;
+  const loading = state.status !== "idle" && state.status !== "missing";
+  const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown(resetSmsTarget(state));
   const [form1] = Form.useForm<Step1>();
   const [form2] = Form.useForm<Step2>();
 
@@ -75,60 +78,53 @@ export default function ResetPasswordPage() {
   }, [form1]);
 
   const confirmAccount = async ({ username }: Step1) => {
-    if (loading) return;
-    setLoading(true);
-    setLookupMissing(false);
+    if (state.step !== "lookup" || loading) return;
+    dispatch({ type: "check" });
     try {
       const { mobile } = await withHumanVerification("openUserInfoLookup", (capToken, imageCaptchaProof) =>
         getMaskedMobile({ username, capToken }, imageCaptchaProof),
       );
-      if (mobile) setAccount({ username, mobile });
-      else setLookupMissing(true);
+      dispatch({ type: "checked", username, mobile });
     } catch (error) {
+      dispatch({ type: "settled" });
       reportServiceError(error);
-    } finally {
-      setLoading(false);
     }
   };
 
   const submitPassword = async ({ code, newPassword }: Step2) => {
-    if (!account || loading || result) return;
-    const body = { username: account.username, phoneNumber: account.mobile, code, newPassword };
-    setLoading(true);
+    if (state.step !== "password" || loading) return;
+    const body = { username: state.account.username, phoneNumber: state.account.mobile, code, newPassword };
+    dispatch({ type: "submit" });
     try {
       const next = await withHumanVerification("passwordReset", (capToken, imageCaptchaProof) =>
         passwordReset({ ...body, capToken }, imageCaptchaProof),
       );
-      setResult(next);
+      dispatch({ type: "completed", result: next });
       form2.resetFields();
     } catch (error) {
+      dispatch({ type: "settled" });
       reportSmsSubmissionError(error, "在本页重新获取验证码");
-    } finally {
-      setLoading(false);
     }
   };
 
   const sendCode = async () => {
-    if (!account || isCounting || loading || result) return;
-    setLoading(true);
+    if (state.step !== "password" || isCounting || loading) return;
+    dispatch({ type: "send" });
     try {
       const { retryAfterSeconds } = await withHumanVerification("sendSmsCode", (capToken, imageCaptchaProof) =>
-        sendMessage({ username: account.username, usage: "password_reset", capToken }, imageCaptchaProof),
+        sendMessage({ username: state.account.username, usage: "password_reset", capToken }, imageCaptchaProof),
       );
       startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);
       reportSmsSendError(error);
     } finally {
-      setLoading(false);
+      dispatch({ type: "settled" });
     }
   };
 
   const goLogin = () => {
-    const usp = new URLSearchParams(window.location.search);
-    usp.delete("username");
-    const query = usp.toString();
-    void navigate(query ? `/login?${query}` : "/login");
+    void navigate(returnToLoginTarget(window.location.search));
   };
 
   return (
@@ -213,7 +209,7 @@ export default function ResetPasswordPage() {
                   </Form.Item>
                   {captcha}
                   <div className="form-actions">
-                    <Button size="large" disabled={loading} onClick={() => setAccount(undefined)}>
+                    <Button size="large" disabled={loading} onClick={() => dispatch({ type: "back" })}>
                       上一步
                     </Button>
                     <Button type="primary" size="large" htmlType="submit" disabled={loading}>
@@ -229,13 +225,13 @@ export default function ResetPasswordPage() {
                   onFinish={confirmAccount}
                   onValuesChange={() => {
                     cancelVerification();
-                    setLookupMissing(false);
+                    dispatch({ type: "edit" });
                   }}
                 >
                   <Form.Item label="用户名" name="username" rules={[{ required: true, message: "请输入用户名" }]}>
                     <Input size="large" placeholder="请输入用户名" prefix={<UserOutlined />} allowClear />
                   </Form.Item>
-                  {lookupMissing && <p role="alert">无法获取绑定手机号</p>}
+                  {state.status === "missing" && <p role="alert">无法获取绑定手机号</p>}
                   {captcha}
                   <div className="form-actions">
                     <Button type="primary" size="large" htmlType="submit" disabled={loading}>

@@ -7,18 +7,23 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { AuthErrorCode } from "@iam/contracts-auth";
-import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
 import logo from "@sso/assets/logo.png";
 import { BrandHeader } from "@sso/components/BrandHeader";
+import { reportSmsSendError, reportSmsSubmissionError } from "@sso/components/feedback";
 import { APP_TITLE, BRAND_NAME } from "@sso/constants/config";
+import {
+  afterPasswordLogin,
+  forgotPasswordTarget,
+  initialLoginState,
+  loginFailure,
+  switchLoginMode,
+} from "@sso/domain/login-workflow";
 import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { mobileSet, sendMobileBindingCode } from "@sso/services/account";
 import { login, mobileLogin } from "@sso/services/auth";
 import { sendMessage } from "@sso/services/open";
 import { PHONE_REGEX } from "@sso/utils/form-check";
-import { ServiceError } from "@sso/utils/service-error";
 import { Alert, Button, Form, Modal, message, Tabs } from "antd";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -30,17 +35,22 @@ import { WechatQrLogin } from "./components/WechatQrLogin";
 import { useLoginEntry } from "./hooks/useLoginEntry";
 import "./index.less";
 
-type LoginMode = "PWD" | "SMS" | "BMN";
+function reportLoginError(error: unknown, method: "password" | "sms") {
+  const failure = loginFailure(error, method);
+  if (!failure) return;
+  if (failure.kind === "modal") {
+    Modal.error({ centered: true, title: "登录失败", content: failure.message, okText: "确定" });
+  } else {
+    message.error(failure.message);
+  }
+}
 
 export default function LoginPage() {
   const { verify: withHumanVerification, captcha, cancel: cancelVerification } = useHumanVerification();
   const navigate = useNavigate();
   const { search } = useLocation();
-  const [mode, setMode] = useState<LoginMode>(() => {
-    const loginType = new URLSearchParams(search).get("loginType");
-    return loginType === "SMS" || loginType === "PWD" ? loginType : "PWD";
-  });
-  const [showWechatQr, setShowWechatQr] = useState(false);
+  const [loginState, setLoginState] = useState(() => initialLoginState(search));
+  const { mode, showWechatQr } = loginState;
   const [smsSending, setSmsSending] = useState(false);
   const [pwdForm] = Form.useForm<PasswordLoginValues>();
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown();
@@ -48,29 +58,16 @@ export default function LoginPage() {
   const canSwitchLogin = entry.status === "login" && entry.canWechatQr && mode !== "BMN";
   const wechatQrActive = canSwitchLogin && showWechatQr;
 
-  const reportLoginError = (error: unknown, method: "password" | "sms") => {
-    if (
-      error instanceof ServiceError &&
-      (error.code === AuthErrorCode.LoginFailed ||
-        error.code === AuthErrorCode.InvalidLoginCredential ||
-        (method === "sms" && error.code === AuthErrorCode.InvalidVerificationCode))
-    ) {
-      Modal.error({
-        centered: true,
-        title: "登录失败",
-        content: error.message,
-        okText: "确定",
-      });
-    } else {
-      reportServiceError(error);
-    }
+  const changeMode = (key: string) => {
+    if (submission.isSubmitting()) return;
+    const next = switchLoginMode(loginState, key);
+    if (next === loginState) return;
+    cancelVerification();
+    setLoginState(next);
   };
 
   const handleForgotPassword = () => {
-    const params = new URLSearchParams(search);
-    const username = pwdForm.getFieldValue("username");
-    if (username) params.set("username", username);
-    void navigate(`/reset-password?${params.toString()}`);
+    void navigate(forgotPasswordTarget(search, pwdForm.getFieldValue("username")));
   };
 
   const handlePwdLogin = async (values: PasswordLoginValues) => {
@@ -80,8 +77,9 @@ export default function LoginPage() {
           login({ username: values.username.trim(), password: values.password, capToken }, { imageCaptchaProof }),
         );
         if (!isCurrent()) return;
-        if (data.isMobileSet) continueNow();
-        else setMode("BMN");
+        const next = afterPasswordLogin(data);
+        if (next === "continue") continueNow();
+        else setLoginState(next);
       });
     } catch (error) {
       reportLoginError(error, "password");
@@ -192,11 +190,7 @@ export default function LoginPage() {
                 icon={wechatQrActive ? <UserOutlined aria-hidden /> : <QrcodeOutlined aria-hidden />}
                 iconPlacement="end"
                 disabled={submitting}
-                onClick={() => {
-                  if (submission.isSubmitting()) return;
-                  cancelVerification();
-                  setShowWechatQr(!wechatQrActive);
-                }}
+                onClick={() => changeMode("wechat")}
               >
                 {wechatQrActive ? "账号登录" : "企业微信扫码登录"}
               </Button>
@@ -222,11 +216,7 @@ export default function LoginPage() {
           {mode !== "BMN" && !wechatQrActive && (
             <Tabs
               activeKey={mode}
-              onChange={(key) => {
-                if (submission.isSubmitting() || (key !== "PWD" && key !== "SMS")) return;
-                cancelVerification();
-                setMode(key);
-              }}
+              onChange={changeMode}
               centered
               items={[
                 { key: "PWD", label: "密码登录", disabled: submitting },

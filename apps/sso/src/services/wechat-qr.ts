@@ -9,11 +9,11 @@ import {
   type WechatQrStatus,
 } from "@iam/contracts-auth";
 import { API_PREFIX } from "@sso/constants/config";
+import { type LoginContinuation, loginContinuationQuery } from "@sso/domain/login-continuation";
+import { ServiceError } from "@sso/domain/service-error";
 import { createPasswordLoginCredential } from "@sso/lib/login-credential";
 import { readRetryAfter } from "@sso/lib/request";
 import { imageCaptchaProofOptions } from "@sso/services/image-captcha";
-import { ServiceError } from "@sso/utils/service-error";
-import { type LoginContinuation, loginContinuationQuery } from "./login-continuation";
 
 function endpoint(continuation: LoginContinuation, suffix = "") {
   const path = `${API_PREFIX}/auth/wechat-qr${suffix}`;

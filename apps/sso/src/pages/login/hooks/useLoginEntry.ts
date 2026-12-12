@@ -1,6 +1,7 @@
-import { type LoginEntry, parseLoginContinuation } from "@sso/services/login-continuation";
+import { type LoginEntry, parseLoginContinuation } from "@sso/domain/login-continuation";
+import { createLoginEntryController } from "@sso/domain/login-entry-controller";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { createBrowserLoginEntryPort, createLoginEntryController } from "../login-entry-controller";
+import { createBrowserLoginEntryPort } from "../login-entry-browser-port";
 
 export function useLoginEntry(search: string) {
   const parsed = parseLoginContinuation(search);

@@ -1,8 +1,8 @@
-import type { LoginContinuation } from "@sso/services/login-continuation";
+import type { LoginContinuation } from "@sso/domain/login-continuation";
+import type { SubmissionCoordinator } from "@sso/domain/login-entry-controller";
+import { getWechatQrStatusText } from "@sso/domain/wechat-qr-controller";
 import { Button, QRCode } from "antd";
 import { useWechatQr } from "../hooks/useWechatQr";
-import type { SubmissionCoordinator } from "../login-entry-controller";
-import { getWechatQrStatusText } from "../wechat-qr-controller";
 import { WechatBindingPasswordForm } from "./WechatBindingPasswordForm";
 import { WechatBindingSmsForm } from "./WechatBindingSmsForm";
 

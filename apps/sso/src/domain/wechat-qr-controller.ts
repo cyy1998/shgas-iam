@@ -1,16 +1,8 @@
 import type { WechatQrRequest, WechatQrStatus } from "@iam/contracts-auth";
-import type { LoginContinuation } from "@sso/services/login-continuation";
-import {
-  bindWechatQrPassword,
-  bindWechatQrSms,
-  completeWechatQr,
-  sendWechatQrSms,
-  startWechatQr,
-  subscribeWechatQr,
-} from "@sso/services/wechat-qr";
 import type { HumanVerificationAction } from "@sso/types/api";
-import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
+import { smsSendErrorMessage } from "./feedback-policy";
 import type { SubmissionCoordinator } from "./login-entry-controller";
+import { HumanVerificationCancelled, ServiceError } from "./service-error";
 
 type PasswordValues = { username: string; password: string };
 type SmsValues = { phoneNumber: string; code: string };
@@ -28,17 +20,6 @@ export type WechatQrTransport = {
   ): Promise<{ decision: "sent"; retryAfterSeconds: number } | { decision: "restart" | "pending" }>;
   subscribe(requestId: string, onStatus: (status: WechatQrStatus) => void): () => void;
 };
-
-export function createBrowserWechatQrTransport(continuation: LoginContinuation): WechatQrTransport {
-  return {
-    start: (signal) => startWechatQr(continuation, signal),
-    complete: (id) => completeWechatQr(continuation, id),
-    bindPassword: (id, values) => bindWechatQrPassword(continuation, id, values),
-    bindSms: (id, values) => bindWechatQrSms(continuation, id, values),
-    sendSms: (id, values) => sendWechatQrSms(continuation, id, values),
-    subscribe: (id, onStatus) => subscribeWechatQr(continuation, id, onStatus),
-  };
-}
 
 export type WechatQrEffectsPort = {
   verifyHuman<T>(
@@ -298,11 +279,9 @@ export function createWechatQrController(
     } catch (error) {
       if (sending !== attempt) return;
       effects.restoreSmsCountdown(error);
-      if (active && isCurrentScan(request) && !(error instanceof HumanVerificationCancelled)) {
-        setBindingError(
-          request,
-          error instanceof ServiceError ? error.message : "暂时无法确认短信是否已发送，请检查短信",
-        );
+      const message = smsSendErrorMessage(error);
+      if (active && isCurrentScan(request) && message !== undefined) {
+        setBindingError(request, message);
       }
     } finally {
       if (sending === attempt) {

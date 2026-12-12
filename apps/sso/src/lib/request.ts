@@ -3,8 +3,8 @@ import { CommonErrorCode, splitFirstPartySsoNavigation } from "@iam/contracts-co
 import { type ApiEnvelope, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { API_PREFIX, SSO_AUTHORIZE_URL, SSO_CLIENT_CODE } from "@sso/constants/config";
 import { portalBase } from "@sso/constants/paths";
+import { ServiceError } from "@sso/domain/service-error";
 import { replaceBrowserLocation, replacePortalLocation } from "@sso/utils/navigation";
-import { ServiceError } from "@sso/utils/service-error";
 import { currentSearchParams } from "@sso/utils/url";
 
 type RequestInitExt = RequestInit & {

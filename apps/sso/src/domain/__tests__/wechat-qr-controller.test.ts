@@ -1,8 +1,8 @@
 import type { WechatQrRequest, WechatQrStatus } from "@iam/contracts-auth";
-import { parseLoginContinuation } from "@sso/services/login-continuation";
-import { HumanVerificationCancelled, ServiceError } from "@sso/utils/service-error";
 import { expect, it, vi } from "vitest";
+import { parseLoginContinuation } from "../login-continuation";
 import { createLoginEntryController } from "../login-entry-controller";
+import { HumanVerificationCancelled, ServiceError } from "../service-error";
 import {
   createWechatQrController,
   getWechatQrStatusText,
@@ -315,7 +315,7 @@ it.each(["pending", "continue", "restart"] as const)(
   },
 );
 
-it("does not fetch completion when binding continues while the stream reports consumed", async () => {
+it("does not request completion when binding continues while the stream reports consumed", async () => {
   const { qr, transport, streams, replace } = await openQr("binding_required");
   const pending = Promise.withResolvers<{ decision: "continue" }>();
   transport.bindSms.mockReturnValueOnce(pending.promise);

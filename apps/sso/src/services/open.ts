@@ -1,9 +1,8 @@
 import { PasswordResetResultSchema, type PublicSmsUsage, SmsSendResultSchema } from "@iam/contracts-auth";
 import { CommonErrorCode } from "@iam/contracts-core";
+import { ServiceError } from "@sso/domain/service-error";
 import { request } from "@sso/lib/request";
 import type { ClientStatusResult, MaskedMobile } from "@sso/types/api";
-import { ServiceError } from "@sso/utils/service-error";
-import { toQueryString } from "@sso/utils/url";
 import { imageCaptchaProofOptions } from "./image-captcha";
 import { submitSmsCode } from "./submit-sms-code";
 
@@ -33,7 +32,7 @@ export function passwordReset(
 }
 
 export function clientStatus({ clientCode }: { clientCode: string }, options?: { signal?: AbortSignal }) {
-  const query = toQueryString({ clientCode });
+  const query = new URLSearchParams({ clientCode });
   return request<ClientStatusResult>(`/auth/client/status?${query}`, {
     skipAuthRedirect: true,
     ...options,
@@ -41,7 +40,8 @@ export function clientStatus({ clientCode }: { clientCode: string }, options?: {
 }
 
 export function getMaskedMobile(params: { username: string; capToken?: string }, imageCaptchaProof?: string) {
-  const qs = toQueryString({ capToken: params.capToken });
+  const qs = new URLSearchParams();
+  if (params.capToken !== undefined) qs.set("capToken", params.capToken);
   // The inner encoding preserves opaque usernames, including URL dot segments.
   const username = encodeURIComponent(encodeURIComponent(params.username).replace(/\./g, "%2E"));
   return request<MaskedMobile>(`/auth/recovery/users/${username}/masked-mobile?${qs}`, {
