@@ -36,7 +36,6 @@ import { createDatabasePool, type DbTransaction, verifyDatabaseConnection } from
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
-import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import type { DatabasePoolConfig } from "@backend/platform/runtime/env-schema";
@@ -101,25 +100,20 @@ function createIntegrationSubjectAccess(
 ) {
   const iamRoots = createIamRootSessionService({ kernel, clients });
 
-  const authenticate = createPublicAuthenticationHandler<undefined>({
-    async runWithAuthentication(token, clientCode, deliver) {
+  const authenticate = createPublicAuthenticationHandler({
+    async authenticate(token, clientCode) {
       if (clientCode !== "iam") throw new AuthzUnauthorizedError("非法访问");
 
-      await operations.run(async (operation) => {
+      return await operations.run(async (operation) => {
         const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token, {
           rejectedMessage: "非法访问",
         });
-        await deliver({
-          authenticationContext: {
-            subjectIdentifier: observation.userSession.subjectIdentifier,
-            authenticatedClientCode: clientCode,
-          },
-          subjectDeliveryCapability: undefined,
-        });
+        return {
+          subjectIdentifier: observation.userSession.subjectIdentifier,
+          authenticatedClientCode: clientCode,
+        };
       });
     },
-    runWithCapability: (_context, _capability, next) => next(),
-    mapRetryableError: mapRetryableUnavailableError,
     shouldPreserveSessionCookie: (error, clientCode) =>
       clientCode !== "iam" || error instanceof IamRootClientUnauthorizedError,
     retryAfterSeconds,

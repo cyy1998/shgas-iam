@@ -11,7 +11,7 @@ type ChallengeData = {
   expires: number;
 };
 
-export interface CreateCapClientDeps {
+interface CreateCapClientDeps {
   redis: Pick<Redis, "getdel" | "set" | "del">;
   clock: { now: () => number };
 }
@@ -88,5 +88,3 @@ export function createCapClient(deps: CreateCapClientDeps) {
   }
   return cap;
 }
-
-export type CapClient = ReturnType<typeof createCapClient>;

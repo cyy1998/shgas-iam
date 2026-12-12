@@ -3,34 +3,20 @@ import { ClientCodeSchema } from "@iam/contracts-core";
 import type { Context, Next } from "hono";
 import { getCookie } from "hono/cookie";
 import { customSsoLocalSessionCookieName, decodeCustomSsoClientCode } from "../http/custom-sso-transport";
-import { type MapRetryableUnavailableErrorOptions, mapRetryableUnavailableError } from "../http/retryable-unavailable";
-import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "../http/session-cookie";
+import { GLOBAL_SESSION_COOKIE_NAME } from "../http/session-cookie";
 import { createSubjectAccessHttpAdapter } from "../http/subject-access";
 import type { AuthenticatedSubjectVariables } from "../types/lib";
 
 const subjectAccessHttp = createSubjectAccessHttpAdapter();
 
-type PublicAuthentication<TCapability> = {
-  authenticationContext: AuthenticatedSubjectVariables;
-  subjectDeliveryCapability: TCapability;
-};
-
-export interface PublicAuthenticationDeps<TCapability> {
-  /** Authenticate and await delivery within the same Subject Access operation. */
-  runWithAuthentication: (
-    token: string,
-    clientCode: string,
-    deliver: (authentication: PublicAuthentication<TCapability>) => Promise<void>,
-  ) => Promise<void>;
-  runWithCapability: (context: Context, capability: TCapability, next: Next) => Promise<void>;
+export interface PublicAuthenticationDeps {
+  authenticate: (token: string, clientCode: string) => Promise<AuthenticatedSubjectVariables>;
   shouldPreserveSessionCookie: (error: AuthzUnauthorizedError, clientCode: string) => boolean;
-  mapRetryableError?: (error: unknown, options: MapRetryableUnavailableErrorOptions) => unknown;
   retryAfterSeconds: number;
   cookieSecure?: boolean;
 }
 
-export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthenticationDeps<TCapability>) {
-  const mapRetryableError = deps.mapRetryableError ?? mapRetryableUnavailableError;
+export function createPublicAuthenticationHandler(deps: PublicAuthenticationDeps) {
   return async function publicAuthenticationHandler(c: Context, next: Next) {
     const encodedClientCode = c.req.header("Client");
     const clientCodeResult = ClientCodeSchema.safeParse(
@@ -46,33 +32,18 @@ export function createPublicAuthenticationHandler<TCapability>(deps: PublicAuthe
     if (token === undefined) throw new AuthzUnauthorizedError("未登录");
     const sourceCookies = sessionCookie === undefined ? [] : [sessionCookieName];
 
-    try {
-      await subjectAccessHttp.run(
-        c,
-        {
-          clearCookiesOnInvalidSession: sourceCookies,
-          retryAfterSeconds: deps.retryAfterSeconds,
-          cookieSecure: deps.cookieSecure,
-        },
-        () =>
-          deps.runWithAuthentication(token, clientCode, async (resolved) => {
-            c.set("subjectIdentifier", resolved.authenticationContext.subjectIdentifier);
-            c.set("authenticatedClientCode", resolved.authenticationContext.authenticatedClientCode);
-            await deps.runWithCapability(c, resolved.subjectDeliveryCapability, async () => {
-              await next();
-              if (c.error !== undefined) throw c.error;
-            });
-          }),
-      );
-    } catch (error) {
-      if (
-        error instanceof AuthzUnauthorizedError &&
-        sourceCookies.length > 0 &&
-        !deps.shouldPreserveSessionCookie(error, clientCode)
-      ) {
-        expireSessionCookies(c, sourceCookies, { secure: deps.cookieSecure });
-      }
-      throw mapRetryableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
-    }
+    const authentication = await subjectAccessHttp.runPublicSession(
+      c,
+      {
+        sourceCookies,
+        cookieSecure: deps.cookieSecure,
+        retryAfterSeconds: deps.retryAfterSeconds,
+        shouldPreserveCookie: (error) => deps.shouldPreserveSessionCookie(error, clientCode),
+      },
+      () => deps.authenticate(token, clientCode),
+    );
+    c.set("subjectIdentifier", authentication.subjectIdentifier);
+    c.set("authenticatedClientCode", authentication.authenticatedClientCode);
+    await next();
   };
 }

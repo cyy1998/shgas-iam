@@ -34,7 +34,6 @@ async function createDeps() {
   const tx = {
     userRepository: {
       ...facts,
-      getUserByUsername: mock(async () => user),
       getActivePasswordHashByUserId: mock<() => Promise<{ password: string | null } | null>>(async () => ({
         password: user.password,
       })),
@@ -42,30 +41,17 @@ async function createDeps() {
       compareAndSetPassword: mock<
         (userId: number, expectedPasswordHash: string, password: string) => Promise<{ id: number } | null>
       >(async (_userId, expectedPasswordHash) => (expectedPasswordHash === user.password ? { id: user.id } : null)),
-      setPassword: mock(async (_userId: number, _password: string) => user),
-      updateEnabledUserStatus: mock(async () => user),
     },
     auditLogWriter: { recordAuditLog: txAuditLog },
   };
-  const documentQuery = {
-    getLoginProfileByUserId: async () => user,
-    getMobileByUsername: mock<() => Promise<string | null>>(async () => user.mobile),
-  };
   const userRepository = {
     ...facts,
-    getUserById: async () => user,
-    findUserIdentityByUsername: mock<() => Promise<{ id: number } | null>>(async () => ({ id: user.id })),
-    getUserByMobile: async () => user,
     getUserByUsername: mock(async () => user),
-    getUserByWxId: async () => user,
-    getUserBySubjectIdentifier: async () => user,
-    getSelfAccountBySubjectIdentifier: async () => user,
   };
-  const recordChanges = mock(async (_changes: readonly { kind: "user"; userId: number }[]) => undefined);
-  const revokeUserSessions = mock(async () => undefined);
   const deps = {
     auditLogWriter: { recordAuditLog: outerAuditLog },
-    consumeBindingCode: async () => undefined,
+    smsChallenge: { issue: async () => ({ retryAfterSeconds: 60 }), consume: async () => "invalid" },
+    redis: { eval: async () => 0 },
     passwordHelper: {
       assertStrongPassword() {},
       hashUserPassword: mock(async (password: string) => `hashed:${password}`),
@@ -73,55 +59,21 @@ async function createDeps() {
         async (_user: { password: string | null }, password: string) => password === "oldPass123",
       ),
     },
-    invalidateSubjectAccess: mock(async () => undefined),
-    revokeUserSessions,
     uow,
-    ...documentQuery,
     userRepository,
-    recordUserDocumentChange: async (_tx, change) => await recordChanges([change]),
+    recordUserDocumentChange: async () => undefined,
   } satisfies UserSelfCommandsDeps;
   return {
     ...deps,
     tx,
     user,
-    documentQuery,
     userRepository,
     outerAuditLog,
     txAuditLog,
-    recordChanges,
-    revokeUserSessions,
   };
 }
 
 describe("createUserSelfCommands", () => {
-  test.each(["13800000000", null])("returns only the published mobile for account recovery: %s", async (mobile) => {
-    const deps = await createDeps();
-    deps.documentQuery.getMobileByUsername.mockResolvedValue(mobile);
-    const result = await createUserSelfCommands(deps, () => deps.tx).getUserMobileByUsername("zhangsan");
-    expect(result).toBe(mobile);
-  });
-
-  test("returns null only when a missing Profile belongs to an absent account", async () => {
-    const deps = await createDeps();
-    deps.documentQuery.getMobileByUsername.mockRejectedValue(new UserNotFoundError("用户画像不存在"));
-    deps.userRepository.findUserIdentityByUsername.mockResolvedValue(null);
-    const result = await createUserSelfCommands(deps, () => deps.tx).getUserMobileByUsername("unknown");
-    expect(result).toBeNull();
-    expect(deps.userRepository.findUserIdentityByUsername).toHaveBeenCalledWith("unknown");
-  });
-
-  test.each([new UserNotFoundError("用户画像不存在"), new Error("database unavailable")])(
-    "preserves Profile failures for an existing account: %s",
-    async (error) => {
-      const deps = await createDeps();
-      deps.documentQuery.getMobileByUsername.mockRejectedValue(error);
-      const failure = await captureRejection(
-        createUserSelfCommands(deps, () => deps.tx).getUserMobileByUsername("zhangsan"),
-      );
-      expect(failure).toBe(error);
-    },
-  );
-
   test("changes an existing bcrypt password through the production runtime hasher", async () => {
     const deps = await createDeps();
     deps.user.password = EXISTING_BCRYPT_TS_8_HASH;
@@ -135,11 +87,9 @@ describe("createUserSelfCommands", () => {
     );
     const service = createUserSelfCommands({ ...deps, passwordHelper }, () => deps.tx);
 
-    expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(true);
-    expect(await service.checkPassword("zhangsan", "Wrong123!")).toBe(false);
     expect(await service.setPassword("zhangsan", "Existing123!", "NewSecret123!")).toBe(true);
-    expect(await service.checkPassword("zhangsan", "NewSecret123!")).toBe(true);
-    expect(await service.checkPassword("zhangsan", "Existing123!")).toBe(false);
+    expect(await passwordHelper.verifyUserPassword(deps.user, "NewSecret123!")).toBe(true);
+    expect(await passwordHelper.verifyUserPassword(deps.user, "Existing123!")).toBe(false);
   });
 
   test("rejects unchanged password with domain bad request error without entering a transaction", async () => {
@@ -228,19 +178,35 @@ describe("createUserSelfCommands", () => {
     expect(deps.outerAuditLog).toHaveBeenCalledTimes(1);
   });
 
-  test("marks profile dirty when pausing an enabled user", async () => {
+  test("records mobile binding failures with request context", async () => {
     const deps = await createDeps();
-    const service = createUserSelfCommands(deps, () => deps.tx);
+    const selfCommands = createUserSelfCommands(deps, () => deps.tx);
 
-    expect(await service.pauseEnabledUser(1)).toMatchObject({ id: 1 });
+    let failure: unknown;
+    try {
+      await selfCommands.setMobile(1, "13800000000", "004217", {
+        requestContext: {
+          sourceApp: "iam",
+          requestId: "req-mobile-bind",
+          traceId: "11111111111111111111111111111111",
+          ip: "203.0.113.10",
+          userAgent: "user-helper-test",
+          route: "/auth/account/mobile",
+          method: "POST",
+        },
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ message: "验证码错误" });
 
-    expect(deps.tx.userRepository.updateEnabledUserStatus).toHaveBeenCalledWith(1, UserStatus.Pause);
-    expect(deps.invalidateSubjectAccess).toHaveBeenCalledWith(deps.user.subjectIdentifier);
-    expect(deps.recordChanges).toHaveBeenCalledWith([{ kind: "user", userId: 1 }]);
-    expect(deps.revokeUserSessions).toHaveBeenCalledWith({
-      subjectIdentifier: deps.user.subjectIdentifier,
-      reason: "user_disabled",
-      onlyBeforeAccessVersion: deps.user.accessVersion,
-    });
+    expect(deps.outerAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "self.mobile.bind",
+        outcome: "failure",
+        requestId: "req-mobile-bind",
+        traceId: "11111111111111111111111111111111",
+      }),
+    );
   });
 });

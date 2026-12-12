@@ -5,14 +5,8 @@ import type { SourcePorts, SourceTx, UnitOfWorkPort } from "@backend/platform/un
 import { CommonErrorCode, UserStatus } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
+import { type HumanVerification, HumanVerificationAction } from "../../human-verification";
 import { buildWechatBindingAudit } from "../auth.audit";
-import type { CapService } from "../human-verification/cap.service";
-import type { HumanRiskService } from "../human-verification/human-risk.service";
-import {
-  createHumanVerificationContext,
-  type HumanVerificationContext,
-} from "../human-verification/human-verification.type";
-import { HumanVerificationAction } from "../human-verification/human-verification-action";
 import { LoginFailedError } from "../login/login.error";
 import type { LoginCredentialParser } from "../login/login-credential.parser";
 import { runLoginProtectionOperation } from "../login/login-protection.helper";
@@ -55,8 +49,7 @@ interface WechatQrBindingDeps<Tx extends SourcePorts> {
   };
   state: Pick<WechatQrState, "readDesktop" | "reserveBinding" | "finishBinding">;
   credentials: Pick<LoginCredentialParser, "parseWechatBindingPasswordCredential">;
-  humanVerification: Pick<CapService, "ensureActionAllowed">;
-  humanRisk: Pick<HumanRiskService, "recordLoginFailure">;
+  humanVerification: Pick<HumanVerification, "beginLoginAttempt" | "verifyWechatBindingSmsSend">;
   loginRestriction: Pick<AuthenticationLoginRestriction, "getRestriction" | "recordFailure">;
   requireAccess: (subjectIdentifier: string) => Promise<void>;
   auditLogWriter: AuditLogWriter;
@@ -126,16 +119,15 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
   }
 
   async function rejectInvalidCredential(input: {
-    action: HumanVerificationAction.WechatBindingPassword | HumanVerificationAction.WechatBindingSmsVerify;
-    humanContext: HumanVerificationContext;
+    recordHumanFailure: () => Promise<void>;
     requestContext: AuditRequestContext;
     account: WechatBindingAccount;
     method: VerifiedWechatBindingAccount["method"];
     reason: "invalid_password" | "invalid_verification_code";
     message: string;
   }): Promise<never> {
-    const { action, humanContext, requestContext, account, method, reason, message } = input;
-    await deps.humanRisk.recordLoginFailure(action, humanContext);
+    const { recordHumanFailure, requestContext, account, method, reason, message } = input;
+    await recordHumanFailure();
     const failure = await runLoginProtectionOperation({
       operation: () => deps.loginRestriction.recordFailure({ userId: account.id, triggerMethod: method }),
       auditUnavailable: () => recordFailure(requestContext, method, "login_protection_unavailable", account),
@@ -156,25 +148,23 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
       input.credential,
       binding,
     );
-    const humanContext = {
-      ...createHumanVerificationContext(requestContext, username),
-      imageCaptchaProof: input.imageCaptchaProof,
-      wechatQrRequestId: binding.requestId,
-    };
-    const action = HumanVerificationAction.WechatBindingPassword;
-    await deps.humanVerification.ensureActionAllowed(action, input.capToken, humanContext);
+    const humanAttempt = await deps.humanVerification.beginLoginAttempt(
+      HumanVerificationAction.WechatBindingPassword,
+      username,
+      input,
+      { requestContext, wechatQrRequestId: binding.requestId },
+    );
 
     const account = await deps.users.getUserByUsername(username);
     if (!account) {
-      await deps.humanRisk.recordLoginFailure(action, humanContext);
+      await humanAttempt.recordFailure();
       await recordFailure(requestContext, "password", "user_lookup_failed");
       throw new LoginFailedError("用户名或密码错误");
     }
     await assertUnrestricted(account, "password", requestContext);
     if (!(await deps.verifyUserPassword(account, password)) || account.password === null) {
       return await rejectInvalidCredential({
-        action,
-        humanContext,
+        recordHumanFailure: humanAttempt.recordFailure,
         requestContext,
         account,
         method: "password",
@@ -185,19 +175,12 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
     return { ...account, method: "password", password: account.password };
   }
 
-  function smsHumanContext(binding: AuthorizedWechatQrBinding, input: SmsInput, requestContext: AuditRequestContext) {
-    return {
-      ...createHumanVerificationContext(requestContext, input.phoneNumber),
-      imageCaptchaProof: input.imageCaptchaProof,
-      wechatQrRequestId: binding.requestId,
-    };
-  }
-
   async function sendSms(binding: AuthorizedWechatQrBinding, input: SmsInput, requestContext: AuditRequestContext) {
-    await deps.humanVerification.ensureActionAllowed(
-      HumanVerificationAction.WechatBindingSmsSend,
-      input.capToken,
-      smsHumanContext(binding, input, requestContext),
+    await deps.humanVerification.verifyWechatBindingSmsSend(
+      input.phoneNumber,
+      input,
+      binding.requestId,
+      requestContext,
     );
     await deps.checkSendSource(requestContext.ip ?? undefined);
     const account = await deps.users.getUserByMobile(input.phoneNumber);
@@ -223,12 +206,15 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
     input: SmsInput & { code: string },
     requestContext: AuditRequestContext,
   ): Promise<VerifiedWechatBindingAccount> {
-    const action = HumanVerificationAction.WechatBindingSmsVerify;
-    const humanContext = smsHumanContext(binding, input, requestContext);
-    await deps.humanVerification.ensureActionAllowed(action, input.capToken, humanContext);
+    const humanAttempt = await deps.humanVerification.beginLoginAttempt(
+      HumanVerificationAction.WechatBindingSmsVerify,
+      input.phoneNumber,
+      input,
+      { requestContext, wechatQrRequestId: binding.requestId },
+    );
     const account = await deps.users.getUserByMobile(input.phoneNumber);
     if (!account) {
-      await deps.humanRisk.recordLoginFailure(action, humanContext);
+      await humanAttempt.recordFailure();
       await recordFailure(requestContext, "mobile", "user_lookup_failed");
       throw new LoginFailedError(invalidSmsMessage);
     }
@@ -239,8 +225,7 @@ export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: Wecha
     );
     if (result !== "verified") {
       return await rejectInvalidCredential({
-        action,
-        humanContext,
+        recordHumanFailure: humanAttempt.recordFailure,
         requestContext,
         account,
         method: "mobile",

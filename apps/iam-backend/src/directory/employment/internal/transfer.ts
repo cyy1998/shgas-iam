@@ -1,22 +1,12 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
+import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
-import { endLockedEmployments } from "@backend/directory/assignment-resolution/employment-lifecycle";
-import type { OrganizationResponsibilityAssignmentWriteTarget } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
-import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
+import { createEmploymentLifecycle } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { assertValidEmploymentPeriod, getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
 import { EmploymentNotEditableError, EmploymentUserDisabledError } from "@backend/directory/domain/employment/errors";
-import type { Organization } from "@backend/directory/domain/organization";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
-import type { User } from "@backend/directory/domain/user";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import { createEmploymentAssignmentEndParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
-import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
@@ -25,13 +15,7 @@ import {
   assertEmploymentOrganizationScope,
   throwMissingEmployment,
 } from "./organization-scope";
-import type { EmploymentRepository } from "./postgres";
-import {
-  createEmploymentOrganizationReader,
-  createEmploymentPositionReader,
-  createEmploymentRepository,
-  createEmploymentUserReader,
-} from "./postgres";
+import { bindEmploymentParticipants, type EmploymentParticipants } from "./participants";
 import { clearLockedPrimaryEmployments, lockPrimaryEmploymentSelection } from "./primary-selection";
 import {
   assertEnabledEmploymentOrganization,
@@ -54,9 +38,12 @@ interface TransferEmploymentOptions {
   auditContext?: AdminAuditContext;
 }
 
-export interface TransferEmploymentParticipants {
+type TransferEmploymentParticipants = Pick<
+  EmploymentParticipants,
+  "assignmentStore" | "auditLogWriter" | "organizationReader" | "positionReader"
+> & {
   employmentStore: Pick<
-    EmploymentRepository,
+    EmploymentParticipants["employmentStore"],
     | "createEmploymentRecord"
     | "lockEmploymentById"
     | "selectEmploymentAndOpenPrimaryIds"
@@ -65,52 +52,12 @@ export interface TransferEmploymentParticipants {
     | "lockEmploymentsByIds"
     | "updateEmploymentRecord"
   >;
-  organizationReader: {
-    getOrganizationByCode: (orgCode: string) => Promise<Organization | null>;
-    isOrganizationDescendantOf: (descendantOrgId: number, ancestorOrgCode: string) => Promise<boolean>;
-  };
-  positionReader: {
-    getPositionByCode: (
-      posCode: string,
-    ) => ReturnType<ReturnType<typeof createEmploymentPositionReader>["getPositionByCode"]>;
-  };
-  userReader: {
-    getUserByIdForAdmin: (id: number) => Promise<User | null>;
-  };
-  auditLogWriter: AuditLogWriter;
-  responsibilityParentLifecycle: {
-    lockAssignmentsForEmployment: (input: {
-      employmentId: number;
-      command: "pause" | "end";
-    }) => Promise<OrganizationResponsibilityAssignmentWriteTarget[]>;
-    endOpenAssignmentsForEmployment: (input: {
-      action: "transfer";
-      employmentId: number;
-      endTime: Date;
-      auditContext?: AdminAuditContext;
-      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
-    }) => Promise<boolean>;
-  };
-}
-
-export function bindTransferEmploymentParticipants(tx: SourceTx): TransferEmploymentParticipants {
-  const auditLogWriter = createAdminAuditWriter(createAuditRepository(tx.db));
-  return {
-    employmentStore: createEmploymentRepository(tx.db),
-    organizationReader: createEmploymentOrganizationReader(tx.db),
-    positionReader: createEmploymentPositionReader(tx.db),
-    userReader: createEmploymentUserReader(tx.db),
-    responsibilityParentLifecycle: createEmploymentAssignmentEndParticipant({
-      assignmentStore: createOrganizationResponsibilityAssignmentLifecycleStore(tx.db),
-      auditLogWriter,
-    }),
-    auditLogWriter,
-  };
-}
+  userReader: Pick<EmploymentParticipants["userReader"], "getUserByIdForAdmin">;
+};
 
 export function createTransferEmploymentUseCase(
   deps: AdminSourceCommandDeps,
-  bind = bindTransferEmploymentParticipants,
+  bind: (tx: SourceTx) => TransferEmploymentParticipants = bindEmploymentParticipants,
 ) {
   const mutation = createAdminMutation(deps.uow);
   async function execute(input: TransferEmploymentInput, options: TransferEmploymentOptions = {}) {
@@ -167,31 +114,17 @@ export function createTransferEmploymentUseCase(
       if (input.endTime != null) {
         assertValidEmploymentPeriod({ startTime: getEmploymentDate(deps.clock.nowDate()), endTime: input.endTime });
       }
-      const selectedAssignments = await tx.responsibilityParentLifecycle.lockAssignmentsForEmployment({
-        employmentId: employment.id,
-        command: "end",
-      });
-      const transactionTime = deps.clock.nowDate();
-      const operationDate = getEmploymentDate(transactionTime);
-      const newPeriod = { startTime: operationDate, endTime: input.endTime ?? null };
-      assertValidEmploymentPeriod(newPeriod);
+      const lifecycle = createEmploymentLifecycle({ ...tx, clock: deps.clock }, { kind: "admin", auditContext });
       const {
         documentChanges,
-        endedEmployments: [ended],
-      } = await endLockedEmployments(tx.employmentStore, {
-        userId: employment.userId,
-        employments: [employment],
+        change: ended,
         operationDate,
-        endSelectedAssignments: () =>
-          tx.responsibilityParentLifecycle.endOpenAssignmentsForEmployment({
-            action: "transfer",
-            selectedAssignments,
-            auditContext,
-            employmentId: employment.id,
-            endTime: transactionTime,
-          }),
+        transactionTime,
+      } = await lifecycle.end(employment, {
+        action: "transfer",
+        newEmploymentEndTime: input.endTime ?? null,
       });
-      if (!ended) throw new Error("Locked Employment transfer did not end the selected row");
+      const newPeriod = { startTime: operationDate, endTime: input.endTime ?? null };
       const clearedPrimaryEmploymentIds = input.isPrimary
         ? await clearLockedPrimaryEmployments(tx.employmentStore, selected, employment.id)
         : [];

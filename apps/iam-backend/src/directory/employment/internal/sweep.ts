@@ -1,14 +1,11 @@
 import {
+  buildScheduledEmploymentAudit,
+  createEmploymentLifecycle,
+  type EmploymentAssignmentStore,
   type EmploymentLifecycleDocumentChange,
-  endLockedEmployments,
-  updateLockedEmployment,
 } from "@backend/directory/assignment-resolution/employment-lifecycle";
-import {
-  buildResponsibilityAssignmentCascadeAuditDetails,
-  endLockedResponsibilityAssignments,
-} from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
-import { getEmploymentDate, getEmploymentStatusForDate } from "@backend/directory/domain/employment/employment-date";
+import { getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
 import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
@@ -16,9 +13,8 @@ import { employments } from "@backend/platform/db/schema/public";
 import { applyTransactionTimeouts } from "@backend/platform/db/sql";
 import { LoggerSourceApp } from "@backend/platform/runtime/logger";
 import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/unit-of-work";
-import { EmploymentStatus, isOpenEmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
-import { AuditActions, ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS } from "@iam/contracts-directory";
-import type { AuditLogInput } from "@iam/contracts-directory/audit";
+import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
+import { AuditActions } from "@iam/contracts-directory";
 import { and, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
 
 const phases = ["end", "enable"] as const;
@@ -31,10 +27,13 @@ type SweepEmployment = Pick<
 >;
 
 function bindSweepTransition({ db }: SourceTx) {
-  const audit = createAuditLogWriter({ sourceApp: LoggerSourceApp.Worker, auditRepository: createAuditRepository(db) });
-  const { lockAssignmentsForEmployment, updateLockedAssignmentLifecycle } =
-    createOrganizationResponsibilityAssignmentLifecycleStore(db);
+  const assignmentStore: EmploymentAssignmentStore = createOrganizationResponsibilityAssignmentLifecycleStore(db);
   return {
+    auditLogWriter: createAuditLogWriter({
+      sourceApp: LoggerSourceApp.Worker,
+      auditRepository: createAuditRepository(db),
+    }),
+    assignmentStore,
     async lockEmployment(id: number): Promise<SweepEmployment | null> {
       return firstRow(await db.select().from(employments).where(eq(employments.id, id)).for("update"));
     },
@@ -47,15 +46,6 @@ function bindSweepTransition({ db }: SourceTx) {
           await db.update(employments).set(patch).where(eq(employments.id, id)).returning({ id: employments.id }),
         );
       },
-    },
-    assignments: { lockAssignmentsForEmployment, updateLockedAssignmentLifecycle },
-    async recordAudit(event: Pick<AuditLogInput, "eventTime" | "action" | "targetType" | "targetId" | "details">) {
-      await audit.recordAuditLog({
-        ...event,
-        outcome: "success",
-        actorType: "system",
-        actorSystemKey: "employment-lifecycle",
-      });
     },
   };
 }
@@ -110,93 +100,26 @@ export function createSweep(
 
   async function transition(id: number, scanDate: string, phase: EmploymentSweepPhase) {
     return await uow.transaction(async (tx) => {
-      const { lockEmployment, employmentStore, assignments, recordAudit } = bindTransition(tx);
-      const employment = await lockEmployment(id);
-      if (!employment || employment.isDelete || !isOpenEmploymentStatus(employment.status)) return;
-      const observedAfterEmploymentLock = clock.nowDate();
-      if (getEmploymentDate(observedAfterEmploymentLock) !== scanDate) return;
-      const desiredStatus = getEmploymentStatusForDate(employment, scanDate, {
-        preservePause: employment.status === EmploymentStatus.Pause,
-      });
-      if (desiredStatus === EmploymentStatus.Disable) {
-        const selectedAssignments = await assignments.lockAssignmentsForEmployment({
-          employmentId: id,
-          command: "end",
-        });
-        // An assignment may have been created before we acquired the Employment lock.
-        const observedAt = clock.nowDate();
-        const operationDate = getEmploymentDate(observedAt);
-        if (operationDate !== scanDate) return;
-        const result = await endLockedEmployments(employmentStore, {
-          userId: employment.userId,
-          employments: [employment],
-          operationDate,
-          async endSelectedAssignments() {
-            const changes = await endLockedResponsibilityAssignments(assignments, {
-              employmentId: id,
-              selectedAssignments,
-              endTime: observedAt,
-            });
-            for (const change of changes) {
-              await recordAudit({
-                eventTime: observedAt,
-                action: ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS.end,
-                targetType: "organization_responsibility_assignment",
-                targetId: change.id,
-                details: {
-                  ...buildResponsibilityAssignmentCascadeAuditDetails(change, {
-                    kind: "employment",
-                    action: "end",
-                    employmentId: id,
-                  }),
-                  trigger: "schedule",
-                },
-              });
-            }
-            return changes.length > 0;
-          },
-        });
-        const [change] = result.endedEmployments;
-        if (!change) throw new Error("Locked due Employment was not ended");
-        await recordAudit({
-          eventTime: observedAt,
-          action: AuditActions["worker.employment.end"],
+      const participants = bindTransition(tx);
+      const employment = await participants.lockEmployment(id);
+      if (!employment) return;
+      const lifecycle = createEmploymentLifecycle({ ...participants, clock }, { kind: "worker" });
+      const result = await lifecycle.sweep(employment, scanDate, phase);
+      if (!result) return;
+      await participants.auditLogWriter.recordAuditLog(
+        buildScheduledEmploymentAudit({
+          eventTime: result.observedAt,
+          action:
+            result.outcome === "ended"
+              ? AuditActions["worker.employment.end"]
+              : AuditActions["worker.employment.enable"],
           targetType: "employment",
           targetId: id,
-          details: {
-            ...change,
-            userId: employment.userId,
-            changed: true,
-            trigger: "schedule",
-          },
-        });
-        await recordUserDocumentChanges(tx, result.documentChanges);
-        return "ended";
-      }
-
-      if (
-        phase !== "enable" ||
-        employment.status !== EmploymentStatus.Pending ||
-        desiredStatus !== EmploymentStatus.Enable
-      )
-        return;
-      const { documentChanges, ...change } = await updateLockedEmployment(employmentStore, {
-        employment,
-        status: desiredStatus,
-      });
-      await recordAudit({
-        eventTime: observedAfterEmploymentLock,
-        action: AuditActions["worker.employment.enable"],
-        targetType: "employment",
-        targetId: id,
-        details: {
-          ...change,
-          userId: employment.userId,
-          trigger: "schedule",
-        },
-      });
-      await recordUserDocumentChanges(tx, documentChanges);
-      return "enabled";
+          details: { ...result.change, userId: employment.userId },
+        }),
+      );
+      await recordUserDocumentChanges(tx, result.documentChanges);
+      return result.outcome;
     });
   }
 

@@ -40,8 +40,8 @@ function createFixture(
   } = {},
 ) {
   const auditLogs: Parameters<LoginWithPasswordDeps["auditLogWriter"]["recordAuditLog"]>[0][] = [];
-  const recordLoginFailure = mock<LoginWithPasswordDeps["humanRisk"]["recordLoginFailure"]>(async () => {});
-  const ensureActionAllowed = mock(async () => undefined);
+  const recordLoginFailure = mock(async () => {});
+  const beginLoginAttempt = mock(async () => ({ recordFailure: recordLoginFailure }));
   const getRestriction = mock(async () => overrides.restriction ?? null);
   const recordFailure = mock(async () => ({
     failureCount: 5,
@@ -55,8 +55,7 @@ function createFixture(
   });
   const deps: LoginWithPasswordDeps = {
     auditLogWriter: { recordAuditLog },
-    humanRisk: { recordLoginFailure },
-    humanVerification: { ensureActionAllowed },
+    humanVerification: { beginLoginAttempt },
     loginRestriction: {
       clearLoginState,
       getRestriction,
@@ -81,7 +80,7 @@ function createFixture(
     createPrincipalSession,
     deps,
     useCase: createLoginWithPasswordUseCase(deps),
-    ensureActionAllowed,
+    beginLoginAttempt,
     getRestriction,
     recordLoginFailure,
     recordAuditLog,
@@ -95,17 +94,13 @@ test("invalid password delegates one atomic failure transition with the password
   const failure = await captureRejection(fixture.useCase.execute({ ...credentials, password: "wrong-password" }));
   expect(failure).toMatchObject({ message: expect.stringContaining("最后触发方式：密码") });
 
-  expect(fixture.recordLoginFailure.mock.calls).toEqual([
-    [
-      HumanVerificationAction.PasswordLogin,
-      {
-        subject: userDetail.username,
-        ip: undefined,
-        requestId: null,
-        traceId: null,
-      },
-    ],
-  ]);
+  expect(fixture.beginLoginAttempt).toHaveBeenCalledWith(
+    HumanVerificationAction.PasswordLogin,
+    userDetail.username,
+    expect.any(Object),
+    { requestContext: undefined },
+  );
+  expect(fixture.recordLoginFailure).toHaveBeenCalledTimes(1);
   expect(fixture.recordFailure).toHaveBeenCalledWith({
     triggerMethod: "password",
     userId: userDetail.id,
@@ -231,7 +226,7 @@ test("records lookup risk and audit while preserving a user-not-found error", as
 
 test("stops before lookup when human verification is required", async () => {
   const fixture = createFixture();
-  fixture.ensureActionAllowed.mockRejectedValue(
+  fixture.beginLoginAttempt.mockRejectedValue(
     new CustomError("需要人机校验", {
       code: AuthErrorCode.HumanVerificationRequired,
     }),

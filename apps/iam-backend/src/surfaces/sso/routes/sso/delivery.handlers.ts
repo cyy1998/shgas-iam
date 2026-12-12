@@ -1,89 +1,83 @@
 import {
   customSsoLocalSessionCookieName,
   decodeCustomSsoClientCode,
-  expireSessionCookies,
-  mapRetryableUnavailableError,
+  GLOBAL_SESSION_COOKIE_NAME,
 } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
-import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import { CustomSsoRequestMismatchError } from "@backend/protocols/custom-sso/sso";
+import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
+import { CustomSsoRequestMismatchError, shouldPreserveCustomSsoSessionCookie } from "@backend/protocols/custom-sso/sso";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
+import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { CustomSsoSubjectProjectionDto } from "./custom-sso-subject.schema";
-import type { DeliveryRouteHandler } from "./sso.type";
+import type { SsoRouteHandler } from "./sso.type";
 
 const subjectAccessHttp = createSubjectAccessHttpAdapter();
-export function createLocalSessionAuthzHandler(deps: {
+
+function readClientCode(c: Context) {
+  const encodedClientCode = c.req.header("Client");
+  return ClientCodeSchema.safeParse(
+    encodedClientCode === undefined ? null : decodeCustomSsoClientCode(encodedClientCode),
+  ).data;
+}
+
+function readSessionCredentials(c: Context, cookieName: string) {
+  const cookie = getCookie(c, cookieName);
+  return {
+    token: cookie ?? c.req.header("Authorization"),
+    sourceCookies: cookie === undefined ? [] : [cookieName],
+  };
+}
+
+export function createDeliveryHandlers(deps: {
   authorizeLocalSession: (token: string, clientCode: string) => Promise<string>;
+  resolveUserInfo: (token: string, clientCode: string) => Promise<CustomSsoSubjectProjectionDto>;
   cookieSecure: boolean;
   retryAfterSeconds: number;
 }) {
-  const authz: DeliveryRouteHandler<"authz"> = async (c) => {
-    const encodedClientCode = c.req.header("Client");
-    const clientCodeResult = ClientCodeSchema.safeParse(
-      encodedClientCode === undefined ? null : decodeCustomSsoClientCode(encodedClientCode),
-    );
-    if (!c.req.header("X-Forwarded-Uri") || !clientCodeResult.success) {
+  const authz: SsoRouteHandler<"authz"> = async (c) => {
+    const clientCode = readClientCode(c);
+    if (!c.req.header("X-Forwarded-Uri") || clientCode === undefined) {
       throw new AuthzUnauthorizedError("非法访问");
     }
-    const clientCode = clientCodeResult.data;
-    const localSessionCookieName = customSsoLocalSessionCookieName(clientCode);
-    const localSessionCookie = getCookie(c, localSessionCookieName);
-    const sessionId = localSessionCookie ?? c.req.header("Authorization");
-    if (!sessionId) {
-      throw new AuthzUnauthorizedError("未登录");
-    }
-    let data: Awaited<ReturnType<typeof deps.authorizeLocalSession>>;
-    try {
-      data = await subjectAccessHttp.run(
-        c,
-        {
-          clearCookiesOnInvalidSession: localSessionCookie === undefined ? [] : [localSessionCookieName],
-          cookieSecure: deps.cookieSecure,
-        },
-        async () => {
-          try {
-            return await deps.authorizeLocalSession(sessionId, clientCode);
-          } catch (error) {
-            throw mapRetryableUnavailableError(error, {
-              retryAfterSeconds: deps.retryAfterSeconds,
-            });
-          }
-        },
-      );
-    } catch (error) {
-      if (
-        error instanceof AuthzUnauthorizedError &&
-        !(error instanceof CustomSsoRequestMismatchError) &&
-        localSessionCookie !== undefined
-      ) {
-        expireSessionCookies(c, [localSessionCookieName], { secure: deps.cookieSecure });
-      }
-      throw error;
-    }
+    const { token, sourceCookies } = readSessionCredentials(c, customSsoLocalSessionCookieName(clientCode));
+    if (!token) throw new AuthzUnauthorizedError("未登录");
+
+    const data = await subjectAccessHttp.runPublicSession(
+      c,
+      {
+        sourceCookies,
+        cookieSecure: deps.cookieSecure,
+        retryAfterSeconds: deps.retryAfterSeconds,
+        shouldPreserveCookie: (error) => error instanceof CustomSsoRequestMismatchError,
+      },
+      () => deps.authorizeLocalSession(token, clientCode),
+    );
     c.header("X-User-Info", data);
     return c.json(resp.ok(data), HttpStatusCodes.OK);
   };
 
-  return authz;
-}
+  const userInfo: SsoRouteHandler<"userInfo"> = async (c) => {
+    const clientCode = readClientCode(c);
+    if (clientCode === undefined) throw new BadRequestError("非法请求");
+    const cookieName = clientCode === "iam" ? GLOBAL_SESSION_COOKIE_NAME : customSsoLocalSessionCookieName(clientCode);
+    const { token, sourceCookies } = readSessionCredentials(c, cookieName);
+    if (token === undefined) throw new AuthzUnauthorizedError("未登录");
 
-export function createSubjectDeliveryHandler(deps: {
-  resolveUserInfoForRequest: (request: object) => Promise<CustomSsoSubjectProjectionDto>;
-  retryAfterSeconds: number;
-}) {
-  const userInfo: DeliveryRouteHandler<"userInfo"> = async (c) => {
-    try {
-      const data = await deps.resolveUserInfoForRequest(c);
-      return c.json(resp.ok(data), HttpStatusCodes.OK);
-    } catch (error) {
-      throw mapRetryableUnavailableError(error, {
+    const data = await subjectAccessHttp.runPublicSession(
+      c,
+      {
+        sourceCookies,
+        cookieSecure: deps.cookieSecure,
         retryAfterSeconds: deps.retryAfterSeconds,
-      });
-    }
+        shouldPreserveCookie: (error) => shouldPreserveCustomSsoSessionCookie(error, clientCode),
+      },
+      () => deps.resolveUserInfo(token, clientCode),
+    );
+    return c.json(resp.ok(data), HttpStatusCodes.OK);
   };
 
-  return userInfo;
+  return { authz, userInfo };
 }

@@ -21,6 +21,7 @@ export const employmentUser = {
   password: null,
   orderNum: 0,
   userType: UserType.Formal,
+  accessVersion: 0,
   status: UserStatus.Enable,
   isDelete: false,
   customAttributes: {},

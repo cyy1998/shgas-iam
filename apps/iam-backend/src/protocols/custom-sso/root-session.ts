@@ -25,7 +25,7 @@ export function createRootSessionService(deps: RootSessionServiceDeps) {
       const { resolvePermittedRoot, acceptClient, logout: logoutIamRoot } = roots.forOperation(operation);
       return {
         resolvePermittedRoot,
-        async resolvePublicAuthentication(token: string, clientCode: string) {
+        async resolveUserInfo(token: string, clientCode: string) {
           if (clientCode !== "iam") throw new CustomSsoRequestMismatchError();
           const root = await resolvePermittedRoot(token);
           const config = await acceptClient().catch((error: unknown) => {
@@ -38,18 +38,10 @@ export function createRootSessionService(deps: RootSessionServiceDeps) {
             catalogVersion: SUBJECT_CLAIM_CATALOG.version,
             claims: [...config.subjectClaims],
           });
-          return {
-            authenticationContext: { subjectIdentifier, authenticatedClientCode: clientCode },
-            subjectDeliveryCapability: Object.freeze({
-              resolveUserInfo: async () =>
-                await resolveCustomSsoSubjectProjection(
-                  {
-                    resolve: async (input) => await deps.projection.resolve(input, operation),
-                  },
-                  { subjectIdentifier, clientCode, selection },
-                ),
-            }),
-          };
+          return await resolveCustomSsoSubjectProjection(
+            { resolve: (input) => deps.projection.resolve(input, operation) },
+            { subjectIdentifier, clientCode, selection },
+          );
         },
         logout(token?: string, allowApplicationToken = false) {
           const logoutApplicationToken = deps.logoutApplicationToken;

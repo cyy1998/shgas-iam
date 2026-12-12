@@ -1,8 +1,4 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
+import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
@@ -12,21 +8,12 @@ import {
   getEmploymentStatusForDate,
 } from "@backend/directory/domain/employment/employment-date";
 import { EmploymentInvalidPeriodError, EmploymentUserDisabledError } from "@backend/directory/domain/employment/errors";
-import type { Organization } from "@backend/directory/domain/organization";
-import type { User } from "@backend/directory/domain/user";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
 import { assertEmploymentMutationScope, assertEmploymentOrganizationScope } from "./organization-scope";
-import type { EmploymentRepository } from "./postgres";
-import {
-  createEmploymentOrganizationReader,
-  createEmploymentPositionReader,
-  createEmploymentRepository,
-  createEmploymentUserReader,
-} from "./postgres";
+import { bindEmploymentParticipants, type EmploymentParticipants } from "./participants";
 import { clearLockedPrimaryEmployments } from "./primary-selection";
 import {
   assertEnabledEmploymentOrganization,
@@ -50,42 +37,25 @@ interface CreateEmploymentOptions {
   auditContext?: AdminAuditContext;
 }
 
-export interface CreateEmploymentParticipants {
+type CreateEmploymentParticipants = Pick<
+  EmploymentParticipants,
+  "auditLogWriter" | "organizationReader" | "positionReader"
+> & {
   employmentStore: Pick<
-    EmploymentRepository,
+    EmploymentParticipants["employmentStore"],
     | "createEmploymentRecord"
     | "getOpenEmploymentByUserOrgPosId"
     | "getOpenPrimaryEmploymentIdsByUserId"
     | "lockEmploymentsByIds"
     | "updateEmploymentRecord"
   >;
-  organizationReader: {
-    getOrganizationByCode: (orgCode: string) => Promise<Organization | null>;
-    isOrganizationDescendantOf: (descendantOrgId: number, ancestorOrgCode: string) => Promise<boolean>;
-  };
-  positionReader: {
-    getPositionByCode: (
-      posCode: string,
-    ) => ReturnType<ReturnType<typeof createEmploymentPositionReader>["getPositionByCode"]>;
-  };
-  userReader: {
-    getUserByUsernameForAdmin: (username: string) => Promise<User | null>;
-  };
-  auditLogWriter: AuditLogWriter;
-}
+  userReader: Pick<EmploymentParticipants["userReader"], "getUserByUsernameForAdmin">;
+};
 
-export function bindCreateEmploymentParticipants(tx: SourceTx): CreateEmploymentParticipants {
-  const auditLogWriter = createAdminAuditWriter(createAuditRepository(tx.db));
-  return {
-    employmentStore: createEmploymentRepository(tx.db),
-    organizationReader: createEmploymentOrganizationReader(tx.db),
-    positionReader: createEmploymentPositionReader(tx.db),
-    userReader: createEmploymentUserReader(tx.db),
-    auditLogWriter,
-  };
-}
-
-export function createCreateEmploymentUseCase(deps: AdminSourceCommandDeps, bind = bindCreateEmploymentParticipants) {
+export function createCreateEmploymentUseCase(
+  deps: AdminSourceCommandDeps,
+  bind: (tx: SourceTx) => CreateEmploymentParticipants = bindEmploymentParticipants,
+) {
   const mutation = createAdminMutation(deps.uow);
   async function execute(input: CreateEmploymentInput, options: CreateEmploymentOptions = {}) {
     const { auditContext, authorization } = options;

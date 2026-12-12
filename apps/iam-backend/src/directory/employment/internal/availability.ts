@@ -1,22 +1,12 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
+import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
 import { createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
-import type { EmploymentLifecycleDocumentChange } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import {
-  endLockedEmployments,
-  updateLockedEmployment,
+  createEmploymentLifecycle,
+  type EmploymentLifecycleDocumentChange,
 } from "@backend/directory/assignment-resolution/employment-lifecycle";
-import type { OrganizationResponsibilityAssignmentWriteTarget } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
-import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
-import { getEmploymentDate, getEmploymentStatusForDate } from "@backend/directory/domain/employment/employment-date";
 import { EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
-import { createEmploymentAssignmentLifecycleParticipant } from "@backend/directory/organization-responsibility/parent-lifecycle";
-import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
 import type { SourceTx } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, isOpenEmploymentStatus } from "@iam/contracts-core";
 import { buildEmploymentAudit } from "./audit";
@@ -25,8 +15,7 @@ import {
   assertEmploymentOrganizationScope,
   throwMissingEmployment,
 } from "./organization-scope";
-import type { EmploymentRepository } from "./postgres";
-import { createEmploymentOrganizationReader, createEmploymentRepository } from "./postgres";
+import { bindEmploymentParticipants, type EmploymentParticipants } from "./participants";
 import {
   assertEnabledEmploymentOrganization,
   assertEnabledEmploymentPosition,
@@ -49,51 +38,17 @@ interface ChangeEmploymentAvailabilityOptions {
   authorization?: AdminEmploymentAuthorization;
 }
 
-export interface ChangeEmploymentAvailabilityParticipants {
+type ChangeEmploymentAvailabilityParticipants = Pick<EmploymentParticipants, "assignmentStore" | "auditLogWriter"> & {
   employmentStore: Pick<
-    EmploymentRepository,
+    EmploymentParticipants["employmentStore"],
     "lockEmploymentById" | "getEmploymentParents" | "getOpenEmploymentByUserOrgPosId" | "updateEmploymentRecord"
   >;
-  organizationReader: {
-    isOrganizationDescendantOf: (descendantOrgId: number, ancestorOrgCode: string) => Promise<boolean>;
-  };
-  auditLogWriter: AuditLogWriter;
-  responsibilityParentLifecycle: {
-    lockAssignmentsForEmployment: (input: {
-      employmentId: number;
-      command: "pause" | "end";
-    }) => Promise<OrganizationResponsibilityAssignmentWriteTarget[]>;
-    endOpenAssignmentsForEmployment: (input: {
-      action: "resume";
-      employmentId: number;
-      endTime: Date;
-      auditContext?: AdminAuditContext;
-      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
-    }) => Promise<boolean>;
-    pauseEnabledAssignmentsForEmployment: (input: {
-      employmentId: number;
-      auditContext?: AdminAuditContext;
-      selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
-    }) => Promise<boolean>;
-  };
-}
-
-export function bindChangeEmploymentAvailabilityParticipants(tx: SourceTx): ChangeEmploymentAvailabilityParticipants {
-  const auditLogWriter = createAdminAuditWriter(createAuditRepository(tx.db));
-  return {
-    employmentStore: createEmploymentRepository(tx.db),
-    organizationReader: createEmploymentOrganizationReader(tx.db),
-    responsibilityParentLifecycle: createEmploymentAssignmentLifecycleParticipant({
-      assignmentStore: createOrganizationResponsibilityAssignmentLifecycleStore(tx.db),
-      auditLogWriter,
-    }),
-    auditLogWriter,
-  };
-}
+  organizationReader: Pick<EmploymentParticipants["organizationReader"], "isOrganizationDescendantOf">;
+};
 
 export function createChangeEmploymentAvailabilityUseCase(
   deps: AdminSourceCommandDeps,
-  bind = bindChangeEmploymentAvailabilityParticipants,
+  bind: (tx: SourceTx) => ChangeEmploymentAvailabilityParticipants = bindEmploymentParticipants,
 ) {
   const mutation = createAdminMutation(deps.uow);
   async function execute(input: ChangeEmploymentAvailabilityInput, options: ChangeEmploymentAvailabilityOptions = {}) {
@@ -139,24 +94,12 @@ export function createChangeEmploymentAvailabilityUseCase(
         );
         return { changed: false, result: null };
       }
+      const lifecycle = createEmploymentLifecycle({ ...tx, clock: deps.clock }, { kind: "admin", auditContext });
       if (input.command === "pause") {
         if (!isOpenEmploymentStatus(employment.status)) {
           throw new EmploymentNotEditableError("当前任职状态不允许暂停");
         }
-        const selectedAssignments = await tx.responsibilityParentLifecycle.lockAssignmentsForEmployment({
-          employmentId: employment.id,
-          command: "pause",
-        });
-        const { documentChanges, ...change } = await updateLockedEmployment(tx.employmentStore, {
-          employment,
-          status: EmploymentStatus.Pause,
-          pauseSelectedAssignments: () =>
-            tx.responsibilityParentLifecycle.pauseEnabledAssignmentsForEmployment({
-              auditContext,
-              employmentId: employment.id,
-              selectedAssignments,
-            }),
-        });
+        const { change, documentChanges } = await lifecycle.pause(employment);
         await recordAvailabilityChange(change, documentChanges);
         return { changed: true, result: null };
       }
@@ -179,58 +122,8 @@ export function createChangeEmploymentAvailabilityUseCase(
 
       await assertOpenEmploymentRelationshipAvailable(tx.employmentStore, employment, employment.id);
 
-      let instant = deps.clock.nowDate();
-      let operationDate = getEmploymentDate(instant);
-      let status = getEmploymentStatusForDate(employment, operationDate);
-      const selectedAssignments =
-        status === EmploymentStatus.Disable
-          ? await tx.responsibilityParentLifecycle.lockAssignmentsForEmployment({
-              employmentId: employment.id,
-              command: "end",
-            })
-          : undefined;
-      if (selectedAssignments) {
-        instant = deps.clock.nowDate();
-        operationDate = getEmploymentDate(instant);
-        status = getEmploymentStatusForDate(employment, operationDate);
-      }
-      if (status === EmploymentStatus.Disable) {
-        if (!selectedAssignments) throw new Error("Employment resume requires a locked Assignment selection");
-        const {
-          documentChanges,
-          endedEmployments: [ended],
-        } = await endLockedEmployments(tx.employmentStore, {
-          userId: employment.userId,
-          employments: [employment],
-          operationDate,
-          endSelectedAssignments: () =>
-            tx.responsibilityParentLifecycle.endOpenAssignmentsForEmployment({
-              action: "resume",
-              auditContext,
-              employmentId: employment.id,
-              endTime: instant,
-              selectedAssignments,
-            }),
-        });
-        if (!ended) throw new Error("Locked Employment resume did not end the selected row");
-        await recordAvailabilityChange(
-          {
-            changed: true,
-            fromStatus: ended.fromStatus,
-            toStatus: ended.toStatus,
-            previousPeriod: ended.previousPeriod,
-            finalPeriod: ended.finalPeriod,
-          },
-          documentChanges,
-          instant,
-        );
-      } else {
-        const { documentChanges, ...change } = await updateLockedEmployment(tx.employmentStore, {
-          employment,
-          status,
-        });
-        await recordAvailabilityChange(change, documentChanges, instant);
-      }
+      const { change, documentChanges, observedAt } = await lifecycle.changeForDate(employment, { action: "resume" });
+      await recordAvailabilityChange(change, documentChanges, observedAt);
       return { changed: true, result: null };
     }, adminAuditTransactionOptions(auditContext));
   }

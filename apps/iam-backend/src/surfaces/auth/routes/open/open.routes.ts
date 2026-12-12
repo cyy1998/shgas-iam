@@ -1,3 +1,4 @@
+import { createRouter } from "@backend/platform/http/core/create-router";
 import { commonErrorResponses } from "@backend/platform/http/core/openapi/helpers/common-error-responses";
 import jsonContent from "@backend/platform/http/core/openapi/helpers/json-content";
 import jsonContentRequired from "@backend/platform/http/core/openapi/helpers/json-content-required";
@@ -17,7 +18,17 @@ import {
 import { PublicClientStatusDtoSchema } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { retryAfter, smsSendErrors } from "../sms-send.openapi";
-import { MaskedMobileSchema } from "./open.schema";
+import type { OpenHandlers } from "./open.handlers";
+import type { OpenBindings } from "./open.type";
+
+const MaskedMobileSchema = z
+  .object({
+    mobile: z.string().nullable().openapi({
+      example: "138****1234",
+      description: "脱敏手机号，仅用于展示",
+    }),
+  })
+  .openapi("MaskedMobile");
 
 const routePrefix = "";
 const tags = ["Authentication"];
@@ -219,3 +230,14 @@ export const capRedeem = createRoute({
     ),
   },
 });
+
+export function createOpenRoute(handlers: OpenHandlers) {
+  return createRouter<OpenBindings>()
+    .openapi(capabilities, handlers.capabilities)
+    .openapi(clientStatus, handlers.clientStatus)
+    .openapi(capChallenge, handlers.capChallenge)
+    .openapi(capRedeem, handlers.capRedeem)
+    .openapi(maskedMobile, handlers.maskedMobile)
+    .openapi(codeSend, handlers.codeSend)
+    .openapi(passwordReset, handlers.passwordReset);
+}

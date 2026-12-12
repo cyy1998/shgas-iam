@@ -1,6 +1,6 @@
 import type { PublicSmsUsage } from "@iam/contracts-auth";
 import type { SystemConfigValueMap } from "@iam/contracts-directory";
-import type { AuditRequestContext } from "@iam/contracts-directory/audit";
+import type { HumanVerificationAction } from "./human-verification-action";
 
 export type HumanVerificationContext = {
   subject?: string;
@@ -12,16 +12,10 @@ export type HumanVerificationContext = {
   traceId?: string | null;
 };
 
-export function createHumanVerificationContext(
-  requestContext: Pick<AuditRequestContext, "ip" | "requestId" | "traceId"> | null | undefined,
-  subject?: string,
-): HumanVerificationContext {
-  return {
-    subject,
-    ip: requestContext?.ip ?? undefined,
-    requestId: requestContext?.requestId ?? null,
-    traceId: requestContext?.traceId ?? null,
-  };
-}
+export type LoginRiskAction =
+  | HumanVerificationAction.PasswordLogin
+  | HumanVerificationAction.MobileLogin
+  | HumanVerificationAction.WechatBindingPassword
+  | HumanVerificationAction.WechatBindingSmsVerify;
 
 export type HumanVerificationConfig = SystemConfigValueMap["human_verification"];

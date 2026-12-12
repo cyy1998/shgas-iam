@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
-import { createSubjectAccessOperations, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { mapRetryableUnavailableError } from "@backend/platform/http/http";
+import {
+  createSubjectAccessOperations,
+  SubjectAccessDisabledError,
+  SubjectAccessUnavailableError,
+} from "@backend/identity/subject-access";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
@@ -11,87 +14,84 @@ import pino from "pino";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
 
-function fixture() {
+function fixture(accessError?: Error) {
   const mismatch = new AuthzUnauthorizedError("Client or purpose mismatch");
-  let blocked = false;
   const operations = createSubjectAccessOperations({
     store: {
       async read() {
-        if (blocked) throw new SubjectAccessUnavailableError();
+        if (accessError) throw accessError;
         return { kind: "present", enabled: true, accessVersion: 1 };
       },
     },
   });
-  type DeliverSubject = () => Promise<string>;
   const app = new Hono<PublicBindings>();
-  const capabilities = new WeakMap<object, DeliverSubject>();
   app.onError(createErrorHandler(pino({ level: "silent" })));
   app.use(
-    createPublicAuthenticationHandler<DeliverSubject>({
-      runWithAuthentication: (token, clientCode, deliver) =>
+    createPublicAuthenticationHandler({
+      authenticate: (token, clientCode) =>
         operations.run(async (operation) => {
           if (token === "wrong-purpose") throw mismatch;
           if (token !== (clientCode === "iam" ? "root" : "local") && token !== "raw header token") {
             throw new AuthzUnauthorizedError("未登录");
           }
           await operation.acquireForLogin(subjectIdentifier);
-          // PostgreSQL access becomes unavailable after authentication and before projection.
-          blocked = true;
-          return await deliver({
-            authenticationContext: { subjectIdentifier, authenticatedClientCode: clientCode },
-            subjectDeliveryCapability: async () => {
-              await operation.acquireForLogin(subjectIdentifier);
-              return subjectIdentifier;
-            },
-          });
+          return { subjectIdentifier, authenticatedClientCode: clientCode };
         }),
-      async runWithCapability(context, capability, next) {
-        capabilities.set(context, capability);
-        try {
-          await next();
-        } finally {
-          capabilities.delete(context);
-        }
-      },
       shouldPreserveSessionCookie: (error) => error === mismatch,
-      mapRetryableError: mapRetryableUnavailableError,
       retryAfterSeconds: 7,
     }),
   );
-  app.get("/", async (c) => {
-    const project = capabilities.get(c);
-    if (!project) throw new Error("Delivery capability is unavailable");
-    return c.json({ ...c.var, projected: await project() });
+  app.get("/", (c) => c.json(c.var));
+  app.get("/denied", () => {
+    throw new AuthzUnauthorizedError("下游拒绝请求");
   });
   return app;
 }
 
 test.each(["iam", "gateway"])(
-  "uses the %s session cookie before Authorization and projects with the same permission",
+  "uses the %s session cookie before Authorization and sets the authenticated subject",
   async (client) => {
-    const app = fixture();
-    const headers = {
-      Client: client,
-      Cookie: "global_session=root; local_gateway_session=local",
-      Authorization: "stale-header",
-    };
-    const response = await app.request("/", { headers });
-    const body = await response.json();
-    expect(response.status).toBe(200);
-    expect(body).toEqual({
-      subjectIdentifier,
-      authenticatedClientCode: client,
-      projected: subjectIdentifier,
+    const response = await fixture().request("/", {
+      headers: {
+        Client: client,
+        Cookie: "global_session=root; local_gateway_session=local",
+        Authorization: "stale-header",
+      },
     });
-
-    const nextResponse = await app.request("/", { headers });
-    const nextBody = await nextResponse.json();
-    expect(nextResponse.status).toBe(503);
-    expect(nextBody).toMatchObject({ code: CommonErrorCode.SubjectAccessUnavailable });
-    expect(nextResponse.headers.get("Retry-After")).toBe("7");
-    expect(nextResponse.headers.getSetCookie()).toEqual([]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ subjectIdentifier, authenticatedClientCode: client });
   },
 );
+
+test("preserves the session cookie when Subject Access is unavailable", async () => {
+  const response = await fixture(new SubjectAccessUnavailableError()).request("/", {
+    headers: { Client: "iam", Cookie: "global_session=root" },
+  });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ code: CommonErrorCode.SubjectAccessUnavailable });
+  expect(response.headers.get("Retry-After")).toBe("7");
+  expect(response.headers.getSetCookie()).toEqual([]);
+});
+
+test("clears the source cookie when Subject Access is disabled", async () => {
+  const response = await fixture(new SubjectAccessDisabledError()).request("/", {
+    headers: { Client: "iam", Cookie: "global_session=root; local_gateway_session=local" },
+  });
+  expect(response.status).toBe(401);
+  expect(await response.json()).toMatchObject({ code: CommonErrorCode.SessionInvalid });
+  expect(response.headers.getSetCookie()).toEqual([
+    "global_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax",
+  ]);
+});
+
+test("keeps the authenticated cookie when the downstream handler rejects the request", async () => {
+  const response = await fixture().request("/denied", {
+    headers: { Client: "iam", Cookie: "global_session=root" },
+  });
+  expect(response.status).toBe(401);
+  expect(await response.json()).toMatchObject({ code: CommonErrorCode.Unauthorized, message: "下游拒绝请求" });
+  expect(response.headers.getSetCookie()).toEqual([]);
+});
 
 test("uses the raw Authorization header when the requested Client has no session cookie", async () => {
   const response = await fixture().request("/", {

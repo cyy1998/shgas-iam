@@ -23,22 +23,15 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_DEFINITION,
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
 } from "@backend/platform/http/http/custom-sso-delivery.openapi";
-import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
-import type { PublicBindings } from "@backend/platform/http/types/lib";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import type {
-  CustomSsoAuthorizationOptions,
-  CustomSsoOperationsOptions,
-  CustomSsoSubjectDeliveryCapability,
-} from "@backend/protocols/custom-sso/sso";
+import type { CustomSsoAuthorizationOptions, CustomSsoOperationsOptions } from "@backend/protocols/custom-sso/sso";
 import {
   createCustomSsoAuthorization,
   createCustomSsoOperations,
   createRootSessionService,
   createSsoRedirectUrlValidator,
-  shouldPreserveCustomSsoSessionCookie,
 } from "@backend/protocols/custom-sso/sso";
 import type { OidcAuthorizationOptions, OidcHintVerificationPort, OidcTokenOptions } from "@backend/protocols/oidc/sso";
 import {
@@ -52,11 +45,7 @@ import {
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { documentOidcRoutes } from "@backend/surfaces/sso/routes/oidc/oidc.openapi";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
-import { createCustomSsoSubjectDeliveryRequestScope } from "@backend/surfaces/sso/routes/sso/custom-sso-subject-delivery-request-scope";
-import {
-  createLocalSessionAuthzHandler,
-  createSubjectDeliveryHandler,
-} from "@backend/surfaces/sso/routes/sso/delivery.handlers";
+import { createDeliveryHandlers } from "@backend/surfaces/sso/routes/sso/delivery.handlers";
 import {
   createLogoutHandler,
   createSsoEndpointsHandler,
@@ -357,7 +346,6 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     projection,
   });
   const router = createRouter();
-  const deliveryRouter = createRouter<PublicBindings>();
   router.openAPIRegistry.registerComponent(
     "securitySchemes",
     CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
@@ -439,40 +427,19 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
         "Custom SSO refresh failure effect",
       ),
   });
-  deliveryRouter.openapi(
-    routes.authz,
-    createLocalSessionAuthzHandler({
-      cookieSecure,
-      retryAfterSeconds,
-      authorizeLocalSession: (token, client) =>
-        operations.run((operation) => customAccess.forOperation(operation).authorizeLocalSession(token, client)),
-    }),
-  );
-  const delivery = createCustomSsoSubjectDeliveryRequestScope();
-  deliveryRouter.use(
-    routes.userInfo.path,
-    sensitiveNoStore,
-    createPublicAuthenticationHandler<CustomSsoSubjectDeliveryCapability>({
-      shouldPreserveSessionCookie: shouldPreserveCustomSsoSessionCookie,
-      runWithAuthentication: (token, clientCode, deliver) =>
-        operations.run(async (operation) => {
-          const session = clientCode === "iam" ? roots : customAccess;
-          const resolved = await session.forOperation(operation).resolvePublicAuthentication(token, clientCode);
-          await deliver(resolved);
-        }),
-      runWithCapability: delivery.runWithCapability,
-      cookieSecure,
-      retryAfterSeconds,
-    }),
-  );
-  deliveryRouter.openapi(
-    routes.userInfo,
-    createSubjectDeliveryHandler({
-      resolveUserInfoForRequest: delivery.resolveUserInfoForRequest,
-      retryAfterSeconds,
-    }),
-  );
-  router.route("/", deliveryRouter);
+  const delivery = createDeliveryHandlers({
+    cookieSecure,
+    retryAfterSeconds,
+    authorizeLocalSession: (token, clientCode) =>
+      operations.run((operation) => customAccess.forOperation(operation).authorizeLocalSession(token, clientCode)),
+    resolveUserInfo: (token, clientCode) =>
+      operations.run((operation) => {
+        const session = clientCode === "iam" ? roots : customAccess;
+        return session.forOperation(operation).resolveUserInfo(token, clientCode);
+      }),
+  });
+  router.openapi(routes.authz, delivery.authz);
+  router.openapi(routes.userInfo, delivery.userInfo);
   return { router, customSso, customAccess, roots };
 }
 

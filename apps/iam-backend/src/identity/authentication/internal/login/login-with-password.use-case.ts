@@ -1,13 +1,10 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { AuditLogWriter } from "@backend/platform/db/audit";
+import { type HumanVerification, HumanVerificationAction } from "../../human-verification";
 import type { LoginPrincipalSessions } from "../../login";
 import { buildPasswordLoginFailureAudit, buildPasswordLoginSuccessAudit } from "../auth.audit";
-import type { CapService } from "../human-verification/cap.service";
-import type { HumanRiskService } from "../human-verification/human-risk.service";
 import { isHumanVerificationRequiredError } from "../human-verification/human-verification.error";
-import { createHumanVerificationContext } from "../human-verification/human-verification.type";
-import { HumanVerificationAction } from "../human-verification/human-verification-action";
 import { LoginFailedError } from "./login.error";
 import { runLoginProtectionOperation } from "./login-protection.helper";
 import type {
@@ -21,8 +18,7 @@ import { toSessionOrigin } from "./session-origin";
 
 export interface LoginWithPasswordDeps {
   auditLogWriter: AuditLogWriter;
-  humanRisk: Pick<HumanRiskService, "recordLoginFailure">;
-  humanVerification: Pick<CapService, "ensureActionAllowed">;
+  humanVerification: Pick<HumanVerification, "beginLoginAttempt">;
   loginRestriction: AuthenticationLoginRestriction;
   principalSessions: LoginPrincipalSessions;
   verifyUserPassword: (user: { password: string | null }, password: string) => Promise<boolean>;
@@ -36,9 +32,12 @@ export interface LoginWithPasswordDeps {
 export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
   async function execute(input: LoginWithPasswordInput, options: LoginWithPasswordOptions = {}) {
     const requestContext = options.requestContext;
-    const context = createHumanVerificationContext(requestContext, input.username);
-    if (input.imageCaptchaProof) context.imageCaptchaProof = input.imageCaptchaProof;
-    await deps.humanVerification.ensureActionAllowed(HumanVerificationAction.PasswordLogin, input.capToken, context);
+    const humanAttempt = await deps.humanVerification.beginLoginAttempt(
+      HumanVerificationAction.PasswordLogin,
+      input.username,
+      input,
+      { requestContext },
+    );
 
     let activeUser = null;
     try {
@@ -48,7 +47,7 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
       }
     } catch (error) {
       if (!isHumanVerificationRequiredError(error)) {
-        await deps.humanRisk.recordLoginFailure(HumanVerificationAction.PasswordLogin, context);
+        await humanAttempt.recordFailure();
         await deps.auditLogWriter.recordAuditLog({
           ...requestContext,
           ...buildPasswordLoginFailureAudit(input.username, "user_lookup_failed"),
@@ -82,7 +81,7 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
     }
     const isMatch = await deps.verifyUserPassword(passwordRecord, input.password);
     if (!isMatch) {
-      await deps.humanRisk.recordLoginFailure(HumanVerificationAction.PasswordLogin, context);
+      await humanAttempt.recordFailure();
       const failureResult: AuthenticationLoginFailureStatus = await runLoginProtection(() =>
         deps.loginRestriction.recordFailure({
           userId: activeUser.id,

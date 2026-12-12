@@ -431,10 +431,10 @@ export function createAdminDirectoryCommandDependencies(
 
 export function createAdminApiCommands(
   options: Parameters<typeof createAdminEmploymentCommands>[0],
-  bindResignation?: Parameters<typeof createAdminEmploymentCommands>[1],
+  bindEmployment?: Parameters<typeof createAdminEmploymentCommands>[1],
 ) {
   return {
-    employment: createAdminEmploymentCommands(options, bindResignation),
+    employment: createAdminEmploymentCommands(options, bindEmployment),
     organizationResponsibility: createOrganizationResponsibilityAdminCommands(options.source),
   };
 }

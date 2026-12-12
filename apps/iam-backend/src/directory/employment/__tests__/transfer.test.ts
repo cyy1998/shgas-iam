@@ -92,9 +92,9 @@ test.each([
         },
         positionReader: { getPositionByCode: async () => targetPos },
         userReader: { getUserByIdForAdmin: async () => user },
-        responsibilityParentLifecycle: {
-          lockAssignmentsForEmployment: unexpectedTestCall,
-          endOpenAssignmentsForEmployment: unexpectedTestCall,
+        assignmentStore: {
+          lockAssignmentsForEmployments: unexpectedTestCall,
+          updateLockedAssignmentLifecycle: unexpectedTestCall,
         },
         auditLogWriter: { recordAuditLog: unexpectedTestCall },
       }),

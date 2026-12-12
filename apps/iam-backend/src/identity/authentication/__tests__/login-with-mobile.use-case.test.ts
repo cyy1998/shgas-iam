@@ -33,8 +33,8 @@ function createFixture(
   } = {},
 ) {
   const auditLogs: Parameters<LoginWithMobileDeps["auditLogWriter"]["recordAuditLog"]>[0][] = [];
-  const recordLoginFailure = mock<LoginWithMobileDeps["humanRisk"]["recordLoginFailure"]>(async () => {});
-  const ensureActionAllowed = mock(async () => undefined);
+  const recordLoginFailure = mock(async () => {});
+  const beginLoginAttempt = mock(async () => ({ recordFailure: recordLoginFailure }));
   const consume = mock<LoginWithMobileDeps["smsChallenge"]["consume"]>(async () =>
     overrides.codeValid ? "verified" : "invalid",
   );
@@ -51,8 +51,7 @@ function createFixture(
   });
   const deps: LoginWithMobileDeps = {
     auditLogWriter: { recordAuditLog },
-    humanRisk: { recordLoginFailure },
-    humanVerification: { ensureActionAllowed },
+    humanVerification: { beginLoginAttempt },
     loginRestriction: {
       clearLoginState,
       getRestriction,
@@ -79,7 +78,7 @@ function createFixture(
     createPrincipalSession,
     deps,
     useCase: createLoginWithMobileUseCase(deps),
-    ensureActionAllowed,
+    beginLoginAttempt,
     getRestriction,
     recordLoginFailure,
     recordAuditLog,
@@ -93,17 +92,13 @@ test("invalid code delegates one atomic failure transition with the mobile trigg
   const failure = await captureRejection(fixture.useCase.execute({ ...credentials, code: "000000" }));
   expect(failure).toMatchObject({ message: "验证码错误" });
 
-  expect(fixture.recordLoginFailure.mock.calls).toEqual([
-    [
-      HumanVerificationAction.MobileLogin,
-      {
-        subject: userDetail.mobile,
-        ip: undefined,
-        requestId: null,
-        traceId: null,
-      },
-    ],
-  ]);
+  expect(fixture.beginLoginAttempt).toHaveBeenCalledWith(
+    HumanVerificationAction.MobileLogin,
+    userDetail.mobile,
+    expect.any(Object),
+    { requestContext: undefined },
+  );
+  expect(fixture.recordLoginFailure).toHaveBeenCalledTimes(1);
   expect(fixture.recordFailure).toHaveBeenCalledWith({
     triggerMethod: "mobile",
     userId: userDetail.id,
@@ -219,7 +214,7 @@ test("successful code does not create a session when shared state cannot be clea
 
 test("stops before lookup when human verification is required", async () => {
   const fixture = createFixture();
-  fixture.ensureActionAllowed.mockRejectedValue(
+  fixture.beginLoginAttempt.mockRejectedValue(
     new CustomError("需要人机校验", {
       code: AuthErrorCode.HumanVerificationRequired,
     }),

@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
-import { createImageCaptchaService } from "@backend/identity/authentication/human-verification";
+import { createHumanVerification } from "@backend/identity/authentication/human-verification";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
@@ -16,9 +16,10 @@ import {
 } from "@backend/identity/subject-access";
 import { auditLogs, userDocumentOutboxEntries, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedClient } from "@backend/platform/db/testing/seed";
+import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
+import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import {
   createCustomSsoAuthorization,
@@ -86,6 +87,7 @@ async function fixture(
   config?: {
     humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
     smsChallenge?: Partial<SystemConfigValueMap["sms_challenge"]>;
+    smsProviderResultCode?: string;
   },
 ) {
   const pg = getDatabase();
@@ -103,7 +105,7 @@ async function fixture(
       sms: Object.assign(
         async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
           sms.push(JSON.parse(String(init?.body)));
-          return Response.json({ resultCode: "0000", resultInfo: "ok", result: "" });
+          return Response.json({ resultCode: config?.smsProviderResultCode ?? "0000", resultInfo: "ok", result: "" });
         },
         { preconnect: fetch.preconnect },
       ),
@@ -713,6 +715,19 @@ test("the running SMS endpoint uses updated cooldown, source limit and verificat
   await invalidSmsLogin(await submit(code));
 });
 
+const imageAnswer = "AC9TV3";
+
+function createKnownImageFixture(f: Awaited<ReturnType<typeof fixture>>) {
+  return createHumanVerification({
+    redis: f.redis,
+    clock: { now: Date.now },
+    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
+    logger,
+    cap: f.env.cap,
+    imageCaptcha: { ...f.env.imageCaptcha, render: () => ({ answer: imageAnswer, imageBase64: "test-image" }) },
+  });
+}
+
 test("the running Auth API applies Cap and image CAPTCHA switches and challenge parameters", async () => {
   const f = await fixture();
   const configuration = createSystemConfigCacheInvalidation({ redis: f.redis });
@@ -731,16 +746,9 @@ test("the running Auth API applies Cap and image CAPTCHA switches and challenge 
   expect(required.status).toBe(400);
   const ticket = required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
   if (ticket === null) throw new Error("Expected an image CAPTCHA ticket");
-  const answer = "AC9TV3";
-  const images = createImageCaptchaService({
-    redis: f.redis,
-    clock: { now: Date.now },
-    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
-    secret: f.env.cap.secret,
-    render: () => ({ answer, imageBase64: "test-image" }),
-  });
-  const { challengeId } = await images.createChallenge(ticket);
-  const solved = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer });
+  const images = createKnownImageFixture(f);
+  const { challengeId } = await images.createImageChallenge(ticket);
+  const solved = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: imageAnswer });
   expect(solved.status).toBe(200);
   const {
     data: { proof },
@@ -749,7 +757,7 @@ test("the running Auth API applies Cap and image CAPTCHA switches and challenge 
   const pending = await f.sendLoginCode();
   const pendingTicket = pending.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
   if (pendingTicket === null) throw new Error("Expected a second image CAPTCHA ticket");
-  const pendingImage = await images.createChallenge(pendingTicket);
+  const pendingImage = await images.createImageChallenge(pendingTicket);
 
   await setSystemConfigSection(f.pg.db, "human_verification", { capEnabled: true, imageCaptchaEnabled: false });
   await configuration.invalidateSection("human_verification");
@@ -762,7 +770,7 @@ test("the running Auth API applies Cap and image CAPTCHA switches and challenge 
   const lateAnswer = await f.post("/auth/captcha/image/answer", {
     ticket: pendingTicket,
     challengeId: pendingImage.challengeId,
-    answer,
+    answer: imageAnswer,
   });
   expect(lateAnswer.status).toBe(400);
   expect(await lateAnswer.json()).toMatchObject({ code: AuthErrorCode.ImageCaptchaTicketExpired });
@@ -787,6 +795,53 @@ test("canonical recovery and CAP endpoints use the configured security and publi
   const challenge = await f.post("/auth/captcha/cap/iam-sso/challenge", {});
   expect(challenge.status).toBe(200);
   expect(await challenge.json()).toMatchObject({ token: expect.any(String), challenge: expect.any(Object) });
+});
+
+test("masked-mobile lookup counts distinct usernames per IP and accepts a target-bound proof", async () => {
+  const f = await fixture({}, undefined, logger, { humanVerification: { capEnabled: true, lookupThreshold: 2 } });
+  const dottedUsername = "name.with.dot";
+  await seedAuthUser(f.pg.db, f.redis, { username: dottedUsername, mobile: "13900001234" });
+  const lookup = (name: string, headers: Record<string, string> = {}) =>
+    f.auth.app.request(`/auth/recovery/users/${name}/masked-mobile`, {
+      headers: { "X-Forwarded-For": "192.0.2.10", ...headers },
+    });
+
+  expect(await (await lookup("absent")).json()).toMatchObject({ data: { mobile: null } });
+  expect(await (await lookup("absent")).json()).toMatchObject({ data: { mobile: null } });
+  const dotted = await lookup("name%252Ewith%252Edot");
+  expect(await dotted.json()).toMatchObject({ data: { mobile: "139****1234" } });
+
+  const limited = await lookup(username);
+  expect(limited.status).toBe(400);
+  expect(await limited.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
+  const ticket = limited.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
+  if (!ticket) throw new Error("Expected masked-mobile image fallback");
+  expect(limited.headers.get("Cache-Control")).toBe("no-store");
+  expect(limited.headers.get("Pragma")).toBe("no-cache");
+  expect(limited.headers.get("Referrer-Policy")).toBe("no-referrer");
+
+  const images = createKnownImageFixture(f);
+  const { challengeId } = await images.createImageChallenge(ticket);
+  const reply = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: imageAnswer });
+  const { data } = await reply.json();
+  expect(data.result).toBe("verified");
+  const proof = { [IMAGE_CAPTCHA_PROOF_HEADER]: data.proof };
+  const wrongTarget = await lookup("absent", proof);
+  expect(await wrongTarget.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
+  expect(await (await lookup(username, proof)).json()).toMatchObject({ data: { mobile: "177****2865" } });
+  const reused = await lookup(username, proof);
+  expect(await reused.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
+});
+
+test("masked-mobile lookup preserves a missing profile error for an existing account", async () => {
+  const f = await fixture();
+  const unpublished = await seedUser(f.pg.db, { username: "unpublished", mobile: "13900001235" });
+  const existing = await f.auth.app.request(`/auth/recovery/users/${unpublished.username}/masked-mobile`);
+  expect(existing.status).toBe(404);
+  expect(await existing.json()).toMatchObject({ code: DirectoryErrorCode.UserNotFound });
+  const absent = await f.auth.app.request("/auth/recovery/users/absent/masked-mobile");
+  expect(absent.status).toBe(200);
+  expect(await absent.json()).toMatchObject({ data: { mobile: null } });
 });
 
 test("public Client status looks up dot, double dot and literal percent codes independently", async () => {
@@ -1025,6 +1080,65 @@ test("public SMS sends mask shared phone cooldown and quota", async () => {
   expect(await f.redis.zcard("sms-challenge-quota:13800000000")).toBe(0);
 });
 
+test("public SMS spends an image proof before delivering and auditing a login code", async () => {
+  const f = await fixture({}, undefined, logger, { humanVerification: { capEnabled: true } });
+  const request = { usage: "login", phoneNumber: mobile };
+  const required = await f.post("/auth/sms/send", request);
+  expect(required.status).toBe(400);
+  expect(f.sms).toHaveLength(0);
+  const ticket = required.headers.get(IMAGE_CAPTCHA_TICKET_HEADER);
+  if (!ticket) throw new Error("Expected SMS image fallback");
+
+  const { challengeId } = await createKnownImageFixture(f).createImageChallenge(ticket);
+  const answer = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: imageAnswer });
+  const { data } = await answer.json();
+  expect(data.result).toBe("verified");
+  const headers = { [IMAGE_CAPTCHA_PROOF_HEADER]: data.proof, "X-Request-Id": "sms-with-proof" };
+  const accepted = await f.post("/auth/sms/send", request, headers);
+  expect(accepted.status).toBe(200);
+  expect(f.sms).toEqual([expect.objectContaining({ mobile })]);
+
+  const replay = await f.post("/auth/sms/send", request, headers);
+  expect(await replay.json()).toMatchObject({ code: AuthErrorCode.HumanVerificationRequired });
+  expect(f.sms).toHaveLength(1);
+  const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.sms_code.send"));
+  expect(audits).toMatchObject([
+    {
+      outcome: "success",
+      requestId: "sms-with-proof",
+      targetCode: "177****2865",
+      details: { usage: "login", phoneNumber: "177****2865" },
+    },
+  ]);
+});
+
+test.each(["login", "password_reset"] as const)("public %s SMS hides a provider failure", async (usage) => {
+  const fixtureLogger = pino({ enabled: false });
+  const warn = spyOn(fixtureLogger, "warn");
+  const f = await fixture({}, undefined, fixtureLogger, {
+    smsChallenge: { cooldownSeconds: 37 },
+    smsProviderResultCode: "ERROR",
+  });
+  const send = (target: { phoneNumber: string; username: string }) => f.post("/auth/sms/send", { usage, ...target });
+  const failed = await send({ phoneNumber: mobile, username });
+  const absent = await send({ phoneNumber: "13800000000", username: "absent" });
+  for (const response of [failed, absent]) {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Retry-After")).toBeNull();
+    expect(await response.json()).toEqual({ code: 200, message: "success", data: { retryAfterSeconds: 37 } });
+  }
+  expect(f.sms).toHaveLength(1);
+  expect(warn).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: SystemLogEvent.PublicSmsDeliveryUnconfirmed,
+      usage,
+      code: AuthErrorCode.SmsSendFailed,
+    }),
+    "public SMS delivery unconfirmed",
+  );
+  expect(await f.pg.db.select().from(auditLogs)).toEqual([]);
+});
+
 test.each([false, true])("bounds login sends per source with trusted proxy enabled: %s", async (trustedProxy) => {
   const f = await fixture(trustedProxy ? { IAM_AUTH_API_TRUSTED_PROXY_CIDRS: "127.0.0.1/32" } : {});
   const server = Bun.serve({
@@ -1122,15 +1236,9 @@ test("password reset requires a one-use human-verification proof for the recover
   if (!ticket) throw new Error("Expected password reset image fallback");
   expect(required.headers.get("Cache-Control")).toBe("no-store");
 
-  const images = createImageCaptchaService({
-    redis: f.redis,
-    clock: { now: Date.now },
-    readConfig: async () => SYSTEM_CONFIG_DEFAULTS.human_verification,
-    secret,
-    render: () => ({ answer: "AC9TV3", imageBase64: "test-image" }),
-  });
-  const { challengeId } = await images.createChallenge(ticket);
-  const answered = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: "AC9TV3" });
+  const images = createKnownImageFixture(f);
+  const { challengeId } = await images.createImageChallenge(ticket);
+  const answered = await f.post("/auth/captcha/image/answer", { ticket, challengeId, answer: imageAnswer });
   expect(answered.status).toBe(200);
   const { data } = await answered.json();
   expect(data.result).toBe("verified");
@@ -1240,6 +1348,14 @@ test("recovery send accepts repeated requests uniformly for bound, unknown and u
     }
   }
   expect(f.sms).toEqual([expect.objectContaining({ mobile, message: expect.stringContaining("找回密码") })]);
+  const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.sms_code.send"));
+  expect(audits).toMatchObject([
+    {
+      outcome: "success",
+      targetCode: "177****2865",
+      details: { usage: "password_reset", username, phoneNumber: "177****2865" },
+    },
+  ]);
 });
 
 test.each([

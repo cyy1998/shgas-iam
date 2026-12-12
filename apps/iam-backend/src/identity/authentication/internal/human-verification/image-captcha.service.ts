@@ -215,5 +215,3 @@ export function createImageCaptchaService(deps: ImageCaptchaDeps) {
 
   return { issueTicket, createChallenge, verifyAnswer, verifyProof };
 }
-
-export type ImageCaptchaService = ReturnType<typeof createImageCaptchaService>;

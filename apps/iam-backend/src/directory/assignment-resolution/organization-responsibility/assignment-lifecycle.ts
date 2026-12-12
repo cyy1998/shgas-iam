@@ -48,33 +48,48 @@ export function buildResponsibilityAssignmentCascadeAuditDetails(
   };
 }
 
-export interface LockedAssignmentEndStorePort {
+export interface LockedAssignmentLifecycleStore {
   updateLockedAssignmentLifecycle: (input: {
     assignment: OrganizationResponsibilityAssignmentWriteTarget;
-    status: OrganizationResponsibilityAssignmentStatus.Disable;
-    endTime: Date;
+    status: OrganizationResponsibilityAssignmentStatus.Disable | OrganizationResponsibilityAssignmentStatus.Pause;
+    endTime: Date | null;
   }) => Promise<OrganizationResponsibilityAssignmentLifecycleChange>;
 }
 
 /** End only the locked Assignments that are still Open and return the changes for caller-owned audit. */
 export async function endLockedResponsibilityAssignments(
-  store: LockedAssignmentEndStorePort,
+  store: LockedAssignmentLifecycleStore,
   input: {
     selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
     endTime: Date;
-    employmentId?: number;
   },
 ): Promise<OrganizationResponsibilityAssignmentLifecycleChange[]> {
   const changes: OrganizationResponsibilityAssignmentLifecycleChange[] = [];
   for (const assignment of input.selectedAssignments) {
-    if (input.employmentId !== undefined && assignment.employmentId !== input.employmentId)
-      throw new Error("Locked Assignment does not belong to the selected Employment");
     if (!isOpenOrganizationResponsibilityAssignmentStatus(assignment.status)) continue;
     changes.push(
       await store.updateLockedAssignmentLifecycle({
         assignment,
         status: OrganizationResponsibilityAssignmentStatus.Disable,
         endTime: input.endTime,
+      }),
+    );
+  }
+  return changes;
+}
+
+export async function pauseLockedResponsibilityAssignments(
+  store: LockedAssignmentLifecycleStore,
+  selectedAssignments: readonly OrganizationResponsibilityAssignmentWriteTarget[],
+): Promise<OrganizationResponsibilityAssignmentLifecycleChange[]> {
+  const changes: OrganizationResponsibilityAssignmentLifecycleChange[] = [];
+  for (const assignment of selectedAssignments) {
+    if (assignment.status !== OrganizationResponsibilityAssignmentStatus.Enable) continue;
+    changes.push(
+      await store.updateLockedAssignmentLifecycle({
+        assignment,
+        status: OrganizationResponsibilityAssignmentStatus.Pause,
+        endTime: assignment.endTime,
       }),
     );
   }
