@@ -7,7 +7,7 @@ import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { sql } from "drizzle-orm";
 
 interface ClientDelegationResolutionQuery {
-  usernames: string[];
+  usernames: readonly string[];
   orgCode: string;
   clientId: number;
   observedAt: Date;
@@ -43,7 +43,7 @@ type ClientDelegationResolutionIntegrityViolation =
     };
 
 interface ClientDelegationResolutionObservation {
-  results: ClientDelegationResolutionResult[];
+  results: readonly ClientDelegationResolutionResult[];
   missingInputs: ClientDelegationResolutionMissingInputs;
   integrityViolations: ClientDelegationResolutionIntegrityViolation[];
 }
@@ -66,6 +66,17 @@ type ClientDelegationResolutionFailureDiagnostic =
     };
 
 export class ClientDelegationResolutionUnavailableError extends CustomError {
+  constructor(
+    diagnostic: ClientDelegationResolutionFailureDiagnostic & {
+      failureCategory: "integrity-violation" | "handler-timeout";
+    },
+  );
+  constructor(
+    diagnostic: ClientDelegationResolutionFailureDiagnostic & {
+      failureCategory: "persistence-failure" | "statement-timeout";
+    },
+    cause: unknown,
+  );
   constructor(
     readonly diagnostic: ClientDelegationResolutionFailureDiagnostic,
     cause?: unknown,
@@ -262,7 +273,7 @@ export function createResolveClientDelegationsUseCase(deps: ResolveClientDelegat
         violations: observation.integrityViolations,
       });
     }
-    return observation.results;
+    return [...observation.results];
   }
 
   return { execute };

@@ -1,143 +1,49 @@
 ---
 name: verify-iam
-description: "Drive and prove real user-facing behavior of the IAM system (SSO Portal /portal/*, Admin Console /iam-admin/*, OIDC/Custom SSO/Internal/Delegation APIs, APISIX gateway, and Worker publication) inside an isolated ephemeral container stack. Use whenever you need live proof for a bug fix, feature change, protocol/cookie flow, or UI/Worker behavior in this repo."
+description: 仅在用户显式调用 $verify-iam 时，用隔离的 IAM 容器和真实浏览器验收登录、会话或目录变更。
 ---
 
-# Verify IAM
+# IAM 端到端验收
 
-This skill drives an isolated, full-stack IAM instance behind APISIX (PostgreSQL, Redis, etcd, APISIX, `e2e-stubs`, Worker, `auth-api`, `sso-api`, `integration-api`, `admin-api`, `gateway-api`, `admin`, `sso`, plus `auth-api-internal` and `sso-api-internal` for dual-entry isolation).
+从仓库根目录运行，先确认 Docker 和 Playwright Chromium 可用。只操作本次 `launch` 创建的 `iam-e2e-<uuid>`，不要操作 `shgas-iam-*` 或 `iam-test-infra`。
+改动代码后重新 `launch`，默认会构建镜像。只有用当前代码执行过 `pnpm verify:iam build-images` 才能用 `--skip-build`。
 
-- **Primary surface:** Web UI behind APISIX dual-entry hostnames — **SSO Portal** (`/portal/login`, `/portal/reset-password`, `/portal/userInfo`) and **Admin Console** (`/iam-admin/users`, `/iam-admin/organizations`, `/iam-admin/clients`, `/iam-admin/roles`, `/iam-admin/delegations`, `/iam-admin/sessions`, `/iam-admin/audit-logs`), accessed via `external.iam.localhost:<httpPort>` and `internal.iam.localhost:<httpPort>`.
-- **Secondary surfaces:** Protocol & M2M HTTP APIs (`/sso/*`, `/oidc/*`, `/api/iam/auth/*`, `/api/iam/sso/*`, `/api/iam/internal/*`, `/api/iam/delegations/*`, `/api/iam/rpc/*`), Gateway publishing API (`apps/gateway`), async Worker (`UserDocument` / `OrganizationDocument` publication), and Ops CLI (`dist/ops/index.js`).
-- **Isolation guarantee:** Every launch creates a unique Docker Compose project `iam-e2e-<uuid>` on newly allocated loopback ports (`127.0.0.1`). **Never** drive the developer's local `shgas-iam-*` stack (ports `30011`–`30018`, `5432`, `6390`) or `iam-test-infra` (`55432`, `56379`, `59180`). Two `verify-iam` instances can run side by side only if host CPU/RAM permits, but prefer serial runs on one host.
+## 短信登录
 
-Before driving any feature, read the feature map index at [`features/README.md`](features/README.md) and the matching feature file.
-
-## Launch
-
-Start a clean, migrated, seeded, and route-published IAM stack from an empty database:
+以下示例检查回调地址、HttpOnly 会话 Cookie 和同一会话下的用户身份。退出时清理本次环境，证据留在 `test-results`。
 
 ```bash
-# If you edited source code, rebuild the 6 local images first (or omit --skip-build on launch):
-.agents/skills/verify-iam/scripts/verify-iam.ts build-images
-
-# Launch an isolated stack using the :local images (~25-35s) and save its summary JSON:
-.agents/skills/verify-iam/scripts/verify-iam.ts launch --skip-build \
-  --summary test-results/verify-iam/current-launch.json
+(
+  set -eu
+  umask 077
+  mkdir -p test-results
+  RUN=$(mktemp -d "$PWD/test-results/verify-iam.XXXXXXXX")
+  pnpm verify:iam launch --summary "$RUN/launch.json" >/dev/null
+  CTX=$(bun -e 'console.log((await Bun.file(process.argv[1]).json()).contextPath)' "$RUN/launch.json")
+  trap 'pnpm verify:iam cleanup --context "$CTX"' EXIT
+  pnpm verify:iam doctor --context "$CTX"
+  cat >"$RUN/steps.json" <<'JSON'
+[
+  {"action":"goto","url":"/sso/authorize?client=${customSsoClientCode}-dual&redirectUrl=${origin}/e2e/custom-sso/callback"},
+  {"action":"expect-visible","role":"tab","name":"手机登录"},
+  {"action":"click","role":"tab","name":"手机登录"},
+  {"action":"fill","label":"手机号","value":"${smsBindingMobile}"},
+  {"action":"click","role":"button","name":"获取验证码","waitForResponse":{"urlIncludes":"/api/iam/auth/sms/send","status":200}},
+  {"action":"sms-code","phone":"${smsBindingMobile}","purpose":"短信登录"},
+  {"action":"fill","placeholder":"验证码","exact":true,"value":"${smsCode}"},
+  {"action":"click","role":"button","name":"安全登录","waitForResponse":{"urlIncludes":"/api/iam/auth/login/mobile","status":200}},
+  {"action":"wait-url","urlEquals":"${origin}/e2e/custom-sso/callback"},
+  {"action":"cookies","expectCookie":{"name":"global_session","httpOnly":true},"saveFile":"cookies.json"},
+  {"action":"request","url":"/api/iam/sso/user-info","headers":{"Client":"iam"},"expectStatus":200,"expectPath":"data.profile.username","expectEquals":"${smsBindingUsername}"}
+]
+JSON
+  pnpm verify:iam browser --context "$CTX" --evidence-dir "$RUN" --steps "$RUN/steps.json"
+)
 ```
 
-What `launch` does before returning:
-1. Starts empty `postgres`, `redis`, `apisix-etcd`, `apisix`, and `e2e-stubs` containers on ephemeral loopback ports.
-2. Runs `pnpm --filter @iam/backend db:migrate` against the new PostgreSQL instance.
-3. Starts `worker`, seeds baseline fixtures (`seedE2EScenario`: admin, delegatee, unbound, and SMS-binding users; root org & position; `iam`, `iam-admin`, `e2e-custom-*`, `e2e-internal-*`, and `e2e-oidc-*` clients), and captures PostgreSQL + Redis snapshots for fast `reset`.
-4. Starts all 9 application services (`auth-api`, `sso-api`, `integration-api`, `admin-api`, `gateway-api`, `admin`, `sso`, `auth-api-internal`, `sso-api-internal`).
-5. Publishes the real APISIX manifest through `gateway-api` (including `external.iam.localhost`, `internal.iam.localhost`, and WeCom mobile HTTPS SNI).
-6. Probes 10 routes on both origins plus the WeCom HTTPS callback until every route returns its expected HTTP status.
+## 改验其他场景
 
-Ready signal: stdout prints `=== VERIFY-IAM LAUNCH SUMMARY ===` followed by JSON containing `project`, `contextPath`, `origin`, `internalOrigin`, `credentials`, `references`, and `cleanupCommand`. Set `CTX=<contextPath>` for all subsequent commands.
-
-If you changed code in `apps/` or `packages/` and did not rebuild `iam-e2e-*:local`, omit `--skip-build` (or run `build-images` first); otherwise you will test stale images.
-
-Always run `cleanup` when finished, and after any failed launch or drive iteration.
-
-## Doctor
-
-Run this read-only check before driving a feature and whenever anything looks off:
-
-```bash
-.agents/skills/verify-iam/scripts/verify-iam.ts doctor --context "$CTX"
-```
-
-`doctor` verifies without mutating state:
-- Ownership: `runtime-context.json` and `run.json` match the exact `iam-e2e-<uuid>` project.
-- Containers: all 15 Compose services are `running` (and `healthy` where healthchecks exist).
-- Routes: `/portal/login` (`200`), `/iam-admin/` (`200`), `/api/iam/auth/capabilities` (`200`), `/api/iam/rpc/admin.user.search` (`403`), `/oidc/.well-known/openid-configuration` (`200`), `/sso/.well-known/authentication-configuration` (`200`) on both `origin` and `internalOrigin`, plus WeCom HTTPS callback (`400`) and `e2e-stubs` (`200`).
-- Browser runtime: checks Playwright Chromium's `ldd` dependencies so missing host OS libraries (`libnspr4`, `libnss3`, `libasound2t64`) fail fast with `pnpm e2e:install`.
-- Build revision: compares `verify-meta.json` against current `git HEAD` and warns if `--skip-build` was used or `HEAD` moved since launch.
-
-Exit code `0` and `"ok": true` means the instance is safe to drive. Do not drive an instance that fails `doctor`.
-
-## Drive
-
-Use the project's existing Playwright + Chromium + APISIX loopback harness via `verify-iam.ts`. Do **not** rely on OS DNS for `external.iam.localhost` / `internal.iam.localhost` (they are not in `/etc/hosts`): `verify-iam.ts browser` configures Chromium `--host-resolver-rules` and the WeCom SPKI pin automatically, and `verify-iam.ts http` connects to `127.0.0.1` with the exact `Host` header.
-
-1. **Declarative browser drive (preferred for UI + Cookie + HTTP + screenshot/ARIA proof):**
-   ```bash
-   .agents/skills/verify-iam/scripts/verify-iam.ts browser \
-     --context "$CTX" \
-     --evidence-dir test-results/verify-iam/<run-id>/<feature> \
-     --steps /path/to/steps.json
-   ```
-   Steps can also be piped on stdin (omit `--steps`). Supported actions use stable ARIA/label/placeholder handles (never pixel coordinates): `goto`, `click` (with optional `waitForResponse`), `fill`, `press`, `wait-url`, `expect-visible`, `sms-code`, `cookies`, `request`, `poll-request`, `aria-snapshot`, `screenshot`. String values automatically interpolate `${origin}`, `${internalOrigin}`, `${adminUsername}`, `${adminPassword}`, `${smsBindingUsername}`, `${smsBindingMobile}`, `${accountBindingMobile}`, `${organizationCode}`, `${customSsoClientCode}`, `${oidcClientCode}`, `${internalApiKey}`, and any `saveAs` variable.
-
-2. **Direct HTTP / protocol / Internal API probe through APISIX:**
-   ```bash
-   .agents/skills/verify-iam/scripts/verify-iam.ts http \
-     --context "$CTX" \
-     POST /api/iam/internal/organizations/search-dsl \
-     --header "apikey: $INTERNAL_API_KEY" \
-     --data '{"filter":{"field":"code","op":"eq","value":"'"$ORG_CODE"'"}}' \
-     --save test-results/verify-iam/<run-id>/<feature>/internal-search.json
-   ```
-   Pass `--entry internal` to hit `internalOrigin`.
-
-3. **SMS verification code readback (production SMS gateway boundary stub):**
-   ```bash
-   .agents/skills/verify-iam/scripts/verify-iam.ts sms \
-     --context "$CTX" --phone 13800005558 --purpose "短信登录"
-   ```
-
-4. **Reset between recipes (~2-3s, no container restart):**
-   ```bash
-   .agents/skills/verify-iam/scripts/verify-iam.ts reset --context "$CTX"
-   ```
-
-5. **Run an existing Playwright container spec against the already-running stack:**
-   ```bash
-   .agents/skills/verify-iam/scripts/verify-iam.ts spec \
-     --context "$CTX" \
-     --spec specs/container/sms-authentication.spec.ts \
-     --evidence-dir test-results/verify-iam/<run-id>/sms-spec
-   ```
-
-6. **Inspect redacted backend JSON logs:**
-   ```bash
-   .agents/skills/verify-iam/scripts/verify-iam.ts logs \
-     --context "$CTX" --service auth-api --tail 100 \
-     --save test-results/verify-iam/<run-id>/<feature>/auth-api.log
-   ```
-
-## Evidence
-
-Store all proof artifacts under `test-results/verify-iam/<run-id>/<feature>/` (gitignored via `test-results/`, outside `test-results/e2e/<project>/`, and preserved across cleanup).
-
-Proof standards:
-- **Real user path only:** Drive login, forms, redirects, and APIs through APISIX (`/portal/*`, `/iam-admin/*`, `/sso/*`, `/oidc/*`, `/api/iam/*`). Do not call internal DB seeders or private setters to fabricate end states.
-- **Action + resulting state:** Capture the browser step transcript (`transcript.json`), ARIA snapshot (`.aria.txt`), and full-page screenshot (`.png`) showing the app identity and resulting state — not just a toast or HTTP 200.
-- **Verify side effects via a second view:**
-  - Login/session changes: verify both the `global_session` HttpOnly cookie and `/api/iam/sso/user-info` readback.
-  - Admin directory writes: verify both Admin UI/detail and asynchronous Worker publication via `/api/iam/internal/*/search-dsl` or `/oidc/me`.
-  - Revocation/password recovery: verify the previously valid session now returns HTTP `401`.
-- **Boundary mocks only:** `e2e-stubs` replaces only external production boundaries (SMS provider, WeCom `qyapi.weixin.qq.com`, and RP callback landing pages). All IAM services, APISIX, PostgreSQL, Redis, and Worker are real production images.
-
-## Cleanup
-
-Always tear down the exact Compose project created by `launch`:
-
-```bash
-.agents/skills/verify-iam/scripts/verify-iam.ts cleanup --context "$CTX"
-# Or by exact project name if context file is unavailable:
-.agents/skills/verify-iam/scripts/verify-iam.ts cleanup --project iam-e2e-<uuid>
-```
-
-Cleanup rules:
-- **Never** kill containers or processes by generic name (`docker kill`, `pkill`, etc.) and **never** touch `shgas-iam-*` or `iam-test-infra`.
-- Run `cleanup` after failed attempts too so containers, networks, and volumes do not leak.
-- Cleanup removes containers, volumes, and per-project image tags while **keeping** `iam-e2e-*:local` and all proof artifacts under `test-results/verify-iam/`. Confirm evidence files still exist after cleanup.
-
-## Helpers
-
-Both helpers are executable and live in `.agents/skills/verify-iam/scripts/`:
-
-- `.agents/skills/verify-iam/scripts/verify-iam.ts` (`#!/usr/bin/env bun`): lifecycle and driving CLI (`build-images`, `launch`, `doctor`, `reset`, `sms`, `http`, `browser`, `spec`, `logs`, `cleanup`). Run with `--help` for full flag usage.
-- `.agents/skills/verify-iam/scripts/browser-driver.mjs` (`#!/usr/bin/env node`): Playwright Chromium step runner invoked automatically by `verify-iam.ts browser`. Do not invoke directly unless debugging Playwright arguments; pass `--context`, `--evidence-dir`, `--steps`, and `--entry`.
+- 优先复用[容器用例](../../../e2e/system/specs/container)，在清理前运行 `pnpm verify:iam spec --context "$CTX" --spec specs/container/<文件名>.spec.ts`。独立场景之间用 `pnpm verify:iam reset --context "$CTX"` 恢复种子数据。
+- 自定义步骤按数组顺序执行。保留 `<<'JSON'` 的引号，让[浏览器驱动](../../../e2e/system/src/verify-iam/browser-driver.mjs)替换变量。`${origin}` 始终是外网入口，`--entry internal` 将相对路径和 `${baseOrigin}` 切到内网。
+- 撤销会话后用原会话请求用户信息，确认返回 401。目录写入后先在管理端回读，再用 `poll-request` 轮询内部 API，按 `expectPath` 和 `expectEquals` 核对发布结果。
+- 报告实际断言和 `transcript.json` 路径，失败时查看 `transcript-failed.json`。不要贴出启动摘要、密钥、验证码或 Cookie 值。

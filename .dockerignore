@@ -26,6 +26,7 @@ build
 **/.cache
 tmp
 .superpowers
+.audit
 
 # Private environment files. Keep the checked-in examples.
 **/.env
