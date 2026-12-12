@@ -47,6 +47,49 @@ function escapeHtml(value: string) {
     .replaceAll(">", "&gt;");
 }
 
+function parseAcceptQuality(parameters: readonly string[]) {
+  for (const parameter of parameters) {
+    const match = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/iu.exec(parameter.trim());
+    if (match?.[1] !== undefined) return Number(match[1]);
+  }
+  return 1;
+}
+
+function prefersHtmlError(acceptHeader: string | undefined) {
+  if (!acceptHeader) return false;
+  let htmlQ = 0;
+  let jsonExactQ: number | undefined;
+  let jsonTypeWildcardQ: number | undefined;
+  let wildcardQ: number | undefined;
+  for (const range of acceptHeader.split(",")) {
+    const [rawType, ...parameters] = range.split(";");
+    const type = rawType?.trim().toLowerCase();
+    if (!type) continue;
+    const quality = parseAcceptQuality(parameters);
+    if (type === "text/html") htmlQ = Math.max(htmlQ, quality);
+    else if (type === "application/json") jsonExactQ = Math.max(jsonExactQ ?? 0, quality);
+    else if (type === "application/*") jsonTypeWildcardQ = Math.max(jsonTypeWildcardQ ?? 0, quality);
+    else if (type === "*/*") wildcardQ = Math.max(wildcardQ ?? 0, quality);
+  }
+  const jsonQ = jsonExactQ ?? jsonTypeWildcardQ ?? wildcardQ ?? 0;
+  return htmlQ > 0 && htmlQ >= jsonQ;
+}
+
+function renderLocalError(c: Context, error: OidcProtocolError) {
+  const { errorCode, description, status } = error;
+  if (["/auth", "/resume", "/session/end", "/session/end/confirm"].some((path) => c.req.path.endsWith(path))) {
+    c.header("Vary", "Accept", { append: true });
+    if (prefersHtmlError(c.req.header("Accept"))) {
+      c.header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+      return c.html(
+        `<!doctype html><html><head><meta charset="utf-8"><title>OIDC request failed</title></head><body><h1>OIDC request failed</h1><p>${escapeHtml(description)}</p></body></html>`,
+        status,
+      );
+    }
+  }
+  return c.json(OidcErrorSchema.parse({ error: errorCode, error_description: description }), status);
+}
+
 function formActionSource(target: URL) {
   return target.origin === "null" ? target.protocol : target.origin;
 }
@@ -219,19 +262,14 @@ export function createOidcHttpRouter(options: {
       if (error.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
       if (error.response) return respond(c, error.response);
       if (error.status === 503) c.header("Retry-After", String(retryAfterSeconds));
-      if (new URL(c.req.url).pathname.endsWith("/me")) {
+      if (error.status === 429 && error.retryAfterSeconds !== undefined)
+        c.header("Retry-After", String(error.retryAfterSeconds));
+      if (c.req.path.endsWith("/me") && (error.status === 400 || error.status === 401 || error.status === 403)) {
         c.header("WWW-Authenticate", `Bearer realm="${issuer}", error="${error.errorCode}"`);
-      } else if (
-        error.status === 401 &&
-        c.req.path.endsWith("/token") &&
-        /^Basic /iu.test(c.req.header("Authorization") ?? "")
-      ) {
+      } else if (error.status === 401 && c.req.path.endsWith("/token")) {
         c.header("WWW-Authenticate", 'Basic realm="oidc"');
       }
-      return c.json(
-        OidcErrorSchema.parse({ error: error.errorCode, error_description: error.description }),
-        error.status,
-      );
+      return renderLocalError(c, error);
     }
     options.reportProtocolFailure?.({
       ...requestContext(c),
@@ -242,12 +280,9 @@ export function createOidcHttpRouter(options: {
     });
     // Unknown dependency outcomes stay local and preserve the recoverable browser cookies.
     c.header("Retry-After", String(retryAfterSeconds));
-    return c.json(
-      OidcErrorSchema.parse({
-        error: "temporarily_unavailable",
-        error_description: "OIDC service unavailable",
-      }),
-      HttpStatusCodes.SERVICE_UNAVAILABLE,
+    return renderLocalError(
+      c,
+      new OidcProtocolError("temporarily_unavailable", "OIDC service unavailable", HttpStatusCodes.SERVICE_UNAVAILABLE),
     );
   });
   router.on(["GET", "OPTIONS"], "/.well-known/openid-configuration", (c) => {
@@ -342,12 +377,12 @@ export function createOidcHttpRouter(options: {
         form.getAll("access_token").length > 1 ||
         form.getAll("scope").length > 1 ||
         query.getAll("scope").length > 1 ||
-        (authorization && form.get("access_token"))
+        (authorization !== undefined && form.has("access_token"))
       ) {
         throw new OidcProtocolError("invalid_request", "Access Token must use one authentication mechanism");
       }
       let bearer = form.get("access_token");
-      if (authorization) {
+      if (authorization !== undefined) {
         bearer = /^Bearer (\S+)$/iu.exec(authorization)?.[1] ?? null;
         if (!bearer) throw new OidcProtocolError("invalid_request", "Invalid Bearer authorization header");
       }
@@ -390,7 +425,8 @@ export function createOidcHttpRouter(options: {
       if (formSecrets.length > 1) throw new OidcProtocolError("invalid_request", "Duplicate parameter: client_secret");
       if (authorization !== undefined) {
         const basic = parseHttpBasicAuthHeader(authorization, { formDecodeUsername: true, formDecodePassword: true });
-        if (!basic || (clientId && clientId !== basic.username)) {
+        if (!basic) throw new OidcProtocolError("invalid_client", "Invalid client authentication", 401);
+        if (clientId && clientId !== basic.username) {
           throw new OidcProtocolError("invalid_request", "Invalid client authentication");
         }
         clientId = basic.username;

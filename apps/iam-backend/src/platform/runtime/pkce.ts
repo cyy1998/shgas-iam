@@ -3,8 +3,10 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 export const PKCE_VALUE_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/u;
 
-export function isValidPkceChallenge(challenge: string): boolean {
-  return PKCE_VALUE_PATTERN.test(challenge);
+export const PKCE_S256_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+
+export function isValidPkceS256Challenge(challenge: string): boolean {
+  return PKCE_S256_CHALLENGE_PATTERN.test(challenge);
 }
 
 export function isValidPkceVerifier(verifier: string): boolean {

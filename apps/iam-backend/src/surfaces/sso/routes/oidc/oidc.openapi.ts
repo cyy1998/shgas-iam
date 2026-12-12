@@ -26,14 +26,17 @@ const authorizationRequest = z.object({
   response_mode: z.enum(["query", "fragment", "form_post"]).optional(),
   scope: z.string().describe("空格分隔，须包含 openid。忽略未知或未配置的其他 scope。"),
   state: z.string().optional().describe("非空白且无控制字符，按原值回传。"),
-  nonce: z.string().optional(),
-  code_challenge: z.string().optional().describe("启用 PKCE 时须与 code_challenge_method 一同提供。"),
+  nonce: z.string().optional().describe("传入时须非空白且无控制字符。"),
+  code_challenge: z
+    .string()
+    .optional()
+    .describe("S256 challenge 为不带填充的 43 字符 Base64URL 值。启用 PKCE 时须与 code_challenge_method 一同提供。"),
   code_challenge_method: z.literal("S256").optional(),
   prompt: z
     .string()
     .optional()
     .describe(
-      "空格分隔。login 要求重认证。none 禁止交互且不可与其他已识别值组合。consent 和 select_account 分别返回 consent_required 和 account_selection_required。忽略未知值。",
+      "空格分隔。login 要求重认证。none 禁止交互且须单独使用。consent 和 select_account 分别返回 consent_required 和 account_selection_required。未使用 none 时忽略未知值。",
     ),
   max_age: z
     .string()
@@ -71,7 +74,11 @@ type OidcRoute = Pick<RouteConfig, "method" | "path" | "request" | "responses">;
 
 export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasTokens: boolean) {
   const protocolError = jsonContent(OidcErrorSchema, "OIDC 协议拒绝");
-  const unavailable = jsonContent(OidcErrorSchema, "协议依赖暂不可用");
+  const retryAfter = z.object({ "Retry-After": z.string().describe("等待重试的秒数。") });
+  const unavailable = { ...jsonContent(OidcErrorSchema, "协议依赖暂不可用"), headers: retryAfter };
+  function withHtml<T extends typeof protocolError>(error: T) {
+    return { ...error, content: { ...error.content, "text/html": { schema: z.string() } } };
+  }
   const discovery = z.object({
     issuer: z.url(),
     authorization_endpoint: z.url(),
@@ -159,9 +166,15 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
                 OidcTokenResponseSchema,
                 "授权码或 Refresh Token 兑换结果。启用刷新时返回 Refresh Token。根会话有认证方式时，ID Token 包含 amr。",
               ),
-              [BAD_REQUEST]: protocolError,
-              [UNAUTHORIZED]: protocolError,
-              [TOO_MANY_REQUESTS]: protocolError,
+              [BAD_REQUEST]: jsonContent(OidcErrorSchema, "请求无效或 client_secret_post、none 客户端认证失败"),
+              [UNAUTHORIZED]: {
+                ...jsonContent(OidcErrorSchema, "HTTP Basic 客户端认证失败或 Authorization 请求头无效"),
+                headers: z.object({ "WWW-Authenticate": z.literal('Basic realm="oidc"') }),
+              },
+              [TOO_MANY_REQUESTS]: {
+                ...jsonContent(OidcErrorSchema, "Client/IP 认证失败次数已达限制，两种 grant 共用配额"),
+                headers: retryAfter,
+              },
               [SERVICE_UNAVAILABLE]: unavailable,
             },
           },
@@ -171,7 +184,7 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
             responses: {
               [OK]: {
                 description:
-                  "按 Access Token scope 与 Client 当前 allowedScopes 的交集披露。仅有 openid 时返回 sub。iam:custom_attributes 需要 profile。",
+                  "按已签发 Access Token 的 scope 披露。Client 当前 allowedScopes 在新授权和刷新时生效。仅有 openid 时返回 sub。iam:custom_attributes 需要 profile。",
               },
               [UNAUTHORIZED]: protocolError,
             },
@@ -181,11 +194,16 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
   ];
   // Document the wire without moving validation ahead of protocol authentication or Code location.
   for (const route of routes) {
+    const browserNavigation = ["/auth", "/resume", "/session/end", "/session/end/confirm"].includes(route.path);
     router.openAPIRegistry.registerPath(
       createRoute({
         ...route,
         tags: ["OIDC"],
-        responses: { ...route.responses, [BAD_REQUEST]: protocolError, [SERVICE_UNAVAILABLE]: unavailable },
+        responses: {
+          [BAD_REQUEST]: browserNavigation ? withHtml(protocolError) : protocolError,
+          [SERVICE_UNAVAILABLE]: browserNavigation ? withHtml(unavailable) : unavailable,
+          ...route.responses,
+        },
       }),
     );
   }

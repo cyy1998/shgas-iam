@@ -310,7 +310,11 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     });
 
     await f.scopes([OidcScope.OpenId]);
-    const trimmed = await f.me(issued.access_token);
+    const retained = await f.me(issued.access_token);
+    expect(retained.status).toBe(200);
+    expect(await retained.json()).toMatchObject(updated);
+    const narrowedToken = await f.issue("openid profile iam:employments iam:authorization");
+    const trimmed = await f.me(narrowedToken.access_token);
     expect(trimmed.status).toBe(200);
     expect(await trimmed.json()).toEqual({ sub: f.subjectIdentifier });
     await f.scopes([OidcScope.OpenId, OidcScope.Profile, OidcScope.IamAuthorization]);

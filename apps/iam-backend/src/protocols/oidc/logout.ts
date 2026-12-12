@@ -100,10 +100,9 @@ export function createOidcLogout(options: OidcLogoutOptions) {
           const redirectUri = parameters.get("post_logout_redirect_uri");
           const state = parameters.get("state");
           let clientId = parameters.get("client_id");
-          if (redirectUri !== null && !token && !clientId)
-            invalid("id_token_hint or client_id is required for post_logout_redirect_uri");
           let hint = null;
-          if (token) {
+          if (token !== null) {
+            if (!token) invalid("Invalid id_token_hint");
             let claims: Awaited<ReturnType<typeof options.verification.verifyLogoutHint>>;
             try {
               claims = await options.verification.verifyLogoutHint(token, issuer);
@@ -114,6 +113,8 @@ export function createOidcLogout(options: OidcLogoutOptions) {
             clientId = claims.clientId;
             hint = { digest: digest(token), subjectIdentifier: claims.subjectIdentifier };
           }
+          if (redirectUri !== null && !clientId)
+            invalid("id_token_hint or client_id is required for post_logout_redirect_uri");
           const loadedClient = clientId !== null ? await client(clientId) : null;
           if (redirectUri !== null && !loadedClient?.ssoConfig.postLogoutRedirectUris.includes(redirectUri))
             invalid("post_logout_redirect_uri must exactly match a registered URI");

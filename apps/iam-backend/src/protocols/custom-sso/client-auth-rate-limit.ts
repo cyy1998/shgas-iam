@@ -1,9 +1,5 @@
 import { CustomError } from "@backend/platform/runtime/errors";
-import {
-  createFixedWindowCounter,
-  hashFixedWindowKeyParts,
-  parseFixedWindowCounterConfig,
-} from "@backend/platform/runtime/redis/fixed-window-counter";
+import { createClientAuthFailureLimiter } from "@backend/platform/runtime/redis/client-auth-rate-limit";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { TOO_MANY_REQUESTS, UNAUTHORIZED } from "@iam/contracts-core/http";
@@ -45,13 +41,7 @@ export function createCustomSsoClientAuthRateLimiter(
     namespace: string;
   },
 ) {
-  const { namespace, limit, windowSeconds } = parseFixedWindowCounterConfig(options);
-  const counter = createFixedWindowCounter(options.redis, { limit, windowSeconds });
-
-  function key(clientCode: string, ip: string) {
-    const identity = hashFixedWindowKeyParts(clientCode, ip);
-    return `${namespace}:custom-sso:client-auth-failures:${identity}`;
-  }
+  const limiter = createClientAuthFailureLimiter({ ...options, keyPrefix: "custom-sso:client-auth-failures" });
 
   async function execute<T>(operation: () => Promise<T>) {
     try {
@@ -62,16 +52,9 @@ export function createCustomSsoClientAuthRateLimiter(
   }
 
   return {
-    async isBlocked(clientCode: string, ip: string) {
-      const ttl = await execute(() => counter.retryAfterSeconds(key(clientCode, ip)));
-      return ttl === 0 ? ({ blocked: false } as const) : ({ blocked: true, retryAfterSeconds: ttl } as const);
-    },
-    async recordFailure(clientCode: string, ip: string) {
-      await execute(() => counter.increment(key(clientCode, ip)));
-    },
-    async clear(clientCode: string, ip: string) {
-      await execute(() => counter.clear(key(clientCode, ip)));
-    },
+    checkBlocked: (clientCode: string, ip: string) => execute(() => limiter.checkBlocked(clientCode, ip)),
+    recordFailure: (clientCode: string, ip: string) => execute(() => limiter.recordFailure(clientCode, ip)),
+    clear: (clientCode: string, ip: string) => execute(() => limiter.clear(clientCode, ip)),
   };
 }
 
@@ -88,7 +71,7 @@ export function createCustomSsoClientAuthGate({
 }) {
   return {
     async authenticate(clientCode: string, clientSecret: string, clientIp: string) {
-      const status = await rateLimiter.isBlocked(clientCode, clientIp);
+      const status = await rateLimiter.checkBlocked(clientCode, clientIp);
       if (status.blocked) throw new CustomSsoClientAuthRateLimitedError(status.retryAfterSeconds);
 
       const authenticated = await credentials.authenticate(clientCode, clientSecret);

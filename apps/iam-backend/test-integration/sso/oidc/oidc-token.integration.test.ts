@@ -205,9 +205,15 @@ for (const failure of [
   });
 }
 
-const failures = ["pkce", "missing", "consume-after", "sign", "permission", "payload-expiry", "corrupt"] as const;
-
-test.each(failures)("Confidential OIDC reports %s with the exact exchange effect", async (failure) => {
+test.each([
+  ["pkce", "consumed"],
+  ["missing", "missing"],
+  ["consume-after", "unknown"],
+  ["sign", "consumed"],
+  ["permission", "consumed"],
+  ["payload-expiry", "consumed"],
+  ["corrupt", "corrupt"],
+] as const)("Confidential OIDC reports %s with the exact exchange effect", async (failure, consumption) => {
   const f = await setup({ confidential: true });
   try {
     const issued = await f.authorizeCode();
@@ -226,10 +232,10 @@ test.each(failures)("Confidential OIDC reports %s with the exact exchange effect
     expect(response.status).toBe(unavailable ? 503 : 400);
     expect(await response.json()).toMatchObject({ error: unavailable ? "temporarily_unavailable" : "invalid_grant" });
     expect(response.headers.getSetCookie()).toEqual([]);
-    const consumption = failure === "missing" ? "missing" : failure === "consume-after" ? "unknown" : "consumed";
     expect(f.reports.at(-1)).toMatchObject({
       consumption,
       effect: { kind: "none" },
+      ...(failure === "corrupt" ? { failure: "state_corrupt" } : {}),
     });
     expect(Boolean(await f.oidcState.readCode(f.clientId, issued.code))).toBe(failure === "missing");
     expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
@@ -318,13 +324,20 @@ test("OIDC HTTP Basic and form errors retain standard bodies", async () => {
     const issued = await f.authorizeCode();
     for (const [headers, body] of [
       [{ "Content-Type": "application/json" }, "{}"],
-      [{ "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic broken" }, ""],
       [{ "Content-Type": "application/x-www-form-urlencoded" }, "grant_type=authorization_code"],
     ] as const) {
       const response = await f.request("/oidc/token", { method: "POST", headers, body });
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({ error: "invalid_request" });
     }
+    const malformedBasic = await f.request("/oidc/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic broken" },
+      body: "",
+    });
+    expect(malformedBasic.status).toBe(401);
+    expect(malformedBasic.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+    expect(await malformedBasic.json()).toMatchObject({ error: "invalid_client" });
     expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
   } finally {
     await f.close();
@@ -635,7 +648,7 @@ test("OIDC client_secret_post requires its configured method and rejects ambiguo
   try {
     const publicCode = await f.authorizeCode();
     const secret = "current secret:+";
-    expect((await f.exchange(publicCode.code, { client_secret: secret })).status).toBe(401);
+    expect((await f.exchange(publicCode.code, { client_secret: secret })).status).toBe(400);
     expect((await f.exchange(publicCode.code)).status).toBe(200);
     await f.setClient((value) => {
       if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
@@ -653,11 +666,18 @@ test("OIDC client_secret_post requires its configured method and rejects ambiguo
     expect(basic.status).toBe(401);
     expect(basic.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
     const none = await f.exchange(issued.code);
-    expect(none.status).toBe(401);
+    expect(none.status).toBe(400);
+    expect(await none.json()).toMatchObject({ error: "invalid_client" });
     expect(none.headers.has("WWW-Authenticate")).toBe(false);
     const wrongSecret = await f.exchange(issued.code, { client_secret: "wrong" });
-    expect(wrongSecret.status).toBe(401);
+    expect(wrongSecret.status).toBe(400);
+    expect(await wrongSecret.json()).toMatchObject({ error: "invalid_client" });
     expect(wrongSecret.headers.has("WWW-Authenticate")).toBe(false);
+
+    const invalidAuthorization = await f.exchange(issued.code, {}, { Authorization: "Bearer unused" });
+    expect(invalidAuthorization.status).toBe(401);
+    expect(invalidAuthorization.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+    expect(await invalidAuthorization.json()).toMatchObject({ error: "invalid_client" });
 
     const both = await f.exchange(issued.code, { client_secret: secret }, { Authorization: f.basic() });
     expect(both.status).toBe(400);
@@ -710,13 +730,14 @@ test("OIDC Basic and Post failures share a client and IP rate limit", async () =
         attempt % 2 === 0
           ? await f.exchange(issued.code, { client_secret: "wrong" }, ip)
           : await f.exchange(issued.code, {}, { ...ip, Authorization: f.basic() });
-      expect(denied.status).toBe(401);
+      expect(denied.status).toBe(attempt % 2 === 0 ? 400 : 401);
     }
     const secret = "current secret:+";
     const both = await f.exchange(issued.code, { client_secret: secret }, { ...ip, Authorization: f.basic() });
     expect(both.status).toBe(400);
     const blocked = await f.exchange(issued.code, { client_secret: secret }, ip);
-    expect(blocked.status).toBe(401);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(blocked.headers.has("WWW-Authenticate")).toBe(false);
     expect(f.protocolReports.at(-1)).toMatchObject({ reason: "client_auth_rate_limited" });
     const accepted = await f.exchange(issued.code, { client_secret: secret }, { "X-Forwarded-For": "192.0.2.11" });
@@ -821,8 +842,9 @@ test("Confidential HTTP blocks Client plus IP after five failures without consum
       expect(denied.status).toBe(401);
     }
     const blocked = await f.exchange(issued.code, {}, ip);
-    expect(blocked.status).toBe(401);
-    expect(blocked.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(blocked.headers.get("WWW-Authenticate")).toBeNull();
     expect(await blocked.json()).toEqual({
       error: "invalid_client",
       error_description: "Client authentication failed",
@@ -831,7 +853,7 @@ test("Confidential HTTP blocks Client plus IP after five failures without consum
       event: "oidc_protocol_error",
       errorCode: "invalid_client",
       reason: "client_auth_rate_limited",
-      statusCode: 401,
+      statusCode: 429,
     });
     const remaining = await f.oidcState.readCode(f.clientId, issued.code);
     const after = await f.scope.inspect(issued.target);
@@ -926,7 +948,8 @@ test("live Client authentication failures are outside the OIDC artifact inventor
       expect(f.protocolReports.at(-1)).not.toHaveProperty("reason");
     }
     const blocked = await f.exchange("", {}, ip);
-    expect(blocked.status).toBe(401);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(f.protocolReports.at(-1)).toMatchObject({ reason: "client_auth_rate_limited" });
     const inventory = createMaintenanceInventory(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`);
     let cursor = "0";
@@ -942,7 +965,7 @@ test("live Client authentication failures are outside the OIDC artifact inventor
     const verified = await createMaintenanceVerifier(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`).verify();
     expect(verified).toEqual({ matching: 0 });
     const stillBlocked = await f.exchange("", {}, ip);
-    expect(stillBlocked.status).toBe(401);
+    expect(stillBlocked.status).toBe(429);
     expect(f.protocolReports.at(-1)).toMatchObject({ reason: "client_auth_rate_limited" });
   } finally {
     await f.close();
@@ -976,7 +999,7 @@ for (const trustProxy of [true, false]) {
           ...(trustProxy ? {} : { "X-Forwarded-For": "203.0.113.200" }),
         },
       );
-      expect(denied.status).toBe(401);
+      expect(denied.status).toBe(429);
       const remaining = await f.oidcState.readCode(f.clientId, issued.code);
       expect(remaining).toEqual(issued.record);
     } finally {

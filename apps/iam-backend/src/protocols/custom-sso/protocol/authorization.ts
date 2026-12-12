@@ -2,7 +2,7 @@ import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identit
 import { type SessionKernel, SessionStorageError, type UserSessionObservation } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
-import { isValidPkceChallenge } from "@backend/platform/runtime/pkce";
+import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
@@ -109,7 +109,7 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
         const { codeChallenge, codeChallengeMethod, prompt, maxAge: rawMaxAge } = input;
         if (
           (codeChallenge !== undefined || codeChallengeMethod !== undefined) &&
-          (codeChallengeMethod !== "S256" || !isValidPkceChallenge(codeChallenge ?? ""))
+          (codeChallengeMethod !== "S256" || !isValidPkceS256Challenge(codeChallenge ?? ""))
         ) {
           throw new BadRequestError("PKCE 参数无效");
         }

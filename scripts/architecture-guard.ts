@@ -220,6 +220,7 @@ const namedInterfacesByOwner = {
     "runtime/pkce.ts",
     "runtime/reauth.ts",
     "runtime/redis/atomic-state-scripts.ts",
+    "runtime/redis/client-auth-rate-limit.ts",
     "runtime/redis/config.ts",
     "runtime/redis/connection.ts",
     "runtime/redis/fixed-window-counter.ts",

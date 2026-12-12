@@ -107,7 +107,7 @@ test("refresh with Post authentication records a rejected method before consulti
         expect(key).toStartWith("test:client-auth-failures:");
         if (script.includes("GET")) {
           actions.push("check");
-          return "0";
+          return 0;
         }
         if (script.includes("INCR")) {
           actions.push("record");
@@ -119,7 +119,7 @@ test("refresh with Post authentication records a rejected method before consulti
   });
   const error = await exchange();
   expect(error).toBeInstanceOf(OidcProtocolError);
-  expect(error).toMatchObject({ errorCode: "invalid_client", status: 401 });
+  expect(error).toMatchObject({ errorCode: "invalid_client", status: 400 });
   expect(actions).toEqual(["check", "record"]);
 });
 

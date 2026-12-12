@@ -149,42 +149,47 @@ function tokenRoute(exchange: ReturnType<TokenPorts["forOperation"]>["exchange"]
   } satisfies TokenPorts;
 }
 
-test.each([
-  ["authorization_code", 401, 'Basic realm="oidc"'],
-  ["refresh_token", 429, null],
-] as const)("OIDC HTTP reports the client auth rate limit on %s", async (grantType, status, challenge) => {
-  const reports: unknown[] = [];
-  const router = createOidcHttpRouter({
-    ...options,
-    tokens: tokenRoute(async () => {
-      throw new OidcProtocolError(
-        "invalid_client",
-        "Client authentication failed",
-        status,
-        undefined,
-        false,
-        "client_auth_rate_limited",
-      );
-    }),
-    reportProtocolFailure: (failure) => reports.push(failure),
-  });
-  const response = await router.request("/token", {
-    method: "POST",
-    headers: { Authorization: `Basic ${btoa("rp:secret")}`, "X-Forwarded-For": "192.0.2.10" },
-    body: new URLSearchParams({ grant_type: grantType }),
-  });
-  expect(response.status).toBe(status);
-  expect(response.headers.get("WWW-Authenticate")).toBe(challenge);
-  expect(await response.json()).toEqual({ error: "invalid_client", error_description: "Client authentication failed" });
-  expect(reports).toEqual([
-    expect.objectContaining({
-      errorCode: "invalid_client",
-      reason: "client_auth_rate_limited",
-      outcome: "protocol",
-      statusCode: status,
-    }),
-  ]);
-});
+test.each(["authorization_code", "refresh_token"])(
+  "OIDC HTTP reports the client auth rate limit on %s",
+  async (grantType) => {
+    const reports: unknown[] = [];
+    const router = createOidcHttpRouter({
+      ...options,
+      tokens: tokenRoute(async () => {
+        throw new OidcProtocolError(
+          "invalid_client",
+          "Client authentication failed",
+          429,
+          undefined,
+          false,
+          "client_auth_rate_limited",
+          19,
+        );
+      }),
+      reportProtocolFailure: (failure) => reports.push(failure),
+    });
+    const response = await router.request("/token", {
+      method: "POST",
+      headers: { Authorization: `Basic ${btoa("rp:secret")}`, "X-Forwarded-For": "192.0.2.10" },
+      body: new URLSearchParams({ grant_type: grantType }),
+    });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("19");
+    expect(response.headers.get("WWW-Authenticate")).toBeNull();
+    expect(await response.json()).toEqual({
+      error: "invalid_client",
+      error_description: "Client authentication failed",
+    });
+    expect(reports).toEqual([
+      expect.objectContaining({
+        errorCode: "invalid_client",
+        reason: "client_auth_rate_limited",
+        outcome: "protocol",
+        statusCode: 429,
+      }),
+    ]);
+  },
+);
 
 test.each(["client_secret_basic", "client_secret_post"] as const)(
   "OIDC HTTP forwards the client IP and credentials for %s",
@@ -326,4 +331,144 @@ test("OIDC HTTP returns invalid_grant and reports only the refresh replay effect
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ error: "invalid_grant" });
   expect(reports).toEqual([{ kind: "replay_family_revoked", status: "revoked" }]);
+});
+
+test.each(["Basic !!!", "Basic", "Bearer invalid", ""])(
+  "OIDC token challenges a malformed Authorization header %j",
+  async (authorization) => {
+    const router = createOidcHttpRouter({
+      ...options,
+      tokens: tokenRoute(async () => {
+        throw new Error("Invalid Authorization should be rejected before exchanging a grant");
+      }),
+    });
+    const response = await router.request("/token", {
+      method: "POST",
+      headers: { Authorization: authorization, Accept: "text/html" },
+      body: new URLSearchParams({ client_id: "rp", grant_type: "authorization_code" }),
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+    expect(await response.json()).toMatchObject({ error: "invalid_client" });
+  },
+);
+
+test("OIDC token rejects mismatched Basic and form client IDs as a request error", async () => {
+  const router = createOidcHttpRouter({
+    ...options,
+    tokens: tokenRoute(async () => {
+      throw new Error("Mismatched Client IDs should be rejected before exchanging a grant");
+    }),
+  });
+  const response = await router.request("/token", {
+    method: "POST",
+    headers: { Authorization: `Basic ${btoa("other:secret")}` },
+    body: new URLSearchParams({ client_id: "rp", grant_type: "authorization_code" }),
+  });
+  expect(response.status).toBe(400);
+  expect(response.headers.get("WWW-Authenticate")).toBeNull();
+  expect(await response.json()).toMatchObject({ error: "invalid_request" });
+});
+
+test("OIDC UserInfo rejects a Bearer header combined with an empty form credential", async () => {
+  const router = createOidcHttpRouter({
+    ...options,
+    userInfo: {
+      forOperation() {
+        throw new Error("Ambiguous credentials should be rejected before resolving the token");
+      },
+    },
+  });
+  const response = await router.request("/me", {
+    method: "POST",
+    headers: { Authorization: "Bearer unused" },
+    body: new URLSearchParams({ access_token: "" }),
+  });
+  expect(response.status).toBe(400);
+  expect(response.headers.get("WWW-Authenticate")).toContain('error="invalid_request"');
+  expect(await response.json()).toMatchObject({ error: "invalid_request" });
+});
+
+test("OIDC UserInfo does not challenge authentication when unavailable", async () => {
+  const router = createOidcHttpRouter({
+    ...options,
+    userInfo: {
+      forOperation() {
+        throw new OidcProtocolError("temporarily_unavailable", "Temporarily unavailable", 503);
+      },
+    },
+  });
+  const response = await router.request("/me", {
+    headers: { Authorization: "Bearer unused", Accept: "text/html" },
+  });
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Retry-After")).toBe("3");
+  expect(response.headers.get("WWW-Authenticate")).toBeNull();
+  expect(await response.json()).toMatchObject({ error: "temporarily_unavailable" });
+});
+
+test.each([
+  ["/auth", "GET"],
+  ["/resume", "GET"],
+  ["/session/end", "GET"],
+  ["/session/end/confirm", "POST"],
+])("OIDC %s renders an escaped local error for browser navigation", async (path, method) => {
+  function fail(): never {
+    throw new OidcProtocolError("invalid_request", 'Invalid value "<example>&"');
+  }
+  const router = createOidcHttpRouter({
+    ...options,
+    authorization: { ...options.authorization, forOperation: fail },
+    logout: { discovery: () => ({ end_session_endpoint: `${options.issuer}/session/end` }), forOperation: fail },
+  });
+  const body = method === "POST" ? new URLSearchParams({ xsrf: "invalid" }) : undefined;
+  const response = await router.request(path, { method, body, headers: { Accept: "text/html, application/json" } });
+  expect(response.status).toBe(400);
+  expect(response.headers.get("Content-Type")).toStartWith("text/html");
+  expect(response.headers.get("Content-Security-Policy")).toBe(
+    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  );
+  expect(response.headers.get("Location")).toBeNull();
+  expect(await response.text()).toContain("Invalid value &quot;&lt;example&gt;&amp;&quot;");
+});
+
+test.each([
+  "*/*",
+  "application/json",
+  "text/html;q=0, */*",
+  "application/json, text/html;q=0.1",
+  "text/html;q=0.5, */*;q=0.8",
+])("OIDC authorization returns JSON for Accept: %s", async (accept) => {
+  const router = createOidcHttpRouter(options);
+  const response = await router.request("/auth", { headers: { Accept: accept } });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: "temporarily_unavailable" });
+});
+
+test("OIDC authorization returns HTML when Accept prefers text/html over wildcard or lower-weighted JSON", async () => {
+  const router = createOidcHttpRouter(options);
+  for (const accept of [
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "text/html, application/json;q=0.9",
+  ]) {
+    const response = await router.request("/auth", { headers: { Accept: accept } });
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Content-Type")).toStartWith("text/html");
+  }
+});
+
+test("OIDC browser dependency errors preserve 503 and Retry-After", async () => {
+  const router = createOidcHttpRouter(options);
+  const response = await router.request("/resume", { headers: { Accept: "text/html" } });
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Content-Type")).toStartWith("text/html");
+  expect(response.headers.get("Retry-After")).toBe("3");
+  expect(await response.text()).not.toContain("redis://");
+});
+
+test("OIDC login guard returns JSON for browser Accept", async () => {
+  const router = createOidcHttpRouter(options);
+  const response = await router.request("/login-guard", { headers: { Accept: "text/html" } });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: "temporarily_unavailable" });
 });
