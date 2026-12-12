@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts-core";
 import { stringify } from "yaml";
+import { createGatewayService } from "../application/gateway.service";
 import { createGatewayApp } from "../http/app";
 import { createGatewayLifecycle } from "../http/lifecycle";
-import { createGatewayService } from "../services/gateway/gateway.service";
 import { createManifestSource, createManifestVariables } from "./manifest-fixture";
 
 const yaml =
@@ -67,6 +67,19 @@ test("variables are request-local and cannot fall back to server environment", a
   }
 });
 
+test.each([
+  { contentType: "text/plain", status: 415, message: "Content-Type must be application/json" },
+  { contentType: "application/json", status: 400, message: "A valid JSON request body is required" },
+])("invalid input with $contentType returns $status", async ({ contentType, status, message }) => {
+  const response = await createValidationApp().request("/validate", {
+    method: "POST",
+    headers: { "content-type": contentType, apikey: "key" },
+    body: "{",
+  });
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({ code: "GATEWAY_INPUT_INVALID", message, data: null });
+});
+
 test("HTTP input size is bounded even when Content-Length is absent", async () => {
   const app = createGatewayApp({
     service: createGatewayService({
@@ -84,6 +97,11 @@ test("HTTP input size is bounded even when Content-Length is absent", async () =
     body: JSON.stringify({ scope: "test:tender", yaml }),
   });
   expect(response.status).toBe(413);
+  expect(await response.json()).toEqual({
+    code: "GATEWAY_INPUT_TOO_LARGE",
+    message: "Request body exceeds the configured limit",
+    data: null,
+  });
 });
 
 test("shutdown rejects new work and drains an already authenticated request", async () => {
@@ -126,6 +144,9 @@ test("shutdown rejects new work and drains an already authenticated request", as
     expect(rejected.status).toBe(503);
     const health = await app.request("/health");
     expect(health.status).toBe(503);
+    const stopping = { code: "GATEWAY_STOPPING", message: "Gateway is shutting down", data: null };
+    expect(await rejected.json()).toEqual(stopping);
+    expect(await health.json()).toEqual(stopping);
     expect(drained).toBe(false);
   } finally {
     release();

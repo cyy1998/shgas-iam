@@ -1,10 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts-core";
-import { ApisixAdminClient } from "../apisix-admin-client";
+import { ApisixAdminClient, type FetchLike } from "../adapters/apisix/apisix-admin-client";
+import { createGatewayService } from "../application/gateway.service";
+import { createEmptyResourceMap, getDefinition, getResourceId } from "../domain/resources";
+import type { ManifestObject, ResourceKind } from "../domain/types";
 import { createGatewayApp } from "../http/app";
-import { createEmptyResourceMap, getDefinition, getResourceId } from "../resources";
-import { createGatewayService } from "../services/gateway/gateway.service";
-import type { FetchLike, ManifestObject, ResourceKind } from "../types";
 
 const yaml =
   "service: {}\nupstreams:\n  - key: api\n    nodes: { 'api:30000': 1 }\nroutes:\n  - key: api\n    uri: /api/*\n    upstream: api\n";
@@ -90,6 +90,25 @@ function fixture(options: { requestTimeoutMs?: number; operationTimeoutMs?: numb
     },
   };
 }
+
+test("a JSON request can split a UTF-8 character across chunks", async () => {
+  const bytes = new TextEncoder().encode(JSON.stringify({ scope: "test:tender", yaml: "service: { desc: 网关 }" }));
+  const split = bytes.findIndex((byte) => byte > 127) + 1;
+  const { app, state } = fixture();
+  const response = await app.request("/apply", {
+    method: "POST",
+    headers: { "content-type": "application/json", apikey: "client-secret" },
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, split));
+        controller.enqueue(bytes.slice(split));
+        controller.close();
+      },
+    }),
+  });
+  expect(response.status).toBe(200);
+  expect(state.services[0]?.desc).toBe("网关");
+});
 
 test("formal HTTP apply publishes once, replans and reports no change without pruning candidates", async () => {
   const f = fixture();

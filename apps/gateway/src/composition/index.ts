@@ -1,11 +1,11 @@
 import postgres from "postgres";
-import { ApisixAdminClient } from "../apisix-admin-client";
-import type { GatewayEnv } from "../env";
+import { ApisixAdminClient } from "../adapters/apisix/apisix-admin-client";
+import { createClientCredentialReader } from "../adapters/postgres/client-credential.repository";
+import { createGatewayService } from "../application/gateway.service";
 import { createGatewayApp } from "../http/app";
 import { createGatewayLifecycle } from "../http/lifecycle";
-import { createGatewayLogger } from "../lib/gateway-logger";
-import { createClientCredentialReader } from "../repositories/client-credential.repository";
-import { createGatewayService } from "../services/gateway/gateway.service";
+import type { GatewayEnv } from "../platform/env";
+import { createGatewayLogger } from "../platform/gateway-logger";
 
 export function createGatewayComposition(env: GatewayEnv) {
   const logger = createGatewayLogger({ level: env.logLevel });

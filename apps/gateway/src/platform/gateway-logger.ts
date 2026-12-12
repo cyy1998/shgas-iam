@@ -1,5 +1,5 @@
 import pino from "pino";
-import type { GatewayLogLevel } from "../env";
+import type { GatewayLogLevel } from "./log-level";
 
 const redactPaths = [
   "authorization",

@@ -1,6 +1,5 @@
-import { isRecord } from "./manifest";
 import { getDefinition } from "./resources";
-import type { ResourceKind } from "./types";
+import { isRecord, type ResourceKind } from "./types";
 
 export function normalizeForCompare(kind: ResourceKind, value: unknown): unknown {
   if (!isRecord(value)) {

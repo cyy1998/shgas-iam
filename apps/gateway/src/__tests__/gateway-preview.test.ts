@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts-core";
-import { ApisixAdminClient } from "../apisix-admin-client";
+import { ApisixAdminClient, type FetchLike } from "../adapters/apisix/apisix-admin-client";
+import { createGatewayService } from "../application/gateway.service";
 import { createGatewayApp } from "../http/app";
-import { createGatewayService } from "../services/gateway/gateway.service";
-import type { FetchLike } from "../types";
 
 const yaml =
   "service: {}\nupstreams:\n  - key: api\n    nodes: { 'api:30000': 1 }\nroutes:\n  - key: api\n    uri: /api/*\n    upstream: api\n";

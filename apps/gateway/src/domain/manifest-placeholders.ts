@@ -1,4 +1,4 @@
-import type { EnvMap } from "./types";
+import { type EnvMap, isRecord } from "./types";
 
 export function renderEnvPlaceholders(content: string, env: EnvMap, source = "manifest"): string {
   return content.replace(/\$\{([A-Z0-9_]+)\}/g, (_placeholder, name: string) => {
@@ -37,8 +37,4 @@ function renderEnv(value: unknown, env: EnvMap, source: string, renderValues: bo
       renderEnv(child, env, source, renderValues),
     ]),
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

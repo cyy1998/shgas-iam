@@ -1,5 +1,5 @@
 import type { Sql } from "postgres";
-import type { GatewayClientCredential, GatewayCredentialReader } from "../services/gateway/gateway.port";
+import type { GatewayClientCredential, GatewayCredentialReader } from "../../application/gateway.port";
 
 export function createClientCredentialReader(sql: Sql): GatewayCredentialReader {
   return {

@@ -1,5 +1,5 @@
 import { createEmptyResourceMap } from "./resources";
-import type { LoadedManifest, ManifestObject, ManifestScope, ResourceKind } from "./types";
+import { isRecord, type LoadedManifest, type ManifestObject, type ManifestScope, type ResourceKind } from "./types";
 
 const scopeSegmentPattern = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -186,8 +186,4 @@ function omitSourceFields(source: ManifestObject, extraFields: string[]): Manife
   }
 
   return result;
-}
-
-export function isRecord(value: unknown): value is ManifestObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -8,7 +8,8 @@ import {
   parseEnvSchema,
   portString,
   postgresUrlString,
-} from "./lib/env-schema";
+} from "./env-schema";
+import { gatewayLogLevelSchema } from "./log-level";
 
 const apisixAdminUrlRule = "must not include credentials, a query or a fragment";
 const apisixRequestTimeoutRule = "must not exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";
@@ -25,9 +26,7 @@ const RawEnvSchema = z
     IAM_GATEWAY_APISIX_ADMIN_KEY: nonEmptyString(),
     IAM_GATEWAY_HOSTNAME: hostnameString("0.0.0.0"),
     IAM_GATEWAY_PORT: portString(30004),
-    IAM_GATEWAY_LOG_LEVEL: optionalNonEmptyString()
-      .pipe(z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).optional())
-      .transform((value) => value ?? "info"),
+    IAM_GATEWAY_LOG_LEVEL: optionalNonEmptyString().pipe(gatewayLogLevelSchema),
     IAM_GATEWAY_MAX_REQUEST_BYTES: intString({ default: 1_048_576, min: 1, max: 16_777_216 }),
     IAM_GATEWAY_OPERATION_TIMEOUT_MS: intString({ default: 60_000, min: 1, max: 240_000 }),
     IAM_GATEWAY_APISIX_REQUEST_TIMEOUT_MS: intString({ default: 10_000, min: 1, max: 240_000 }),
@@ -67,4 +66,3 @@ export function parseGatewayEnv(source: NodeJS.ProcessEnv = process.env) {
 }
 
 export type GatewayEnv = ReturnType<typeof parseGatewayEnv>;
-export type GatewayLogLevel = GatewayEnv["logLevel"];

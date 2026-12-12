@@ -1,6 +1,5 @@
-import { isRecord } from "../manifest";
 import { resourceDefinitions } from "../resources";
-import type { LoadedManifest, ManifestObject, ResourceKind, ValidationIssue } from "../types";
+import { isRecord, type LoadedManifest, type ManifestObject, type ResourceKind, type ValidationIssue } from "../types";
 
 type Validator = (manifest: LoadedManifest) => ValidationIssue[];
 

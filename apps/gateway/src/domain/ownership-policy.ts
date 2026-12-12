@@ -1,4 +1,4 @@
-import type { IgnoredReason, ManifestObject, ManifestScope, ResourceKind } from "./types";
+import { type IgnoredReason, isRecord, type ManifestObject, type ManifestScope, type ResourceKind } from "./types";
 
 export const ownershipPolicy = {
   managedBy: "shgas-iam",
@@ -24,8 +24,4 @@ export function classifyRemoteOwnership(
   if (labels[labelKeys.source] !== repoSource) return "unmanaged";
   if (kind === "plugin_metadata" && scope.app !== "iam") return "out_of_scope";
   return labels[labelKeys.env] === scope.env && labels[labelKeys.app] === scope.app ? "owned" : "out_of_scope";
-}
-
-function isRecord(value: unknown): value is ManifestObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

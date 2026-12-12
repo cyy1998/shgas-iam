@@ -10,6 +10,10 @@ export type ResourceKind =
   | "ssls";
 
 export type ManifestObject = Record<string, unknown>;
+export function isRecord(value: unknown): value is ManifestObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export type EnvMap = Record<string, string | undefined>;
 
 export interface ResourceCompareRules {
@@ -65,8 +69,3 @@ export interface ChangePlan {
   ignored: IgnoredChange[];
   conflicts: IgnoredChange[];
 }
-
-export type FetchLike = (
-  input: Parameters<typeof fetch>[0],
-  init?: Parameters<typeof fetch>[1],
-) => ReturnType<typeof fetch>;

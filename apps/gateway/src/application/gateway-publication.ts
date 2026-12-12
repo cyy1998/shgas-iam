@@ -1,11 +1,9 @@
-import { BAD_GATEWAY, CONFLICT, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
-import { ApisixWriteError } from "../../apisix.error";
-import { serializeOwnershipEntries, serializePlan } from "../../output";
-import { sortChanges } from "../../planner";
-import { deleteOrder, writeOrder } from "../../resources";
-import type { ChangePlan, ManifestObject, PlannedChange } from "../../types";
+import { serializeOwnershipEntries, serializePlan } from "../domain/output";
+import { sortChanges } from "../domain/planner";
+import { deleteOrder, writeOrder } from "../domain/resources";
+import type { ChangePlan, ManifestObject, PlannedChange } from "../domain/types";
 import { GatewayError } from "./gateway.error";
-import type { GatewayRemoteWriter } from "./gateway.port";
+import { GatewayRemoteWriteError, type GatewayRemoteWriter } from "./gateway.port";
 import { writableSnapshot } from "./gateway-snapshot";
 
 type Target = PlannedChange & { before?: ManifestObject; after?: ManifestObject };
@@ -22,7 +20,6 @@ export async function publishGatewayPlan(input: {
     throw new GatewayError(
       "GATEWAY_OWNERSHIP_CONFLICT",
       "Manifest resources conflict with existing APISIX resource ownership",
-      CONFLICT,
       { writeAttempted: false, conflicts: serializeOwnershipEntries(plan.conflicts) },
     );
   }
@@ -41,7 +38,6 @@ export async function publishGatewayPlan(input: {
     throw new GatewayError(
       "GATEWAY_SNAPSHOT_INVALID",
       "Deletion requires a complete restorable snapshot without consumer credential children",
-      BAD_GATEWAY,
     );
   }
   const attempted: Target[] = [];
@@ -61,12 +57,8 @@ export async function publishGatewayPlan(input: {
     };
   } catch (error) {
     if (!attempted.length)
-      throw new GatewayError(
-        "GATEWAY_REMOTE_UNAVAILABLE",
-        "Publishing did not start before its deadline",
-        SERVICE_UNAVAILABLE,
-      );
-    let unknown = signal.aborted || !(error instanceof ApisixWriteError) || error.effect === "unknown";
+      throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "Publishing did not start before its deadline");
+    let unknown = signal.aborted || !(error instanceof GatewayRemoteWriteError) || error.effect === "unknown";
     let failed = false;
     const restore = sortChanges(
       attempted.filter((target) => target.before),
@@ -86,7 +78,7 @@ export async function publishGatewayPlan(input: {
         if (before) await writer.upsert(target.kind, target.id, before, signal);
         else await writer.delete(target.kind, target.id, signal);
       } catch (failure) {
-        if (!(failure instanceof ApisixWriteError) || failure.effect === "unknown") unknown = true;
+        if (!(failure instanceof GatewayRemoteWriteError) || failure.effect === "unknown") unknown = true;
         else failed = true;
       }
     }
@@ -99,7 +91,6 @@ export async function publishGatewayPlan(input: {
         : failed
           ? "Publishing and recovery failed; manual recovery is required"
           : "Publishing failed and was rolled back",
-      outcome === "rolled_back" ? BAD_GATEWAY : SERVICE_UNAVAILABLE,
       { outcome, writeAttempted: true, plan: serializePlan(plan) },
     );
   }

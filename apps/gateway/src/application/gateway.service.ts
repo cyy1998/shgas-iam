@@ -1,23 +1,24 @@
-import { timingSafeEqual } from "node:crypto";
 import { ClientStatus } from "@iam/contracts-core";
-import { BAD_GATEWAY, BAD_REQUEST, SERVICE_UNAVAILABLE, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { parseDocument } from "yaml";
-import { ApisixReadError } from "../../apisix.error";
-import { isRecord, materializeManifest, parseManifestScope } from "../../manifest";
-import { renderEnvKeysOnly, renderEnvValue } from "../../manifest-placeholders";
-import { serializePlan } from "../../output";
-import { planChanges } from "../../planner";
-import { countResources } from "../../resources";
-import type { LoadedManifest, ManifestScope, ValidationIssue } from "../../types";
-import { validationIssueMessages } from "../../validation-issue";
-import { validateManifest, validateSensitiveValues } from "../../validators";
+import { materializeManifest, parseManifestScope } from "../domain/manifest";
+import { renderEnvKeysOnly, renderEnvValue } from "../domain/manifest-placeholders";
+import { serializePlan } from "../domain/output";
+import { planChanges } from "../domain/planner";
+import { countResources } from "../domain/resources";
+import { isRecord, type LoadedManifest, type ManifestScope, type ValidationIssue } from "../domain/types";
+import { validationIssueMessages } from "../domain/validation-issue";
+import { validateManifest, validateSensitiveValues } from "../domain/validators";
 import { GatewayError } from "./gateway.error";
-import type { GatewayCredentialReader, GatewayRemoteReader, GatewayRemoteWriter } from "./gateway.port";
+import {
+  type GatewayClientCredential,
+  type GatewayCredentialReader,
+  GatewayRemoteReadError,
+  type GatewayRemoteReader,
+  type GatewayRemoteWriter,
+} from "./gateway.port";
 import type { GatewayApplyInput, GatewayInput } from "./gateway.schema";
 import { createGatewayExecution } from "./gateway-execution";
 import { publishGatewayPlan } from "./gateway-publication";
-
-export type { GatewayInput } from "./gateway.schema";
 
 export function createGatewayService(deps: {
   credentials: GatewayCredentialReader;
@@ -31,25 +32,21 @@ export function createGatewayService(deps: {
     try {
       scope = parseManifestScope(input.scope);
     } catch {
-      throw new GatewayError("GATEWAY_INPUT_INVALID", "scope must use lowercase <env>:<app> segments", BAD_REQUEST);
+      throw new GatewayError("GATEWAY_INPUT_INVALID", "scope must use lowercase <env>:<app> segments");
     }
-    let credential: Awaited<ReturnType<GatewayCredentialReader["readByClientCode"]>>;
+    let credential: GatewayClientCredential | null;
     try {
       credential = await deps.credentials.readByClientCode(scope.app);
     } catch {
-      throw new GatewayError(
-        "GATEWAY_AUTH_UNAVAILABLE",
-        "Client authentication is temporarily unavailable",
-        SERVICE_UNAVAILABLE,
-      );
+      throw new GatewayError("GATEWAY_AUTH_UNAVAILABLE", "Client authentication is temporarily unavailable");
     }
     if (
       !credential ||
       credential.isDelete ||
       credential.status !== ClientStatus.Enable ||
-      !sameSecret(secret, credential.clientSecret)
+      !constantTimeEqual(secret, credential.clientSecret)
     ) {
-      throw new GatewayError("GATEWAY_UNAUTHORIZED", "Client authentication failed", UNAUTHORIZED);
+      throw new GatewayError("GATEWAY_UNAUTHORIZED", "Client authentication failed");
     }
     let sourceManifest: LoadedManifest;
     try {
@@ -59,7 +56,7 @@ export function createGatewayService(deps: {
       if (!isRecord(source)) throw new Error("invalid manifest");
       sourceManifest = materializeManifest(source, input.scope);
     } catch {
-      throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a valid manifest object", BAD_REQUEST);
+      throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a valid manifest object");
     }
     const sourceIssues = validateManifest(sourceManifest);
     let rendered: unknown;
@@ -68,21 +65,17 @@ export function createGatewayService(deps: {
       rendered = renderEnvValue(sourceManifest.source, input.variables, "request");
       keyRendered = renderEnvKeysOnly(sourceManifest.source, input.variables, "request");
     } catch {
-      throw new GatewayError(
-        "GATEWAY_VARIABLES_INVALID",
-        "Every YAML placeholder requires a request variable",
-        BAD_REQUEST,
-      );
+      throw new GatewayError("GATEWAY_VARIABLES_INVALID", "Every YAML placeholder requires a request variable");
     }
     if (!isRecord(rendered) || !isRecord(keyRendered))
-      throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a manifest object", BAD_REQUEST);
+      throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a manifest object");
     let manifest: LoadedManifest;
     let keyManifest: LoadedManifest;
     try {
       manifest = materializeManifest(rendered, input.scope);
       keyManifest = materializeManifest(keyRendered, input.scope);
     } catch {
-      throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a valid manifest object", BAD_REQUEST);
+      throw new GatewayError("GATEWAY_INPUT_INVALID", "yaml must contain a valid manifest object");
     }
     const issues = [
       ...sourceIssues,
@@ -90,7 +83,7 @@ export function createGatewayService(deps: {
       ...validateManifest(manifest, { sensitiveValues: false }),
     ];
     if (issues.length > 0) {
-      throw new GatewayError("GATEWAY_VALIDATION_FAILED", "Manifest validation failed", BAD_REQUEST, {
+      throw new GatewayError("GATEWAY_VALIDATION_FAILED", "Manifest validation failed", {
         valid: false,
         resources: countResources(manifest.resources),
         issues: safeIssues(issues),
@@ -100,17 +93,16 @@ export function createGatewayService(deps: {
   }
 
   async function preview(manifest: LoadedManifest) {
-    if (!deps.remote)
-      throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable", SERVICE_UNAVAILABLE);
+    if (!deps.remote) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
     try {
       const remote = await deps.remote.read(controller.signal);
       return { outcome: "preview", plan: serializePlan(planChanges(manifest, remote)) };
     } catch (error) {
-      if (error instanceof ApisixReadError && error.code === "APISIX_READ_INVALID")
-        throw new GatewayError("GATEWAY_REMOTE_INVALID", error.message, BAD_GATEWAY);
-      throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX resource reading failed", SERVICE_UNAVAILABLE);
+      if (error instanceof GatewayRemoteReadError && error.reason === "invalid")
+        throw new GatewayError("GATEWAY_REMOTE_INVALID", error.message);
+      throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX resource reading failed");
     } finally {
       clearTimeout(timer);
     }
@@ -124,8 +116,7 @@ export function createGatewayService(deps: {
       const manifest = await prepare(input, secret);
       return execution.run(async () => {
         if (input.dryRun) return { ...(await preview(manifest)), dryRun: true, prune: input.prune };
-        if (!deps.remote || !deps.writer)
-          throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable", SERVICE_UNAVAILABLE);
+        if (!deps.remote || !deps.writer) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
         try {
@@ -134,13 +125,10 @@ export function createGatewayService(deps: {
             remote = await deps.remote.read(controller.signal);
           } catch (error) {
             throw new GatewayError(
-              error instanceof ApisixReadError && error.code === "APISIX_READ_INVALID"
+              error instanceof GatewayRemoteReadError && error.reason === "invalid"
                 ? "GATEWAY_REMOTE_INVALID"
                 : "GATEWAY_REMOTE_UNAVAILABLE",
               "APISIX resource reading failed",
-              error instanceof ApisixReadError && error.code === "APISIX_READ_INVALID"
-                ? BAD_GATEWAY
-                : SERVICE_UNAVAILABLE,
             );
           }
           return await publishGatewayPlan({
@@ -182,8 +170,14 @@ function safeIssues(issues: ValidationIssue[]) {
 
 export type GatewayService = ReturnType<typeof createGatewayService>;
 
-function sameSecret(supplied: string, expected: string) {
-  const left = Buffer.from(supplied);
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
+function constantTimeEqual(supplied: string, expected: string): boolean {
+  const encoder = new TextEncoder();
+  const left = encoder.encode(supplied);
+  const right = encoder.encode(expected);
+  const length = Math.max(left.length, right.length);
+  let difference = left.length ^ right.length;
+  for (let i = 0; i < length; i++) {
+    difference |= (left[i] ?? 0) ^ (right[i] ?? 0);
+  }
+  return difference === 0;
 }

@@ -1,9 +1,18 @@
-import { ApisixReadError, ApisixWriteError } from "./apisix.error";
-import { isRecord } from "./manifest";
-import { createEmptyResourceMap, getDefinition, getResourceId, resourceDefinitions } from "./resources";
-import type { FetchLike, ManifestObject, ResourceDefinition, ResourceKind } from "./types";
+import {
+  GatewayRemoteReadError,
+  type GatewayRemoteReader,
+  GatewayRemoteWriteError,
+  type GatewayRemoteWriter,
+} from "../../application/gateway.port";
+import { createEmptyResourceMap, getDefinition, getResourceId, resourceDefinitions } from "../../domain/resources";
+import { isRecord, type ManifestObject, type ResourceDefinition, type ResourceKind } from "../../domain/types";
 
-export class ApisixAdminClient {
+export type FetchLike = (
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+) => ReturnType<typeof fetch>;
+
+export class ApisixAdminClient implements GatewayRemoteReader, GatewayRemoteWriter {
   private readonly baseUrl: string;
   private readonly adminKey?: string;
   private readonly fetchImpl: FetchLike;
@@ -37,14 +46,9 @@ export class ApisixAdminClient {
     const identities = new Set<string>();
     let total: number | undefined;
     for (let page = 1; ; page++) {
-      let body: unknown;
-      try {
-        body = await this.readPage(`${definition.endpoint}?page=${page}&page_size=${this.pageSize}`, signal);
-      } catch {
-        throw new ApisixReadError("APISIX_READ_UNAVAILABLE");
-      }
+      const body = await this.readPage(`${definition.endpoint}?page=${page}&page_size=${this.pageSize}`, signal);
       if (!isRecord(body) || !Number.isSafeInteger(body.total) || Number(body.total) < 0) {
-        throw new ApisixReadError("APISIX_READ_INVALID");
+        throw new GatewayRemoteReadError("invalid");
       }
       // Lua's empty table is encoded as {} by APISIX for a zero-item collection.
       const items = Array.isArray(body.list)
@@ -52,7 +56,7 @@ export class ApisixAdminClient {
         : body.total === 0 && isRecord(body.list) && Object.keys(body.list).length === 0
           ? []
           : undefined;
-      if (!items) throw new ApisixReadError("APISIX_READ_INVALID");
+      if (!items) throw new GatewayRemoteReadError("invalid");
       total ??= Number(body.total);
       // APISIX's default Admin mode may return the complete inventory without applying pagination.
       const completeFirstResponse = page === 1 && items.length === total;
@@ -60,12 +64,12 @@ export class ApisixAdminClient {
         body.total !== total ||
         (!completeFirstResponse && items.length !== Math.min(this.pageSize, total - resources.length))
       ) {
-        throw new ApisixReadError("APISIX_READ_INVALID");
+        throw new GatewayRemoteReadError("invalid");
       }
       for (const item of items) {
         const value = unwrapApisixItem(definition, item);
         const id = getResourceId(definition, value);
-        if (!id || identities.has(id)) throw new ApisixReadError("APISIX_READ_INVALID");
+        if (!id || identities.has(id)) throw new GatewayRemoteReadError("invalid");
         identities.add(id);
         resources.push(value);
       }
@@ -74,7 +78,11 @@ export class ApisixAdminClient {
   }
 
   async read(signal?: AbortSignal): Promise<Record<ResourceKind, ManifestObject[]>> {
-    return loadRemoteState(this, signal);
+    const remote = createEmptyResourceMap();
+    for (const definition of resourceDefinitions) {
+      remote[definition.kind] = await this.list(definition, signal);
+    }
+    return remote;
   }
 
   async assertRestorableDeletions(targets: ReadonlyArray<{ kind: ResourceKind; id: string }>, signal?: AbortSignal) {
@@ -89,7 +97,7 @@ export class ApisixAdminClient {
           ? body.list.length === 0
           : isRecord(body.list) && Object.keys(body.list).length === 0)
       )
-        throw new ApisixReadError("APISIX_READ_INVALID");
+        throw new GatewayRemoteReadError("invalid");
     }
   }
 
@@ -101,10 +109,12 @@ export class ApisixAdminClient {
     try {
       signal.throwIfAborted();
       const aborted = new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(new ApisixReadError("APISIX_READ_UNAVAILABLE"));
+        onAbort = () => reject(new GatewayRemoteReadError("unavailable"));
         signal.addEventListener("abort", onAbort, { once: true });
       });
       return await Promise.race([this.request("GET", endpoint, undefined, signal, absentCredentials), aborted]);
+    } catch (cause) {
+      throw cause instanceof GatewayRemoteReadError ? cause : new GatewayRemoteReadError("unavailable", { cause });
     } finally {
       clearTimeout(timer);
       if (onAbort) signal.removeEventListener("abort", onAbort);
@@ -128,14 +138,14 @@ export class ApisixAdminClient {
   ) {
     const definition = getDefinition(kind);
     const endpoint = `${definition.endpoint}/${encodeURIComponent(id)}`;
-    if (operationSignal?.aborted) throw new ApisixWriteError("rejected");
+    if (operationSignal?.aborted) throw new GatewayRemoteWriteError("rejected");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     const signal = operationSignal ? AbortSignal.any([operationSignal, controller.signal]) : controller.signal;
     let onAbort: (() => void) | undefined;
     try {
       const aborted = new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(new ApisixWriteError("unknown"));
+        onAbort = () => reject(new GatewayRemoteWriteError("unknown"));
         signal.addEventListener("abort", onAbort, { once: true });
       });
       await Promise.race([
@@ -153,33 +163,35 @@ export class ApisixAdminClient {
           if (method === "DELETE" && response.status === 404) {
             const missing: unknown = await response.json();
             if (isRecord(missing) && Object.keys(missing).length === 1 && missing.message === "Key not found") return;
-            throw new ApisixWriteError("rejected");
+            throw new GatewayRemoteWriteError("rejected");
           }
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
-            throw new ApisixWriteError(
+            throw new GatewayRemoteWriteError(
               response.status >= 400 && response.status < 500 && response.status !== 408 ? "rejected" : "unknown",
             );
           }
           if (method === "PUT" ? response.status !== 200 && response.status !== 201 : response.status !== 200) {
             void response.body?.cancel().catch(() => {});
-            throw new ApisixWriteError("unknown");
+            throw new GatewayRemoteWriteError("unknown");
           }
           const acknowledgement: unknown = await response.json();
-          if (!isRecord(acknowledgement)) throw new ApisixWriteError("unknown");
+          if (!isRecord(acknowledgement)) throw new GatewayRemoteWriteError("unknown");
           const node = isRecord(acknowledgement.node) ? acknowledgement.node : acknowledgement;
           const segments = typeof node.key === "string" ? node.key.split("/") : [];
-          if (segments.at(-2) !== definition.endpoint || segments.at(-1) !== id) throw new ApisixWriteError("unknown");
+          if (segments.at(-2) !== definition.endpoint || segments.at(-1) !== id)
+            throw new GatewayRemoteWriteError("unknown");
           if (method === "DELETE") {
-            if (acknowledgement.deleted !== 1 && acknowledgement.deleted !== "1") throw new ApisixWriteError("unknown");
+            if (acknowledgement.deleted !== 1 && acknowledgement.deleted !== "1")
+              throw new GatewayRemoteWriteError("unknown");
           } else if (!isRecord(node.value) || getResourceId(definition, node.value) !== id) {
-            throw new ApisixWriteError("unknown");
+            throw new GatewayRemoteWriteError("unknown");
           }
         })(),
         aborted,
       ]);
-    } catch (error) {
-      throw error instanceof ApisixWriteError ? error : new ApisixWriteError("unknown");
+    } catch (cause) {
+      throw cause instanceof GatewayRemoteWriteError ? cause : new GatewayRemoteWriteError("unknown", { cause });
     } finally {
       clearTimeout(timer);
       if (onAbort) signal.removeEventListener("abort", onAbort);
@@ -216,7 +228,7 @@ export class ApisixAdminClient {
       const missing: unknown = await response.json();
       if (isRecord(missing) && Object.keys(missing).length === 1 && missing.message === "Key not found")
         return { total: 0, list: [] };
-      throw new ApisixReadError("APISIX_READ_INVALID");
+      throw new GatewayRemoteReadError("invalid");
     }
     if (!response.ok) {
       const text = await response.text();
@@ -228,26 +240,13 @@ export class ApisixAdminClient {
   }
 }
 
-export async function loadRemoteState(
-  client: ApisixAdminClient,
-  signal?: AbortSignal,
-): Promise<Record<ResourceKind, ManifestObject[]>> {
-  const remote = createEmptyResourceMap();
-
-  for (const definition of resourceDefinitions) {
-    remote[definition.kind] = await client.list(definition, signal);
-  }
-
-  return remote;
-}
-
 function unwrapApisixItem(definition: ResourceDefinition, item: unknown): ManifestObject {
   if (!isRecord(item) || typeof item.key !== "string" || !isRecord(item.value)) {
-    throw new ApisixReadError("APISIX_READ_INVALID");
+    throw new GatewayRemoteReadError("invalid");
   }
   const segments = item.key.split("/");
   const id = segments.at(-1);
-  if (!id || segments.at(-2) !== definition.endpoint) throw new ApisixReadError("APISIX_READ_INVALID");
+  if (!id || segments.at(-2) !== definition.endpoint) throw new GatewayRemoteReadError("invalid");
   const value = { ...item.value };
   for (const field of definition.idFields) {
     const identity = value[field];
@@ -255,10 +254,10 @@ function unwrapApisixItem(definition: ResourceDefinition, item: unknown): Manife
       identity !== undefined &&
       ((typeof identity !== "string" && typeof identity !== "number") || String(identity) !== id)
     )
-      throw new ApisixReadError("APISIX_READ_INVALID");
+      throw new GatewayRemoteReadError("invalid");
   }
   const identityField = definition.idFields[0];
-  if (!identityField) throw new ApisixReadError("APISIX_READ_INVALID");
+  if (!identityField) throw new GatewayRemoteReadError("invalid");
   value[identityField] = id;
   return value;
 }

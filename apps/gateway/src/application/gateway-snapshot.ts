@@ -1,8 +1,6 @@
-import { BAD_GATEWAY } from "@iam/contracts-core/http";
 import { z } from "zod";
-import { isRecord } from "../../manifest";
-import { getDefinition, getResourceId } from "../../resources";
-import type { ManifestObject, PlannedChange } from "../../types";
+import { getDefinition, getResourceId } from "../domain/resources";
+import { isRecord, type ManifestObject, type PlannedChange } from "../domain/types";
 import { GatewayError } from "./gateway.error";
 
 const text = z.string().min(1);
@@ -95,20 +93,16 @@ const writableShapes = {
 /** Construct every inverse before writing; validation never replaces or trims business values. */
 export function writableSnapshot(change: PlannedChange, value: unknown): ManifestObject {
   if (!isRecord(value) || getResourceId(getDefinition(change.kind), value) !== change.id)
-    throw new GatewayError("GATEWAY_SNAPSHOT_INVALID", "A writable resource snapshot is required", BAD_GATEWAY);
+    throw new GatewayError("GATEWAY_SNAPSHOT_INVALID", "A writable resource snapshot is required");
   let result: ManifestObject;
   try {
     result = structuredClone(value);
     JSON.stringify(result);
   } catch {
-    throw new GatewayError("GATEWAY_SNAPSHOT_INVALID", "A serializable resource snapshot is required", BAD_GATEWAY);
+    throw new GatewayError("GATEWAY_SNAPSHOT_INVALID", "A serializable resource snapshot is required");
   }
   for (const field of ["create_time", "update_time", "modifiedIndex"]) delete result[field];
   if (!writableShapes[change.kind].safeParse(result).success)
-    throw new GatewayError(
-      "GATEWAY_SNAPSHOT_INVALID",
-      "A complete writable resource snapshot is required",
-      BAD_GATEWAY,
-    );
+    throw new GatewayError("GATEWAY_SNAPSHOT_INVALID", "A complete writable resource snapshot is required");
   return result;
 }
