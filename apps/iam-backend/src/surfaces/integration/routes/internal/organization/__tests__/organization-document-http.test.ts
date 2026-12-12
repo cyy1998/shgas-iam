@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import createApp from "@backend/platform/http/core/create-app";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
@@ -258,9 +255,7 @@ function createProductionApp(
     orderBy: () => selection,
     limit: searchCurrentDocuments,
   };
-  const query = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository({ select: () => selection } as never),
-  });
+  const query = createOrganizationDocumentQuery({ select: () => selection } as never);
   const handlers = createOrganizationHandlers({
     auditLogWriter: { recordAuditLog: async () => undefined },
     organizationDocument: query,

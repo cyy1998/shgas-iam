@@ -2,10 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:te
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { userDocumentPublicationValues } from "@backend/documents/core/testing";
 import {
-  createInternalUserDocumentQueryRepository,
-  createInternalUserDocumentQueryService,
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
+  createInternalUserDocumentQuery,
   type PublishedUserDocument,
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "@backend/documents/core/user";
@@ -1184,13 +1181,9 @@ function role(code: string) {
   return { exists: { path: "employments", where: { field: "roles", op: "containsAny", value: [code] } } };
 }
 function createUserRequest(getClientBySecret = getFixtureClientBySecret, logger = pino({ enabled: false })) {
-  const search = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(query.db) });
   const handlers = createUserHandlers({
     registerPurveyorContact: { execute: async () => true },
-    userDocumentSearch: search,
-    internalUserDocumentQuery: createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(query.db),
-    }),
+    userDocumentQuery: createInternalUserDocumentQuery(query.db),
   });
   const app = createApp(appConfig, {
     env: { NODE_ENV: "test" },

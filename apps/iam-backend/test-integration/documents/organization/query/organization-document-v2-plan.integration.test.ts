@@ -1,8 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { relations } from "@backend/platform/db/relations";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -55,7 +52,7 @@ function observeQueries() {
   });
   return {
     statements,
-    service: createOrganizationDocumentQueryService({ repository: createOrganizationDocumentQueryRepository(db) }),
+    service: createOrganizationDocumentQuery(db),
   };
 }
 

@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import {
   createOrganizationDocumentVerifier,
   ORGANIZATION_DOCUMENT_QUEUE_NAME,
@@ -44,9 +41,7 @@ test("first build and incompatible schema recovery require a fresh full verifica
   const queue = createJobQueue({ name: ORGANIZATION_DOCUMENT_QUEUE_NAME, redis, prefix });
   stopExecutors.push(() => queue.close());
   const sentinel = `iam:test:organization-maintenance:${randomUUID()}:unrelated`;
-  const search = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
-  });
+  const search = createOrganizationDocumentQuery(harness.db);
   const verifier = createOrganizationDocumentVerifier({ db: harness.db });
   const runtime = createOrganizationFixtureRuntime(
     {

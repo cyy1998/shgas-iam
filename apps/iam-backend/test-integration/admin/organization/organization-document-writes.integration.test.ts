@@ -3,10 +3,7 @@ import { randomUUID } from "node:crypto";
 import { connect, createServer, type Socket } from "node:net";
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
 import { createOrganizationCommands } from "@backend/directory/organization/admin";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import {
   createOrganizationDocumentProcessor,
   type OrganizationRebuildJobPayload,
@@ -199,9 +196,7 @@ test("a stalled real Redis wake preserves committed source work and the same que
     });
     for (const change of changes) await processor.processOutbox({ outboxId: change.id });
     for (const rebuild of rebuilds) await processor.processRebuild(rebuild);
-    const { items: documents } = await createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(getPg().db),
-    }).search({
+    const { items: documents } = await createOrganizationDocumentQuery(getPg().db).search({
       filter: { field: "code", op: "in", value: ["OUTAGE", "RESTORED"] },
       select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
     });

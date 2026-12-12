@@ -2,8 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:te
 import { randomUUID } from "node:crypto";
 import { createDocumentFactsCacheRecord } from "@backend/documents/core/user/document";
 import { createUserDocumentInvalidation, type UserDocumentSourceChange } from "@backend/documents/core/user/producer";
-import { createInternalUserDocumentQueryRepository } from "@backend/documents/core/user/query/internal-user-query.repository";
-import { createInternalUserDocumentQueryService } from "@backend/documents/core/user/query/internal-user-query.service";
+import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { createDocumentFactsReader, createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
 import type { RebuildUserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@backend/documents/core/user/worker";
 import {
@@ -224,9 +223,7 @@ test.each([UserStatus.Pause, UserStatus.Disable])(
       await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
     });
     await context.drain();
-    const detail = await createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(pg.db),
-    }).getDetailByUsername("first", "internal");
+    const detail = await createInternalUserDocumentQuery(pg.db).getDetailByUsername("first", "internal");
     const facts = await createDocumentFactsReader({ db: pg.db, cache: scope.firstCache }).read(subject);
     expect(detail.status).toBe(status);
     expect(await createSubjectAccessStore({ db: pg.db, redis: scope.firstRedis }).read(subject)).toMatchObject({

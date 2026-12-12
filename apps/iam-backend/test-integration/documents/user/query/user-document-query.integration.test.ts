@@ -11,8 +11,7 @@ import {
 import { type StoredUserDocument, USER_DOCUMENT_SCHEMA_VERSION } from "@backend/documents/core/user/document";
 import { projectUserDocument } from "@backend/documents/core/user/document-query";
 import { createUserDocumentRowRepository } from "@backend/documents/core/user/publication/user-document-row.repository";
-import { createUserDocumentSearchRepository } from "@backend/documents/core/user/query/user-document-search.repository";
-import { createUserDocumentSearchService } from "@backend/documents/core/user/query/user-document-search.service";
+import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
 import type { PostgresTestHarness } from "../support/postgres-test-harness";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
@@ -122,9 +121,7 @@ async function insertDocument(userId: number, document: StoredUserDocument) {
 }
 
 async function search(clientCode: string, filter: unknown) {
-  const service = createUserDocumentSearchService({
-    documentRepository: createUserDocumentSearchRepository(harness.db),
-  });
+  const service = createInternalUserDocumentQuery(harness.db);
   const { items } = await service.searchDocuments(
     {
       filter,

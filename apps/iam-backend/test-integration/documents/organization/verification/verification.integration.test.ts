@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization/query";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization/query";
 import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/worker";
 import { seedOrgTree } from "@backend/platform/db/testing/seed";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
@@ -128,9 +125,7 @@ function verify() {
 test("verification rejects old schema rows including tombstones while online search only filters those rows", async () => {
   await harness.sql`UPDATE organization_document SET schema_version = 1`;
   const report = await verify();
-  const search = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
-  });
+  const search = createOrganizationDocumentQuery(harness.db);
   const visible = await search.search({ filter: { field: "code", op: "eq", value: "ROOT" } });
 
   expect(report.failures).toContainEqual({ code: "schema-mismatch", count: 2, organizationIds: [1, 2], outboxIds: [] });

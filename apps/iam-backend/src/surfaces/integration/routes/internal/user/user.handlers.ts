@@ -1,7 +1,9 @@
 import type { RegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
-import type { InternalUserDocumentQueryService } from "@backend/documents/core/user";
-import { InternalUserDocumentSearchUnavailableError } from "@backend/documents/core/user";
-import { type UserDocumentSearchService, UserDocumentSearchUnavailableError } from "@backend/documents/core/user/query";
+import {
+  type InternalUserDocumentQuery,
+  InternalUserDocumentSearchUnavailableError,
+  UserDocumentSearchUnavailableError,
+} from "@backend/documents/core/user/query";
 import { getContextValue } from "@backend/platform/http/core/request-context";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import {
@@ -18,8 +20,7 @@ export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_USER_HANDLER_TIMEOUT_MS } from 
 export interface CreateUserHandlersDeps {
   handlerBudgetMs?: number;
   registerPurveyorContact: RegisterPurveyorContactUseCase;
-  userDocumentSearch: Pick<UserDocumentSearchService, "searchParsedDocuments">;
-  internalUserDocumentQuery: Pick<InternalUserDocumentQueryService, "getDetailByUsername">;
+  userDocumentQuery: Pick<InternalUserDocumentQuery, "searchParsedDocuments" | "getDetailByUsername">;
 }
 
 export function createUserHandlers(deps: CreateUserHandlersDeps) {
@@ -30,7 +31,7 @@ export function createUserHandlers(deps: CreateUserHandlersDeps) {
     const client = getContextValue<{ clientCode: string }>(c, "clientDto");
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
     const data = await runWithinBudget(
-      (startQuery) => deps.internalUserDocumentQuery.getDetailByUsername(username, client.clientCode, startQuery),
+      () => deps.userDocumentQuery.getDetailByUsername(username, client.clientCode),
       (failureStage) => new InternalUserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);
@@ -41,7 +42,7 @@ export function createUserHandlers(deps: CreateUserHandlersDeps) {
     const client = getContextValue<{ clientCode: string }>(c, "clientDto");
     if (!client?.clientCode) throw new AuthzUnauthorizedError();
     const data = await runWithinBudget(
-      (startQuery) => deps.userDocumentSearch.searchParsedDocuments(request, client.clientCode, startQuery),
+      () => deps.userDocumentQuery.searchParsedDocuments(request, client.clientCode),
       (failureStage) => new UserDocumentSearchUnavailableError({ failureStage, errorClass: "TimeoutError" }),
     );
     return c.json(resp.ok(data), HttpStatusCodes.OK);

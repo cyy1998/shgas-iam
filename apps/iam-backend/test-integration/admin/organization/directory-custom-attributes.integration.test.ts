@@ -5,10 +5,7 @@ import {
 } from "@backend/directory/custom-attribute/admin";
 import { createOrganizationCommands, createOrganizationQueries } from "@backend/directory/organization/admin";
 import { createPositionCommands, createPositionQueries } from "@backend/directory/position/admin";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import {
   createOrganizationDocumentProcessor,
   createOrganizationDocumentVerifier,
@@ -383,9 +380,7 @@ test("republishes attributes for direct employments and responsibility holders a
       },
     },
   });
-  const org = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(getHarness().db),
-  });
+  const org = createOrganizationDocumentQuery(getHarness().db);
   async function publishOrganizations(expectedOutboxCount?: number) {
     const report = await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 20 });
     expect(report.failed).toBe(0);

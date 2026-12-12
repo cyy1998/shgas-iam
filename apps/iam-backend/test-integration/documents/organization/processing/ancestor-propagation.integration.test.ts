@@ -3,10 +3,7 @@ import {
   createOrganizationDocumentInvalidation,
   type OrganizationDocumentSourceChange,
 } from "@backend/documents/core/organization/producer";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization/query";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization/query";
 import type { OrganizationDocument } from "@backend/documents/core/organization/schema";
 import type { DbTransaction } from "@backend/platform/db";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -249,9 +246,7 @@ async function seedPublishedTree() {
 
 function createWork() {
   const runtime = createOrganizationDocumentTestRuntime(harness.db);
-  const query = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
-  });
+  const query = createOrganizationDocumentQuery(harness.db);
   const uow = createUnitOfWork({
     db: harness.db,
     logger: { warn() {} },

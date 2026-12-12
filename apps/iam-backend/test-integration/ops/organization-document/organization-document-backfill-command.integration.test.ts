@@ -1,8 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs";
 import { createOrganizationDocumentWorkerModule } from "@backend/documents/jobs/documents/organization";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
@@ -58,9 +55,7 @@ test("organization backfill uses the normal consumer to publish complete documen
     config: runtime.config.organizationDocument,
   });
   stopExecutors.push(module.close);
-  const search = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
-  });
+  const search = createOrganizationDocumentQuery(harness.db);
   const result = await runBackfillCLI(prefix);
   const { items: beforeConsumption } = await search.search({
     filter: { field: "code", op: "eq", value: "CHILD" },
@@ -114,9 +109,7 @@ test(
     const result = await pending;
     const changes =
       await harness.sql`SELECT organization_id, status FROM organization_document_outbox ORDER BY organization_id`;
-    const search = createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(harness.db),
-    });
+    const search = createOrganizationDocumentQuery(harness.db);
     const { items: published } = await search.search({
       filter: { field: "code", op: "eq", value: "ROOT" },
       select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
@@ -128,7 +121,7 @@ test(
   PROCESS_SMOKE_TEST_TIMEOUT_MS,
 );
 
-async function waitForPublishedChild(search: ReturnType<typeof createOrganizationDocumentQueryService>) {
+async function waitForPublishedChild(search: ReturnType<typeof createOrganizationDocumentQuery>) {
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const { items: documents } = await search.search({

@@ -3,10 +3,7 @@ import {
   createOrganizationDocumentInvalidation,
   type OrganizationDocumentSourceChange,
 } from "@backend/documents/core/organization/producer";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization/query";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization/query";
 import type { OrganizationOutboxJobPayload } from "@backend/documents/core/organization/work.types";
 import type { DbTransaction } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
@@ -76,7 +73,7 @@ test("a definition change rebuilds only organizations carrying the attribute and
   const { processor, sourceJobs, drain } = createProcessor();
   await processor.backfillAllOrganizations();
   await drain();
-  const query = createOrganizationDocumentQueryService({ repository: createOrganizationDocumentQueryRepository(db) });
+  const query = createOrganizationDocumentQuery(db);
   expect((await query.getByCode("WITH")).customAttributes).toEqual({ featured: false });
   expect((await query.getByCode("WITHOUT")).customAttributes).toBeUndefined();
 

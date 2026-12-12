@@ -1,10 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { createCreateEmploymentUseCase } from "@backend/directory/employment/internal/create";
 import { createOrganizationCommands } from "@backend/directory/organization/admin";
-import {
-  createInternalUserDocumentQueryRepository,
-  createInternalUserDocumentQueryService,
-} from "@backend/documents/core/user";
+import { createInternalUserDocumentQuery } from "@backend/documents/core/user";
 import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
@@ -94,9 +91,7 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
     async replay(consumed: typeof jobs) {
       for (const job of consumed) await processJob!(job);
     },
-    detail: createInternalUserDocumentQueryService({
-      documentRepository: createInternalUserDocumentQueryRepository(getHarness().db),
-    }),
+    detail: createInternalUserDocumentQuery(getHarness().db),
   };
 }
 

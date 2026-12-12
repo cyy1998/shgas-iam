@@ -9,16 +9,8 @@ import { hasEnabledOrganizationByCode } from "@backend/directory/organization/in
 import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import { resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
 import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
-import {
-  createInternalUserDocumentQueryRepository,
-  createInternalUserDocumentQueryService,
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
-} from "@backend/documents/core/user";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
+import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
 import {
@@ -55,6 +47,7 @@ import { createInternalAuthenticationHandler } from "./middlewares/internal-clie
 import { createPublicDelegationHandlers } from "./routes/delegations/delegation.handlers";
 import { createPublicDelegationRoute } from "./routes/delegations/delegation.index";
 import { describeDirectoryReadError, redactDirectoryLogPath } from "./routes/internal/_directory-read-diagnostic";
+import { getActiveQueryBudgetGuard } from "./routes/internal/_handler-budget";
 import { createInternalAuthzRoute } from "./routes/internal/authz";
 import { createDelegationHandlers } from "./routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "./routes/internal/delegation/delegation.index";
@@ -83,10 +76,10 @@ export function createDatabaseResource(
   );
   return {
     ...owned,
-    withConnection<T>(startQuery: (() => void) | undefined, read: (db: DbTransaction) => Promise<T>) {
+    runQuery<T>(read: (db: DbTransaction) => Promise<T>) {
+      const assertQueryBudget = getActiveQueryBudgetGuard();
       return owned.db.transaction(async (db) => {
-        // The driver has acquired a connection. Skip the read if its HTTP budget already expired.
-        startQuery?.();
+        assertQueryBudget?.();
         return await read(db);
       });
     },
@@ -278,38 +271,12 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       handlerBudgetMs,
       auditLogWriter,
       organizationService,
-      organizationDocument: createOrganizationDocumentQueryService({
-        repository: {
-          searchCurrentDocuments: (filter, sort, pagination, plan, startQuery) =>
-            organizationQuery.withConnection(startQuery, (db) =>
-              createOrganizationDocumentQueryRepository(db).searchCurrentDocuments(filter, sort, pagination, plan),
-            ),
-          getCurrentDocumentByCode: (code, startQuery) =>
-            organizationQuery.withConnection(startQuery, (db) =>
-              createOrganizationDocumentQueryRepository(db).getCurrentDocumentByCode(code),
-            ),
-        },
-      }),
+      organizationDocument: createOrganizationDocumentQuery(organizationQuery.runQuery),
     });
     const users = createUserHandlers({
       handlerBudgetMs,
       registerPurveyorContact,
-      internalUserDocumentQuery: createInternalUserDocumentQueryService({
-        documentRepository: {
-          getCurrentByUsername: (username, startQuery) =>
-            userQuery.withConnection(startQuery, (db) =>
-              createInternalUserDocumentQueryRepository(db).getCurrentByUsername(username),
-            ),
-        },
-      }),
-      userDocumentSearch: createUserDocumentSearchService({
-        documentRepository: {
-          searchCurrentDocuments: (filter, clientCode, sort, pagination, plan, startQuery) =>
-            userQuery.withConnection(startQuery, (db) =>
-              createUserDocumentSearchRepository(db).searchCurrentDocuments(filter, clientCode, sort, pagination, plan),
-            ),
-        },
-      }),
+      userDocumentQuery: createInternalUserDocumentQuery(userQuery.runQuery),
     });
     const delegations = createDelegationHandlers({
       handlerBudgetMs,

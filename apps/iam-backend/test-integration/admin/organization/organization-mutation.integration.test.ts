@@ -9,10 +9,7 @@ import {
   OrganizationUpdateDtoSchema,
 } from "@backend/directory/domain/organization";
 import { bindOrganizationParticipants, createOrganizationCommands } from "@backend/directory/organization/admin";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import {
   createOrganizationDocumentProcessor,
   type OrganizationRebuildJobPayload,
@@ -194,9 +191,7 @@ async function publishOrganizationChanges() {
 }
 
 async function searchOrganizations(codes: string[]) {
-  const { items } = await createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(getHarness().db),
-  }).search({
+  const { items } = await createOrganizationDocumentQuery(getHarness().db).search({
     filter: { field: "code", op: "in", value: codes },
     select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
   });

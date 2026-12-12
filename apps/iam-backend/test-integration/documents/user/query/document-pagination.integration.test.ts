@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import {
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
-  USER_DOCUMENT_SCHEMA_VERSION,
-} from "@backend/documents/core/user";
+import { createInternalUserDocumentQuery, USER_DOCUMENT_SCHEMA_VERSION } from "@backend/documents/core/user";
 import type { PublishedUserDocument } from "@backend/documents/core/user/document";
 import { createUserDocumentRowRepository } from "@backend/documents/core/user/publication/user-document-row.repository";
 import { relations } from "@backend/platform/db/relations";
@@ -52,9 +48,7 @@ for (const scenario of [
         generation += 1;
         await publish();
       });
-      const query = createUserDocumentSearchService({
-        documentRepository: createUserDocumentSearchRepository(drizzle({ client: gate.client, relations })),
-      });
+      const query = createInternalUserDocumentQuery(drizzle({ client: gate.client, relations }));
       let pending: ReturnType<typeof query.searchDocuments> | undefined;
       registerCleanup(async () => {
         gate.disable();

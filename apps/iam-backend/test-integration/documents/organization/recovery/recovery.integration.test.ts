@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization/query";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization/query";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree } from "@backend/platform/db/testing/seed";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
@@ -50,9 +47,7 @@ test("repair recovers a committed subtree change whose wakeup never reached the 
   rebuildJobs.splice(0);
   const documents = await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 10 });
   for (const payload of rebuildJobs.splice(0)) await processor.processRebuild(payload);
-  const query = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(getHarness().db),
-  });
+  const query = createOrganizationDocumentQuery(getHarness().db);
   const result = await query.search({
     select: Object.keys(OrganizationDocumentSchema.shape),
     filter: { field: "code", op: "eq", value: "CHILD" },

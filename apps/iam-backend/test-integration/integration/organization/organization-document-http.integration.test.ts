@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
+  createOrganizationDocumentQuery,
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
 } from "@backend/documents/core/organization";
 import {
@@ -820,9 +819,7 @@ async function publishAll() {
 function createOrganizationApp() {
   const handlers = createOrganizationHandlers({
     auditLogWriter: { recordAuditLog: async () => undefined },
-    organizationDocument: createOrganizationDocumentQueryService({
-      repository: createOrganizationDocumentQueryRepository(queryResource.db),
-    }),
+    organizationDocument: createOrganizationDocumentQuery(queryResource.db),
     organizationService: {
       hasEnabledOrganizationByCode: async () => {
         throw new Error("DSL cannot read source organizations");

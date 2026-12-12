@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomInt } from "node:crypto";
 import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
+  createOrganizationDocumentQuery,
+  OrganizationDocumentUnavailableError,
 } from "@backend/documents/core/organization";
 import { organizationDocuments, userDocuments } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -85,7 +85,7 @@ test("an admitted directory read waiting for a connection sends no SQL after the
     await Promise.all(
       Array.from({ length: INTERNAL_QUERY_POOL_MAX }, () => {
         const reserved = Promise.withResolvers<void>();
-        const holding = pool.withConnection(undefined, async () => {
+        const holding = pool.runQuery(async () => {
           reserved.resolve();
           await release.promise;
         });
@@ -94,27 +94,22 @@ test("an admitted directory read waiting for a connection sends no SQL after the
       }),
     );
     const run = createInternalHandlerBudget(testReadTimeouts.handlerBudgetMs);
-    const read = (startQuery: () => void) =>
-      pool.withConnection(startQuery, (db) =>
-        createOrganizationDocumentQueryService({ repository: createOrganizationDocumentQueryRepository(db) }).search(
-          {},
-        ),
-      );
-    const response = await run(
-      (startQuery) => {
-        pending = read(startQuery);
-        return pending;
-      },
-      (stage) => new Error(stage),
-    ).catch((error: unknown) => error);
-    expect(response).toMatchObject({ message: "queue" });
+    const query = createOrganizationDocumentQuery(pool.runQuery);
+    const read = () => query.search({});
+    const timeout = (failureStage: "queue" | "query") =>
+      new OrganizationDocumentUnavailableError({ failureStage, errorClass: "TimeoutError" });
+    const response = await run(() => {
+      pending = read();
+      return pending;
+    }, timeout).catch((error: unknown) => error);
+    expect(response).toMatchObject({ httpStatus: 503, diagnostic: { failureStage: "queue" } });
     release.resolve();
     await Promise.all(held);
     const skipped = await pending?.catch((error: unknown) => error);
-    expect(skipped).toMatchObject({ message: "queue" });
+    expect(skipped).toBeInstanceOf(OrganizationDocumentUnavailableError);
     expect(await countExecutions()).toBe(0);
 
-    const recovered = await run(read, (stage) => new Error(stage));
+    const recovered = await run(read, timeout);
     expect(recovered.items).toEqual([{ code: "PROBE", name: "Probe" }]);
     expect(await countExecutions()).toBe(1);
   } finally {

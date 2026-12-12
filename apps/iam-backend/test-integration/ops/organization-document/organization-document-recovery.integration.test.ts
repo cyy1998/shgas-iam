@@ -1,9 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
-} from "@backend/documents/core/organization";
+import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
 import {
   type ORGANIZATION_OUTBOX_JOB_NAME,
@@ -28,7 +25,7 @@ let module: ReturnType<typeof createOrganizationDocumentWorkerModule>;
 let prefix: string;
 let stopExecutors: Array<() => Promise<void> | void>;
 let redis: { host: string; port: number; db: number; password?: string; username?: string };
-let search: ReturnType<typeof createOrganizationDocumentQueryService>;
+let search: ReturnType<typeof createOrganizationDocumentQuery>;
 beforeAll(async () => {
   harness = await createOpsPostgresTestHarness();
 });
@@ -47,9 +44,7 @@ beforeEach(async () => {
     logger: { info() {}, error() {} },
   });
   stopExecutors.push(module.close);
-  search = createOrganizationDocumentQueryService({
-    repository: createOrganizationDocumentQueryRepository(harness.db),
-  });
+  search = createOrganizationDocumentQuery(harness.db);
   await harness.sql`INSERT INTO organization (id,org_code,org_name,parent_id,path,level,org_type)
     VALUES (1,'ROOT','Root',-1,'/1',1,'部门'), (2,'CHILD','Child',1,'/1/2',2,'部门')`;
   await harness.sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0),(1,2,1),(2,2,0)`;

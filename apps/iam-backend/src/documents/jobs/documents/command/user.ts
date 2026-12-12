@@ -15,7 +15,7 @@ import {
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import type { CreateJobQueueInput } from "../../queue";
-import { createUserDocumentQueueResources } from "../user/queue-resources";
+import { createUserDocumentWriteResources } from "../user/write-resources";
 
 interface UserDocumentCommandOptions {
   env: {
@@ -40,7 +40,7 @@ export function createUserDocumentCommandComposition(options: UserDocumentComman
   });
   const redis = createOfflineMaintenanceRedis(options.env.redis, options.signal);
   const clock = createRuntimeClock();
-  const writes = createUserDocumentQueueResources({
+  const writes = createUserDocumentWriteResources({
     redis: options.env.redis,
     defaultJobOptions: options.defaultJobOptions,
     logger: options.logger,

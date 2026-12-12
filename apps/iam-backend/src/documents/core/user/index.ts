@@ -25,10 +25,10 @@ export {
 export { parsePublishedUserDocumentRow } from "./publication/user-document-columns";
 export {
   compileUserDocumentFilter,
-  createUserDocumentQueryRepository,
-  createUserDocumentQueryService,
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
+  createInternalUserDocumentQuery,
+  InternalUserDocumentDetailIntegrityError,
+  type InternalUserDocumentQuery,
+  InternalUserDocumentSearchUnavailableError,
   type ParsedUserDocumentSearchRequest,
   projectPublishedUserDocument,
   projectUserDocument,
@@ -36,26 +36,10 @@ export {
   type UserDocumentFilter,
   UserDocumentFilterSchema,
   UserDocumentFilterValidationError,
-  type UserDocumentQueryRepository,
-  type UserDocumentQueryService,
-  type UserDocumentQueryServiceDeps,
-  type UserDocumentSearchRepository,
   UserDocumentSearchRequestSchema,
   UserDocumentSearchResultTooLargeError,
-  type UserDocumentSearchService,
-  type UserDocumentSearchServiceDeps,
   UserDocumentSearchUnavailableError,
 } from "./query";
-export {
-  InternalUserDocumentDetailIntegrityError,
-  InternalUserDocumentSearchUnavailableError,
-} from "./query/internal-user-query.error";
-export { createInternalUserDocumentQueryRepository } from "./query/internal-user-query.repository";
-export type {
-  InternalUserDocumentQueryService,
-  InternalUserDocumentQueryServiceDeps,
-} from "./query/internal-user-query.service";
-export { createInternalUserDocumentQueryService } from "./query/internal-user-query.service";
 export {
   type CreateSubjectFactsReaderOptions,
   createDocumentFactsReader,

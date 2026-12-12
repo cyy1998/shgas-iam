@@ -1,10 +1,10 @@
 export {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
+  createOrganizationDocumentQuery,
+  ORGANIZATION_DOCUMENT_RESULT_LIMIT,
   OrganizationDirectoryNotFoundError,
   type OrganizationDocumentFilter,
   OrganizationDocumentFilterValidationError,
-  type OrganizationDocumentQueryService,
+  type OrganizationDocumentQuery,
   OrganizationDocumentRequestSchema,
   OrganizationDocumentResultTooLargeError,
   OrganizationDocumentUnavailableError,

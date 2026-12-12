@@ -1,5 +1,13 @@
+import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import type { DocumentPage } from "@iam/contracts-directory";
+
+export type DirectoryQueryRunner = <T>(read: (db: DbClient) => Promise<T>) => Promise<T>;
+export type DirectoryQuerySource = DbClient | DirectoryQueryRunner;
+
+export function toDirectoryQueryRunner(source: DirectoryQuerySource): DirectoryQueryRunner {
+  return typeof source === "function" ? source : (read) => read(source);
+}
 
 export interface DirectoryReadFailure {
   readonly failureStage: "queue" | "query" | "integrity";

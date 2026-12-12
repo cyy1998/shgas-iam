@@ -3,8 +3,7 @@ import process from "node:process";
 import { createOrganizationResponsibilityResolver } from "@backend/directory/assignment-resolution/organization-responsibility";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import {
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
+  createInternalUserDocumentQuery,
   USER_DOCUMENT_SCHEMA_VERSION,
   UserDocumentSearchRequestSchema,
 } from "@backend/documents/core/user";
@@ -233,9 +232,7 @@ describe("User Document User scalar tracer", () => {
       },
       max: 1,
     });
-    const timeoutQuery = createUserDocumentSearchService({
-      documentRepository: createUserDocumentSearchRepository(drizzle({ client: timeoutSql, relations })),
-    });
+    const timeoutQuery = createInternalUserDocumentQuery(drizzle({ client: timeoutSql, relations }));
     let releaseLock!: () => void;
     let reportLocked!: () => void;
     const releaseGate = new Promise<void>((resolve) => {
@@ -271,6 +268,16 @@ describe("User Document User scalar tracer", () => {
       });
       expect(error).not.toHaveProperty("cause");
       expect(JSON.stringify(error)).not.toContain("statement timeout");
+
+      const detailError = await timeoutQuery.getDetailByUsername("alice", "internal").catch((error: unknown) => error);
+      expect(detailError).toMatchObject({
+        code: DirectoryErrorCode.UserSearchUnavailable,
+        httpStatus: 503,
+        name: "InternalUserDocumentSearchUnavailableError",
+        message: "用户搜索暂时不可用",
+        diagnostic: { failureStage: "query", sqlState: "57014" },
+      });
+      expect(detailError).not.toHaveProperty("cause");
     } finally {
       releaseLock();
       await tableLock;
@@ -327,9 +334,7 @@ function createTracer() {
   return {
     builder,
     candidatePersistence: createUserDocumentRowRepository(harness.db),
-    query: createUserDocumentSearchService({
-      documentRepository: createUserDocumentSearchRepository(harness.db),
-    }),
+    query: createInternalUserDocumentQuery(harness.db),
   };
 }
 

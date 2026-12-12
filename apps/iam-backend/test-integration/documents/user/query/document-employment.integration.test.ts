@@ -1,11 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createOrganizationResponsibilityResolver } from "@backend/directory/assignment-resolution/organization-responsibility";
 import { createRoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
-import {
-  createUserDocumentSearchRepository,
-  createUserDocumentSearchService,
-  UserDocumentSearchRequestSchema,
-} from "@backend/documents/core/user";
+import { createInternalUserDocumentQuery, UserDocumentSearchRequestSchema } from "@backend/documents/core/user";
 import {
   and,
   is,
@@ -54,7 +50,7 @@ const aliceBase = {
   wxId: "wx-alice",
 };
 let harness: PostgresTestHarness;
-let query: ReturnType<typeof createUserDocumentSearchService>;
+let query: ReturnType<typeof createInternalUserDocumentQuery>;
 let candidate: Awaited<ReturnType<ReturnType<typeof createUserDocumentBuilder>["buildOne"]>>;
 
 beforeAll(async () => {
@@ -65,7 +61,7 @@ beforeAll(async () => {
   candidate = await builder.buildOne({ userId: 1, sourceVersion: "1" });
   if (!candidate) throw new Error("Missing seeded candidate");
   await candidatePersistence.upsert(candidate);
-  query = createUserDocumentSearchService({ documentRepository: createUserDocumentSearchRepository(harness.db) });
+  query = createInternalUserDocumentQuery(harness.db);
 });
 
 afterAll(async () => {

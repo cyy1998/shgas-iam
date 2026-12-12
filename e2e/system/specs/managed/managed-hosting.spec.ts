@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import {
-  createOrganizationDocumentQueryRepository,
-  createOrganizationDocumentQueryService,
+  createOrganizationDocumentQuery,
   OrganizationDirectoryNotFoundError,
 } from "@iam/backend/documents/core/organization";
 import {
@@ -229,7 +228,7 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
     redis: input.redis,
     logger: { error: () => console.error("managed-organization-queue-connection-error") },
   });
-  const query = createOrganizationDocumentQueryService({ repository: createOrganizationDocumentQueryRepository(db) });
+  const query = createOrganizationDocumentQuery(db);
   const marker = `LQV349-${randomUUID().slice(0, 12)}`;
   const codes = [marker + "-root", marker + "-child", marker + "-leaf"];
   const created: string[] = [];
