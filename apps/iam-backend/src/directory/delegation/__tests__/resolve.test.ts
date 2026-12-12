@@ -51,6 +51,7 @@ test("rejects the entire resolution if recognized inputs have conflicting delega
   const failure = await captureRejection(resolve.execute(input));
   expect(failure).toBeInstanceOf(ClientDelegationResolutionUnavailableError);
   expect(failure).toMatchObject({ diagnostic: { failureCategory: "integrity-violation", violations: [violation] } });
+  expect(failure).not.toHaveProperty("cause");
 });
 
 test("keeps direct mutual delegations and explicit nulls in a full batch", async () => {
@@ -78,4 +79,20 @@ test("keeps direct mutual delegations and explicit nulls in a full batch", async
   expect(batch.at(-1)).toEqual({ username: "user-97", delegateeUsername: null });
   batch.pop();
   expect(results).toHaveLength(100);
+});
+
+test("retains the original cause only for failures from the reader", async () => {
+  for (const cause of [new Error("connection lost"), Object.assign(new Error("timeout"), { code: "57014" })]) {
+    const resolve = createResolveClientDelegationsUseCase({
+      clock: { nowDate: () => observedAt },
+      async resolveCurrent() {
+        throw cause;
+      },
+    });
+
+    const failure = await captureRejection(resolve.execute(input));
+    if (!(failure instanceof ClientDelegationResolutionUnavailableError)) throw failure;
+    expect(failure.cause).toBe(cause);
+    expect(failure.diagnostic.failureCategory).toBe("code" in cause ? "statement-timeout" : "persistence-failure");
+  }
 });
