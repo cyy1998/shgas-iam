@@ -33,12 +33,16 @@ const docs = [...allDocsFiles.filter((file) => file !== "docs/index.md"), ...wor
 const promptFiles = new Set(listPromptFiles());
 const linkCheckFiles = [...allDocsFiles, ...workspaceReadmes, ...ROOT_DOCUMENTATION_FILES, ...promptFiles].sort();
 
+for (const dir of [".claude/skills", ".kiro/skills"]) {
+  if (lstatSync(join(repoRoot, dir), { throwIfNoEntry: false })) fail(dir, "Use .agents/skills for project skills.");
+}
 for (const file of FORBIDDEN_SUB_ROUTERS) {
   if (lstatSync(join(repoRoot, file), { throwIfNoEntry: false })) {
     fail(file, "move navigation entries to docs/index.md and remove this sub-router");
   }
 }
 checkIndexCoverage(indexedDocs, docs);
+checkPromptInputs();
 const checkedFileCount = checkMarkdownLinks(linkCheckFiles);
 
 if (findings.length > 0) {
@@ -128,6 +132,28 @@ function checkIndexCoverage(indexed: Set<string>, docs: string[]): void {
   }
 }
 
+function checkPromptInputs() {
+  const review = ["BASE_SHA", "CANDIDATE_SHA", "SPEC", "TICKETS"];
+  const inputs = {
+    "implement.md": ["BASE_SHA", "SPEC", "TICKET"],
+    "implement-issue.md": ["BASE_SHA", "ISSUE"],
+    "review-spec.md": review,
+    "review-standards.md": review,
+    "repair-and-verify.md": [...review, "REVIEW_REPORT"],
+  };
+  for (const [name, keys] of Object.entries(inputs)) {
+    const file = `${PROMPT_LINK_CHECK_DIR}/${name}`;
+    if (!promptFiles.has(file)) {
+      fail(file, "missing AFK prompt");
+      continue;
+    }
+    const required = new Set(["PHASE_BOUNDARIES", ...keys]);
+    const found = new Set([...read(file).matchAll(/\{\{\s*([^{}]+?)\s*\}\}/gu)].map((match) => match[1]));
+    for (const key of required) if (!found.has(key)) fail(file, `missing AFK input ${key}`);
+    for (const key of found) if (!key || !required.has(key)) fail(file, `unknown AFK input ${key}`);
+  }
+}
+
 function listPromptFiles(): string[] {
   const directory = join(repoRoot, PROMPT_LINK_CHECK_DIR);
   if (!existsSync(directory)) return [];
@@ -186,6 +212,9 @@ function getMarkdownDocument(file: string): MarkdownDocument {
   const slugger = new GithubSlugger();
 
   for (const [index, token] of tokens.entries()) {
+    if (token.type === "fence" && /^ *\t/mu.test(token.content)) {
+      fail(file, `use spaces for indentation in the code block at line ${(token.map?.[0] ?? 0) + 1}`);
+    }
     if (token.type !== "heading_open") continue;
     const heading = (tokens[index + 1]?.children ?? [])
       .filter((child) => child.type === "text" || child.type === "code_inline")

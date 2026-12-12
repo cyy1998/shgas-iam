@@ -1,4 +1,5 @@
-import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, globSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
@@ -273,6 +274,7 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
     }
   }
   checkProductionDependencies(graph, workspaces, report);
+  checkCapAssets(repoRoot, report);
   checkDockerBuildClosure(repoRoot, graph, report);
   checkRunnerAgnosticTestSupport(repoRoot, graph.byName.get("@iam/test-support"), report);
   checkBunAsyncAssertions(repoRoot, workspaces, report);
@@ -514,20 +516,61 @@ function checkRunnerAgnosticTestSupport(repoRoot: string, workspace: WorkspaceNo
   }
 }
 
+function checkCapAssets(repoRoot: string, report: Report) {
+  const directory = "apps/sso/public/cap";
+  const expected = new Map([
+    ["cap_wasm_bg.wasm", "e4f3c00246a775193661f9277ca1288cd310a6514de166ecc2176ccd26fb06a9"],
+    ["pako_inflate.min.js", "fa226c8e1e3556993260e6a5c1fe94e225da59b3418a06811fdc51d308f8bb43"],
+  ]);
+  const root = join(repoRoot, directory);
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+    return report("cap-assets", directory, 1, "Missing vendored CAP directory.");
+  }
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const file = join(directory, entry.name);
+    const digest = expected.get(entry.name);
+    if (
+      !digest ||
+      !entry.isFile() ||
+      createHash("sha256")
+        .update(readFileSync(join(repoRoot, file)))
+        .digest("hex") !== digest
+    ) {
+      report("cap-assets", file, 1, "Unexpected CAP asset. Review the vendor update and its SHA-256 together.");
+    }
+    expected.delete(entry.name);
+  }
+  for (const name of expected.keys()) report("cap-assets", join(directory, name), 1, "Missing vendored CAP asset.");
+}
+
 function checkBunAsyncAssertions(repoRoot: string, workspaces: readonly WorkspaceNode[], report: Report) {
-  const patterns = ["e2e/system/src/**/*.ts"];
+  const patterns = ["e2e/system/src/**/*.{ts,tsx}"];
   for (const { directory, iamWorkspace } of workspaces) {
     if (iamWorkspace?.kind === "frontend" || directory === "apps/admin" || directory === "apps/sso") continue;
     patterns.push(
-      `${directory}/test-integration/**/*.ts`,
-      `${directory}/src/**/__tests__/**/*.ts`,
-      `${directory}/src/**/*.test.ts`,
+      `${directory}/test-integration/**/*.{ts,tsx}`,
+      `${directory}/src/**/__tests__/**/*.{ts,tsx}`,
+      `${directory}/src/**/*.test.{ts,tsx}`,
     );
   }
   for (const file of globSync(patterns, { cwd: repoRoot, exclude: ["**/node_modules"] })) {
     const sourceFile = ts.createSourceFile(file, readFileSync(join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest);
+    const expectNames = new Set(["expect"]);
+    for (const statement of sourceFile.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== "bun:test"
+      )
+        continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      for (const specifier of bindings.elements) {
+        if ((specifier.propertyName ?? specifier.name).text === "expect") expectNames.add(specifier.name.text);
+      }
+    }
     const visit = (node: ts.Node) => {
-      const matcher = bannedBunAsyncMatcher(node);
+      const matcher = bannedBunAsyncMatcher(node, expectNames);
       if (matcher) {
         report(
           "bun-async-assertion",
@@ -716,7 +759,7 @@ function checkIntegrationCoreTableSeeder(repoRoot: string, resolveModule: Module
   }
 }
 
-function bannedBunAsyncMatcher(node: ts.Node) {
+function bannedBunAsyncMatcher(node: ts.Node, expectNames: ReadonlySet<string>) {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const name = ts.isPropertyAccessExpression(node)
     ? node.name.text
@@ -725,18 +768,15 @@ function bannedBunAsyncMatcher(node: ts.Node) {
       : undefined;
   if (name !== "resolves" && name !== "rejects" && name !== "toThrow" && name !== "toThrowError") return;
 
-  let assertion = node.expression;
-  if (ts.isPropertyAccessExpression(assertion) && assertion.name.text === "not") assertion = assertion.expression;
-  if (
-    !ts.isCallExpression(assertion) ||
-    !ts.isIdentifier(assertion.expression) ||
-    assertion.expression.text !== "expect"
-  )
-    return;
+  let assertion = unwrapExpression(node.expression);
+  if (ts.isPropertyAccessExpression(assertion) && assertion.name.text === "not")
+    assertion = unwrapExpression(assertion.expression);
+  if (!ts.isCallExpression(assertion)) return;
+  const callee = unwrapExpression(assertion.expression);
+  if (!ts.isIdentifier(callee) || !expectNames.has(callee.text)) return;
   if (name === "resolves" || name === "rejects") return `.${name}`;
 
-  let [callback] = assertion.arguments;
-  while (callback && ts.isParenthesizedExpression(callback)) callback = callback.expression;
+  const callback = assertion.arguments[0] && unwrapExpression(assertion.arguments[0]);
   if (
     callback &&
     (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&

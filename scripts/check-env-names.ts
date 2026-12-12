@@ -107,6 +107,16 @@ function checkRawEnvSchema(root: string, file: string, prefix: string, add: Repo
 
   visit(source, (node) => {
     if (
+      file.startsWith("apps/iam-backend/") &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "httpUrl" &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === "z"
+    ) {
+      add(file, lineOf(source, node), "Use httpUrlString() or optionalHttpUrlString() for local and internal hosts.");
+    }
+    if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       /^Raw[A-Za-z]*EnvSchema$/u.test(node.name.text)

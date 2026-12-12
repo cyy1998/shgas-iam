@@ -18,8 +18,8 @@
     "fix": "pnpm format && pnpm lint:fix",
     "test": "pnpm test:unit",
     "test:unit": "bun scripts/require-linux.ts && turbo test:unit --concurrency=1",
-    "test:integration": "bun scripts/run-test-integration.ts",
-    "test:e2e": "pnpm --filter @iam/e2e-system test:e2e",
+    "test:integration": "sh scripts/with-test-infra.sh bun scripts/run-test-integration.ts",
+    "test:e2e": "sh scripts/with-test-infra.sh pnpm --filter @iam/e2e-system test:e2e",
     "test:e2e:managed": "pnpm --filter @iam/e2e-system test:e2e:managed",
     "e2e:install": "pnpm --filter @iam/e2e-system exec playwright install --with-deps chromium",
     "e2e:install:browsers": "pnpm --filter @iam/e2e-system exec playwright install chromium",
@@ -28,10 +28,11 @@
     "check:architecture": "bun scripts/architecture-guard.ts",
     "check:docs": "bun scripts/check-docs-index.ts",
     "check:env-names": "bun scripts/check-env-names.ts",
-    "verify": "pnpm check && pnpm test:unit && pnpm test:integration && pnpm build",
-    "test:infra:up": "docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml up -d --build --wait",
-    "test:infra:down": "docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml down --volumes --remove-orphans",
-    "db:check": "pnpm --filter @iam/backend db:check"
+    "verify": "sh scripts/with-test-infra.sh sh -c 'pnpm check && pnpm test:unit && bun scripts/run-test-integration.ts && pnpm build'",
+    "test:infra:up": "sh scripts/with-test-infra.sh docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml up -d --build --wait",
+    "test:infra:down": "sh scripts/with-test-infra.sh docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml down --volumes --remove-orphans",
+    "db:check": "pnpm --filter @iam/backend db:check",
+    "verify:iam": "sh scripts/with-test-infra.sh bun .agents/skills/verify-iam/scripts/verify-iam.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
