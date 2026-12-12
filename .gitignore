@@ -51,6 +51,11 @@ package-lock.json
 # superpowers brainstorming session artifacts
 .superpowers/
 
+# t3-pstack local working artifacts
+.audit/
+decisions.tsv
+decision.tsv
+
 tmp/
 
 # Persistent offline migration evidence (keep across retries and releases)
