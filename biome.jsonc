@@ -9,7 +9,6 @@
     "ignoreUnknown": true,
     "includes": [
       "**/*.{cjs,css,cts,js,json,jsonc,jsx,mjs,mts,ts,tsx}",
-      "!!.agents/skills",
       "!!apps/sso/public/cap",
       "!!apps/iam-backend/src/platform/db/migrations",
       "!!**/.cache",

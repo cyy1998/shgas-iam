@@ -32,7 +32,7 @@
     "test:infra:up": "sh scripts/with-test-infra.sh docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml up -d --build --wait",
     "test:infra:down": "sh scripts/with-test-infra.sh docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml down --volumes --remove-orphans",
     "db:check": "pnpm --filter @iam/backend db:check",
-    "verify:iam": "sh scripts/with-test-infra.sh bun .agents/skills/verify-iam/scripts/verify-iam.ts"
+    "verify:iam": "sh scripts/with-test-infra.sh bun e2e/system/src/verify-iam/verify-iam.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

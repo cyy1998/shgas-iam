@@ -1,6 +1,5 @@
 export default {
   ignoreFiles: [
-    ".agents/skills/**",
     "apps/sso/public/cap/**",
     "apps/iam-backend/src/platform/db/migrations/**",
     "**/{.cache,.turbo,coverage,dist,generated,node_modules,out,playwright-report,test-results}/**",

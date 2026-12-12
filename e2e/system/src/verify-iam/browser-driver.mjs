@@ -67,7 +67,10 @@ function resolveLocator(page, step) {
   throw new Error(`Step "${step.action}" requires one of: role, label, placeholder, title, text, selector`);
 }
 
-async function requestViaLoopbackWithCookies(browserContext, { method, url, headers = {}, data, form, isolated = false }) {
+async function requestViaLoopbackWithCookies(
+  browserContext,
+  { method, url, headers = {}, data, form, isolated = false },
+) {
   const parsedUrl = new URL(url);
   const reqHeaders = { Host: parsedUrl.host, ...headers };
   if (!isolated) {
@@ -353,7 +356,9 @@ async function main() {
             isolated: Boolean(step.isolated),
           });
           if (step.expectStatus !== undefined && status !== step.expectStatus) {
-            throw new Error(`Request ${method} ${targetUrl} expected HTTP ${step.expectStatus}, got ${status}: ${text}`);
+            throw new Error(
+              `Request ${method} ${targetUrl} expected HTTP ${step.expectStatus}, got ${status}: ${text}`,
+            );
           }
           if (step.expectPath !== undefined) {
             const actual = readByPath(body, step.expectPath);
@@ -394,8 +399,7 @@ async function main() {
             lastStatus = res.status;
             lastBody = res.body;
             const statusOk = step.expectStatus === undefined || lastStatus === step.expectStatus;
-            const pathOk =
-              step.expectPath === undefined || readByPath(lastBody, step.expectPath) === step.expectEquals;
+            const pathOk = step.expectPath === undefined || readByPath(lastBody, step.expectPath) === step.expectEquals;
             if (statusOk && pathOk) {
               matched = true;
               break;

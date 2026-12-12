@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, globSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import GithubSlugger from "github-slugger";
 import MarkdownIt from "markdown-it";
@@ -34,7 +34,9 @@ const promptFiles = new Set(listPromptFiles());
 const linkCheckFiles = [...allDocsFiles, ...workspaceReadmes, ...ROOT_DOCUMENTATION_FILES, ...promptFiles].sort();
 
 for (const dir of [".claude/skills", ".kiro/skills"]) {
-  if (lstatSync(join(repoRoot, dir), { throwIfNoEntry: false })) fail(dir, "Use .agents/skills for project skills.");
+  for (const file of globSync(`${dir}/**/SKILL.md`, { cwd: repoRoot })) {
+    fail(file, "Use .agents/skills for project skills.");
+  }
 }
 for (const file of FORBIDDEN_SUB_ROUTERS) {
   if (lstatSync(join(repoRoot, file), { throwIfNoEntry: false })) {
@@ -148,7 +150,11 @@ function checkPromptInputs() {
       continue;
     }
     const required = new Set(["PHASE_BOUNDARIES", ...keys]);
-    const found = new Set([...read(file).matchAll(/\{\{\s*([^{}]+?)\s*\}\}/gu)].map((match) => match[1]));
+    const template = read(file);
+    if (name === "repair-and-verify.md" && !/<pr-body>[\s\S]+?<\/pr-body>/u.test(template)) {
+      fail(file, "missing AFK output <pr-body>...</pr-body>");
+    }
+    const found = new Set([...template.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/gu)].map((match) => match[1]));
     for (const key of required) if (!found.has(key)) fail(file, `missing AFK input ${key}`);
     for (const key of found) if (!key || !required.has(key)) fail(file, `unknown AFK input ${key}`);
   }

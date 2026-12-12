@@ -6,29 +6,21 @@ import { request as requestHttps } from "node:https";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runOwnedCommand } from "@iam/test-support/owned-command";
-import {
-  readE2EComposeRun,
-  runComposeCommand,
-  writeAtomicResourceRecord,
-} from "../../../../e2e/system/src/runtime/compose-runtime.ts";
+import { readE2EComposeRun, runComposeCommand, writeAtomicResourceRecord } from "../runtime/compose-runtime.ts";
 import {
   type E2ERunContext,
   readDeliveredSmsCode,
   readE2ERunContext,
   readE2EServiceLogs,
   resetE2EState,
-} from "../../../../e2e/system/src/runtime/e2e-context.ts";
-import {
-  buildE2EImages,
-  cleanupE2EProject,
-  withE2ERuntime,
-} from "../../../../e2e/system/src/runtime/e2e-runtime.ts";
+} from "../runtime/e2e-context.ts";
+import { buildE2EImages, cleanupE2EProject, withE2ERuntime } from "../runtime/e2e-runtime.ts";
 import {
   accountBindingMobile,
   type SmsDeliveryTarget,
   smsBindingMobile,
   smsBindingUsername,
-} from "../../../../e2e/system/src/stubs/sms-provider.ts";
+} from "../stubs/sms-provider.ts";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDir, "../../../..");
@@ -71,7 +63,7 @@ interface VerifyMeta {
   imageIds: Record<string, string>;
 }
 
-function usage(): never {
+function usage(code = 2): never {
   console.error(`Usage: verify-iam.ts <command> [options]
 
 Commands:
@@ -108,7 +100,7 @@ Commands:
   cleanup (--context <runtime-context.json> | --project <iam-e2e-uuid>)
       Tear down ONLY the exact Compose stack and volumes for that run. Preserves all evidence.
 `);
-  process.exit(2);
+  process.exit(code);
 }
 
 function getFlagValue(args: string[], flag: string): string | undefined {
@@ -243,7 +235,7 @@ function summarizeContext(context: E2ERunContext, contextPath: string, meta?: Ve
       oidcPostLogoutRedirectUri: context.references.oidcPostLogoutRedirectUri,
     },
     meta,
-    cleanupCommand: `.agents/skills/verify-iam/scripts/verify-iam.ts cleanup --context ${contextPath}`,
+    cleanupCommand: `pnpm verify:iam cleanup --context ${contextPath}`,
   };
 }
 
@@ -318,8 +310,13 @@ async function cmdDoctor(args: string[]) {
     }
   }
 
-  const routeChecks: Array<{ origin: string; path: string; expectedStatus: number; actualStatus: number; ok: boolean }> =
-    [];
+  const routeChecks: Array<{
+    origin: string;
+    path: string;
+    expectedStatus: number;
+    actualStatus: number;
+    ok: boolean;
+  }> = [];
   const probeRoutes = [
     ["/portal/login", 200],
     ["/iam-admin/", 200],
@@ -407,8 +404,7 @@ async function cmdDoctor(args: string[]) {
     const missingLibs = lddOut
       .split(/\r?\n/u)
       .filter((line) => line.includes("=> not found"))
-      .map((line) => line.trim().split(/\s+/u)[0]!)
-      .filter(Boolean);
+      .flatMap((line) => line.trim().split(/\s+/u, 1));
     chromiumCheck =
       missingLibs.length === 0
         ? { ok: true, executablePath: exePath, missingLibs: [] }
@@ -492,13 +488,12 @@ async function cmdHttp(args: string[]) {
   const headerEntries = getMultiFlagValues(args, "--header");
   const formEntries = getMultiFlagValues(args, "--form");
 
-  // Extract positional METHOD and PATH (skipping flags and their values)
   const flagsWithValues = new Set(["--context", "--entry", "--save", "--data", "--header", "--form"]);
   const positionals: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const token = args[i]!;
+  const tokens = args.values();
+  for (const token of tokens) {
     if (flagsWithValues.has(token)) {
-      i += 1;
+      tokens.next();
       continue;
     }
     if (!token.startsWith("--")) positionals.push(token);
@@ -510,7 +505,8 @@ async function cmdHttp(args: string[]) {
 
   const context = await readE2ERunContext(resolvePath(contextArg));
   const baseOrigin = entry === "internal" ? context.internalOrigin : context.origin;
-  const url = rawPath.startsWith("http://") || rawPath.startsWith("https://") ? new URL(rawPath) : new URL(rawPath, baseOrigin);
+  const url =
+    rawPath.startsWith("http://") || rawPath.startsWith("https://") ? new URL(rawPath) : new URL(rawPath, baseOrigin);
   const headers: Record<string, string> = {};
   for (const item of headerEntries) {
     const colon = item.indexOf(":");
@@ -683,7 +679,7 @@ async function cmdCleanup(args: string[]) {
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
-  if (!command || command === "--help" || command === "-h") usage();
+  if (command === "--help" || command === "-h") usage(0);
   switch (command) {
     case "build-images":
       await buildE2EImages({ repositoryRoot });

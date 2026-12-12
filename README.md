@@ -81,7 +81,7 @@ Auth、SSO API 与 Integration API 在源码开发中默认启用 Scalar 和 Ope
 ## 开发与项目文档
 
 - [测试与验证](docs/engineering/testing.md)说明验证分层、资源隔离与 GitHub Actions `ci-gate`。脚本清单见 [package.json](package.json)。
-- [文档索引](docs/index.md)登记工程规范、功能规则、接入指南、运维手册和 ADR；[AGENTS.md](AGENTS.md)按任务指向适用规则。
+- [文档索引](docs/index.md)收录工程取舍、功能说明、接入指南、运维手册和架构决策。
 - [功能与业务规则](docs/index.md#功能说明)和 [GLOSSARY.md](GLOSSARY.md)维护业务不变量与领域术语。
 - [使用与接入指南](docs/index.md#使用与接入指南)面向管理员和接入应用，[发布与维护](docs/index.md#发布与维护)覆盖部署、维护和恢复。
 
