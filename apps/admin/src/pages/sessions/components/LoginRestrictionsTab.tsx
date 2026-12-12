@@ -1,4 +1,4 @@
-import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import UserSummary from "@admin/pages/sessions/components/UserSummary";
 import { formatSessionUser, requestUserOptions } from "@admin/pages/sessions/session-selectors";
 import {
@@ -7,9 +7,7 @@ import {
   releaseLoginRestriction,
   SessionManagementError,
   SessionManagementErrorKind,
-  type SessionManagementErrorKindValue,
 } from "@admin/services/session-management";
-import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space } from "antd";
 import { useEffect, useRef, useState } from "react";
@@ -48,16 +46,16 @@ function RemainingTime(props: { initialSeconds: number }) {
 
 export default function LoginRestrictionsTab() {
   const actionRef = useRef<ActionType>(undefined);
-  const tableRequests = useRequestSequence();
+  const table = usePaginatedTableQuery<{ userId?: number }>({
+    actionRef,
+    mapError: (error) =>
+      error instanceof SessionManagementError && error.kind === SessionManagementErrorKind.LoginStateUnavailable
+        ? "登录状态服务暂时不可用"
+        : "临时登录限制加载失败",
+  });
   const releasingUserIdRef = useRef<number | null>(null);
-  const [filterUserId, setFilterUserId] = useState<number>();
-  const [loadError, setLoadError] = useState<SessionManagementErrorKindValue | null>(null);
   const [restrictionRows, setRestrictionRows] = useState<LoginRestrictionListItem[]>([]);
   const [releasingUserId, setReleasingUserId] = useState<number | null>(null);
-
-  const refreshRestrictions = () => {
-    actionRef.current?.reload();
-  };
 
   const executeRelease = async (userId: number) => {
     if (releasingUserIdRef.current !== null) return;
@@ -65,7 +63,7 @@ export default function LoginRestrictionsTab() {
     setReleasingUserId(userId);
     try {
       const result = await releaseLoginRestriction({ userId });
-      window.setTimeout(refreshRestrictions, 0);
+      window.setTimeout(table.reload, 0);
       if (result.changed) {
         message.success("临时登录限制已解除，当前失败历史已清理");
       } else {
@@ -160,23 +158,14 @@ export default function LoginRestrictionsTab() {
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
       <Alert showIcon type="info" message="临时登录限制只阻止新的认证，不影响任何已有有效会话。" />
-      {loadError ? (
-        <Alert
-          showIcon
-          type="error"
-          message={
-            loadError === SessionManagementErrorKind.LoginStateUnavailable
-              ? "登录状态服务暂时不可用"
-              : "临时登录限制加载失败"
-          }
-          description="请稍后手动刷新。"
-        />
+      {table.loadError ? (
+        <Alert showIcon type="error" message={table.loadError} description="请稍后手动刷新。" />
       ) : null}
-      <ProTable<LoginRestrictionListItem>
+      <ProTable<LoginRestrictionListItem, typeof table.params>
         className="iam-admin-list"
         defaultSize="small"
         actionRef={actionRef}
-        params={{ userId: filterUserId }}
+        params={table.params}
         headerTitle={
           <div className="iam-admin-filters">
             <ProFormSelect
@@ -191,12 +180,10 @@ export default function LoginRestrictionsTab() {
                 allowClear: true,
                 showSearch: true,
                 filterOption: false,
-                value: filterUserId,
+                value: table.filters.userId,
                 onChange: (userId) => {
-                  if (userId === filterUserId) return;
-                  tableRequests.invalidate();
-                  resetTableToFirstPage(actionRef);
-                  setFilterUserId(userId);
+                  if (userId === table.filters.userId) return;
+                  table.applyFilters({ userId });
                 },
               }}
             />
@@ -208,64 +195,28 @@ export default function LoginRestrictionsTab() {
         search={false}
         scroll={{ x: 1050 }}
         options={{ reload: false }}
-        locale={loadError ? { emptyText: "加载失败" } : undefined}
+        locale={table.loadError ? { emptyText: "加载失败" } : undefined}
         pagination={{
           defaultPageSize: 20,
           pageSizeOptions: [20, 50, 100],
           showSizeChanger: true,
         }}
-        request={async (params) => {
-          const request = tableRequests.start();
-          const {
-            current = 1,
-            pageSize = 20,
-            userId,
-          } = params as {
-            current?: number;
-            pageSize?: number;
-            userId?: number;
-          };
-          try {
-            const response = await listLoginRestrictions({
-              conditions: {
-                userId: typeof userId === "number" ? userId : undefined,
-              },
-              pageNum: current,
-              pageSize,
-            });
-            if (!request.isCurrent()) return { data: [], total: 0, success: false };
-            setLoadError(null);
-            setRestrictionRows(response.result);
-            const fallback = resolveEmptyPageFallback({
-              current,
-              pageSize,
-              total: response.total,
-              itemCount: response.result.length,
-            });
-            if (fallback !== null && fallback < current) {
-              actionRef.current?.setPageInfo?.({ current: fallback, total: response.total });
-              return { data: [], total: response.total, success: false };
-            }
-            return {
-              data: response.result,
-              total: response.total,
-              success: true,
-            };
-          } catch (error) {
-            if (!request.isCurrent()) return { data: [], total: 0, success: false };
-            setLoadError(
-              error instanceof SessionManagementError ? error.kind : SessionManagementErrorKind.RequestFailed,
-            );
-            setRestrictionRows([]);
-            return {
-              data: [],
-              total: 0,
-              success: false,
-            };
-          }
-        }}
+        request={({ current, pageSize, filters: { userId } }) =>
+          table.runRequest(
+            { current, pageSize },
+            (page) =>
+              listLoginRestrictions({
+                ...page,
+                conditions: { userId: typeof userId === "number" ? userId : undefined },
+              }),
+            {
+              onSuccess: (response) => setRestrictionRows(response.result),
+              onError: () => setRestrictionRows([]),
+            },
+          )
+        }
         toolBarRender={() => [
-          <Button key="refresh" onClick={() => actionRef.current?.reload()}>
+          <Button key="refresh" onClick={table.reload}>
             手动刷新
           </Button>,
         ]}

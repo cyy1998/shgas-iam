@@ -1,3 +1,4 @@
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   listSessions,
@@ -5,11 +6,9 @@ import {
   type SessionListItem,
   SessionManagementError,
   SessionManagementErrorKind,
-  type SessionManagementErrorKindValue,
   type SessionRevokeInput,
   type SessionRevokeResult,
 } from "@admin/services/session-management";
-import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space, Tag, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -43,10 +42,14 @@ function renderOrigin(session: SessionListItem) {
 export default function SessionRecordsTab() {
   const actionRef = useRef<ActionType>(undefined);
   const clientActionRef = useRef<ActionType>(undefined);
-  const tableRequests = useRequestSequence();
-  const [filterUserId, setFilterUserId] = useState<number>();
+  const table = usePaginatedTableQuery<{ userId?: number }>({
+    actionRef,
+    mapError: (error) =>
+      error instanceof SessionManagementError && error.kind === SessionManagementErrorKind.LoginStateUnavailable
+        ? "登录状态服务暂时不可用"
+        : "会话记录加载失败",
+  });
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<SessionManagementErrorKindValue | null>(null);
   const [sessionRows, setSessionRows] = useState<SessionListItem[]>([]);
   const [revokingTarget, setRevokingTarget] = useState<string | null>(null);
   const [canRevoke, setCanRevoke] = useState(false);
@@ -71,7 +74,7 @@ export default function SessionRecordsTab() {
   );
 
   const refreshSessions = () => {
-    actionRef.current?.reload();
+    table.reload();
     clientActionRef.current?.reload();
   };
 
@@ -285,23 +288,14 @@ export default function SessionRecordsTab() {
           }
         />
       ) : null}
-      {loadError ? (
-        <Alert
-          showIcon
-          type="error"
-          message={
-            loadError === SessionManagementErrorKind.LoginStateUnavailable
-              ? "登录状态服务暂时不可用"
-              : "会话记录加载失败"
-          }
-          description="请稍后手动刷新。"
-        />
+      {table.loadError ? (
+        <Alert showIcon type="error" message={table.loadError} description="请稍后手动刷新。" />
       ) : null}
-      <ProTable<SessionListItem>
+      <ProTable<SessionListItem, typeof table.params>
         className="iam-admin-list"
         defaultSize="small"
         actionRef={actionRef}
-        params={{ userId: filterUserId }}
+        params={table.params}
         headerTitle={
           <div className="iam-admin-filters">
             <ProFormSelect
@@ -316,12 +310,10 @@ export default function SessionRecordsTab() {
                 allowClear: true,
                 showSearch: true,
                 filterOption: false,
-                value: filterUserId,
+                value: table.filters.userId,
                 onChange: (userId) => {
-                  if (userId === filterUserId) return;
-                  tableRequests.invalidate();
-                  resetTableToFirstPage(actionRef);
-                  setFilterUserId(userId);
+                  if (userId === table.filters.userId) return;
+                  table.applyFilters({ userId });
                 },
               }}
             />
@@ -350,68 +342,38 @@ export default function SessionRecordsTab() {
         search={false}
         scroll={{ x: 1160 }}
         options={{ reload: false }}
-        locale={loadError ? { emptyText: "加载失败" } : undefined}
+        locale={table.loadError ? { emptyText: "加载失败" } : undefined}
         pagination={{
           defaultPageSize: 20,
           pageSizeOptions: [20, 50, 100],
           showSizeChanger: true,
         }}
-        request={async (params) => {
-          const request = tableRequests.start();
+        request={({ current, pageSize, filters: { userId } }) => {
           const updateCapability = beginCapabilityRead();
-          const {
-            current = 1,
-            pageSize = 20,
-            userId,
-          } = params as {
-            current?: number;
-            pageSize?: number;
-            userId?: number;
-          };
-          try {
-            const response = await listSessions({
-              conditions: {
-                userId: typeof userId === "number" ? userId : undefined,
-                kind: "userSession",
+          return table.runRequest(
+            { current, pageSize },
+            (page) =>
+              listSessions({
+                ...page,
+                conditions: {
+                  userId: typeof userId === "number" ? userId : undefined,
+                  kind: "userSession",
+                },
+              }),
+            {
+              onSuccess: (response) => {
+                updateCapability(response.allowedActions?.revoke === true);
+                setSessionRows(response.result);
               },
-              pageNum: current,
-              pageSize,
-            });
-            if (!request.isCurrent()) return { data: [], total: 0, success: false };
-            setLoadError(null);
-            updateCapability(response.allowedActions?.revoke === true);
-            setSessionRows(response.result);
-            const fallback = resolveEmptyPageFallback({
-              current,
-              pageSize,
-              total: response.total,
-              itemCount: response.result.length,
-            });
-            if (fallback !== null && fallback < current) {
-              actionRef.current?.setPageInfo?.({ current: fallback, total: response.total });
-              return { data: [], total: response.total, success: false };
-            }
-            return {
-              data: response.result,
-              total: response.total,
-              success: true,
-            };
-          } catch (error) {
-            if (!request.isCurrent()) return { data: [], total: 0, success: false };
-            updateCapability(false);
-            setLoadError(
-              error instanceof SessionManagementError ? error.kind : SessionManagementErrorKind.RequestFailed,
-            );
-            setSessionRows([]);
-            return {
-              data: [],
-              total: 0,
-              success: false,
-            };
-          }
+              onError: () => {
+                updateCapability(false);
+                setSessionRows([]);
+              },
+            },
+          );
         }}
         toolBarRender={() => [
-          <Button key="refresh" onClick={() => actionRef.current?.reload()}>
+          <Button key="refresh" onClick={table.reload}>
             手动刷新
           </Button>,
         ]}

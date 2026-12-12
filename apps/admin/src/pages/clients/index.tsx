@@ -1,13 +1,12 @@
 import StatusTag from "@admin/components/StatusTag";
-import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import ClientFormModal from "@admin/pages/clients/components/ClientFormModal";
-import { type ClientSearchParams, type ClientVo, searchClients } from "@admin/services/client";
-import { resetTableToFirstPage, resolveEmptyPageFallback } from "@admin/utils/table-pagination";
+import { type ClientVo, searchClients } from "@admin/services/client";
 import { PlusOutlined } from "@ant-design/icons";
 import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-design/pro-components";
 import { ClientSsoProtocol, type ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Input, message, Select, Tag } from "antd";
-import { type SetStateAction, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 type ClientFilters = { text?: string; status?: ClientStatus; ssoProtocol?: ClientSsoProtocol; ssoEnabled?: boolean };
@@ -15,23 +14,9 @@ type ClientFilters = { text?: string; status?: ClientStatus; ssoProtocol?: Clien
 export default function ClientsPage() {
   const navigate = useNavigate();
   const actionRef = useRef<ActionType>(null);
-  const tableRequests = useRequestSequence();
+  const { filters, params, applyFilters, runRequest } = usePaginatedTableQuery<ClientFilters>({ actionRef });
   const [createOpen, setCreateOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
-  const [filterRequest, setFilterRequest] = useState<{ filters: ClientFilters; revision: number }>({
-    filters: {},
-    revision: 0,
-  });
-  const { filters } = filterRequest;
-
-  const applyFilters = (next: SetStateAction<ClientFilters>) => {
-    tableRequests.invalidate();
-    resetTableToFirstPage(actionRef);
-    setFilterRequest(({ filters, revision }) => ({
-      filters: typeof next === "function" ? next(filters) : next,
-      revision: revision + 1,
-    }));
-  };
 
   const handleError = (err: unknown) => message.error(err instanceof Error ? err.message : "操作失败");
 
@@ -78,14 +63,14 @@ export default function ClientsPage() {
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
-      <ProTable<ClientVo, typeof filterRequest>
+      <ProTable<ClientVo, typeof params>
         actionRef={actionRef}
         className="iam-admin-list"
         defaultSize="small"
         rowKey="clientCode"
         columns={columns}
         search={false}
-        params={filterRequest}
+        params={params}
         headerTitle={
           <div className="iam-admin-filters">
             <Input.Search
@@ -152,48 +137,24 @@ export default function ClientsPage() {
         }
         scroll={{ x: 1080 }}
         pagination={{ defaultPageSize: 20, hideOnSinglePage: true, showSizeChanger: true }}
-        request={async ({ current = 1, pageSize = 20, filters: { text, status, ssoProtocol, ssoEnabled } }) => {
-          const request = tableRequests.start();
-          const isCurrentPageRequest = () => {
-            const page = actionRef.current?.pageInfo;
-            return request.isCurrent() && page?.current === current && page.pageSize === pageSize;
-          };
-          try {
-            const query = {
-              pageNum: current,
-              pageSize,
-              conditions: {
-                fuzzyConditions: text ? { text } : {},
-                exactConditions: {
-                  statuses: status === undefined ? undefined : [status],
-                  ssoProtocols: ssoProtocol ? [ssoProtocol] : undefined,
-                  ssoEnabled,
+        request={({ current, pageSize, filters: { text, status, ssoProtocol, ssoEnabled } }) =>
+          runRequest(
+            { current, pageSize },
+            (page) =>
+              searchClients({
+                ...page,
+                conditions: {
+                  fuzzyConditions: text ? { text } : {},
+                  exactConditions: {
+                    statuses: status === undefined ? undefined : [status],
+                    ssoProtocols: ssoProtocol ? [ssoProtocol] : undefined,
+                    ssoEnabled,
+                  },
                 },
-              },
-            } satisfies ClientSearchParams;
-            const data = await searchClients(query);
-            if (!isCurrentPageRequest()) return { success: false };
-            const fallback = resolveEmptyPageFallback({
-              current,
-              pageSize,
-              total: data.total,
-              itemCount: data.result.length,
-            });
-            if (fallback !== null && fallback < current) {
-              actionRef.current?.setPageInfo?.({ current: fallback });
-              return { success: false };
-            }
-            return {
-              data: data.result,
-              total: data.total,
-              success: true,
-            };
-          } catch (err) {
-            if (!isCurrentPageRequest()) return { success: false };
-            handleError(err);
-            return { data: [], total: 0, success: false };
-          }
-        }}
+              }),
+            { onError: handleError },
+          )
+        }
         toolBarRender={() => [
           <Button key="create" type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
             新建应用
