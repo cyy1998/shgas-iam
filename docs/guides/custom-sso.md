@@ -94,7 +94,15 @@ code={urlencoded_code}&redirect_uri={urlencoded_original_redirect_url}
 
 Client 启用 `refreshToken.enabled` 后，`POST /sso/token` 的 `data` 还包含 `refreshToken` 和 `refreshTtl`（秒）。直连兑换端点时，由业务后端保存 Refresh Token 和 SSO Secret。
 
-`data.subject` 与应用 UserInfo 的 `data` 结构一致：`subjectClaims` 控制基础资料、任职与角色，`customAttributes` 按稳定编码提供已发布自定义属性（用户属性在 `profile.customAttributes`，获准披露任职的直属组织、岗位与责任目标组织各自在 `customAttributes`；空值与空对象省略）。业务后端自行保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
+`data.subject` 与应用 UserInfo 的 `data` 结构一致。业务后端保存 `sid`、建立本地 HttpOnly Cookie 并跳回 `redirectUrl`。
+
+`subjectClaims` 分别控制基础资料、用户自定义属性、任职与角色。自定义属性以稳定编码为键，省略空值与空对象。
+
+- 只选 `subjectIdentifier` 时返回 `version: 5` 和 `subjectIdentifier`，省略整个 `profile`。
+- 加选 `profile:custom_attributes` 时，`profile.customAttributes` 包含已发布的用户属性。
+- 加选 `profile:employments` 时，任职中的 `organization`、`position` 和 `responsibilities[].targetOrganization` 各自携带 `customAttributes`。此项独立于用户属性。
+
+升级时，IAM 为已有的非 `iam` Custom SSO Client 追加 `profile:custom_attributes`。新 Client 按需勾选该字段。
 
 Basic 客户端认证缺失或凭据无效时返回 `401`（`SSO.INVALID_CLIENT`）与 `WWW-Authenticate: Basic realm="Custom SSO"`；认证通过后若应用被禁用或协议不匹配，则返回 `400` 且不计入认证失败限流。首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换或刷新会清除该 Client Code 和来源 IP 的失败记录。
 
@@ -143,7 +151,7 @@ Client: {transportClientCode}
 Authorization: {sid}
 ```
 
-`Authorization` 直接传 `sid`（不加 `Bearer` 前缀），服务端优先读取局部 Cookie。`Client: iam` 专用于 IAM 根登录态（须用 `global_session` 或根 Token）。应用 UserInfo 按当前披露配置读取已发布资料（旧有效 Token 同样适用新配置，但资料发布存在异步延迟）。
+`Authorization` 直接传 `sid`（不加 `Bearer` 前缀），服务端优先读取局部 Cookie。`Client: iam` 专用于 IAM 根登录态（须用 `global_session` 或根 Token）。根会话和应用会话的 UserInfo 均按对应 Client 当前的 `subjectClaims` 读取已发布资料。旧有效 Token 同样适用新配置，资料发布存在异步延迟。
 
 反向代理鉴权（`Client` 与 `X-Forwarded-Uri` 必填，优先局部 Cookie）：
 
@@ -154,7 +162,7 @@ Authorization: {sid}
 X-Forwarded-Uri: /business/path
 ```
 
-成功时在响应 `data` 与 `X-User-Info` Header 中返回相同 Base64 JSON（仅含必有 `subjectIdentifier` 及获准披露的 `username`/`name`，不含数据库 ID、手机号、任职或角色；不做接口级授权）：
+成功时，响应 `data` 与 `X-User-Info` Header 返回相同的 Base64 编码 JSON。除版本和 `subjectIdentifier` 外，只有获准披露的 `username` 和 `name` 可进入该响应。即使已配置用户属性，`/sso/authz` 也不会返回 `customAttributes`。业务接口的授权由应用负责。
 
 ```json
 { "version": 1, "subjectIdentifier": "00000000-0000-4000-8000-000000001001", "username": "138550", "name": "张三" }

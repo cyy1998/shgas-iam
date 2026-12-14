@@ -12,7 +12,11 @@ import type {
   EmploymentProfileBase,
   ResolveClientSubjectInput,
 } from "../subject-projection";
-import { EmploymentResponsibilitySnapshotSchema, parseSubjectClaimSelection } from "../subject-projection";
+import {
+  EmploymentResponsibilitySnapshotSchema,
+  parseSubjectClaimSelection,
+  SUBJECT_CLAIM_CATALOG,
+} from "../subject-projection";
 
 const CUSTOM_SSO_SUBJECT_WIRE_VERSION = 5;
 
@@ -114,8 +118,8 @@ const PLACEHOLDER_SUBJECT_IDENTIFIER = "00000000-0000-4000-8000-000000000001";
 
 export function buildCustomSsoPlaceholderPreview(subjectClaims: readonly SubjectClaimName[]) {
   const selection = parseSubjectClaimSelection({
-    catalogVersion: 3,
-    claims: [...subjectClaims],
+    catalogVersion: SUBJECT_CLAIM_CATALOG.version,
+    claims: subjectClaims,
   });
   const selected = new Set(selection.optionalClaims);
   return CustomSsoSubjectProjectionSchema.parse({
@@ -124,12 +128,16 @@ export function buildCustomSsoPlaceholderPreview(subjectClaims: readonly Subject
     ...(selected.has(SubjectClaim.ProfileUsername) ||
     selected.has(SubjectClaim.ProfileName) ||
     selected.has(SubjectClaim.ProfilePhone) ||
+    selected.has(SubjectClaim.ProfileCustomAttributes) ||
     selected.has(SubjectClaim.ProfileEmployments)
       ? {
           profile: {
             ...(selected.has(SubjectClaim.ProfileUsername) ? { username: "zhangsan" } : {}),
             ...(selected.has(SubjectClaim.ProfileName) ? { name: "张三" } : {}),
             ...(selected.has(SubjectClaim.ProfilePhone) ? { phone: "13800000000" } : {}),
+            ...(selected.has(SubjectClaim.ProfileCustomAttributes)
+              ? { customAttributes: { office_location: "二楼" } }
+              : {}),
             ...(selected.has(SubjectClaim.ProfileEmployments) ? { employments: [] } : {}),
           },
         }

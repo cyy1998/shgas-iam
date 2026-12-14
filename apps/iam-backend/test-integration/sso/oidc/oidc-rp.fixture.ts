@@ -8,7 +8,7 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { clients } from "@backend/platform/db/schema/public";
+import { clients, customAttributeDefinitions } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
@@ -56,6 +56,12 @@ export async function createOidcRpFixture(
     });
     const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: pg.db, redis }));
     const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
+    await pg.db.insert(customAttributeDefinitions).values({
+      entityType: "user",
+      code: "remote",
+      displayName: "Remote",
+      valueType: "boolean",
+    });
     const fixtureIdentities = new Map<string, string>();
     let nextMobileSuffix = 1;
     async function seedIdentity({ confidentialSettings, refreshToken }: IdentityOptions) {
@@ -65,8 +71,9 @@ export async function createOidcRpFixture(
       const publicClientId = `oidc-${randomUUID()}`;
       const mobile = `+86138${String(nextMobileSuffix++).padStart(8, "0")}`;
       const sql = pg.sql;
-      const [user] =
-        await sql`INSERT INTO "user" (subject_identifier, username, name, mobile_phone) VALUES (${subjectIdentifier}, ${username}, 'Conformance User', ${mobile}) RETURNING id`;
+      const [user] = await sql<
+        { id: number }[]
+      >`INSERT INTO "user" (subject_identifier, username, name, mobile_phone, custom_attributes) VALUES (${subjectIdentifier}, ${username}, 'Conformance User', ${mobile}, '{"remote":false}'::jsonb) RETURNING id`;
       if (!user) throw new Error("Synthetic user insert did not return an id");
       await publishUserDocument(pg.db, user.id);
       await sql`INSERT INTO user_document_rebuild_state (user_id, version, status, reason_codes, dirty_at, processed_at) VALUES (${user.id}, 1, 'processed', '["user-updated"]'::jsonb, NOW(), NOW())`;
@@ -76,7 +83,13 @@ export async function createOidcRpFixture(
           clientType: code === publicClientId ? OidcClientType.Public : OidcClientType.Confidential,
           redirectUris: [redirectUri],
           postLogoutRedirectUris: [redirectUri],
-          allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.Phone],
+          allowedScopes: [
+            OidcScope.OpenId,
+            OidcScope.Profile,
+            OidcScope.Phone,
+            OidcScope.IamCustomAttributes,
+            OidcScope.IamEmployments,
+          ],
           refreshToken,
           ...(code === publicClientId ? {} : confidentialSettings),
         };
@@ -84,7 +97,16 @@ export async function createOidcRpFixture(
       }
       const fixtureLoginKey = randomUUID();
       fixtureIdentities.set(fixtureLoginKey, subjectIdentifier);
-      return { subjectIdentifier, username, clientId, publicClientId, secret, mobile, fixtureLoginKey };
+      return {
+        userId: user.id,
+        subjectIdentifier,
+        username,
+        clientId,
+        publicClientId,
+        secret,
+        mobile,
+        fixtureLoginKey,
+      };
     }
 
     const runtimes: Partial<Record<Entry, Awaited<ReturnType<typeof createSsoApiApp>>>> = {};

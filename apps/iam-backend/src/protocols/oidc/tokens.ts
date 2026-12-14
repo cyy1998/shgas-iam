@@ -28,11 +28,15 @@ import {
   isClientSsoRefreshTokenEnabled,
   matchesRegisteredOidcOrigin,
   OidcClientType,
+  OidcScope,
   OidcTokenEndpointAuthMethod,
   SubjectClaim,
 } from "@iam/contracts-core";
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
-import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
+import {
+  createPermittedClientSubjectProjectionService,
+  SUBJECT_CLAIM_CATALOG,
+} from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
 import type { OidcExchangeEffect, OidcFamilyRevocationStatus } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
@@ -172,13 +176,13 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
       ) {
         const claims: OptionalSubjectClaim[] = [];
         const scopes = new Set(scope.split(" "));
-        if (scopes.has("profile")) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
-        if (scopes.has("phone")) claims.push(SubjectClaim.ProfilePhone);
+        if (scopes.has(OidcScope.Profile)) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
+        if (scopes.has(OidcScope.Phone)) claims.push(SubjectClaim.ProfilePhone);
         const subject = await projection.resolve(
           {
             subjectIdentifier: observed.userSession.subjectIdentifier,
             clientCode: observed.clientSession.clientId,
-            selection: { catalogVersion: 3, optionalClaims: claims },
+            selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: claims },
           },
           operation,
         );

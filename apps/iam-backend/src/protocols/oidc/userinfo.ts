@@ -1,14 +1,32 @@
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
-import { matchesRegisteredOidcOrigin, OidcScope, OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts-core";
+import {
+  matchesRegisteredOidcOrigin,
+  OIDC_SUPPORTED_SCOPES,
+  OidcScope,
+  OrganizationReferenceSchema,
+  SubjectClaim,
+} from "@iam/contracts-core";
 import type {
   EmploymentProfileBase,
   OptionalSubjectClaim,
   SubjectFactsSnapshot,
 } from "@iam/contracts-core/subject-projection";
-import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
+import {
+  createPermittedClientSubjectProjectionService,
+  SUBJECT_CLAIM_CATALOG,
+} from "@iam/contracts-core/subject-projection";
 import { OidcProtocolError } from "./errors";
 import type { OidcTokens } from "./tokens";
+
+const userInfoClaimsByScope: Record<OidcScope, readonly OptionalSubjectClaim[]> = {
+  [OidcScope.OpenId]: [],
+  [OidcScope.Profile]: [SubjectClaim.ProfileUsername, SubjectClaim.ProfileName],
+  [OidcScope.Phone]: [SubjectClaim.ProfilePhone],
+  [OidcScope.IamCustomAttributes]: [SubjectClaim.ProfileCustomAttributes],
+  [OidcScope.IamEmployments]: [SubjectClaim.ProfileEmployments],
+  [OidcScope.IamAuthorization]: [SubjectClaim.IamAuthorization],
+};
 
 function employmentBase(employment: EmploymentProfileBase) {
   return {
@@ -44,19 +62,15 @@ export function createOidcUserInfo(options: {
           if (matchesRegisteredOidcOrigin(config.redirectUris, origin)) {
             allowOrigin?.();
           }
-          const claims: OptionalSubjectClaim[] = [];
-          const scopes = new Set(token.scope.split(" ").filter(Boolean));
-          const hasProfile = scopes.has(OidcScope.Profile);
-          if (hasProfile) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
-          if (scopes.has(OidcScope.Phone)) claims.push(SubjectClaim.ProfilePhone);
-          if (scopes.has(OidcScope.IamEmployments)) claims.push(SubjectClaim.ProfileEmployments);
-          if (scopes.has(OidcScope.IamAuthorization)) claims.push(SubjectClaim.IamAuthorization);
+          const scopes = new Set(token.scope.split(" "));
+          const claims = OIDC_SUPPORTED_SCOPES.flatMap((scope) =>
+            scopes.has(scope) ? userInfoClaimsByScope[scope] : [],
+          );
           const subject = await projection.resolve(
             {
               subjectIdentifier: observation.userSession.subjectIdentifier,
               clientCode: token.clientId,
-              selection: { catalogVersion: 3, optionalClaims: claims },
-              includeCustomAttributes: hasProfile,
+              selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: claims },
             },
             operation,
           );
@@ -66,21 +80,7 @@ export function createOidcUserInfo(options: {
             ...(subject.name === undefined ? {} : { name: subject.name }),
             ...(subject.phone ? { phone_number: subject.phone } : {}),
             ...(subject.customAttributes === undefined ? {} : { "iam:custom_attributes": subject.customAttributes }),
-            ...(subject.employments === undefined
-              ? {}
-              : {
-                  "iam:employments": subject.employments.map(
-                    ({ isPrimary, organization, position, responsibilities }) => ({
-                      isPrimary,
-                      organization,
-                      position,
-                      responsibilities: responsibilities.map(({ type, targetOrganization }) => ({
-                        type,
-                        targetOrganization: OrganizationReferenceSchema.parse(targetOrganization),
-                      })),
-                    }),
-                  ),
-                }),
+            ...(subject.employments === undefined ? {} : { "iam:employments": subject.employments }),
             ...(subject.authorization === undefined
               ? {}
               : {

@@ -334,6 +334,42 @@ test("UserInfo preserves an observed in-flight request and rejects next request 
   }
 });
 
+test("UserInfo selects user attributes independently of profile and ID Tokens", async () => {
+  const f = await userInfoFixture(redisHarness(), {
+    subjectFacts: {
+      async read(subjectIdentifier) {
+        return {
+          subjectIdentifier,
+          sourceVersion: "1",
+          profile: { username: "published", name: "已发布", phone: null, customAttributes: { remote: false } },
+          employments: [],
+        };
+      },
+    },
+  });
+  try {
+    const profile = { preferred_username: "published", name: "已发布" };
+    const attributes = { "iam:custom_attributes": { remote: false } };
+    for (const [scope, expected] of [
+      ["openid profile", profile],
+      ["openid iam:custom_attributes", attributes],
+      ["openid profile iam:custom_attributes", { ...profile, ...attributes }],
+    ] as const) {
+      const issued = await f.issue(scope);
+      expect(issued.scope).toBe(scope);
+      const [, payload] = issued.id_token.split(".");
+      if (!payload) throw new Error("Missing ID Token payload");
+      const idToken = JSON.parse(Buffer.from(payload, "base64url").toString());
+      expect(idToken).not.toHaveProperty("iam:custom_attributes");
+      const response = await f.me(issued.access_token);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ sub: f.subjectIdentifier, ...expected });
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("UserInfo maps published employment wire and isolates two Clients authorization", async () => {
   const other = `other-${randomUUID()}`;
   let first = "";
@@ -475,7 +511,7 @@ test("OIDC and Custom SSO admit and disclose distinct roles from the same publis
       },
     });
     await oidc.setClient((client) => ({ ...client, admissionEnabled: true, admissionFilter: filter("role-1") }));
-    const issued = await oidc.issue("openid profile iam:employments iam:authorization");
+    const issued = await oidc.issue("openid profile iam:custom_attributes iam:employments iam:authorization");
     const userInfo = await oidc.me(issued.access_token);
     expect(userInfo.status).toBe(200);
     expect(await userInfo.json()).toMatchObject({
@@ -497,6 +533,7 @@ test("OIDC and Custom SSO admit and disclose distinct roles from the same publis
         subjectClaims: [
           SubjectClaim.SubjectIdentifier,
           SubjectClaim.ProfileName,
+          SubjectClaim.ProfileCustomAttributes,
           SubjectClaim.ProfileEmployments,
           SubjectClaim.IamAuthorization,
         ],

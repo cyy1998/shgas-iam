@@ -18,6 +18,41 @@ afterEach(async () => {
   await harness?.close();
 });
 
+test("custom attribute migration preserves root and explicit selections and backfills eligible clients once", async () => {
+  const { sql } = harness;
+  await migrateThrough(sql, "20261211074207_client_sso_refresh_token");
+  const custom = {
+    protocol: "custom-sso",
+    callbackEndpoints: ["https://app.example/callback"],
+    validRedirectUrls: ["https://app.example/*"],
+    subjectClaims: ["subjectIdentifier", "profile:employments"],
+  };
+  const oidc = {
+    protocol: "oidc",
+    clientType: "public",
+    redirectUris: ["https://rp.example/callback"],
+    postLogoutRedirectUris: [],
+    allowedScopes: ["openid", "profile", "phone"],
+  };
+  const customWithAttributes = { ...custom, subjectClaims: [...custom.subjectClaims, "profile:custom_attributes"] };
+  const oidcWithAttributes = { ...oidc, allowedScopes: [...oidc.allowedScopes, "iam:custom_attributes"] };
+  const withoutProfile = { ...oidc, allowedScopes: ["openid", "iam:employments"] };
+  const configs = { iam: custom, business: custom, customWithAttributes, rp: oidc, oidcWithAttributes, withoutProfile };
+  for (const [code, config] of Object.entries(configs)) {
+    await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
+      VALUES (${code}, ${code}, 'internal-fixture', '{}', true, ${JSON.stringify(config)}::text::jsonb)`;
+  }
+
+  await migrateThrough(sql, "20261214095017_custom_attribute_claims");
+
+  const rows = await sql`SELECT client_code, sso_config FROM client`;
+  expect(Object.fromEntries(rows.map(({ client_code, sso_config }) => [client_code, sso_config]))).toEqual({
+    ...configs,
+    business: customWithAttributes,
+    rp: oidcWithAttributes,
+  });
+});
+
 test("OIDC compatibility migration preserves existing rows and checks optional settings", async () => {
   const { sql } = harness;
   const migration = "20261208084217_oidc_client_compatibility";
@@ -497,7 +532,7 @@ test("existing Custom SSO clients migrate to concrete, ordered callbacks and ret
         protocol: "custom-sso",
         callbackEndpoints: ["https://broker.example/complete?tenant=one"],
         validRedirectUrls: ["https://*.example.com/work/*"],
-        subjectClaims: ["subjectIdentifier"],
+        subjectClaims: ["subjectIdentifier", "profile:custom_attributes"],
       },
     },
     {
@@ -515,7 +550,7 @@ test("existing Custom SSO clients migrate to concrete, ordered callbacks and ret
         protocol: "custom-sso",
         callbackEndpoints: ["http://admin.example/iam-admin/sso/callback"],
         validRedirectUrls: ["http://admin.example:80/iam-admin/*"],
-        subjectClaims: ["subjectIdentifier"],
+        subjectClaims: ["subjectIdentifier", "profile:custom_attributes"],
       },
     },
     {
@@ -524,7 +559,7 @@ test("existing Custom SSO clients migrate to concrete, ordered callbacks and ret
         protocol: "custom-sso",
         callbackEndpoints: ["https://portal.example/sso/callback"],
         validRedirectUrls: ["https://portal.example/work/*"],
-        subjectClaims: ["subjectIdentifier"],
+        subjectClaims: ["subjectIdentifier", "profile:custom_attributes"],
       },
     },
   ]);

@@ -1,9 +1,18 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, createPublicKey, verify } from "node:crypto";
+import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSubjectAccessStore } from "@backend/identity/subject-access";
-import { clients, users } from "@backend/platform/db/schema/public";
+import {
+  clients,
+  customAttributeDefinitions,
+  employments,
+  organizationClosures,
+  organizations,
+  positions,
+  users,
+} from "@backend/platform/db/schema/public";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
 import {
   createOidcSigningKeys,
@@ -18,6 +27,8 @@ import {
   OidcClientType,
   OidcScope,
   OidcTokenEndpointAuthMethod,
+  OrganizationLevel,
+  OrganizationType,
   UserStatus,
 } from "@iam/contracts-core";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
@@ -278,6 +289,56 @@ test("refresh narrows access scope per RFC 6749 §6 and refuses ungranted scope 
   expect(await (await f.userInfo(third.access_token)).json()).toMatchObject({
     sub: f.subjectIdentifier,
     preferred_username: f.username,
+  });
+});
+
+test("dropping the user attributes scope on refresh preserves employment attributes", async () => {
+  const f = await setup();
+  const { db } = fixture;
+  await db.insert(customAttributeDefinitions).values([
+    { entityType: "organization", code: "floor", valueType: "number", displayName: "Floor" },
+    { entityType: "position", code: "grade", valueType: "text", displayName: "Grade" },
+  ]);
+  const [org] = await db
+    .insert(organizations)
+    .values({
+      orgCode: "org",
+      orgName: "组织",
+      path: "org",
+      level: OrganizationLevel.One,
+      orgType: OrganizationType.Department,
+      customAttributes: { floor: 0 },
+    })
+    .returning({ id: organizations.id });
+  const [position] = await db
+    .insert(positions)
+    .values({
+      posCode: "position",
+      posName: "岗位",
+      customAttributes: { grade: "p2" },
+    })
+    .returning({ id: positions.id });
+  if (!org || !position) throw new Error("Missing employment references");
+  await db.insert(organizationClosures).values({ ancestorId: org.id, descendantId: org.id, depth: 0 });
+  await db.insert(employments).values({ userId: f.userId, orgId: org.id, posId: position.id, isPrimary: true });
+  await publishUserDocument(db, f.userId, "2");
+
+  const first = await readTokens(await f.redeem(await f.authorize("openid iam:custom_attributes iam:employments")));
+  const original = await (await f.userInfo(first.access_token)).json();
+  expect(original).toMatchObject({
+    "iam:custom_attributes": { remote: false },
+    "iam:employments": [
+      {
+        organization: { customAttributes: { floor: 0 } },
+        position: { customAttributes: { grade: "p2" } },
+      },
+    ],
+  });
+  const narrowed = await readTokens(await f.refresh(refreshBearer(first), "openid iam:employments"));
+  expect(narrowed.scope).toBe("openid iam:employments");
+  expect(await (await f.userInfo(narrowed.access_token)).json()).toEqual({
+    sub: f.subjectIdentifier,
+    "iam:employments": original["iam:employments"],
   });
 });
 

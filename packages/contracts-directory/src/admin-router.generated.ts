@@ -1370,7 +1370,12 @@ type Shape212 = {
   redirectUris: Array<string>;
   postLogoutRedirectUris: Array<string>;
   allowedScopes: Array<
-    OidcScope.OpenId | OidcScope.Profile | OidcScope.Phone | OidcScope.IamEmployments | OidcScope.IamAuthorization
+    | OidcScope.OpenId
+    | OidcScope.Profile
+    | OidcScope.Phone
+    | OidcScope.IamCustomAttributes
+    | OidcScope.IamEmployments
+    | OidcScope.IamAuthorization
   >;
   tokenEndpointAuthMethod?:
     | undefined
@@ -1390,6 +1395,7 @@ type Shape214 = {
     | "profile:username"
     | "profile:name"
     | "profile:phone"
+    | "profile:custom_attributes"
     | "profile:employments"
     | "iam:authorization"
   >;
@@ -2079,7 +2085,12 @@ type Shape312 = {
   redirectUris: Array<string>;
   postLogoutRedirectUris: Array<string>;
   allowedScopes: Array<
-    OidcScope.OpenId | OidcScope.Profile | OidcScope.Phone | OidcScope.IamEmployments | OidcScope.IamAuthorization
+    | OidcScope.OpenId
+    | OidcScope.Profile
+    | OidcScope.Phone
+    | OidcScope.IamCustomAttributes
+    | OidcScope.IamEmployments
+    | OidcScope.IamAuthorization
   >;
   tokenEndpointAuthMethod?:
     | undefined
@@ -2099,6 +2110,7 @@ type Shape314 = {
     | "profile:username"
     | "profile:name"
     | "profile:phone"
+    | "profile:custom_attributes"
     | "profile:employments"
     | "iam:authorization"
   >;

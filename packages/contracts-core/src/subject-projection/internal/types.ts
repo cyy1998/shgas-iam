@@ -1,11 +1,7 @@
 import type { CustomAttributeValues } from "../../custom-attributes";
+import type { SubjectClaim, SubjectClaimName } from "../../subject-claim";
 
-export type OptionalSubjectClaim =
-  | "profile:username"
-  | "profile:name"
-  | "profile:phone"
-  | "profile:employments"
-  | "iam:authorization";
+export type OptionalSubjectClaim = Exclude<SubjectClaimName, typeof SubjectClaim.SubjectIdentifier>;
 
 export interface SubjectOrganization {
   readonly code: string;

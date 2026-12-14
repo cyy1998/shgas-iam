@@ -6,6 +6,7 @@ import { userDocuments } from "@backend/platform/db/schema/public";
 import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
 import {
   createPermittedClientSubjectProjectionService,
+  SUBJECT_CLAIM_CATALOG,
   SubjectProjectionNotReadyError,
 } from "@iam/contracts-core/subject-projection";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -45,7 +46,7 @@ function createPermittedProjectionFixture(
 const projectionInput: ResolveClientSubjectInput = {
   subjectIdentifier: SUBJECT_IDENTIFIER,
   clientCode: "console",
-  selection: { catalogVersion: 3, optionalClaims: ["profile:name", "iam:authorization"] },
+  selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: ["profile:name", "iam:authorization"] },
 };
 
 function readerFixture({
@@ -99,7 +100,7 @@ test("a cache hit supplies Facts and authorization and records only bounded diag
   expect(observations).toEqual([{ operation: "cache-read", outcome: "hit", durationMs: 7 }]);
   const result = await projection.resolve({
     ...projectionInput,
-    selection: { catalogVersion: 3, optionalClaims: ["iam:authorization"] },
+    selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: ["iam:authorization"] },
   });
   expect(result).toEqual({ subjectIdentifier: SUBJECT_IDENTIFIER, authorization });
   expect(select).not.toHaveBeenCalled();

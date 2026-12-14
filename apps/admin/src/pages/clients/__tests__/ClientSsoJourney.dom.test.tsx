@@ -135,12 +135,14 @@ it("configures OIDC, enables it, and switches directly to Custom SSO without unr
   const enable = await screen.findByRole("button", { name: "启用 SSO" });
   expect(enable).toBeDisabled();
   await select("SSO 协议", "OIDC");
+  await select("披露 scope", "iam:custom_attributes");
   await user.type(screen.getByLabelText("登录Redirect URIs"), "https://rp.example/cb{Enter}");
   await user.click(saveButton());
   await waitFor(() => expect(enable).toBeEnabled());
   await user.click(enable);
   expect(await screen.findByRole("button", { name: "停用 SSO" })).toBeEnabled();
   await select("SSO 协议", "Custom SSO");
+  await select("主体披露字段", "profile:custom_attributes");
   const callbacks = screen.getByLabelText("回调地址");
   await user.type(callbacks, "https://business.example/cb{Enter}");
   await user.type(callbacks, "https://business.example/alternate-cb{Enter}");
@@ -160,7 +162,7 @@ it("configures OIDC, enables it, and switches directly to Custom SSO without unr
             clientType: OidcClientType.Public,
             redirectUris: ["https://rp.example/cb"],
             postLogoutRedirectUris: [],
-            allowedScopes: [OidcScope.OpenId],
+            allowedScopes: [OidcScope.OpenId, OidcScope.IamCustomAttributes],
           },
         },
       },
@@ -175,7 +177,7 @@ it("configures OIDC, enables it, and switches directly to Custom SSO without unr
             protocol: ClientSsoProtocol.CustomSso,
             callbackEndpoints: ["https://business.example/cb", "https://business.example/alternate-cb"],
             validRedirectUrls: ["https://business.example/*"],
-            subjectClaims: ["subjectIdentifier"],
+            subjectClaims: ["subjectIdentifier", "profile:custom_attributes"],
           },
         },
       },

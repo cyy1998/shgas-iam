@@ -55,13 +55,13 @@ function published(employment: ReturnType<typeof factsEmployment>, overrides: Pa
 const input = {
   subjectIdentifier,
   clientCode: "client-a",
-  selection: { catalogVersion: 3, optionalClaims: [] },
+  selection: { catalogVersion: 4, optionalClaims: [] },
 } satisfies ResolveClientSubjectInput;
 
 function projectionInput(
   ...optionalClaims: ResolveClientSubjectInput["selection"]["optionalClaims"]
 ): ResolveClientSubjectInput {
-  return { ...input, selection: { catalogVersion: 3, optionalClaims } };
+  return { ...input, selection: { catalogVersion: 4, optionalClaims } };
 }
 
 function resolver(read: () => Promise<SubjectFactsSnapshot | null>) {
@@ -79,18 +79,20 @@ const optionalClaims = [
   "profile:username",
   "profile:name",
   "profile:phone",
+  "profile:custom_attributes",
   "profile:employments",
   "iam:authorization",
 ] as const;
 
-test("publishes a closed V3 Catalog with only the Subject Identifier required", () => {
+test("publishes a closed V4 Catalog with only the Subject Identifier required", () => {
   expect(SUBJECT_CLAIM_CATALOG).toEqual({
-    version: 3,
+    version: 4,
     claims: [
       { claim: "subjectIdentifier", group: "identity", required: true, wirePath: "subjectIdentifier" },
       { claim: "profile:username", group: "profile", required: false, wirePath: "profile.username" },
       { claim: "profile:name", group: "profile", required: false, wirePath: "profile.name" },
       { claim: "profile:phone", group: "profile", required: false, wirePath: "profile.phone" },
+      { claim: "profile:custom_attributes", group: "profile", required: false, wirePath: "profile.customAttributes" },
       { claim: "profile:employments", group: "profile", required: false, wirePath: "profile.employments" },
       { claim: "iam:authorization", group: "authorization", required: false, wirePath: "authorization" },
     ],
@@ -100,34 +102,34 @@ test("publishes a closed V3 Catalog with only the Subject Identifier required", 
 });
 
 test.each([{ claims: ["profile:employments"] as const }, { claims: optionalClaims }])(
-  "normalizes a Catalog V3 declaration with $claims",
+  "normalizes a Catalog V4 declaration with $claims",
   ({ claims }) => {
-    const selection = parseSubjectClaimSelection({ catalogVersion: 3, claims: ["subjectIdentifier", ...claims] });
-    expect(selection).toEqual({ catalogVersion: 3, optionalClaims: claims });
+    const selection = parseSubjectClaimSelection({ catalogVersion: 4, claims: ["subjectIdentifier", ...claims] });
+    expect(selection).toEqual({ catalogVersion: 4, optionalClaims: claims });
   },
 );
 
 test.each([
-  { catalogVersion: 2, claims: ["subjectIdentifier"] },
+  { catalogVersion: 3, claims: ["subjectIdentifier"] },
   { catalogVersion: 99, claims: ["subjectIdentifier"] },
-  { catalogVersion: 3, claims: ["profile:name"] },
+  { catalogVersion: 4, claims: ["profile:name"] },
   ...["profile:responsibilities", "profile:unknown", "username", "id", "$.profile.name", "favoriteColor"].map(
     (claim) => ({
-      catalogVersion: 3,
+      catalogVersion: 4,
       claims: ["subjectIdentifier", claim],
     }),
   ),
-  { catalogVersion: 3, claims: ["subjectIdentifier", "profile:name", "profile:name"] },
+  { catalogVersion: 4, claims: ["subjectIdentifier", "profile:name", "profile:name"] },
 ])("rejects unsupported or ambiguous declaration $catalogVersion $claims", (declaration) => {
   expect(() => parseSubjectClaimSelection(declaration)).toThrow(InvalidSubjectClaimSelectionError);
 });
 
 test.each([
-  { catalogVersion: 2, optionalClaims: [] },
+  { catalogVersion: 3, optionalClaims: [] },
   { catalogVersion: 99, optionalClaims: [] },
-  { catalogVersion: 3, optionalClaims: ["profile:unknown"] },
-  { catalogVersion: 3, optionalClaims: ["profile:name", "profile:name"] },
-  { catalogVersion: 3, optionalClaims: ["subjectIdentifier"] },
+  { catalogVersion: 4, optionalClaims: ["profile:unknown"] },
+  { catalogVersion: 4, optionalClaims: ["profile:name", "profile:name"] },
+  { catalogVersion: 4, optionalClaims: ["subjectIdentifier"] },
 ])("rejects untyped selection $catalogVersion $optionalClaims before reading facts", async (selection) => {
   const resolve = resolver(async () => {
     throw new Error("Facts must not be read");
@@ -143,10 +145,13 @@ test("resolves the mandatory identifier without reading Subject Facts", async ()
   expect(await resolve(input)).toEqual({ subjectIdentifier });
 });
 
-test("projects opted-in user attributes with an identity-only selection", async () => {
+test("projects published user attributes only for the dedicated claim", async () => {
   const customAttributes = { office: "east", remote: false, floor: 0 };
   const resolve = resolver(async () => facts([], { customAttributes }));
-  expect(await resolve({ ...input, includeCustomAttributes: true })).toEqual({ subjectIdentifier, customAttributes });
+  expect(await resolve(projectionInput("profile:name"))).toEqual({ subjectIdentifier, name: "张三" });
+  expect(await resolve(projectionInput("profile:custom_attributes"))).toEqual({ subjectIdentifier, customAttributes });
+  const withoutAttributes = resolver(async () => facts());
+  expect(await withoutAttributes(projectionInput("profile:custom_attributes"))).toEqual({ subjectIdentifier });
 });
 
 test("returns only selected scalar profile claims, including nullable phone", async () => {
@@ -217,12 +222,21 @@ test("discloses canonical responsibilities and nested attributes only in selecte
     ]),
   );
 
-  const request = projectionInput("profile:employments", "iam:authorization");
-  const standard = await resolve(request);
-  expect(standard).toEqual({
+  const projected = await resolve(projectionInput("profile:employments", "iam:authorization"));
+  expect(projected).toEqual({
     subjectIdentifier,
     employments: [
-      { ...primary, responsibilities: [responsibility] },
+      {
+        ...primary,
+        organization: { ...primary.organization, customAttributes: organizationAttributes },
+        position: { ...primary.position, customAttributes: positionAttributes },
+        responsibilities: [
+          {
+            ...responsibility,
+            targetOrganization: { ...responsibility.targetOrganization, customAttributes: targetAttributes },
+          },
+        ],
+      },
       { ...secondary, responsibilities: [] },
     ],
     authorization: {
@@ -233,24 +247,8 @@ test("discloses canonical responsibilities and nested attributes only in selecte
       roles: ["admin"],
     },
   });
-  const enriched = await resolve({ ...request, includeCustomAttributes: true });
-  expect(enriched.employments).toEqual([
-    {
-      ...primary,
-      organization: { ...primary.organization, customAttributes: organizationAttributes },
-      position: { ...primary.position, customAttributes: positionAttributes },
-      responsibilities: [
-        {
-          ...responsibility,
-          targetOrganization: { ...responsibility.targetOrganization, customAttributes: targetAttributes },
-        },
-      ],
-    },
-    { ...secondary, responsibilities: [] },
-  ]);
-  expect(enriched.authorization).toEqual(standard.authorization);
   const authorizationOnly = await resolve(projectionInput("iam:authorization"));
-  expect(authorizationOnly).toEqual({ subjectIdentifier, authorization: standard.authorization });
+  expect(authorizationOnly).toEqual({ subjectIdentifier, authorization: projected.authorization });
 });
 
 test("crops authorization to each client and retains employments without roles", async () => {

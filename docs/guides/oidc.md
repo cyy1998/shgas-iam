@@ -74,17 +74,21 @@ Authorization: Bearer {access_token}
 
 ## Token、Scope 与披露范围
 
-| Scope               | 披露内容                                                                 |
-| ------------------- | ------------------------------------------------------------------------ |
-| `openid`            | 稳定不透明 `sub`（Subject Identifier）。                                 |
-| `profile`           | `name`、`preferred_username`，以及 UserInfo 的 `iam:custom_attributes`。 |
-| `phone`             | 存在时返回 `phone_number`。                                              |
-| `iam:employments`   | 仅 UserInfo：有效任职（`isPrimary`、`organization`、`position`）与责任。 |
-| `iam:authorization` | 仅 UserInfo：本 Client 已发布有效角色与有效全局角色（无角色为空数组）。  |
+| Scope                   | 披露内容                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| `openid`                | 稳定不透明的 `sub`（Subject Identifier）。                                         |
+| `profile`               | 仅 `name` 和 `preferred_username`。                                                |
+| `phone`                 | 存在时返回 `phone_number`。                                                        |
+| `iam:custom_attributes` | 仅在 UserInfo 的 `iam:custom_attributes` 中返回用户自定义属性。                    |
+| `iam:employments`       | 仅在 UserInfo 中返回有效任职及责任，含组织、岗位和责任目标组织的自定义属性。       |
+| `iam:authorization`     | 仅在 UserInfo 中返回本 Client 已发布的有效角色及有效全局角色。无角色时返回空数组。 |
 
 - **授权范围**。授权须请求 `openid`。IAM 忽略未知或 Client 未配置的非 `openid` scope。兑换响应的 `scope` 返回实际授予的范围。
-- **UserInfo**。`/oidc/me` 按已签发 Access Token 的 `scope` 读取当前已发布资料。范围仅含 `openid` 时返回 `{ sub }`。调整 `allowedScopes` 后，已签发的 Access Token 继续使用原 scope。新授权和刷新使用最新配置。需要新增 scope 时重新授权。顶层 `iam:custom_attributes` 需要 `profile`，任职中的直属 `organization`、`position` 与责任目标 `targetOrganization` 的 `customAttributes` 同时需要 `iam:employments`。属性以编码为键，省略空值与空对象。
-- **ID Token**。签发时固定 `iss`、`aud`、`sub`、`iat`、`exp` 与 `auth_time`。根会话记录了认证方式时，`amr` 为认证方式的数组。`nonce` 和资料声明取决于授权请求与实际披露范围。重新授权和重认证均不延长旧 Token 的有效期。
+- **UserInfo**。`/oidc/me` 按已签发 Access Token 的 `scope` 读取当前已发布资料。范围仅含 `openid` 时返回 `{ sub }`。调整 `allowedScopes` 后，已签发的 Access Token 继续使用原 scope。新授权和刷新使用最新配置。
+- **自定义属性**。`openid iam:custom_attributes` 只返回 `sub` 和已发布的用户属性。`openid iam:employments` 独立返回任职的 `isPrimary`、`organization`、`position` 和 `responsibilities`。直属组织、岗位与责任目标 `targetOrganization` 各自携带 `customAttributes`。属性以编码为键，省略空值与空对象。
+- **ID Token**。签发时固定 `iss`、`aud`、`sub`、`iat`、`exp` 与 `auth_time`。根会话记录了认证方式时，`amr` 为认证方式的数组。`nonce` 和资料声明取决于授权请求与实际披露范围。ID Token 始终省略自定义属性和任职。重新授权和重认证均不延长旧 Token 的有效期。
+
+升级时，IAM 为原先允许 `profile` 的 Client 在 `allowedScopes` 中追加 `iam:custom_attributes`。需要用户属性的应用须在授权请求中显式加入该 scope 并重新授权。旧 Access Token 和 Refresh Token 不会自动获得新增范围。
 
 ## 在线刷新
 

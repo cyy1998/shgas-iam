@@ -34,6 +34,12 @@ const subjectClaimCatalogEntries = [
     wirePath: "profile.phone",
   },
   {
+    claim: SubjectClaim.ProfileCustomAttributes,
+    group: "profile",
+    required: false,
+    wirePath: "profile.customAttributes",
+  },
+  {
     claim: SubjectClaim.ProfileEmployments,
     group: "profile",
     required: false,
@@ -48,7 +54,7 @@ const subjectClaimCatalogEntries = [
 ] as const;
 
 export const SUBJECT_CLAIM_CATALOG = {
-  version: 3,
+  version: 4,
   claims: subjectClaimCatalogEntries,
   requiredClaims: subjectClaimCatalogEntries.filter((entry) => entry.required).map((entry) => entry.claim),
   optionalClaims: subjectClaimCatalogEntries.filter((entry) => !entry.required).map((entry) => entry.claim),
@@ -57,7 +63,8 @@ export const SUBJECT_CLAIM_CATALOG = {
 const optionalSubjectClaims = new Set<string>(SUBJECT_CLAIM_CATALOG.optionalClaims);
 
 export function parseSubjectClaimSelection(input: unknown): SubjectClaimSelection {
-  if (!isCatalogDeclaration(input) || input.catalogVersion !== 3) throw new InvalidSubjectClaimSelectionError();
+  if (!isCatalogDeclaration(input) || input.catalogVersion !== SUBJECT_CLAIM_CATALOG.version)
+    throw new InvalidSubjectClaimSelectionError();
 
   const seen = new Set<string>();
   for (const claim of input.claims) {
@@ -73,7 +80,7 @@ export function parseSubjectClaimSelection(input: unknown): SubjectClaimSelectio
   if (!seen.has(SubjectClaim.SubjectIdentifier)) throw new InvalidSubjectClaimSelectionError();
 
   return {
-    catalogVersion: 3,
+    catalogVersion: SUBJECT_CLAIM_CATALOG.version,
     optionalClaims: input.claims.filter((claim) => claim !== SubjectClaim.SubjectIdentifier) as OptionalSubjectClaim[],
   };
 }
@@ -83,7 +90,7 @@ export function assertSubjectClaimSelection(input: unknown): asserts input is Su
     typeof input !== "object" ||
     input === null ||
     !("catalogVersion" in input) ||
-    input.catalogVersion !== 3 ||
+    input.catalogVersion !== SUBJECT_CLAIM_CATALOG.version ||
     !("optionalClaims" in input) ||
     !Array.isArray(input.optionalClaims)
   ) {

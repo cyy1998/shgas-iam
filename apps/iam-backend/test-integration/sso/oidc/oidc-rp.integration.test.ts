@@ -48,6 +48,14 @@ test.each(scenarios)(
         issuer: `${origin}/oidc`,
         authorization_response_iss_parameter_supported: true,
         grant_types_supported: ["authorization_code", "refresh_token"],
+        scopes_supported: [
+          "openid",
+          "profile",
+          "phone",
+          "iam:custom_attributes",
+          "iam:employments",
+          "iam:authorization",
+        ],
         claims_supported: [
           "sub",
           "iss",
@@ -119,7 +127,7 @@ test.each(scenarios)(
     const state = clientType === "public" ? undefined : rp.randomState();
     const authorize = rp.buildAuthorizationUrl(config, {
       redirect_uri: redirectUri,
-      scope: "openid profile phone email offline_access",
+      scope: "openid profile phone iam:custom_attributes email offline_access",
       ...(state === undefined ? {} : { state }),
       nonce,
       ...(post ? {} : { code_challenge: await rp.calculatePKCECodeChallenge(verifier), code_challenge_method: "S256" }),
@@ -149,7 +157,7 @@ test.each(scenarios)(
       ...(state === undefined ? {} : { expectedState: state }),
       idTokenExpected: true,
     });
-    expect(tokens.scope).toBe("openid profile phone");
+    expect(tokens.scope).toBe("openid profile phone iam:custom_attributes");
     const claims = tokens.claims();
     expect(claims).toMatchObject({
       sub: identity.subjectIdentifier,
@@ -161,6 +169,7 @@ test.each(scenarios)(
       preferred_username: identity.username,
     });
     expect(claims?.auth_time).toBeNumber();
+    expect(claims).not.toHaveProperty("iam:custom_attributes");
     expect(claims).not.toHaveProperty("iam:employments");
     expect(claims).not.toHaveProperty("iam:authorization");
     const peer = candidate.origins[entry === "internal" ? "external" : "internal"];
@@ -175,6 +184,7 @@ test.each(scenarios)(
       name: "Conformance User",
       preferred_username: identity.username,
       phone_number: identity.mobile,
+      "iam:custom_attributes": { remote: false },
     });
     const logoutState = rp.randomState();
     const logoutParameters: Record<string, string> = {};
