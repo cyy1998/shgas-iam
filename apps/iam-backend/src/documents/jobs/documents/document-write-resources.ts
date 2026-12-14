@@ -1,4 +1,4 @@
-import type { SourceTx } from "@backend/platform/unit-of-work";
+import type { SourceTx } from "@backend/platform/db";
 import {
   type BullMqRedisConfig,
   type CreateBullMqConnectionOptions,

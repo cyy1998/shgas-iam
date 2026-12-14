@@ -1,5 +1,5 @@
+import type { SqlSession } from "@backend/platform/db";
 import { userDocumentOutboxEntries } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { createDocumentOutboxWakeUp, type DocumentOutboxJob, persistDocumentOutboxEntries } from "../../update";
 import {
   type UserDocumentOutboxSource,

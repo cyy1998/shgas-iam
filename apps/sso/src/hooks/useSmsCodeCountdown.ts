@@ -1,18 +1,5 @@
-import { AuthErrorCode } from "@iam/contracts-auth";
-import { ServiceError } from "@sso/utils/service-error";
+import { smsCooldown } from "@sso/domain/sms-countdown";
 import { useCallback, useEffect, useState } from "react";
-
-const SMS_SOURCE_WAIT_CODES = new Set<string | number>([
-  AuthErrorCode.SmsSourceLimit,
-  AuthErrorCode.SmsSendRateLimited,
-]);
-const SMS_TARGET_WAIT_CODES = new Set<string | number>([
-  AuthErrorCode.SmsCooldown,
-  AuthErrorCode.SmsSendFailed,
-  AuthErrorCode.SmsHourlyLimit,
-  AuthErrorCode.SmsDailyLimit,
-  AuthErrorCode.SmsActivationUnconfirmed,
-]);
 
 export function useSmsCodeCountdown(target = "") {
   const [sourceDeadline, setSourceDeadline] = useState(0);
@@ -44,16 +31,15 @@ export function useSmsCodeCountdown(target = "") {
 
   const restoreCountdown = useCallback(
     (error: unknown) => {
-      if (!(error instanceof ServiceError)) return;
-      const { retryAfterSeconds } = error;
-      if (retryAfterSeconds === undefined) return;
-      if (SMS_SOURCE_WAIT_CODES.has(error.code)) {
-        const started = Date.now();
-        setNow(started);
-        setSourceDeadline((current) => Math.max(current, started + retryAfterSeconds * 1000));
-      } else if (SMS_TARGET_WAIT_CODES.has(error.code)) {
-        startCountdown(retryAfterSeconds);
+      const cooldown = smsCooldown(error);
+      if (!cooldown) return;
+      if (cooldown.scope === "target") {
+        startCountdown(cooldown.seconds);
+        return;
       }
+      const started = Date.now();
+      setNow(started);
+      setSourceDeadline((current) => Math.max(current, started + cooldown.seconds * 1000));
     },
     [startCountdown],
   );

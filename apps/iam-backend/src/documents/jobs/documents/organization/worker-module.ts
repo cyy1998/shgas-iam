@@ -9,14 +9,13 @@ import {
 import type { Database } from "@backend/platform/db";
 import type { BullMqRedisConfig, CreateJobQueueInput, CreateJobWorkerInput, JobQueue } from "../../index";
 import { createJobQueue, createJobWorker } from "../../index";
+import { ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY } from "../../options";
 import { createDocumentWorkerLifecycle } from "../../worker-lifecycle";
 import {
   createOrganizationDocumentJobProducer,
   type OrganizationDocumentJobName,
   type OrganizationDocumentJobPayload,
 } from "./write-resources";
-
-export const ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY = "organization-document";
 
 export interface OrganizationDocumentWorkerLogger {
   info: (data: Record<string, unknown>, message: string) => void;

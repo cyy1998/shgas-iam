@@ -1,5 +1,5 @@
-import { createEmptyResourceMap } from "../resources";
-import type { LoadedManifest, ManifestObject, ResourceKind } from "../types";
+import { createEmptyResourceMap } from "../domain/resources";
+import type { LoadedManifest, ManifestObject, ResourceKind } from "../domain/types";
 
 export function createLoadedManifest(
   overrides: Partial<Record<ResourceKind, ManifestObject[]>>,

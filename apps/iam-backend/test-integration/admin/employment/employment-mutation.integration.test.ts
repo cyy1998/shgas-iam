@@ -11,7 +11,7 @@ import {
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
 } from "@backend/directory/organization-responsibility/admin";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import type { SourceTx } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   organizationResponsibilityAssignments as assignments,
@@ -32,8 +32,8 @@ import {
   seedUser,
 } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { SourceTx } from "@backend/platform/unit-of-work";
 import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createEmploymentAdapter } from "@backend/surfaces/admin/routes/admin/employment/employment.adapter";

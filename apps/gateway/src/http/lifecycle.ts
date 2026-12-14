@@ -1,5 +1,4 @@
-import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
-import { GatewayError } from "../services/gateway/gateway.error";
+import { GatewayError } from "../application/gateway.error";
 
 export function createGatewayLifecycle() {
   let closing = false;
@@ -12,7 +11,7 @@ export function createGatewayLifecycle() {
       closing = true;
     },
     async run<T>(operation: () => Promise<T>) {
-      if (closing) throw new GatewayError("GATEWAY_STOPPING", "Gateway is shutting down", SERVICE_UNAVAILABLE);
+      if (closing) throw new GatewayError("GATEWAY_STOPPING", "Gateway is shutting down");
       let completed!: () => void;
       const completion = new Promise<void>((resolve) => {
         completed = resolve;

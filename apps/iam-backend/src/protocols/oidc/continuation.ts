@@ -8,13 +8,21 @@ import {
 import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
-import { createOidcState, digest, type OidcStateRedis } from "./state";
+import { digest, type OidcContinuation } from "./wire";
 
 interface OidcContinuationOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
-  redis: OidcStateRedis;
-  namespace: string;
+}
+
+export interface OidcContinuationStore {
+  readContinuation(handle: string, binding: string): Promise<OidcContinuation | null>;
+  updateCompletion(
+    handle: string,
+    binding: string,
+    issuer: string,
+    proof: { kind: "guard" | "qr"; digest: string } | { kind: "existing" },
+  ): Promise<boolean>;
 }
 
 export interface OidcBrowserInput {
@@ -30,10 +38,8 @@ export function qrRootDigest({ userSession }: UserSessionObservation) {
   return digest(JSON.stringify([userSession.userSessionId, userSession.instance]));
 }
 
-export function createOidcAuthorizationContext(options: OidcContinuationOptions) {
-  const state = createOidcState(options.redis, options.namespace);
+export function createOidcAuthorizationContext(options: OidcContinuationOptions, state: OidcContinuationStore) {
   return {
-    state,
     forOperation(operation: SubjectAccessOperation, issuer: string) {
       requireSubjectAccessOperation(operation);
       const sessions = options.kernel.forOperation(operation);
@@ -109,17 +115,6 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions)
             invalid("Login request is invalid or expired");
         },
       };
-    },
-  };
-}
-
-/** Auth API inspects the browser continuation and attaches the exact QR root proof. */
-export function createOidcWechatQrContinuation(options: OidcContinuationOptions) {
-  const context = createOidcAuthorizationContext(options);
-  return {
-    forOperation(operation: SubjectAccessOperation, issuer: string) {
-      const { inspectLoginContinuation, prepareWechatQrCompletion } = context.forOperation(operation, issuer);
-      return { inspectLoginContinuation, prepareWechatQrCompletion };
     },
   };
 }

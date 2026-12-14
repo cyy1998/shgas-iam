@@ -1,5 +1,5 @@
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { SourceTx, SourceUnitOfWork } from "@backend/platform/db";
 
 export interface AdminSourceCommandDeps {
   clock: { nowDate: () => Date };

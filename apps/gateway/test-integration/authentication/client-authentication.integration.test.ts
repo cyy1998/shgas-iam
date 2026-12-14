@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts-core";
 import { createGatewayComposition } from "../../src/composition";
-import { parseGatewayEnv } from "../../src/env";
+import { parseGatewayEnv } from "../../src/platform/env";
 import { seedGatewayClient, useGatewayTestDatabase } from "../support/database.fixture";
 
 const getDatabase = useGatewayTestDatabase();

@@ -1,8 +1,8 @@
-import { createAdminAuditWriter } from "@backend/directory/admin/audit";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import { createUserFacts } from "@backend/directory/user/facts";
+import type { SourceTx } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx } from "@backend/platform/unit-of-work";
+import { createAdminAuditWriter } from "@backend/platform/runtime/audit";
 
 export function bindAdminUserParticipants(
   tx: SourceTx,

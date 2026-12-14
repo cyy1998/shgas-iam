@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { serializePlan } from "../output";
+import { serializePlan } from "../domain/output";
 import { repoObject } from "./test-helpers";
 
 describe("apisix sync JSON output", () => {

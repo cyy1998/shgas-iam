@@ -3,7 +3,7 @@ import { createAuditRepository as createAuditWriterRepository } from "@backend/p
 import { firstRow, ilikeContainsIf } from "@backend/platform/db/query-utils";
 import { auditLogs } from "@backend/platform/db/schema/public";
 import { and, count, desc, eq, gte, inArray, lte, or } from "drizzle-orm";
-import type { AuditLogPaginationQueryDto } from "../audit";
+import type { AuditLogPaginationQueryDto } from "../audit-schema";
 
 export function createAuditRepository(db: DbClient) {
   return {

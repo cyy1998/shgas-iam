@@ -16,28 +16,22 @@ import { SessionStorageError } from "@backend/identity/session-kernel";
 import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError, BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { isClientSsoRefreshTokenEnabled } from "@iam/contracts-core";
+import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
   CustomSsoClientAuthError,
   type CustomSsoClientAuthGate,
   CustomSsoClientAuthRateLimitedError,
-} from "../client-auth-rate-limit";
+} from "../client-auth";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
-import type { createCustomSsoRefreshTokenState } from "./refresh-token-state";
-import { randomHandle } from "./state";
-import { CustomSsoStateUnavailableError } from "./state-redis";
-import type { CustomSsoTokenRecord } from "./token-state";
-import { tokenDigest } from "./token-state";
+import { randomHandle } from "./continuation";
+import type { CustomSsoProtocolStores, CustomSsoRefreshResult } from "./ports";
+import { type CustomSsoTokenRecord, tokenDigest } from "./token-authentication";
 
-export interface CustomSsoRefreshResult {
-  sid: string;
-  ttl: number;
-  refreshToken: string;
-  refreshTtl: number;
-}
+export type { CustomSsoRefreshResult } from "./ports";
 
 export type CustomSsoRefreshOutcome = "not_attempted" | "consumed" | "missing" | "corrupt" | "unknown";
 
-type RefreshTokenState = ReturnType<typeof createCustomSsoRefreshTokenState>;
+type RefreshTokenState = CustomSsoProtocolStores["refreshTokens"];
 type RefreshFamilyRevocation = Awaited<ReturnType<RefreshTokenState["revokeFamily"]>>["kind"];
 
 export type CustomSsoRefreshEffect =

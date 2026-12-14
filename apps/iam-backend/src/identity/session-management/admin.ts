@@ -29,3 +29,8 @@ export {
   AdminSessionRevokeResultSchema,
   SessionEffectSchema,
 } from "./admin-schema";
+export {
+  AdminLoginStateAuditFailedError,
+  AdminLoginStateUnavailableError,
+  AdminSessionCurrentProtectedError,
+} from "./internal/errors";

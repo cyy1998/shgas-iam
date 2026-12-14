@@ -1,4 +1,3 @@
-import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
@@ -6,6 +5,7 @@ import EntityDetailDrawer from "@admin/components/detail/EntityDetailDrawer";
 import StatusTag from "@admin/components/StatusTag";
 import { useUnsavedChangesGuard } from "@admin/components/useUnsavedChangesGuard";
 import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import { useAccess } from "@admin/hooks/useAccess";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { getUser, type UserDetailVo, updateUser } from "@admin/services/user";
 import { DeleteOutlined, DownOutlined, EditOutlined, KeyOutlined, LogoutOutlined } from "@ant-design/icons";

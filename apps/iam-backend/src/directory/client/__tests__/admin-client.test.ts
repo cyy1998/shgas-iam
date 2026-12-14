@@ -3,7 +3,8 @@ import {
   createSourceCommandTestUnitOfWork,
   unexpectedTestCall,
 } from "@backend/directory/admin/__tests__/source-command-fixture";
-import { createUnitOfWork, type SourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { SourceUnitOfWork } from "@backend/platform/db";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createClientAdmin } from "../admin-commands";

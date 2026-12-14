@@ -1,8 +1,8 @@
-import { OrganizationReferenceSchema, SubjectClaim } from "@iam/contracts-core";
-import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
+import type { CustomAttributeValues } from "../../custom-attributes";
+import { OrganizationReferenceSchema } from "../../organization-reference";
+import { SubjectClaim } from "../../subject-claim";
 import { SubjectProjectionNotReadyError } from "../errors";
-import type { EmploymentProfileBase, SubjectFactsEmploymentBase } from "../index";
 import { assertSubjectClaimSelection } from "./catalog";
 import type {
   ClientAuthorization,
@@ -17,6 +17,7 @@ import type {
   SubjectFactsSnapshot,
 } from "./contract";
 import { EmploymentResponsibilitySnapshotSchema } from "./contract";
+import type { EmploymentProfileBase, SubjectFactsEmploymentBase } from "./types";
 
 export function createPermittedClientSubjectProjectionService<Permission>(
   options: CreatePermittedClientSubjectProjectionServiceOptions<Permission>,

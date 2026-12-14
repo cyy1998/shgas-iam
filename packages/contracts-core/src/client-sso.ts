@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { SUBJECT_CLAIMS, SubjectClaim } from "./custom-sso/client";
 import { OidcClientType, OidcScope, OidcTokenEndpointAuthMethod } from "./oidc/client";
+import { SUBJECT_CLAIMS, SubjectClaim } from "./subject-claim";
 
 export enum ClientSsoProtocol {
   Oidc = "oidc",

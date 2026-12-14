@@ -3,7 +3,7 @@ import { ClientStatus } from "@iam/contracts-core";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import type { PostgresTestHarness } from "@iam/test-support/postgres-test-harness";
 import { stringify } from "yaml";
-import { ApisixAdminClient } from "../../src/apisix-admin-client";
+import { ApisixAdminClient } from "../../src/adapters/apisix/apisix-admin-client";
 import { bounded, withApisixFixture } from "./apisix.fixture";
 import { createApisixFaultProxy } from "./apisix-fault-proxy.fixture";
 import { seedGatewayClient } from "./database.fixture";

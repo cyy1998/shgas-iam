@@ -1,7 +1,7 @@
-import { SubjectClaim } from "@iam/contracts-core";
-import type { OptionalSubjectClaim } from "../index";
+import { SubjectClaim } from "../../subject-claim";
 import { InvalidSubjectClaimSelectionError } from "../subject-claim-selection.error";
 import type { SubjectClaimSelection } from "./contract";
+import type { OptionalSubjectClaim } from "./types";
 
 interface SubjectClaimCatalogDeclaration {
   readonly catalogVersion: unknown;

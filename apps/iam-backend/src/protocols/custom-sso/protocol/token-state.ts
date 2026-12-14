@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   CAS_DEL_LUA,
   GET_WITH_TIME_LUA,
@@ -7,22 +6,10 @@ import {
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError, createCustomSsoStateRedis } from "./state-redis";
+import { type CustomSsoTokenRecord, tokenDigest, tokenRecordSchema } from "./token-authentication";
 
-export const tokenRecordSchema = z
-  .object({
-    version: z.literal(2),
-    protocol: z.literal("custom_sso"),
-    tokenId: z.uuid(),
-    clientCode: z.string().min(1).max(256),
-    userSessionId: z.uuid(),
-    clientSessionId: z.uuid(),
-    userSessionInstance: z.uuid(),
-    clientSessionInstance: z.uuid(),
-    issuedAt: z.number().int().nonnegative(),
-    expiresAt: z.number().int().positive(),
-  })
-  .strict();
-export type CustomSsoTokenRecord = z.infer<typeof tokenRecordSchema>;
+export { type CustomSsoTokenRecord, tokenDigest, tokenRecordSchema } from "./token-authentication";
+
 const readableTokenRecordSchema = z
   .discriminatedUnion("version", [
     tokenRecordSchema.extend({ version: z.literal(1), purpose: z.enum(["business", "managed"]) }),
@@ -33,8 +20,6 @@ const readableTokenRecordSchema = z
     const { purpose: _purpose, ...fields } = record;
     return { ...fields, version: 2 };
   });
-
-export const tokenDigest = (bearer: string) => createHash("sha256").update(bearer).digest("hex");
 
 export function createCustomSsoTokenState(redis: CustomSsoStateRedis, namespace: string) {
   const { prefix, execute } = createCustomSsoStateRedis(redis, namespace);

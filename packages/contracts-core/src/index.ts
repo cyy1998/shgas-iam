@@ -1,7 +1,6 @@
 export type * from "./auth/application-admission";
 export * from "./client";
 export * from "./client-sso";
-export * from "./custom-sso/client";
 export * from "./custom-sso/first-party-navigation";
 export * from "./document";
 export * from "./employment-date";
@@ -25,3 +24,4 @@ export * from "./organization-responsibility-status";
 export * from "./organization-responsibility-type";
 export * from "./retryable-service-unavailable";
 export * from "./root-relative-navigation";
+export * from "./subject-claim";

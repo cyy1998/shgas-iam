@@ -1,19 +1,18 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  buildAdminResourceAudit,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
-import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import {
   OrganizationResponsibilityTypeCardinalityConflictError,
   OrganizationResponsibilityTypeHasOpenAssignmentsError,
   OrganizationResponsibilityTypeNotFoundError,
 } from "@backend/directory/domain/organization-responsibility";
+import type { SourceTx } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
+import {
+  type AdminAuditContext,
+  buildAdminResourceAudit,
+  createAdminAuditWriter,
+} from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { SourceTx } from "@backend/platform/unit-of-work";
 import {
   OrganizationResponsibilityAssignmentCardinality,
   type OrganizationResponsibilityTypeCode,

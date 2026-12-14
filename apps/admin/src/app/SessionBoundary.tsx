@@ -1,8 +1,9 @@
+import { createAdminAccess } from "@admin/domain/access";
+import { type AdminManagementPath, getAdminRouteAccess } from "@admin/domain/route-registry";
+import { AdminAccessContext, useAccess } from "@admin/hooks/useAccess";
 import { Button, Result } from "antd";
 import { useMemo } from "react";
 import { Navigate, Outlet, useNavigate, useRevalidator } from "react-router";
-import { AdminAccessContext, createAdminAccess, useAccess } from "./access";
-import { type AdminManagementPath, getAdminRouteAccess } from "./route-registry";
 import { useAdminSession } from "./session";
 
 export function AdminSessionBoundary() {
@@ -32,11 +33,10 @@ export function AdminSessionBoundary() {
 
 export function RequireCapability({ path }: { path: AdminManagementPath }) {
   const access = useAccess();
-  const { currentUser, capabilities } = useAdminSession();
   const navigate = useNavigate();
 
   if (access[getAdminRouteAccess(path)]) return <Outlet />;
-  if (currentUser && !capabilities?.visibleModules.length) return <Navigate to="/403" replace />;
+  if (!access.hasAnyModuleAccess) return <Navigate to="/403" replace />;
 
   return (
     <Result

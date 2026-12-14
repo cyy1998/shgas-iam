@@ -1,6 +1,6 @@
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
-import { formatEmploymentOrgPath } from "@admin/features/employment/employment-select-options";
+import { formatEmploymentOrgPath } from "@admin/domain/employment-options";
 import type { EmploymentDetailVo, EmploymentUpdateParams } from "@admin/services/employment";
 import { Descriptions, Space, Tag, Typography, theme } from "antd";
 import EmploymentEditForm from "./EmploymentEditForm";

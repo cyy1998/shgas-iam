@@ -1,11 +1,14 @@
-import { ClientSsoRuntimeDtoSchema, ValidatedClientSsoConfigSchema } from "@backend/directory/domain/client";
-import { selectClientSchema } from "@backend/platform/db/schema/public";
+import {
+  ClientSsoRuntimeDtoSchema,
+  GenericClientRecordSchema,
+  ValidatedClientSsoConfigSchema,
+} from "@backend/directory/domain/client";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
 
 export const ClientSsoAdminDtoSchema = ClientSsoRuntimeDtoSchema.extend({
-  url: selectClientSchema.shape.url,
-  description: selectClientSchema.shape.description,
+  url: GenericClientRecordSchema.shape.url,
+  description: GenericClientRecordSchema.shape.description,
   hasSsoSecret: z.boolean(),
 });
 

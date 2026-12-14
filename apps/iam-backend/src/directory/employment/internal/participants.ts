@@ -1,9 +1,9 @@
-import { createAdminAuditWriter } from "@backend/directory/admin/audit";
 import type { EmploymentAssignmentStore } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { createUserFacts } from "@backend/directory/user/facts";
+import type { SourceTx } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx } from "@backend/platform/unit-of-work";
+import { createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import {
   createEmploymentOrganizationReader,
   createEmploymentPositionReader,

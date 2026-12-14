@@ -1,12 +1,22 @@
 import { randomUUID } from "node:crypto";
-import type { Database, DbClient, DbTransaction } from "@backend/platform/db";
+import type { Database, DbClient, DbTransaction, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { applyTransactionTimeouts } from "@backend/platform/db/sql";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { isDocumentVersion } from "../version";
 import { createDocumentBatchRebuilder, type DocumentBuildResult } from "./batch-rebuild";
+import type {
+  DocumentBatchPublicationResult,
+  DocumentOutboxJob,
+  DocumentRebuildClaim,
+  DocumentRebuildRequest,
+  DocumentRepairOptions,
+  DocumentRepairStageReport,
+  DocumentUpdateClock,
+  DocumentUpdateJobs,
+  PreparedDocumentPublication,
+} from "./types";
 
 export type {
   DocumentBatchRebuildOptions,
@@ -14,33 +24,23 @@ export type {
   DocumentBuildResult,
 } from "./batch-rebuild";
 export { createDocumentOutboxWakeUp } from "./outbox-wake-up";
+export type {
+  DocumentBatchPublicationResult,
+  DocumentOutboxJob,
+  DocumentRebuildClaim,
+  DocumentRebuildEnqueueContext,
+  DocumentRebuildRequest,
+  DocumentRepairOptions,
+  DocumentRepairStageReport,
+  DocumentUpdateClock,
+  DocumentUpdateJobs,
+  PreparedDocumentPublication,
+} from "./types";
 
 export const DEFAULT_DOCUMENT_PUBLICATION_LOCK_TIMEOUT_MS = 5_000;
 
 // Bound target arrays per statement without splitting the transaction or its receipt.
 const SQL_TARGET_BATCH_SIZE = 1_000;
-
-export interface DocumentRebuildRequest {
-  readonly targetId: number;
-  readonly version: string;
-}
-
-export interface DocumentRebuildClaim extends DocumentRebuildRequest {
-  readonly processingToken: string;
-}
-
-export interface DocumentOutboxJob {
-  readonly outboxId: string;
-}
-
-export interface DocumentUpdateClock {
-  nowDate(): Date;
-}
-
-export interface DocumentRebuildEnqueueContext<Source> {
-  readonly source: Source;
-  readonly observedAt: Date;
-}
 
 export interface DocumentRebuildExtraColumn {
   readonly column: AnyPgColumn;
@@ -52,14 +52,6 @@ export interface DocumentLockAndPublishResult {
   readonly publishedIds: readonly number[];
 }
 
-export interface DocumentUpdateJobs<Source = unknown> {
-  enqueueOutboxEntries(entries: DocumentOutboxJob[]): Promise<{ enqueued: number }>;
-  enqueueRebuilds(
-    requests: DocumentRebuildRequest[],
-    context?: DocumentRebuildEnqueueContext<Source>,
-  ): Promise<{ enqueued: number }>;
-}
-
 export interface DocumentUpdateTables<Source> {
   readonly outbox: PgTable;
   /** A trusted expression selected as JSON, never supplied by a queue or HTTP caller. */
@@ -68,30 +60,6 @@ export interface DocumentUpdateTables<Source> {
   readonly targetId: AnyPgColumn;
   readonly requestedAt: AnyPgColumn;
   readonly publication?: { readonly table: PgTable; readonly targetId: AnyPgColumn; readonly version: AnyPgColumn };
-}
-
-export interface PreparedDocumentPublication<Document> extends DocumentRebuildClaim {
-  readonly document: Document;
-  readonly rebuiltAt: Date;
-}
-
-export interface DocumentBatchPublicationResult<Document> {
-  readonly published: PreparedDocumentPublication<Document>[];
-  readonly stale: PreparedDocumentPublication<Document>[];
-  readonly failed: Array<{ prepared: PreparedDocumentPublication<Document>; error: unknown }>;
-  stopped: boolean;
-}
-
-export interface DocumentRepairOptions {
-  readonly staleBefore: Date;
-  readonly limit: number;
-  readonly signal?: AbortSignal;
-}
-
-export interface DocumentRepairStageReport {
-  readonly selected: number;
-  readonly enqueued: number;
-  readonly failed: number;
 }
 
 export function assertDocumentRebuildRequest(value: DocumentRebuildRequest): DocumentRebuildRequest {

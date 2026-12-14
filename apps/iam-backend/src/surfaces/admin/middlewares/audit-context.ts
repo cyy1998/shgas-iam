@@ -1,5 +1,5 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { normalizeAuditActor } from "@iam/contracts-directory/audit";
 import type { Context } from "hono";

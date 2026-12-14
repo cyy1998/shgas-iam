@@ -4,6 +4,12 @@
 
 [模块依赖](../../scripts/architecture-guard.ts)和[角色入口](../../apps/iam-backend/src/entry)描述静态边界。变更跨模块时，关键问题是哪一方拥有业务事实、哪一方能恢复失败。源写入由目录维护，目录发布与身份判断可能观察到不同时间点，见[数据权威与恢复责任](system-architecture.md#数据权威来源与恢复责任)。
 
+`directory/domain/`、业务策略和核心用例通过参数接收数据与操作，单测无需启动 HTTP 服务、数据库或 Redis。协议模块不直接访问数据库。`internal/` 只对其父目录及下级目录开放，同一业务模块中的其他子模块也须走公开接口。
+
+网关由 `composition/` 装配 HTTP 路由、应用用例和适配器。`http/` 调用 `application/`，用例依赖 `domain/`，通过注入的接口访问 APISIX 和 PostgreSQL。各适配器之间不互相导入。
+
+`pnpm check:architecture` 检查后端、网关和共享契约的文件环、模块环与核心依赖，再运行[守卫回归测试](../../scripts/__tests__/architecture-guard.test.ts)。类型导入和再导出也计入依赖图。
+
 ## 事务与写入恢复
 
 ### Transactions 与 afterCommit

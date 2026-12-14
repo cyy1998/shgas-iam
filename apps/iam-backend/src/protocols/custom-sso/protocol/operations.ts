@@ -9,7 +9,6 @@ import type { ClientSessionTarget, RevocationResult, SessionKernel } from "@back
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
@@ -19,17 +18,24 @@ import type { CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-
 import { resolveCustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import type { PermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { parseSubjectClaimSelection } from "@iam/contracts-core/subject-projection";
-import type { AuditRequestContext } from "@iam/contracts-directory/audit";
+import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
+import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
   CustomSsoClientAuthError,
   CustomSsoClientAuthRateLimitedError,
-  type CustomSsoClientAuthRateLimitOptions,
   createCustomSsoClientAuthGate,
-  createCustomSsoClientAuthRateLimiter,
-} from "../client-auth-rate-limit";
+} from "../client-auth";
 import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
+import {
+  type CustomSsoCodeRecord,
+  codeDigest,
+  codeRecordSchema,
+  parseAuthorizationCode,
+  randomHandle,
+} from "./continuation";
+import type { CustomSsoProtocolStores } from "./ports";
 import {
   buildCustomSsoAccessTokenRecord,
   type CustomSsoRefreshEffect,
@@ -39,40 +45,27 @@ import {
   classifyCustomSsoFailure,
   executeCustomSsoRefresh,
 } from "./refresh";
-import { createCustomSsoRefreshTokenState } from "./refresh-token-state";
-import {
-  type CustomSsoCodeRecord,
-  codeDigest,
-  codeRecordSchema,
-  createCustomSsoState,
-  parseAuthorizationCode,
-  randomHandle,
-} from "./state";
-import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
 import {
   authenticateCustomSsoToken,
+  type CustomSsoTokenRecord,
   matchesSessionInstances,
   resolvePermittedClientSession,
+  tokenDigest,
 } from "./token-authentication";
-import type { CustomSsoTokenRecord } from "./token-state";
-import { createCustomSsoTokenState, tokenDigest } from "./token-state";
 
-export interface CustomSsoOperationsOptions {
+export interface CustomSsoOperationsCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   credentials: {
     authenticate: (clientCode: string, secret: string) => Promise<{ clientCode: string } | null>;
   };
-  clientAuthRateLimit?: CustomSsoClientAuthRateLimitOptions;
   projection: PermittedClientSubjectProjectionService<SubjectAccessOperation>;
-  redis: CustomSsoStateRedis;
-  namespace: string;
   tokenTtlSeconds: number;
   refreshAccessTokenTtlSeconds?: number;
   refreshTokenTtlSeconds?: number;
   refreshTokenGraceWindowMs?: number;
   business?: {
-    audit: AuditLogWriter;
+    audit: { recordAuditLog: (input: AuditLogInput) => Promise<void> };
     logger: { warn: (fields: Record<string, unknown>, message: string) => void };
   };
   /** Maximum wait for each synchronous compensation or revocation. */
@@ -110,7 +103,10 @@ export class CustomSsoExchangeFailure extends Error {
 export type { CustomSsoRefreshEffect, CustomSsoRefreshOutcome, CustomSsoRefreshResult };
 export { CustomSsoRefreshFailure };
 
-export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
+export function createCustomSsoOperationsCore(
+  options: CustomSsoOperationsCoreOptions,
+  stores: CustomSsoProtocolStores,
+) {
   const tokenTtl = z.number().int().positive().parse(options.tokenTtlSeconds);
   const defaultRefreshAccessTtl = z
     .int()
@@ -142,19 +138,10 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
       clearTimeout(timer);
     }
   }
-  const codes = createCustomSsoState(options.redis, options.namespace);
+  const { codes, tokens, refreshTokens, clientAuthRateLimiter } = stores;
   const clientAuth = createCustomSsoClientAuthGate({
     credentials: options.credentials,
-    rateLimiter: createCustomSsoClientAuthRateLimiter({
-      redis: options.redis,
-      namespace: options.namespace,
-      ...options.clientAuthRateLimit,
-    }),
-  });
-  const tokens = createCustomSsoTokenState(options.redis, options.namespace);
-  const refreshTokens = createCustomSsoRefreshTokenState(options.redis, options.namespace, {
-    accessTokenKeyPrefix: tokens.keyPrefix,
-    graceWindowMs,
+    rateLimiter: clientAuthRateLimiter,
   });
   return {
     forOperation(operation: SubjectAccessOperation) {
@@ -505,6 +492,6 @@ export function createCustomSsoOperations(options: CustomSsoOperationsOptions) {
     },
   };
 }
-export type CustomSsoOperations = ReturnType<typeof createCustomSsoOperations>;
+export type CustomSsoOperations = ReturnType<typeof createCustomSsoOperationsCore>;
 
 export type CustomSso = ReturnType<CustomSsoOperations["forOperation"]>;

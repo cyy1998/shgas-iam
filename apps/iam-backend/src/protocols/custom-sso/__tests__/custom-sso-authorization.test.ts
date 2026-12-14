@@ -9,9 +9,9 @@ import {
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { InvalidRedirectUriError } from "../authorization.error";
-import { createCustomSsoAuthorization } from "../protocol/authorization";
 import { parseAuthorizationCode } from "../protocol/state";
 import { createSsoRedirectUrlValidator } from "../redirect-url.validator";
+import { createCustomSsoAuthorization } from "../sso";
 
 const redirectUrl = "https://rp.example:8443/orders/view?tab=open";
 const callbackEndpoint = "https://business.example/redeem";

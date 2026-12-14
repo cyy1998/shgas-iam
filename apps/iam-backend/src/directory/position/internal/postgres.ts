@@ -1,13 +1,12 @@
-import type { Database } from "@backend/platform/db";
+import type { Database, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
 import { employments, positions } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { and, count, eq, getTableColumns, inArray } from "drizzle-orm";
 import type { PositionCreateValues, PositionFuzzyQueryDto, PositionUpdateValues } from "../admin-schema";
 import { PositionCodeExistsError } from "../admin-schema";
-import { findPositionByCode } from "./lookup";
+import { findPositionByCode } from "../internal-queries";
 
 export function createPositionRepository(db: Database | SqlSession) {
   async function write<T>(operation: () => Promise<T>, conflictMessage: string): Promise<T> {

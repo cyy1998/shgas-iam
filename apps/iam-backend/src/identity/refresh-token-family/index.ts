@@ -8,6 +8,7 @@ export {
   renewOnlineRefreshSession,
   resolveOnlineRefreshLifetimes,
 } from "./online-session";
+export type { RefreshTokenFamilyPort } from "./port";
 export type {
   RefreshTokenFamilyRecord,
   RefreshTokenRecord,

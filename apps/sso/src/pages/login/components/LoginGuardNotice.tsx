@@ -1,8 +1,8 @@
 import { LoadingOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { APP_TITLE } from "@sso/constants/config";
+import type { LoginGuardNoticeStatus } from "@sso/domain/login-entry-controller";
 import { Button } from "antd";
-import type { LoginGuardNoticeStatus } from "../login-entry-controller";
 
 export function LoginGuardNotice({ status, onRetry }: { status: LoginGuardNoticeStatus; onRetry: () => void }) {
   const pending = status === "checking" || status === "continuing";

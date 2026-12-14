@@ -1,3 +1,11 @@
+import {
+  type AssignmentFilterValues,
+  formatOrganizationPath,
+  formatOrganizationResponsibilityStatus,
+  formatOrganizationResponsibilityType,
+  formatReference,
+  organizationResponsibilityStatusColors,
+} from "@admin/domain/organization-responsibility";
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
 import type { OrganizationResponsibilityAssignmentView } from "@admin/services/organization-responsibility";
 import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
@@ -7,14 +15,6 @@ import { Button, Input, Select, Tag } from "antd";
 import { useEffect, useState } from "react";
 import type { useOrganizationResponsibilityTypes } from "../useOrganizationResponsibilityTypes";
 import toolbarStyles from "./OrganizationResponsibilityAssignmentToolbar.module.less";
-import {
-  formatOrganizationPath,
-  formatOrganizationResponsibilityStatus,
-  formatOrganizationResponsibilityType,
-  formatReference,
-  organizationResponsibilityStatusColors,
-} from "./presentation";
-import type { AssignmentFilterValues } from "./types";
 import type { useOrganizationResponsibilityAssignments } from "./useOrganizationResponsibilityAssignments";
 
 type Props = ReturnType<typeof useOrganizationResponsibilityAssignments>["table"] & {

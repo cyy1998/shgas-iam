@@ -1,73 +1,13 @@
-import type { SQL, SQLWrapper } from "drizzle-orm";
-import { isSQLWrapper } from "drizzle-orm";
 import { z } from "zod";
-import { compileFilter, type FilterCompileContext } from "./filter-sql";
-import type { SearchFactShape, SearchObjectFact, SearchScalarArrayFact, SearchScalarFact } from "./structure";
-
-export type FilterScalarValue = string | number | boolean;
-
-export const FILTER_OPERATORS = ["eq", "in", "containsAny", "containsAll"] as const;
-
-export type FilterCondition = { readonly field: string } & (
-  | { readonly op: "eq"; readonly value: FilterScalarValue }
-  | { readonly op: "in" | "containsAny" | "containsAll"; readonly value: readonly FilterScalarValue[] }
-);
-
-export type FilterExpression =
-  | FilterCondition
-  | { readonly and: readonly FilterExpression[] }
-  | { readonly or: readonly FilterExpression[] }
-  | { readonly not: FilterExpression }
-  | { readonly exists: { readonly path: string; readonly where: FilterExpression } };
-
-type SearchPath<Prefix extends string, Field extends string> = Prefix extends "" ? Field : `${Prefix}.${Field}`;
-
-type ConditionsForShape<Shape extends SearchFactShape, Prefix extends string = ""> = {
-  [Field in keyof Shape & string]: Shape[Field] extends SearchScalarFact<z.ZodType, infer ValueSchema>
-    ?
-        | {
-            field: SearchPath<Prefix, Field>;
-            op: "eq";
-            value: z.infer<ValueSchema>;
-          }
-        | {
-            field: SearchPath<Prefix, Field>;
-            op: "in";
-            value: z.infer<ValueSchema>[];
-          }
-    : Shape[Field] extends SearchScalarArrayFact<z.ZodType, infer ItemValueSchema>
-      ? {
-          field: SearchPath<Prefix, Field>;
-          op: "containsAny" | "containsAll";
-          value: z.infer<ItemValueSchema>[];
-        }
-      : Shape[Field] extends { kind: "object"; fields: infer Fields extends SearchFactShape }
-        ? ConditionsForShape<Fields, SearchPath<Prefix, Field>>
-        : never;
-}[keyof Shape & string];
-
-type ExistsForShape<Shape extends SearchFactShape, Prefix extends string = ""> = {
-  [Field in keyof Shape & string]: Shape[Field] extends {
-    kind: "collection";
-    fields: infer Fields extends SearchFactShape;
-  }
-    ? {
-        exists: {
-          path: SearchPath<Prefix, Field>;
-          where: FilterForShape<Fields>;
-        };
-      }
-    : Shape[Field] extends { kind: "object"; fields: infer Fields extends SearchFactShape }
-      ? ExistsForShape<Fields, SearchPath<Prefix, Field>>
-      : never;
-}[keyof Shape & string];
-
-export type FilterForShape<Shape extends SearchFactShape> =
-  | ConditionsForShape<Shape>
-  | ExistsForShape<Shape>
-  | { and: FilterForShape<Shape>[] }
-  | { or: FilterForShape<Shape>[] }
-  | { not: FilterForShape<Shape> };
+import {
+  buildSearchScope,
+  type FilterCondition,
+  type FilterExpression,
+  type FilterForShape,
+  type FilterScalarValue,
+  type SearchScope,
+} from "./filter-ast";
+import type { SearchFactShape, SearchObjectFact } from "./structure";
 
 declare const parsedFilter: unique symbol;
 
@@ -86,28 +26,12 @@ export class FilterValidationError extends Error {
   }
 }
 
-interface ComparablePath {
-  readonly segments: string[];
-  readonly fact: SearchScalarFact | SearchScalarArrayFact;
-}
-
-interface CollectionPath {
-  readonly segments: string[];
-  readonly scope: SearchScope;
-}
-
-export interface SearchScope {
-  readonly comparableByPath: ReadonlyMap<string, ComparablePath>;
-  readonly collectionByPath: ReadonlyMap<string, CollectionPath>;
-}
-
 export function createFilterEngine<const Fields extends SearchFactShape>(structure: SearchObjectFact<Fields>) {
   const scope = buildSearchScope(structure.fields);
   const filterSchema = z
     .unknown()
     .superRefine(validateFilterBudget)
     .pipe(createFilterExpressionSchema(scope)) as z.ZodType<FilterForShape<Fields>>;
-  // The same validation can be embedded in a request schema and passed directly to compile.
   const parsedFilterSchema = filterSchema.brand<typeof parsedFilter>();
 
   function parse(input: unknown): ParsedFilter<Fields> {
@@ -116,44 +40,7 @@ export function createFilterEngine<const Fields extends SearchFactShape>(structu
     return parsed.data;
   }
 
-  /** Compile the result of parse or parsedFilterSchema using the caller's storage layout. */
-  function compile(filter: ParsedFilter<Fields>, context: FilterCompileContext): SQL;
-  /** Validate a raw Filter and compile it against a JSONB document. */
-  function compile(filter: unknown, document: SQLWrapper): SQL;
-  function compile(filter: unknown, target: FilterCompileContext | SQLWrapper): SQL {
-    const legacy = isSQLWrapper(target);
-    const context = legacy ? { document: target } : target;
-    const expression = (legacy ? parse(filter) : filter) as FilterExpression;
-    return compileFilter(expression, scope, context);
-  }
-
-  return { filterSchema, parsedFilterSchema, parse, compile };
-}
-
-function buildSearchScope(fields: SearchFactShape): SearchScope {
-  const comparableByPath = new Map<string, ComparablePath>();
-  const collectionByPath = new Map<string, CollectionPath>();
-
-  function visit(shape: SearchFactShape, prefix: string[]) {
-    for (const [field, fact] of Object.entries(shape)) {
-      const segments = [...prefix, field];
-      if (fact.kind === "scalar" || fact.kind === "scalar-array") {
-        comparableByPath.set(segments.join("."), { segments, fact });
-        continue;
-      }
-      if (fact.kind === "object") {
-        visit(fact.fields, segments);
-        continue;
-      }
-      collectionByPath.set(segments.join("."), {
-        segments,
-        scope: buildSearchScope(fact.fields),
-      });
-    }
-  }
-
-  visit(fields, []);
-  return { comparableByPath, collectionByPath };
+  return { filterSchema, parsedFilterSchema, parse, scope };
 }
 
 function createFilterExpressionSchema(scope: SearchScope): z.ZodType<FilterExpression> {

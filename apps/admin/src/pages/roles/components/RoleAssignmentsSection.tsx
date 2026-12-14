@@ -1,8 +1,8 @@
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
+import { roleAssignmentTargetTypeOptions } from "@admin/domain/role-assignment";
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
-import { roleAssignmentTargetTypeOptions } from "@admin/pages/roles/role-selectors";
 import {
   deleteRoleAssignment,
   type RoleAssignmentVo,

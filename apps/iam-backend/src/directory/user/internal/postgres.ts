@@ -1,5 +1,6 @@
 import { applyCustomAttributePatch } from "@backend/directory/domain/custom-attributes/custom-attribute.rules";
 import type { UserCreateDto } from "@backend/directory/domain/user";
+import type { SqlSession } from "@backend/platform/db";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import {
   clientDelegations,
@@ -12,7 +13,6 @@ import {
   userWechatExternalBindings,
 } from "@backend/platform/db/schema/public";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus, EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, UserStatus } from "@iam/contracts-core";
 import type { CustomAttributePatch, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import type { SQL } from "drizzle-orm";

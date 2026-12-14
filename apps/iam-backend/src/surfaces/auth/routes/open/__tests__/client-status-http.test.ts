@@ -3,7 +3,7 @@ import { type GenericClientRecord, toGenericClientRuntimeDto } from "@backend/di
 import createApp from "@backend/platform/http/core/create-app";
 import { defineConfig } from "@backend/platform/http/core/define-config";
 import { createOpenHandlers } from "@backend/surfaces/auth/routes/open/open.handlers";
-import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.routes";
+import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.index";
 import { ClientStatus } from "@iam/contracts-core";
 import pino from "pino";
 

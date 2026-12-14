@@ -1,13 +1,13 @@
-import type { RouteObject } from "react-router";
-import { describe, expect, it, vi } from "vitest";
-import { adminCapabilitySummary, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
-import { createAdminAccess } from "../app/access";
+import { createAdminAccess } from "@admin/domain/access";
 import {
   ADMIN_MANAGEMENT_ROUTE_REGISTRY,
   type AdminManagementPath,
   getAdminRouteAccess,
   HR_MANUAL_PATH,
-} from "../app/route-registry";
+} from "@admin/domain/route-registry";
+import type { RouteObject } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { adminCapabilitySummary, hrAdminCapabilitySummary } from "~admin/test/mocks/fixtures";
 import { adminRoutes } from "../app/routes";
 
 vi.mock("../app/shell/AdminLayout", () => ({ default: () => null }));

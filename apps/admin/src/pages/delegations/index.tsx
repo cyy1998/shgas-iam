@@ -1,4 +1,5 @@
-import { useAccess } from "@admin/app/access";
+import { delegationBusinessStates } from "@admin/domain/delegation";
+import { useAccess } from "@admin/hooks/useAccess";
 import { FilterOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import { Alert, Button, Card, DatePicker, Form, Select, Space, Tooltip } from "antd";
@@ -7,7 +8,6 @@ import { DelegationFormModal } from "./components/DelegationFormModal";
 import DelegationObjectSelect from "./components/DelegationObjectSelect";
 import { DelegationsTable } from "./components/DelegationsTable";
 import styles from "./DelegationsPage.module.less";
-import { delegationBusinessStates } from "./delegation-status";
 import { type DelegationFilters, useDelegationsController } from "./hooks/useDelegationsController";
 
 export default function DelegationsPage() {

@@ -1,9 +1,9 @@
-import { createPageResult } from "@backend/directory/admin/pagination";
 import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import type { AdminEmploymentAuthorization } from "@backend/directory/authorization/admin";
 import { EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
-import { EmploymentDetailDtoSchema, toEmploymentDto } from "@backend/directory/employment/admin-schema";
+import { EmploymentDetailDtoSchema, toEmploymentDto } from "@backend/directory/domain/employment/schema";
 import type { EmploymentRepository } from "@backend/directory/employment/internal/postgres";
+import { createPageResult } from "@backend/platform/runtime/pagination";
 import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import type { EmploymentAdminPaginationQueryDto } from "./admin-schema";
 

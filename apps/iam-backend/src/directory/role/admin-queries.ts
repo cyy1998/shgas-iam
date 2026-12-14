@@ -1,4 +1,4 @@
-import { createPageResult } from "@backend/directory/admin/pagination";
+import { createPageResult } from "@backend/platform/runtime/pagination";
 import {
   type RoleAssignmentPaginationQueryDto,
   RoleNotFoundError,

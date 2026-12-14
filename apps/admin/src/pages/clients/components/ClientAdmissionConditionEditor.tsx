@@ -1,20 +1,20 @@
 import {
   type AdmissionReferenceKind,
-  type AdmissionReferenceStatus,
-  checkAdmissionReference,
-} from "@admin/services/client-admission";
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { Button, Input, InputNumber, Select, Typography } from "antd";
-import { useEffect, useId, useState } from "react";
-import {
+  appendDraftItem,
   type ConditionDraft,
+  type ConditionField,
   type ConditionKind,
+  type ConditionScope,
+  type ConditionValue,
   changeKind,
   draftValue,
   fieldDraft,
   operators,
-} from "../client-admission-draft";
-import type { ConditionField, ConditionScope, ConditionValue } from "../client-admission-fields";
+} from "@admin/domain/client-admission";
+import { type AdmissionReferenceStatus, checkAdmissionReference } from "@admin/services/client-admission";
+import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { Button, Input, InputNumber, Select, Typography } from "antd";
+import { useEffect, useId, useState } from "react";
 import styles from "./ClientAdmissionSettings.module.less";
 
 const groupKinds: { label: string; value: ConditionKind }[] = [
@@ -122,7 +122,12 @@ export function ClientAdmissionConditionEditor({
               type="dashed"
               icon={<PlusOutlined aria-hidden="true" />}
               disabled={disabled}
-              onClick={() => onChange({ ...draft, children: [...draft.children, fieldDraft(scope)] })}
+              onClick={() =>
+                onChange({
+                  ...draft,
+                  children: appendDraftItem(draft.children, fieldDraft(scope)),
+                })
+              }
             >
               添加子条件
             </Button>
@@ -210,7 +215,7 @@ function FieldComparison({
               type="dashed"
               icon={<PlusOutlined aria-hidden="true" />}
               disabled={disabled}
-              onClick={() => onChange({ ...draft, values: [...draft.values, draftValue()] })}
+              onClick={() => onChange({ ...draft, values: appendDraftItem(draft.values, draftValue()) })}
             >
               添加值
             </Button>

@@ -14,8 +14,7 @@ import type {
   OrganizationDocumentSourceChange,
   UserDocumentSourceChange,
 } from "@backend/directory/source-changes";
-import type { DbTransaction } from "@backend/platform/db";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
+import type { DbTransaction, SourceTx, SourceUnitOfWork } from "@backend/platform/db";
 import { OrganizationStatus } from "@iam/contracts-core";
 import type { AuditActor, AuditLogInput } from "@iam/contracts-directory/audit";
 import { createOrganizationRecords } from "./internal/records";

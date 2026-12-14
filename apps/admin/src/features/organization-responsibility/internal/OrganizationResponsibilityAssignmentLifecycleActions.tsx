@@ -1,4 +1,5 @@
 import styles from "@admin/components/detail/DetailDrawer.module.less";
+import { formatOrganizationResponsibilityType } from "@admin/domain/organization-responsibility";
 import type { OrganizationResponsibilityAssignmentView } from "@admin/services/organization-responsibility";
 import { StopOutlined } from "@ant-design/icons";
 import {
@@ -6,7 +7,6 @@ import {
   type OrganizationResponsibilityAssignmentLifecycleCommand as OrganizationResponsibilityAssignmentLifecycleCommandType,
 } from "@iam/contracts-directory";
 import { Button, Modal, theme } from "antd";
-import { formatOrganizationResponsibilityType } from "./presentation";
 
 export default function OrganizationResponsibilityAssignmentLifecycleActions({
   loading,

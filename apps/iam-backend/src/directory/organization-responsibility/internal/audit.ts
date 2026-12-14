@@ -1,7 +1,6 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
-import { buildAdminResourceAudit } from "@backend/directory/admin/audit";
 import type { ResponsibilityAssignmentCascadeCause } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle";
 import type { OrganizationResponsibilityAssignmentRecordCreate } from "@backend/directory/domain/organization-responsibility";
+import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/platform/runtime/audit";
 import type {
   OrganizationResponsibilityAssignmentStatus,
   OrganizationResponsibilityTypeCode,

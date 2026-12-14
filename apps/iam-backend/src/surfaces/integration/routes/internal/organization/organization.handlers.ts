@@ -7,8 +7,8 @@ import {
   type OrganizationDocumentQuery,
   OrganizationDocumentUnavailableError,
 } from "@backend/documents/core/organization";
-import type { AuditLogWriterPort } from "@backend/platform/http/audit-request-context";
 import { withAuditRequestContext } from "@backend/platform/http/audit-request-context";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import {
   getApiAuditRequestContext,
   getInternalAuditActor,
@@ -23,7 +23,7 @@ export { INTERNAL_HANDLER_TIMEOUT_MS as INTERNAL_ORGANIZATION_HANDLER_TIMEOUT_MS
 
 export interface CreateOrganizationHandlersDeps {
   handlerBudgetMs?: number;
-  auditLogWriter: AuditLogWriterPort;
+  auditLogWriter: AuditLogWriter;
   organizationDocument: Pick<OrganizationDocumentQuery, "searchParsed" | "getByCode">;
   organizationService: InternalOrganizationCommands & {
     hasEnabledOrganizationByCode: (orgCode: string) => Promise<boolean>;

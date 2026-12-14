@@ -14,10 +14,6 @@ export function getAuditRequestContext(c: Context, sourceApp: string): AuditRequ
   };
 }
 
-export interface AuditLogWriterPort {
-  recordAuditLog(input: AuditLogInput): Promise<void>;
-}
-
 export function withAuditRequestContext(
   requestContext: AuditRequestContext | null | undefined,
   input: AuditLogInput,

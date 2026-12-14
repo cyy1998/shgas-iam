@@ -1,5 +1,5 @@
+import type { SourceUnitOfWork } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
-import type { SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createImmediateUnitOfWork } from "@backend/platform/unit-of-work/testing";
 import { drizzle } from "drizzle-orm/postgres-js";
 

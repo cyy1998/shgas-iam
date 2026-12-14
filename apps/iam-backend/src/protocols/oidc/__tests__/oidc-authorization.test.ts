@@ -7,9 +7,9 @@ import {
 } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createOidcAuthorization } from "../authorization";
 import type { OidcBrowserInput } from "../continuation";
 import { OidcProtocolError } from "../errors";
+import { createOidcAuthorization } from "../sso";
 import { authorizationParameters, issuer, oidcClients, redirectUri } from "../testing/authorization";
 
 function unexpected(): never {

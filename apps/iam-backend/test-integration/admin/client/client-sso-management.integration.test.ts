@@ -6,12 +6,12 @@ import {
   toAdminClientRecord,
   toClientAdminDetailDto,
 } from "@backend/directory/client/admin";
-import type { DbTransaction } from "@backend/platform/db";
+import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db";
 import { clientDelegations, clients, roles } from "@backend/platform/db/schema/public";
 import { seedClient, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedRole } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientSsoAdapter } from "@backend/surfaces/admin/routes/admin/client-sso/client-sso.adapter";
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";

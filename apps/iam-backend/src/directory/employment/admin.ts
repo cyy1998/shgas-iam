@@ -1,3 +1,4 @@
+export { EmploymentDetailDtoSchema, EmploymentDtoSchema } from "@backend/directory/domain/employment/schema";
 export {
   bindEmploymentParticipants,
   type ChangeEmploymentAvailabilityUseCase,
@@ -14,8 +15,6 @@ export { createEmploymentRepository, createEmploymentService, type EmploymentSer
 export {
   EmploymentAdminCreateDtoSchema,
   EmploymentAdminPaginationQueryDtoSchema,
-  EmploymentDetailDtoSchema,
-  EmploymentDtoSchema,
   EmploymentResumeDtoSchema,
   EmploymentTransferDtoSchema,
   EmploymentUpdateDtoSchema,

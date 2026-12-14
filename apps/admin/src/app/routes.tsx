@@ -1,7 +1,7 @@
+import { adminManagementPaths, getAdminRouteAccess, HR_MANUAL_PATH } from "@admin/domain/route-registry";
+import { useAccess } from "@admin/hooks/useAccess";
 import { Navigate, type RouteObject } from "react-router";
-import { useAccess } from "./access";
 import { lazyPage, managementPages } from "./navigation";
-import { adminManagementPaths, getAdminRouteAccess, HR_MANUAL_PATH } from "./route-registry";
 import { AdminSessionBoundary, RequireCapability } from "./SessionBoundary";
 import { adminSessionRouteId, loadAdminSession } from "./session";
 import AdminLayout from "./shell/AdminLayout";

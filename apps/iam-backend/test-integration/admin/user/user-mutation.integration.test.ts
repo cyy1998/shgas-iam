@@ -18,7 +18,7 @@ import {
 } from "@backend/directory/user/internal/admin-user-participants";
 import { createAdminAccountQueries } from "@backend/identity/session-management/admin";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { clientDelegations, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
 import {
@@ -30,6 +30,7 @@ import {
 } from "@backend/platform/db/testing";
 import { seedOrganization } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { createAdminApiCommands, createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
@@ -132,7 +133,7 @@ function createCommand({
       ...createAdminAccountQueries({
         getPermittedAdminActorIdentityBySubjectIdentifier:
           repositories.user.getPermittedAdminActorIdentityBySubjectIdentifier,
-        roleAssignmentResolver: createRoleAssignmentResolver(getPg().db),
+        resolveEffectiveRoleDetails: createRoleAssignmentResolver(getPg().db).resolveEffectiveRoleDetails,
       }),
       ...createAdminUserCommands(
         {

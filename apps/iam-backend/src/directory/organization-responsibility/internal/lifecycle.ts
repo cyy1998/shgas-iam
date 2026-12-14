@@ -1,9 +1,4 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
-import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
 import { ADMIN_ORGANIZATION_RESPONSIBILITY_LIFECYCLE_OPERATION_IDS } from "@backend/directory/authorization/admin";
@@ -15,8 +10,9 @@ import {
   resolveOrganizationResponsibilityAssignmentTransition,
 } from "@backend/directory/domain/organization-responsibility";
 import { buildOrganizationResponsibilityAssignmentLifecycleAudit } from "@backend/directory/organization-responsibility/internal/audit";
-import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx } from "@backend/platform/unit-of-work";
+import type { SourceTx } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
+import { type AdminAuditContext, type AuditLogWriter, createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import type { OrganizationResponsibilityAssignmentLifecycleCommand } from "@iam/contracts-directory";
 import {
   ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_AUDIT_ACTIONS,

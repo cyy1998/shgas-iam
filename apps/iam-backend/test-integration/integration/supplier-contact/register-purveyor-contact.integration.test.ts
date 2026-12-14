@@ -1,12 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { bindPurveyorFacts } from "@backend/directory/user/purveyor-facts";
-import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
+import {
+  bindPurveyorFacts,
+  createRegisterPurveyorContactUseCase,
+} from "@backend/directory/employment/purveyor-registration";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { employments, positions, users } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { createUserHandlers } from "@backend/surfaces/integration/routes/internal/user/user.handlers";
 import { createUserRoute } from "@backend/surfaces/integration/routes/internal/user/user.index";
 import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";

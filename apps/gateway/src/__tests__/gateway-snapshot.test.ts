@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { GatewayError } from "../services/gateway/gateway.error";
-import { writableSnapshot } from "../services/gateway/gateway-snapshot";
-import type { ManifestObject, ResourceKind } from "../types";
+import { GatewayError } from "../application/gateway.error";
+import { writableSnapshot } from "../application/gateway-snapshot";
+import type { ManifestObject, ResourceKind } from "../domain/types";
 
 test.each([
   { name: "null upstream nodes", kind: "upstreams", value: { id: "old", nodes: null } },
@@ -44,7 +44,7 @@ test.each([
     failure = error;
   }
   expect(failure).toBeInstanceOf(GatewayError);
-  expect(failure).toMatchObject({ code: "GATEWAY_SNAPSHOT_INVALID", status: 502 });
+  expect(failure).toMatchObject({ code: "GATEWAY_SNAPSHOT_INVALID" });
 });
 
 test.each([

@@ -1,3 +1,4 @@
+import { buildLogoutRedirectUrl } from "@admin/domain/auth-redirect";
 import UsersPage from "@admin/pages/users";
 import type { UserSearchParams } from "@admin/services/user";
 import * as auth from "@admin/utils/auth";
@@ -126,7 +127,7 @@ it("shows the scoped HR menu, follows an employment deep link and logs out from 
     await user.click(screen.getByText("人事管理员(hradmin)"));
     await user.click(await screen.findByText("退出登录", { exact: true }));
     expect(logout).toHaveBeenCalledTimes(1);
-    const target = new URL(auth.buildLogoutRedirectUrl(), location.origin);
+    const target = new URL(buildLogoutRedirectUrl(location), location.origin);
     expect(target.pathname).toBe("/sso/logout");
     expect(target.searchParams.get("redirectUrl")).toBe(`${location.origin}/iam-admin`);
   } finally {

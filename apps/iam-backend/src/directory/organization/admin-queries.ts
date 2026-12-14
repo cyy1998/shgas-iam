@@ -1,9 +1,8 @@
-import { createPageResult } from "@backend/directory/admin/pagination";
 import type { AdminOrganizationAuthorization } from "@backend/directory/authorization/admin";
 import type { CustomAttributeRepository } from "@backend/directory/custom-attribute/admin-queries";
 import { readActiveCustomAttributes } from "@backend/directory/custom-attribute/values";
 import { OrganizationNotFoundError, toOrganizationDto } from "@backend/directory/domain/organization";
-import type { OrganizationResponsibilityRepository } from "@backend/directory/organization-responsibility/admin-queries";
+import { createPageResult } from "@backend/platform/runtime/pagination";
 import { organizationStatusToString } from "@iam/contracts-core";
 import type {
   AdminOrganizationReadScope,
@@ -13,10 +12,18 @@ import type {
 } from "./admin-schema";
 import type { OrganizationRepository } from "./internal/postgres";
 
+interface OrganizationResponsibilityFactsReader {
+  hasOpenAssignmentTargetingOrganizationSubtree(organizationId: number): Promise<boolean>;
+  hasOpenAssignmentTargetingOrganizationSubtreeOutsideScope(
+    organizationId: number,
+    organizationIds: readonly number[],
+  ): Promise<boolean>;
+}
+
 export function createOrganizationQueries(deps: {
   organizationRepository: OrganizationRepository;
   customAttributeDefinitions: CustomAttributeRepository;
-  responsibilityReader: OrganizationResponsibilityRepository;
+  responsibilityReader: OrganizationResponsibilityFactsReader;
 }) {
   function readScope(authorization?: AdminOrganizationAuthorization): AdminOrganizationReadScope | undefined {
     return authorization?.kind === "scoped"

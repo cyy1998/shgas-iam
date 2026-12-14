@@ -1,7 +1,7 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
 import { LoginRestrictionUnavailableError } from "@backend/identity/login-restriction/login-restriction";
 import type { UserSessionObservation } from "@backend/identity/session-kernel";
-import type { AuditLogWriter } from "@backend/platform/db/audit";
+import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { buildWechatLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "../login/login.error";

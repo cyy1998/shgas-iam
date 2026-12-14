@@ -1,16 +1,16 @@
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
-import AuditLogTable from "@admin/features/audit/AuditLogTable";
-import type { OrganizationResponsibilityAssignmentView } from "@admin/services/organization-responsibility";
-import { Alert, Button, Descriptions, type DescriptionsProps, Drawer, Space, Tabs, Tag, Typography, theme } from "antd";
-import OrganizationResponsibilityAssignmentLifecycleActions from "./OrganizationResponsibilityAssignmentLifecycleActions";
 import {
   formatOrganizationPath,
   formatOrganizationResponsibilityStatus,
   formatOrganizationResponsibilityType,
   formatReference,
   organizationResponsibilityStatusColors,
-} from "./presentation";
+} from "@admin/domain/organization-responsibility";
+import AuditLogTable from "@admin/features/audit/AuditLogTable";
+import type { OrganizationResponsibilityAssignmentView } from "@admin/services/organization-responsibility";
+import { Alert, Button, Descriptions, type DescriptionsProps, Drawer, Space, Tabs, Tag, Typography, theme } from "antd";
+import OrganizationResponsibilityAssignmentLifecycleActions from "./OrganizationResponsibilityAssignmentLifecycleActions";
 import type { useOrganizationResponsibilityAssignments } from "./useOrganizationResponsibilityAssignments";
 
 type Props = ReturnType<typeof useOrganizationResponsibilityAssignments>["drawer"] & {

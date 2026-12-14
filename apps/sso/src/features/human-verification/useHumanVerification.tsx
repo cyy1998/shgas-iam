@@ -1,8 +1,9 @@
+import { withHumanVerification } from "@sso/domain/human-verification";
+import { HumanVerificationCancelled } from "@sso/domain/service-error";
 import type { HumanVerificationAction } from "@sso/types/api";
-import { HumanVerificationCancelled } from "@sso/utils/service-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import { withHumanVerification } from "./internal/human-verification";
+import { solveCap } from "./internal/cap-browser-solver";
 import ImageCaptchaField from "./internal/ImageCaptchaField";
 
 function createLifetime() {
@@ -55,6 +56,7 @@ export function useHumanVerification() {
 
     try {
       return await withHumanVerification(action, operation, {
+        solveCap,
         signal: lifetime.signal,
         isCancelled: lifetime.isCancelled,
         promptImageCaptcha(ticket) {

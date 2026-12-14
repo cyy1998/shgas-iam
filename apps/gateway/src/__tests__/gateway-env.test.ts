@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseGatewayEnv } from "../env";
+import { parseGatewayEnv } from "../platform/env";
 
 const source = {
   IAM_GATEWAY_DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/test",

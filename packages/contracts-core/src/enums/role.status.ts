@@ -1,4 +1,4 @@
-import type { StatusOption } from "./organization.status";
+import type { StatusOption } from "./status-option";
 
 export enum RoleStatus {
   Enable = 1,

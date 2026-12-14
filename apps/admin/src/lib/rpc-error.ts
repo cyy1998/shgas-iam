@@ -1,9 +1,5 @@
+import type { RpcErrorData } from "@admin/types/rpc-error";
 import { TRPCClientError } from "@trpc/client";
-
-export type RpcErrorData = {
-  serviceCode?: string;
-  httpStatus?: number;
-};
 
 export function readRpcErrorData(error: unknown): RpcErrorData | undefined {
   if (typeof error !== "object" || error === null || !("data" in error)) return;

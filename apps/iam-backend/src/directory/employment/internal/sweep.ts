@@ -6,13 +6,14 @@ import {
 } from "@backend/directory/assignment-resolution/employment-lifecycle";
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { getEmploymentDate } from "@backend/directory/domain/employment/employment-date";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { employments } from "@backend/platform/db/schema/public";
 import { applyTransactionTimeouts } from "@backend/platform/db/sql";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { LoggerSourceApp } from "@backend/platform/runtime/logger";
-import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { AuditActions } from "@iam/contracts-directory";
 import { and, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";

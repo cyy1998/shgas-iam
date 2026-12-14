@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawnOwnedProcessTree, waitForOwnedProcessTree } from "@backend/platform/runtime/process/owned-process-tree";
 import { type DocumentRepairInvocation, documentRepairProcessEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
 import { DOCUMENT_REPAIR_CLEANUP_FAILURE_EXIT_CODE } from "@backend/surfaces/worker/maintenance/document-repair-protocol";
-import type { WorkerLogger } from "../bootstrap";
+import type { WorkerLogger } from "../runtime.types";
 
 const PROCESS_CLEANUP_TIMEOUT_MS = 5_000;
 

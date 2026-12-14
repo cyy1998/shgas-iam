@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { isRecord, materializeManifest } from "../manifest";
-import { renderEnvKeysOnly, renderEnvPlaceholders, renderEnvValue } from "../manifest-placeholders";
-import { validateManifest } from "../validators";
+import { materializeManifest } from "../domain/manifest";
+import { renderEnvKeysOnly, renderEnvPlaceholders, renderEnvValue } from "../domain/manifest-placeholders";
+import { isRecord } from "../domain/types";
+import { validateManifest } from "../domain/validators";
 import { createManifestSource, createManifestVariables } from "./manifest-fixture";
 import { sourceOpenTelemetryPluginMetadata, sourcePluginConfig, sourceRoute, sourceUpstream } from "./test-helpers";
 

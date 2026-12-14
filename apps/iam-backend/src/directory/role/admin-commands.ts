@@ -1,15 +1,11 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
-import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import { ClientNotFoundError } from "@backend/directory/domain/client";
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
+import type { SourceTx, SourceUnitOfWork } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
+import { type AdminAuditContext, createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
 import { RoleAssignmentTargetType, RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
 import {
   InvalidRoleAssignmentScopeError,

@@ -1,6 +1,6 @@
+import { getActionLabel, getActorDisplay, getTargetDisplay, outcomeLabels } from "@admin/domain/audit-display";
 import type { AuditLogVo } from "@admin/services/audit";
 import { Descriptions, Divider, Drawer, Space, Tag, Typography } from "antd";
-import { getActionLabel, getActorDisplay, getTargetDisplay, outcomeLabels } from "./auditLogDisplay";
 
 function formatDate(value: AuditLogVo["eventTime"]) {
   return value ? new Date(value).toLocaleString() : "—";

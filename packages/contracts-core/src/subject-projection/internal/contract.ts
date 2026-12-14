@@ -1,12 +1,12 @@
+import { z } from "zod";
+import type { CustomAttributeValues } from "../../custom-attributes";
+import { PublishedCustomAttributesSchema } from "../../custom-attributes";
+import { OrganizationLevel } from "../../enums/organization.level";
 import {
   DocumentResponsibilitySchema,
-  OrganizationLevel,
   OrganizationPathNodeSchema,
   OrganizationReferenceSchema,
-} from "@iam/contracts-core";
-import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
-import { PublishedCustomAttributesSchema } from "@iam/contracts-core/custom-attributes";
-import { z } from "zod";
+} from "../../organization-reference";
 import type {
   ClientAuthorizationBase,
   ClientAuthorizationEmploymentBase,
@@ -14,7 +14,7 @@ import type {
   OptionalSubjectClaim,
   SubjectFactsEmploymentBase,
   SubjectFactsSnapshotBase,
-} from "../index";
+} from "./types";
 
 export interface SubjectClaimSelection {
   readonly catalogVersion: 3;

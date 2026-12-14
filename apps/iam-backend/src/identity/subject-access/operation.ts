@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { SubjectAccessDisabledError } from "./errors";
-import type { SubjectAccessRecord, SubjectAccessStore } from "./store";
+import type { SubjectAccessRecord, SubjectAccessStore } from "./internal/store-core";
 import { encodeSubjectAccessContext, parseSubjectAccessContext } from "./subject-context";
 
 const permissionBrand = Symbol("SubjectAccessPermission");

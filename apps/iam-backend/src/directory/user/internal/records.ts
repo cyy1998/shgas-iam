@@ -5,10 +5,10 @@ import {
   UsernameAlreadyExistsError,
   WxIdAlreadyExistsError,
 } from "@backend/directory/domain/user";
+import type { SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { USER_MOBILE_UNIQUE_INDEX, USER_WX_ID_UNIQUE_INDEX, users } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { UserStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { and, eq, sql } from "drizzle-orm";

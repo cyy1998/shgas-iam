@@ -17,13 +17,13 @@ import {
   createSubjectAccessStore,
   requireSubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import type { DbTransaction } from "@backend/platform/db";
+import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import { createSourceUnitOfWork, createUnitOfWork } from "@backend/platform/unit-of-work";
+import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";

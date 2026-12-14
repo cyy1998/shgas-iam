@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type Redis from "ioredis";
 import { z } from "zod";
 import { type WechatQrIdentity, wechatOpenIdSchema } from "../wechat-qr/wechat-qr-identity.type";
 
@@ -15,8 +14,13 @@ const externalIdentityResponse = z.object({
   openid: wechatOpenIdSchema,
 });
 
+interface WechatTokenCache {
+  get(key: string): Promise<string | null>;
+  set(key: string, token: string, expiry: "EX", ttlSeconds: number): Promise<unknown>;
+}
+
 export interface CreateWechatClientDeps {
-  redis: Pick<Redis, "get" | "set">;
+  redis: WechatTokenCache;
   config: {
     corpId: string;
     corpSecret: string;

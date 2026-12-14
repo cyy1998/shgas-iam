@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { planChanges } from "../planner";
+import { planChanges } from "../domain/planner";
 import { createLoadedManifest, createResourceState, dynamicObject, repoObject } from "./test-helpers";
 
 describe("apisix sync planning", () => {

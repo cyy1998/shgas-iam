@@ -12,6 +12,7 @@ import {
   toDirectoryQueryRunner,
 } from "../../query/directory-search";
 import { clientRoleBucketKey } from "../document";
+import { mergeEmploymentRoles } from "../document-projection";
 import { type ParsedUserDocumentSearchRequest, UserDocumentSearchRequestSchema } from "../document-query";
 import {
   type PublishedUserDocumentRow,
@@ -30,7 +31,6 @@ import {
   UserDocumentSearchUnavailableError,
 } from "./user-document-search.error";
 import {
-  mergeEmploymentRoles,
   prepareUserDocumentProjection,
   selectUserDocumentFields,
   userScalarColumns,

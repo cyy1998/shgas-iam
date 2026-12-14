@@ -1,9 +1,15 @@
-import type Redis from "ioredis";
 import type { HumanVerificationConfig, HumanVerificationContext, LoginRiskAction } from "./human-verification.type";
 import { HumanVerificationAction } from "./human-verification-action";
 
+export interface HumanRiskStore {
+  countFailures(key: string): Promise<number>;
+  recordFailure(key: string, windowSeconds: number): Promise<void>;
+  countLookups(key: string): Promise<number>;
+  recordLookup(key: string, username: string, windowSeconds: number): Promise<void>;
+}
+
 interface HumanRiskServiceDeps {
-  redis: Pick<Redis, "get" | "multi" | "scard">;
+  riskStore: HumanRiskStore;
   readConfig: () => Promise<HumanVerificationConfig>;
 }
 
@@ -36,21 +42,6 @@ function contextEntries(context: HumanVerificationContext, dimensions: Dimension
 }
 
 export function createHumanRiskService(deps: HumanRiskServiceDeps) {
-  async function getCount(action: HumanVerificationAction, dimension: Dimension, value: string) {
-    const count = await deps.redis.get(countKey(action, dimension, value));
-    return Number(count ?? 0);
-  }
-
-  async function incrementCount(
-    action: HumanVerificationAction,
-    dimension: Dimension,
-    value: string,
-    windowSeconds: number,
-  ) {
-    const key = countKey(action, dimension, value);
-    await deps.redis.multi().incr(key).expire(key, windowSeconds).exec();
-  }
-
   async function shouldRequireVerification(
     action: HumanVerificationAction,
     context: HumanVerificationContext,
@@ -66,13 +57,15 @@ export function createHumanRiskService(deps: HumanRiskServiceDeps) {
     if (action === HumanVerificationAction.OpenUserInfoLookup) {
       const entries = contextEntries(context, LOOKUP_USERNAMES_DIMENSIONS);
       const counts = await Promise.all(
-        entries.map(async (entry) => deps.redis.scard(lookupUsernamesKey(entry.dimension, entry.value))),
+        entries.map((entry) => deps.riskStore.countLookups(lookupUsernamesKey(entry.dimension, entry.value))),
       );
       return counts.some((count) => count >= policy.lookupThreshold);
     }
 
     const entries = contextEntries(context, LOGIN_FAILURE_DIMENSIONS);
-    const counts = await Promise.all(entries.map(async (entry) => getCount(action, entry.dimension, entry.value)));
+    const counts = await Promise.all(
+      entries.map((entry) => deps.riskStore.countFailures(countKey(action, entry.dimension, entry.value))),
+    );
     return counts.some((count) => count >= policy.loginFailureThreshold);
   }
 
@@ -80,7 +73,11 @@ export function createHumanRiskService(deps: HumanRiskServiceDeps) {
     const entries = contextEntries(context, LOGIN_FAILURE_DIMENSIONS);
     if (entries.length === 0) return;
     const { windowSeconds } = await deps.readConfig();
-    await Promise.all(entries.map((entry) => incrementCount(action, entry.dimension, entry.value, windowSeconds)));
+    await Promise.all(
+      entries.map((entry) =>
+        deps.riskStore.recordFailure(countKey(action, entry.dimension, entry.value), windowSeconds),
+      ),
+    );
   }
 
   async function recordOpenUserInfoLookup(username: string, context: HumanVerificationContext) {
@@ -94,7 +91,7 @@ export function createHumanRiskService(deps: HumanRiskServiceDeps) {
     await Promise.all(
       entries.map(async (entry) => {
         const key = lookupUsernamesKey(entry.dimension, entry.value);
-        await deps.redis.multi().sadd(key, normalizedUsername).expire(key, windowSeconds).exec();
+        await deps.riskStore.recordLookup(key, normalizedUsername, windowSeconds);
       }),
     );
   }

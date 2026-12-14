@@ -4,11 +4,11 @@ import {
   createClientDelegationResolutionReader,
   createResolveClientDelegationsUseCase,
 } from "@backend/directory/delegation/resolve";
+import { createRegisterPurveyorContactUseCase } from "@backend/directory/employment/purveyor-registration";
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
 import { hasEnabledOrganizationByCode } from "@backend/directory/organization/internal-queries";
 import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import { resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
-import { createRegisterPurveyorContactUseCase } from "@backend/directory/user/purveyor-registration";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
@@ -24,17 +24,22 @@ import {
   createSubjectAccessSessionStack,
   IamRootClientUnauthorizedError,
 } from "@backend/identity/subject-access";
-import { createDatabasePool, type DbTransaction, verifyDatabaseConnection } from "@backend/platform/db";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import {
+  createDatabasePool,
+  createSourceUnitOfWork,
+  type DbTransaction,
+  verifyDatabaseConnection,
+} from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import type { DatabasePoolConfig } from "@backend/platform/runtime/env-schema";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import { createSourceUnitOfWork } from "@backend/platform/unit-of-work";
 import type { Logger } from "pino";
 import appConfig from "./app.config";
 import {
@@ -46,15 +51,18 @@ import { type Env, parseIntegrationApiEnv } from "./env";
 import { createInternalAuthenticationHandler } from "./middlewares/internal-client-authentication";
 import { createPublicDelegationHandlers } from "./routes/delegations/delegation.handlers";
 import { createPublicDelegationRoute } from "./routes/delegations/delegation.index";
-import { describeDirectoryReadError, redactDirectoryLogPath } from "./routes/internal/_directory-read-diagnostic";
-import { getActiveQueryBudgetGuard } from "./routes/internal/_handler-budget";
-import { createInternalAuthzRoute } from "./routes/internal/authz";
-import { createDelegationHandlers } from "./routes/internal/delegation/delegation.handlers";
-import { createDelegationRoute } from "./routes/internal/delegation/delegation.index";
-import { createOrganizationHandlers } from "./routes/internal/organization/organization.handlers";
-import { createOrganizationRoute } from "./routes/internal/organization/organization.index";
-import { createUserHandlers } from "./routes/internal/user/user.handlers";
-import { createUserRoute } from "./routes/internal/user/user.index";
+import { getActiveQueryBudgetGuard } from "./routes/handler-budget";
+import {
+  createDelegationHandlers,
+  createDelegationRoute,
+  createInternalAuthzRoute,
+  createOrganizationHandlers,
+  createOrganizationRoute,
+  createUserHandlers,
+  createUserRoute,
+  describeDirectoryReadError,
+  redactDirectoryLogPath,
+} from "./routes/internal-api";
 import { createProbeRoutes } from "./routes/probes";
 
 export function createDatabaseResource(

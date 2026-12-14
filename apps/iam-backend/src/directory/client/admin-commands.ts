@@ -1,11 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  buildAdminResourceAudit,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
-import { createPageResult } from "@backend/directory/admin/pagination";
+import { adminAuditTransactionOptions } from "@backend/directory/admin/mutation";
 import {
   ClientCodeExistsError,
   ClientHasOpenDelegationError,
@@ -13,9 +7,16 @@ import {
   ClientNotFoundError,
   normalizeClientSsoConfig,
 } from "@backend/directory/domain/client";
+import type { SourceTx, SourceUnitOfWork } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
+import {
+  type AdminAuditContext,
+  buildAdminResourceAudit,
+  createAdminAuditWriter,
+} from "@backend/platform/runtime/audit";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
-import type { AfterCommitRegistrationPort, SourceTx, SourceUnitOfWork } from "@backend/platform/unit-of-work";
+import { createPageResult } from "@backend/platform/runtime/pagination";
+import type { AfterCommitRegistrationPort } from "@backend/platform/unit-of-work";
 import {
   type ApplicationAdmissionInput,
   type ApplicationAdmissionResult,

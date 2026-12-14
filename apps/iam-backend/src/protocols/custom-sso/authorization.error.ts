@@ -31,3 +31,10 @@ export class CustomSsoAdmissionUnavailableError extends Error {
     this.name = "CustomSsoAdmissionUnavailableError";
   }
 }
+
+export class CustomSsoStateUnavailableError extends Error {
+  readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;
+  constructor(readonly outcome: "unknown" | "corrupt" = "unknown") {
+    super("Custom SSO state unavailable");
+  }
+}

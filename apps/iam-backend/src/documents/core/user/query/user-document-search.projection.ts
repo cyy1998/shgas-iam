@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import type { SelectedFieldsFlat } from "drizzle-orm/pg-core";
 import { DirectoryIntegrityError } from "../../query/directory-search";
 import { clientRoleBucketKey } from "../document";
+import { mergeEmploymentRoles } from "../document-projection";
 
 export const userScalarColumns = {
   subjectIdentifier: table.subjectIdentifier,
@@ -143,9 +144,4 @@ function projectEmploymentsWithRoles(row: Record<string, unknown>, id: number, e
     if (!isObject(employment)) throw new DirectoryIntegrityError("employments", id);
     return { ...employment, roles };
   });
-}
-
-export function mergeEmploymentRoles(client: string[] | undefined, global: string[]) {
-  if (!client?.length) return global;
-  return global.length === 0 ? client : [...client, ...global];
 }

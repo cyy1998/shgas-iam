@@ -4,30 +4,10 @@ import {
   parseRedisValueWithTime,
   SET_PX_WITH_TIME_NX_LUA,
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
-import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
-import { digest, randomHandle, statePrefix } from "./state";
-import { OidcReturnHandleSchema } from "./wire";
-
-export const logoutRecordSchema = z
-  .object({
-    issuer: z.url(),
-    version: z.literal(1),
-    clientId: z.string().min(1).nullable(),
-    hint: z
-      .object({ digest: z.string().regex(/^[a-f0-9]{64}$/u), subjectIdentifier: z.string().min(1) })
-      .strict()
-      .nullable(),
-    redirectUri: z.url().nullable(),
-    state: z.string().nullable(),
-    browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-    csrfDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-    expiresAt: z.number().int().positive(),
-  })
-  .strict();
-export type OidcLogoutRecord = z.infer<typeof logoutRecordSchema>;
-
+import { statePrefix } from "./state";
+import { digest, logoutRecordSchema, type OidcLogoutRecord, OidcReturnHandleSchema, randomHandle } from "./wire";
 export function createOidcLogoutState(redis: OidcStateRedis, namespace: string) {
   const prefix = `${statePrefix(namespace)}logout:`;
   async function execute(script: string, handle: string, ...args: string[]) {

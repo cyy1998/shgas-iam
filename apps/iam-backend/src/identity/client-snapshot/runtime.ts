@@ -7,7 +7,19 @@ import {
   createGenericClientCacheInvalidation,
   type GenericClientCacheRedis,
 } from "./generic-cache";
-import { createClientSnapshotRepository, createGenericClientRepository } from "./internal/postgres";
+
+function lazyRepository<T>(create: (adapter: typeof import("./internal/postgres")) => T) {
+  let repository: Promise<T> | undefined;
+  return () => {
+    if (!repository) {
+      repository = import("./internal/postgres").then(create).catch((error) => {
+        repository = undefined;
+        throw error;
+      });
+    }
+    return repository;
+  };
+}
 
 export function createClientSnapshotRuntime(options: {
   db: DbClient;
@@ -15,14 +27,17 @@ export function createClientSnapshotRuntime(options: {
   ttlSeconds?: number;
   logger?: ClientSnapshotsOptions["logger"];
 }) {
-  const source = createClientSnapshotRepository(options.db);
+  const source = lazyRepository(({ createClientSnapshotRepository }) => createClientSnapshotRepository(options.db));
   const snapshots = createClientSnapshots({
     redis: options.redis,
-    source,
+    source: {
+      loadClient: async (code) => (await source()).loadClient(code),
+      loadCredential: async (code) => (await source()).loadCredential(code),
+    },
     ttlSeconds: options.ttlSeconds,
     logger: options.logger,
   });
-  return { ...snapshots, listEnabledSsoRedirectTargets: source.listEnabledSsoRedirectTargets };
+  return { ...snapshots, listEnabledSsoRedirectTargets: async () => (await source()).listEnabledSsoRedirectTargets() };
 }
 
 export function createGenericClientRuntime(options: {
@@ -30,10 +45,16 @@ export function createGenericClientRuntime(options: {
   redis: GenericClientCacheRedis;
   ttlSeconds?: number;
 }) {
+  const source = lazyRepository(({ createGenericClientRepository }) =>
+    createGenericClientRepository(options.db, toGenericClientRuntimeDto),
+  );
   return createGenericClientCache({
     redis: options.redis,
     schema: GenericClientRuntimeDtoSchema,
-    source: createGenericClientRepository(options.db, toGenericClientRuntimeDto),
+    source: {
+      getClientByCode: async (code) => (await source()).getClientByCode(code),
+      getClientBySecret: async (secret) => (await source()).getClientBySecret(secret),
+    },
     ttlSeconds: options.ttlSeconds,
   });
 }

@@ -1,3 +1,4 @@
+import { buildLoginRedirectUrl } from "@admin/domain/auth-redirect";
 import * as auth from "@admin/utils/auth";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
@@ -169,7 +170,7 @@ it("sends an unauthenticated entry to SSO with the exact destination and state",
   try {
     renderAdminApp("/iam-admin/users?tab=enabled#details");
     await waitFor(() => expect(redirect).toHaveBeenCalledTimes(1));
-    const target = new URL(auth.buildLoginRedirectUrl(), location.origin);
+    const target = new URL(buildLoginRedirectUrl(location.href), location.origin);
     expect(target.pathname).toBe("/sso/authorize");
     expect(Object.fromEntries(target.searchParams)).toEqual({
       client: "iam-admin",

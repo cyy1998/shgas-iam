@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
-import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import {
   CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
@@ -11,36 +9,30 @@ import {
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
+import {
+  type CodeLocator,
+  type CustomSsoCodeRecord,
+  codeDigest,
+  codeRecordSchema,
+  continuationSchema,
+  digest,
+  type PendingAuthorization,
+  parseAuthorizationCode,
+  pendingAuthorizationSchema,
+  randomHandle,
+} from "./continuation";
 import { type CustomSsoStateRedis, CustomSsoStateUnavailableError, createCustomSsoStateRedis } from "./state-redis";
 
-const acceptedSchema = z
-  .object({
-    clientCode: z.string().min(1),
-    redirectUrl: z.url(),
-    callbackEndpoint: z.url(),
-    state: z.string().optional(),
-    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN).optional(),
-    codeChallengeMethod: z.literal("S256").optional(),
-    prompt: z.enum(["none", "login"]).optional(),
-    maxAge: z.number().int().nonnegative().optional(),
-  })
-  .strict()
-  .refine(
-    ({ codeChallenge, codeChallengeMethod }) => (codeChallenge === undefined) === (codeChallengeMethod === undefined),
-  );
-export type AcceptedAuthorization = z.infer<typeof acceptedSchema>;
-export const codeRecordSchema = acceptedSchema.safeExtend({
-  version: z.literal(1),
-  protocol: z.literal("custom_sso"),
-  codeId: ContinuationHandleSchema,
-  userSessionId: z.uuid(),
-  clientSessionId: z.uuid(),
-  userSessionInstance: z.uuid(),
-  clientSessionInstance: z.uuid(),
-  issuedAt: z.number().int().nonnegative(),
-  expiresAt: z.number().int().positive(),
-});
-export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
+export {
+  type AcceptedAuthorization,
+  type CustomSsoCodeRecord,
+  codeDigest,
+  codeRecordSchema,
+  continuationSchema,
+  parseAuthorizationCode,
+  randomHandle,
+} from "./continuation";
+
 const codeTombstoneSchema = z
   .object({
     version: z.literal(1),
@@ -54,36 +46,6 @@ const takeCodeResultSchema = z.tuple([
   z.string(),
   z.number().int().nonnegative(),
 ]);
-const pendingAuthorizationSchema = acceptedSchema.safeExtend({
-  reauthFrom: z
-    .object({ userSessionId: z.uuid(), instance: z.uuid(), authTime: z.number().int().nonnegative() })
-    .strict()
-    .optional(),
-});
-type PendingAuthorization = z.infer<typeof pendingAuthorizationSchema>;
-export const continuationSchema = pendingAuthorizationSchema.safeExtend({
-  browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-  expiresAt: z.number().int().positive(),
-});
-
-export const randomHandle = () => randomBytes(32).toString("base64url");
-const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-
-const codeLocatorSchema = z.tuple([ContinuationHandleSchema, z.uuid(), z.uuid()]);
-
-export function parseAuthorizationCode(code: string) {
-  if (code.length > 200) return null;
-  const parsed = codeLocatorSchema.safeParse(code.split("."));
-  if (!parsed.success) return null;
-  const [codeId, userSessionId, clientSessionId] = parsed.data;
-  return { codeId, userSessionId, clientSessionId };
-}
-
-type CodeLocator = NonNullable<ReturnType<typeof parseAuthorizationCode>>;
-
-export function codeDigest(clientCode: string, { codeId, userSessionId, clientSessionId }: CodeLocator) {
-  return digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]));
-}
 
 /** The protocol owns these records. Each Code key includes its Client and both session IDs. */
 export function createCustomSsoState(redis: CustomSsoStateRedis, namespace: string) {

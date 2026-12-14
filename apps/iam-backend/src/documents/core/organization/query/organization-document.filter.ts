@@ -1,10 +1,5 @@
-import {
-  createFilterEngine,
-  type FilterForShape,
-  type FilterPathHooks,
-  type ParsedFilter,
-  textArray,
-} from "@backend/documents/filter-engine";
+import type { FilterForShape, ParsedFilter } from "@backend/documents/filter-engine";
+import { createSqlFilterEngine, type FilterPathHooks, textArray } from "@backend/documents/filter-engine/sql";
 import { organizationDocuments as table } from "@backend/platform/db/schema/public";
 import {
   DocumentPaginationSchema,
@@ -19,7 +14,7 @@ import { organizationScalarColumns } from "./organization-document.projection";
 type OrganizationFilterFields = typeof ORGANIZATION_DOCUMENT_STRUCTURE.fields;
 export type OrganizationDocumentFilter = FilterForShape<OrganizationFilterFields>;
 export type ParsedOrganizationDocumentFilter = ParsedFilter<OrganizationFilterFields>;
-const engine = createFilterEngine(ORGANIZATION_DOCUMENT_STRUCTURE);
+const engine = createSqlFilterEngine(ORGANIZATION_DOCUMENT_STRUCTURE);
 export const OrganizationDocumentRequestSchema = DocumentPaginationSchema.safeExtend({
   filter: engine.parsedFilterSchema.optional(),
   select: organizationDocumentSelection.parsedSelectSchema.optional(),

@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { stringify } from "yaml";
-import type { ApisixAdminClient } from "../../src/apisix-admin-client";
-import { resourceDefinitions } from "../../src/resources";
+import type { ApisixAdminClient } from "../../src/adapters/apisix/apisix-admin-client";
+import { resourceDefinitions } from "../../src/domain/resources";
 import type { createApisixFaultProxy } from "./apisix-fault-proxy.fixture";
 import type { GatewayProcessFixture } from "./gateway-process.fixture";
 import { certificate, privateKey } from "./tls.fixture";

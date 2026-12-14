@@ -1,15 +1,10 @@
-import { RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
 import { z } from "zod";
+import { CustomSsoStateUnavailableError } from "../authorization.error";
+
+export { CustomSsoStateUnavailableError } from "../authorization.error";
 
 export interface CustomSsoStateRedis {
   eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown>;
-}
-
-export class CustomSsoStateUnavailableError extends Error {
-  readonly retryability = RETRYABLE_SERVICE_UNAVAILABLE;
-  constructor(readonly outcome: "unknown" | "corrupt" = "unknown") {
-    super("Custom SSO state unavailable");
-  }
 }
 
 export function createCustomSsoStateRedis(redis: CustomSsoStateRedis, namespace: string) {

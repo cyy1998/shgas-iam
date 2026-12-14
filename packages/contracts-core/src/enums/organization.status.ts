@@ -1,3 +1,7 @@
+import type { StatusOption } from "./status-option";
+
+export type { StatusOption } from "./status-option";
+
 export enum OrganizationStatus {
   Enable = 1,
   Pause,
@@ -9,12 +13,6 @@ export const organizationStatusToString: Record<OrganizationStatus, string> = {
   [OrganizationStatus.Pause]: "暂停",
   [OrganizationStatus.Disable]: "停用",
 };
-
-export interface StatusOption {
-  label: string;
-  value: number;
-  color: "success" | "warning" | "default";
-}
 
 export function getOrganizationStatusOptions(): StatusOption[] {
   return [

@@ -1,5 +1,4 @@
-import type { AdminAuditContext } from "@backend/directory/admin/audit";
-import { buildAdminResourceAudit } from "@backend/directory/admin/audit";
+import { type AdminAuditContext, buildAdminResourceAudit } from "@backend/platform/runtime/audit";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import type { AdminClientRecord } from "./admin-types";
 

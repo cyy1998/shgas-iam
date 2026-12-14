@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import { auditLogs } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { eq } from "drizzle-orm";
 
 let postgres: Awaited<ReturnType<typeof createDrizzlePostgresTestHarness>>;

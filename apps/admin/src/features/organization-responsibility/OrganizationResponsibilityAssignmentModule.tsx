@@ -1,4 +1,4 @@
-import { useAccess } from "@admin/app/access";
+import { useAccess } from "@admin/hooks/useAccess";
 import { useState } from "react";
 import OrganizationResponsibilityAssignmentDetailDrawer from "./internal/OrganizationResponsibilityAssignmentDetailDrawer";
 import OrganizationResponsibilityAssignmentFormModal from "./internal/OrganizationResponsibilityAssignmentFormModal";
@@ -6,8 +6,6 @@ import OrganizationResponsibilityAssignmentTable from "./internal/OrganizationRe
 import type { AssignmentHost } from "./internal/types";
 import { useOrganizationResponsibilityAssignments } from "./internal/useOrganizationResponsibilityAssignments";
 import { useOrganizationResponsibilityTypes } from "./useOrganizationResponsibilityTypes";
-
-export type { OrganizationResponsibilityAssignmentState } from "./internal/types";
 
 export default function OrganizationResponsibilityAssignmentModule({ host }: { host: AssignmentHost }) {
   const access = useAccess();

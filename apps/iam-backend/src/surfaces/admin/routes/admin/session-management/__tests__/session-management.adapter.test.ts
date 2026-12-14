@@ -3,7 +3,7 @@ import {
   AdminLoginStateAuditFailedError,
   AdminLoginStateUnavailableError,
   AdminSessionCurrentProtectedError,
-} from "@backend/identity/session-management/internal/errors";
+} from "@backend/identity/session-management/admin";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { getAdminOperationId } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";

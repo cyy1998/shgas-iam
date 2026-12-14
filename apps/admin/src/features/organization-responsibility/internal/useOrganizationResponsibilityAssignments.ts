@@ -1,3 +1,11 @@
+import {
+  type AssignmentFilters,
+  type AssignmentFilterValues,
+  type AssignmentListState,
+  assignmentMatchesFilters,
+  buildAssignmentListState,
+  buildAssignmentSearchQuery,
+} from "@admin/domain/organization-responsibility";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
@@ -15,8 +23,7 @@ import {
 } from "@iam/contracts-directory";
 import { message } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { assignmentMatchesFilters, buildAssignmentListState, buildAssignmentSearchQuery } from "./assignment-query";
-import type { AssignmentFilters, AssignmentFilterValues, AssignmentHost, AssignmentListState } from "./types";
+import type { AssignmentHost } from "./types";
 
 const PAGE_SIZE = 20;
 

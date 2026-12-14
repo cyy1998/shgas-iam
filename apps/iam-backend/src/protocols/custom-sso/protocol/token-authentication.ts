@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import {
   type ClientSessionObservation,
@@ -5,16 +6,28 @@ import {
   type SessionKernel,
   SessionStorageError,
 } from "@backend/identity/session-kernel";
-import {
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+import { type SubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
+import { z } from "zod";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { CustomSsoRequestMismatchError } from "../protocol-validation.error";
-import type { CustomSsoStateRedis } from "./state-redis";
-import { type CustomSsoTokenRecord, createCustomSsoTokenState } from "./token-state";
+
+export const tokenRecordSchema = z
+  .object({
+    version: z.literal(2),
+    protocol: z.literal("custom_sso"),
+    tokenId: z.uuid(),
+    clientCode: z.string().min(1).max(256),
+    userSessionId: z.uuid(),
+    clientSessionId: z.uuid(),
+    userSessionInstance: z.uuid(),
+    clientSessionInstance: z.uuid(),
+    issuedAt: z.number().int().nonnegative(),
+    expiresAt: z.number().int().positive(),
+  })
+  .strict();
+export type CustomSsoTokenRecord = z.infer<typeof tokenRecordSchema>;
+export const tokenDigest = (bearer: string) => createHash("sha256").update(bearer).digest("hex");
 
 type ScopedSessions = ReturnType<SessionKernel<SubjectAccessOperation>["forOperation"]>;
 
@@ -51,7 +64,9 @@ export function matchesSessionInstances(
   );
 }
 
-type TokenState = Pick<ReturnType<typeof createCustomSsoTokenState>, "read">;
+export interface CustomSsoTokenReader {
+  read(bearer: string): Promise<{ record: CustomSsoTokenRecord; remainingSeconds: number } | null>;
+}
 
 export async function authenticateCustomSsoToken({
   tokens,
@@ -61,7 +76,7 @@ export async function authenticateCustomSsoToken({
   bearer,
   clientCode,
 }: {
-  tokens: TokenState;
+  tokens: CustomSsoTokenReader;
   sessions: ScopedSessions;
   operation: SubjectAccessOperation;
   clients: ClientSnapshotReader;
@@ -82,40 +97,4 @@ export async function authenticateCustomSsoToken({
   });
   if (!matchesSessionInstances(record, access.observation)) throw new AuthzUnauthorizedError();
   return { access, config };
-}
-
-export function createCustomSsoPublicTokenAuthenticator({
-  kernel,
-  clients,
-  redis,
-  namespace,
-}: {
-  kernel: SessionKernel<SubjectAccessOperation>;
-  clients: ClientSnapshotReader;
-  redis: CustomSsoStateRedis;
-  namespace: string;
-}) {
-  const tokens = createCustomSsoTokenState(redis, namespace);
-  return {
-    forOperation(operation: SubjectAccessOperation) {
-      requireSubjectAccessOperation(operation);
-      const sessions = kernel.forOperation(operation);
-      return {
-        async authenticatePublicToken(bearer: string, clientCode: string) {
-          const { access } = await authenticateCustomSsoToken({
-            tokens,
-            sessions,
-            operation,
-            clients,
-            bearer,
-            clientCode,
-          });
-          return {
-            subjectIdentifier: access.observation.userSession.subjectIdentifier,
-            authenticatedClientCode: clientCode,
-          };
-        },
-      };
-    },
-  };
 }

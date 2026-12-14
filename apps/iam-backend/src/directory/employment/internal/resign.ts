@@ -1,10 +1,9 @@
-import { type AdminAuditContext, adminAuditTransactionOptions } from "@backend/directory/admin/audit";
-import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { AdminUserCommandDeps } from "@backend/directory/user/admin-commands";
 import type { UserFacts } from "@backend/directory/user/facts";
+import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import { UserStatus } from "@iam/contracts-core";
 import { bindEmploymentParticipants } from "./participants";
 import { assertResignationAllowed, buildEmploymentResignUserAudit, endEmploymentsForResignation } from "./resignation";
@@ -19,8 +18,16 @@ interface ResignUserDeps extends AdminSourceCommandDeps {
     UserFacts,
     "getAnyUserByUsername" | "getUserByUsernameForAdmin" | "getResignationEmploymentOrganizations"
   >;
-  invalidateSubjectAccess: AdminUserCommandDeps["invalidateSubjectAccess"];
-  sessionRevocation: AdminUserCommandDeps["sessionRevocation"];
+  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
+  sessionRevocation: {
+    revokeUserSessions: (input: {
+      userId: number;
+      subjectIdentifier: string;
+      reason: "user_disabled";
+      onlyBeforeAccessVersion: number;
+      auditContext?: AdminAuditContext;
+    }) => Promise<unknown>;
+  };
 }
 
 export function createResignUser(deps: ResignUserDeps, bind = bindEmploymentParticipants) {

@@ -6,7 +6,7 @@ import {
 } from "@backend/directory/delegation/resolve";
 import { type GenericClientRuntimeDto, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
 import type { DbClient } from "@backend/platform/db";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import {
   auditLogs,
   clientDelegations,
@@ -20,6 +20,7 @@ import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedOrganization, seedOrgTree, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
 import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createDelegationHandlers } from "@backend/surfaces/integration/routes/internal/delegation/delegation.handlers";

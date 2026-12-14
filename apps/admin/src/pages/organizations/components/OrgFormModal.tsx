@@ -1,5 +1,5 @@
+import { getCustomAttributeFormPatch } from "@admin/domain/custom-attribute-form";
 import CustomAttributeFields from "@admin/features/custom-attributes/CustomAttributeFields";
-import { getCustomAttributeFormPatch } from "@admin/features/custom-attributes/custom-attribute-form";
 import { useCustomAttributeDefinitions } from "@admin/features/custom-attributes/useCustomAttributeDefinitions";
 import { createOrganization, type OrganizationDetailVo, updateOrganization } from "@admin/services/organization";
 import { getAdminAuthorizationReasonText } from "@admin/utils/authorization-reason";
@@ -78,7 +78,11 @@ export default function OrgFormModal({
         okText: "确定",
       }}
       onFinish={async (values) => {
-        const customAttributes = getCustomAttributeFormPatch(form, definitions, form.getFieldsValue().customAttributes);
+        const customAttributes = getCustomAttributeFormPatch(
+          (code) => form.isFieldTouched(["customAttributes", code]),
+          definitions,
+          form.getFieldsValue().customAttributes,
+        );
         const attributePatch = customAttributes === undefined ? {} : { customAttributes };
         try {
           const orgName = values.orgName.trim();

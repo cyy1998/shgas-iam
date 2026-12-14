@@ -1,5 +1,5 @@
 import type { Organization } from "@backend/directory/domain/organization";
-import type { Database } from "@backend/platform/db";
+import type { Database, SqlSession } from "@backend/platform/db";
 import { firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import {
   clientDelegations,
@@ -7,7 +7,6 @@ import {
   organizationClosures,
   organizations,
 } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { ClientDelegationStatus, OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { and, count, eq, exists, gt, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";

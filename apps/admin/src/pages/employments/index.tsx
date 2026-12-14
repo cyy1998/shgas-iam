@@ -1,8 +1,8 @@
-import { useAccess } from "@admin/app/access";
 import StatusTag from "@admin/components/StatusTag";
+import { formatEmploymentOrgPath } from "@admin/domain/employment-options";
 import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
-import { formatEmploymentOrgPath } from "@admin/features/employment/employment-select-options";
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
+import { useAccess } from "@admin/hooks/useAccess";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import EmploymentDetailDrawer from "@admin/pages/employments/components/EmploymentDetailDrawer";
 import { type EmploymentVo, searchEmployments } from "@admin/services/employment";

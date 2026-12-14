@@ -1,6 +1,6 @@
-import { findEnabledOrganizationByCode } from "@backend/directory/organization/internal/records";
-import { findPositionByCode } from "@backend/directory/position/internal/lookup";
-import type { Database } from "@backend/platform/db";
+import { findEnabledOrganizationByCode } from "@backend/directory/organization/internal-queries";
+import { findPositionByCode } from "@backend/directory/position/internal-queries";
+import type { Database, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf } from "@backend/platform/db/query-utils";
 import {
@@ -13,7 +13,6 @@ import {
   users,
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { EmploymentStatus, RoleAssignmentTargetType, RoleStatus } from "@iam/contracts-core";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, count, eq, exists, inArray, or, sql } from "drizzle-orm";

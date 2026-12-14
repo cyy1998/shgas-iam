@@ -9,11 +9,12 @@ export type EnvNameViolation = Readonly<{ file: string; line: number; message: s
 type AppEnvConfig = Readonly<{
   kind: "backend" | "frontend";
   prefix: string;
+  envFile?: string;
   allowedKeys?: readonly string[];
 }>;
 
 const appEnvConfigs = new Map<string, AppEnvConfig>([
-  ["apps/gateway", { kind: "backend", prefix: "IAM_GATEWAY_", allowedKeys: [] }],
+  ["apps/gateway", { kind: "backend", prefix: "IAM_GATEWAY_", envFile: "src/platform/env.ts", allowedKeys: [] }],
   ["apps/admin", { kind: "frontend", prefix: "IAM_ADMIN_WEB_" }],
   ["apps/sso", { kind: "frontend", prefix: "IAM_SSO_WEB_" }],
 ]);
@@ -56,7 +57,7 @@ export function analyzeRepositoryEnvNames(repoRoot: string): EnvNameViolation[] 
     }
     const allowedKeys = config.allowedKeys ?? (config.kind === "frontend" ? ["PORT"] : ["NODE_ENV"]);
     if (config.kind === "backend") {
-      const envFile = `${directory}/src/env.ts`;
+      const envFile = `${directory}/${config.envFile ?? "src/env.ts"}`;
       checkRawEnvSchema(root, envFile, config.prefix, add);
       checkBackendProcessEnvBoundary(root, envFile, add);
     } else {

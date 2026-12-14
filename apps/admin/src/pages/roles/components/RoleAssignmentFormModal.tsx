@@ -1,10 +1,7 @@
+import { normalizeAssignmentCreateInput, roleAssignmentTargetTypeOptions } from "@admin/domain/role-assignment";
+import { requestEmploymentOptions } from "@admin/features/employment/employment-select-options";
 import OrganizationTreeSelector from "@admin/features/organization-selector/OrganizationTreeSelector";
-import {
-  normalizeAssignmentCreateInput,
-  requestEmploymentOptions,
-  requestPositionOptions,
-  roleAssignmentTargetTypeOptions,
-} from "@admin/pages/roles/role-selectors";
+import { requestPositionOptions } from "@admin/pages/roles/role-selectors";
 import { createRoleAssignment } from "@admin/services/role";
 import {
   ModalForm,

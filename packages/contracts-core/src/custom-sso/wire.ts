@@ -1,12 +1,9 @@
-import type { SubjectClaimName } from "@iam/contracts-core";
-import {
-  OrganizationLevel,
-  OrganizationPathNodeSchema,
-  OrganizationReferenceSchema,
-  SubjectClaim,
-} from "@iam/contracts-core";
-import { PublishedCustomAttributesSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
+import { PublishedCustomAttributesSchema } from "../custom-attributes";
+import { OrganizationLevel } from "../enums/organization.level";
+import { OrganizationPathNodeSchema, OrganizationReferenceSchema } from "../organization-reference";
+import type { SubjectClaimName } from "../subject-claim";
+import { SubjectClaim } from "../subject-claim";
 import type {
   ClientAuthorization,
   ClientSubjectProjection,

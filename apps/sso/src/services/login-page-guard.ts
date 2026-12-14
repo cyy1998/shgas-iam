@@ -1,19 +1,7 @@
-import { LoginPageGuardDecision, type LoginPageGuardResult } from "@iam/contracts-auth";
+import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import { UNAUTHORIZED } from "@iam/contracts-core/http";
-import { type LoginContinuation, loginContinuationQuery } from "./login-continuation";
-
-export type LoginGuardApplication = Readonly<Pick<LoginPageGuardResult, "clientCode" | "clientName">>;
-
-export type LoginPageGuardOutcome =
-  | { readonly status: "continue" }
-  | {
-      readonly status: "login";
-      readonly verified: boolean;
-      readonly application: LoginGuardApplication | null;
-      readonly reauth: boolean;
-    }
-  | { readonly status: "invalid_request" }
-  | { readonly status: "unavailable" };
+import { type LoginContinuation, loginContinuationQuery } from "@sso/domain/login-continuation";
+import type { LoginPageGuardOutcome } from "@sso/domain/login-entry-controller";
 
 function getProperty(value: unknown, property: string): unknown {
   if (typeof value !== "object" || value === null) return undefined;

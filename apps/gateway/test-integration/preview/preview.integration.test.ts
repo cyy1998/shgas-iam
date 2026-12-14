@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts-core";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
-import { ApisixAdminClient, loadRemoteState } from "../../src/apisix-admin-client";
+import { ApisixAdminClient } from "../../src/adapters/apisix/apisix-admin-client";
+import { createGatewayService } from "../../src/application/gateway.service";
 import { createGatewayComposition } from "../../src/composition";
-import { parseGatewayEnv } from "../../src/env";
+import { resourceDefinitions } from "../../src/domain/resources";
 import { createGatewayApp } from "../../src/http/app";
-import { resourceDefinitions } from "../../src/resources";
-import { createGatewayService } from "../../src/services/gateway/gateway.service";
+import { parseGatewayEnv } from "../../src/platform/env";
 import { withApisixFixture } from "../support/apisix.fixture";
 import { seedGatewayClient, useGatewayTestDatabase } from "../support/database.fixture";
 import { certificate, privateKey } from "../support/tls.fixture";
@@ -62,7 +62,7 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
         plugin_config_id: "fixture-plugins",
         service_id: "tender.test",
       });
-      const before = await loadRemoteState(client);
+      const before = await client.read();
       for (const definition of resourceDefinitions) expect(before[definition.kind].length).toBeGreaterThan(0);
       const request = (endpoint: string, options = {}) =>
         composition.app.request(endpoint, {
@@ -85,7 +85,7 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
       expect(JSON.stringify(preview)).not.toMatch(
         /consumer-test-key|integration-client-key|BEGIN|collector|127\.0\.0\.1/,
       );
-      const after = await loadRemoteState(client);
+      const after = await client.read();
       expect(after).toEqual(before);
     });
   });

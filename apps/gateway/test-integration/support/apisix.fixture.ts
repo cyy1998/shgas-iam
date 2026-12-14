@@ -3,10 +3,10 @@ import {
   parseApisixAdminConfig,
   verifyApisixAdminBaseline,
 } from "@iam/test-support/apisix-admin";
-import { ApisixWriteError } from "../../src/apisix.error";
-import { ApisixAdminClient } from "../../src/apisix-admin-client";
-import { deleteOrder, getDefinition, getResourceId } from "../../src/resources";
-import type { ResourceKind } from "../../src/types";
+import { ApisixAdminClient } from "../../src/adapters/apisix/apisix-admin-client";
+import { GatewayRemoteWriteError } from "../../src/application/gateway.port";
+import { deleteOrder, getDefinition, getResourceId } from "../../src/domain/resources";
+import type { ResourceKind } from "../../src/domain/types";
 
 export type ApisixEndpointConfig = {
   adminUrl: string;
@@ -50,7 +50,7 @@ async function deleteAfterReferenceSettle(
       await client.delete(kind, id, signal);
       return;
     } catch (error) {
-      if (!(error instanceof ApisixWriteError) || error.effect !== "rejected" || attempt >= 20) throw error;
+      if (!(error instanceof GatewayRemoteWriteError) || error.effect !== "rejected" || attempt >= 20) throw error;
       await Bun.sleep(50);
     }
   }

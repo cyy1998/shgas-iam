@@ -1,26 +1,27 @@
+import {
+  authMethodDisplay,
+  browserDisplay,
+  deviceTypeDisplay,
+  formatSessionUser,
+  operatingSystemDisplay,
+  reconcileSessionRevoke,
+  SessionManagementError,
+  SessionManagementErrorKind,
+  sessionRevokeTarget,
+  userRevokeSafetyGuidance,
+} from "@admin/domain/session-management";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   listSessions,
   revokeSessions,
   type SessionListItem,
-  SessionManagementError,
-  SessionManagementErrorKind,
   type SessionRevokeInput,
-  type SessionRevokeResult,
 } from "@admin/services/session-management";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space, Tag, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  authMethodDisplay,
-  browserDisplay,
-  deviceTypeDisplay,
-  formatRevokeSummary,
-  operatingSystemDisplay,
-  userRevokeSafetyGuidance,
-} from "../session-formatters";
-import { formatSessionUser, requestUserOptions } from "../session-selectors";
+import { requestUserOptions } from "../session-selectors";
 import ClientSessionsTable from "./ClientSessionsTable";
 import RevokeButton from "./RevokeButton";
 import UserSummary from "./UserSummary";
@@ -60,7 +61,7 @@ export default function SessionRecordsTab() {
       if (request.isCurrent()) setCanRevoke(allowed);
     };
   }, [capabilityRequests]);
-  const [unfinished, setUnfinished] = useState<NonNullable<SessionRevokeResult["result"]["batch"]>["unfinished"]>([]);
+  const [retryTarget, setRetryTarget] = useState<Extract<SessionRevokeInput["target"], { type: "captured" }>>();
   const refreshTimerRef = useRef<number | null>(null);
 
   useEffect(
@@ -93,8 +94,8 @@ export default function SessionRecordsTab() {
     try {
       const result = await revokeSessions(input);
       scheduleRefreshSessions();
-      setUnfinished(result.result.batch?.unfinished ?? []);
-      const { type, text } = formatRevokeSummary(result);
+      const { type, text, retryTarget } = reconcileSessionRevoke(result);
+      setRetryTarget(retryTarget);
       message[type](text);
     } catch (error) {
       const kind = error instanceof SessionManagementError ? error.kind : undefined;
@@ -129,19 +130,7 @@ export default function SessionRecordsTab() {
       cancelText: "取消",
       onOk: () =>
         executeRevoke(
-          record.kind === "clientSession"
-            ? {
-                target: {
-                  type: "captured",
-                  targets: [record.identity],
-                },
-              }
-            : {
-                target: {
-                  type: "session",
-                  principalSessionId: session.principalSessionId,
-                },
-              },
+          { target: sessionRevokeTarget(session.principalSessionId, record) },
           `session:${record.identity.id}`,
         ),
     });
@@ -240,7 +229,7 @@ export default function SessionRecordsTab() {
           </Button>
           <RevokeButton
             protectedSession={session.isCurrentSession}
-            hasUnfinished={unfinished.length > 0}
+            hasUnfinished={retryTarget !== undefined}
             targetIssue={session.record ? undefined : "缺少会话记录"}
             canRevoke={canRevoke}
             isRevoking={revokingTarget !== null}
@@ -250,7 +239,7 @@ export default function SessionRecordsTab() {
             强制下线本次
           </RevokeButton>
           <RevokeButton
-            hasUnfinished={unfinished.length > 0}
+            hasUnfinished={retryTarget !== undefined}
             targetIssue={session.user.id === null ? "缺少用户标识" : session.record ? undefined : "缺少会话记录"}
             canRevoke={canRevoke}
             isRevoking={revokingTarget !== null}
@@ -266,11 +255,11 @@ export default function SessionRecordsTab() {
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-      {unfinished.length > 0 ? (
+      {retryTarget ? (
         <Alert
           type="warning"
           showIcon
-          message={`原批次仍有 ${unfinished.length} 项未确认完成`}
+          message={`原批次仍有 ${retryTarget.targets.length} 项未确认完成`}
           description="重试只处理保存的原实例。结果丢失后需重新查询并发起新操作，不会自动扩大旧批次。"
           action={
             <Button
@@ -279,7 +268,7 @@ export default function SessionRecordsTab() {
                 Modal.confirm({
                   title: "确认重试原未完成集合？",
                   content: "只重试上次返回的原确切实例，不纳入后来创建的会话。",
-                  onOk: () => executeRevoke({ target: { type: "captured", targets: unfinished } }, "retry"),
+                  onOk: () => executeRevoke({ target: retryTarget }, "retry"),
                 })
               }
             >
@@ -331,7 +320,7 @@ export default function SessionRecordsTab() {
                 userSessionId={session.principalSessionId}
                 actionRef={clientActionRef}
                 revokingTarget={revokingTarget}
-                hasUnfinished={unfinished.length > 0}
+                hasUnfinished={retryTarget !== undefined}
                 canRevoke={canRevoke}
                 onRevoke={confirmRevokeSession}
                 beginCapabilityRead={beginCapabilityRead}

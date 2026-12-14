@@ -1,4 +1,5 @@
-import { CommonErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
+import { CommonErrorCode } from "../enums/api-error-code";
+import { RETRYABLE_SERVICE_UNAVAILABLE } from "../retryable-service-unavailable";
 
 export class SubjectProjectionNotReadyError extends Error {
   public readonly code = CommonErrorCode.SubjectProjectionNotReady;

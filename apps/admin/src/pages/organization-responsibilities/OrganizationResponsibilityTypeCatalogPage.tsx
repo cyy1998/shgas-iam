@@ -1,5 +1,5 @@
-import { useAccess } from "@admin/app/access";
 import { useOrganizationResponsibilityTypes } from "@admin/features/organization-responsibility/useOrganizationResponsibilityTypes";
+import { useAccess } from "@admin/hooks/useAccess";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   createOrganizationResponsibilityType,

@@ -7,14 +7,14 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/app/feedback";
+import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/components/feedback";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
 import { mobileSet, passwordChange, sendMobileBindingCode } from "@sso/services/account";
 import type { Employment } from "@sso/types/api";
 import { confirmPasswordRule, passwordRule, phoneRule, smsCodeRule } from "@sso/utils/form-check";
 import { assignBrowserLocation } from "@sso/utils/navigation";
-import { getQuery, resolveSafeSameOriginRedirect } from "@sso/utils/url";
+import { getSafeRedirect } from "@sso/utils/url";
 import { Alert, Button, Form, Input, message, Spin, Table, Tabs } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
@@ -26,7 +26,7 @@ import {
   formatProjectionCompany,
   formatProjectionOrganizationPath,
   formatProjectionPosition,
-} from "./user-info-projection";
+} from "@sso/domain/user-info-projection";
 
 type TabKey = "password" | "mobile";
 
@@ -98,7 +98,7 @@ export default function UserInfoPage() {
   };
 
   const back = () => {
-    const target = resolveSafeSameOriginRedirect(getQuery("redirectUrl"), window.location.origin);
+    const target = getSafeRedirect();
     if (target !== null) {
       assignBrowserLocation(target);
     } else {

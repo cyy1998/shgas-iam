@@ -1,9 +1,4 @@
-import {
-  type AdminAuditContext,
-  adminAuditTransactionOptions,
-  createAdminAuditWriter,
-} from "@backend/directory/admin/audit";
-import { createAdminMutation } from "@backend/directory/admin/mutation";
+import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
 import { EmploymentNotFoundError } from "@backend/directory/domain/employment/errors";
@@ -16,8 +11,9 @@ import {
   OrganizationResponsibilityTypeUnavailableError,
 } from "@backend/directory/domain/organization-responsibility";
 import { buildOrganizationResponsibilityAssignmentCreateAudit } from "@backend/directory/organization-responsibility/internal/audit";
-import { type AuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
-import type { SourceTx } from "@backend/platform/unit-of-work";
+import type { SourceTx } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
+import { type AdminAuditContext, type AuditLogWriter, createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import type { OrganizationResponsibilityTypeCode } from "@iam/contracts-core";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { assertAssignmentSlotAvailable } from "./assignment-slot";

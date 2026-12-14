@@ -1,7 +1,7 @@
 import { OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES } from "@backend/directory/domain/organization-responsibility";
+import type { SqlSession } from "@backend/platform/db";
 import { firstRow } from "@backend/platform/db/query-utils";
 import { organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type {

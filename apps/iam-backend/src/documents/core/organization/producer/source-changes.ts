@@ -2,10 +2,9 @@ import {
   OrganizationDocumentChangedFieldSchema,
   type OrganizationDocumentSourceChange,
 } from "@backend/directory/source-changes";
-import type { DbClient } from "@backend/platform/db";
+import type { DbClient, SqlSession } from "@backend/platform/db";
 import type { OrganizationDocumentSourceScope } from "@backend/platform/db/schema/public";
 import { organizationDocumentOutboxEntries } from "@backend/platform/db/schema/public";
-import type { SqlSession } from "@backend/platform/unit-of-work";
 import { CustomAttributeCodeSchema } from "@iam/contracts-core/custom-attributes";
 import { z } from "zod";
 import { createDocumentOutboxWakeUp, persistDocumentOutboxEntries } from "../../update";

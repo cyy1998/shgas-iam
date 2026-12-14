@@ -10,11 +10,11 @@ Gateway API 使用 `IAM_GATEWAY_IMAGE`，由 `apps/gateway/Dockerfile` 构建。
 2. **管理面隔离**：Gateway API 默认仅监听宿主 `127.0.0.1:30004`（首次发布直连此地址）；APISIX Admin API 仅限管理网开放，`APISIX_ADMIN_ALLOW_CIDR` 须含 Gateway 实际源地址且启用 `admin_api_version: v3`。
 3. **服务配置与凭据**：准备启用、未删除的 `iam` Client 及其 Internal API Secret 用于发布 `prod:iam`，并按下表配置 Gateway API；核验 `GET /health` 返回 200 后按[发布配置](#发布配置)先试运行：
 
-| 配置项                                                         | 运维要求                                                                                                                             |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `IAM_GATEWAY_DATABASE_URL`                                     | 专用只读账号，仅授库 `CONNECT`、schema `USAGE` 与 `public.client` 列级 `SELECT (client_code, client_secret, status, is_delete)`      |
-| `IAM_GATEWAY_APISIX_ADMIN_URL`、`IAM_GATEWAY_APISIX_ADMIN_KEY` | 从 Gateway 可达的 Admin API 地址（不含凭据/query/fragment）与 Admin Key（生产由 `APISIX_ADMIN_KEY` 注入）                            |
-| 执行 / 单次请求 / 关闭超时                                     | 单次请求不超过执行预算，关闭超时须大于执行预算且受 Compose 停止宽限约束。变量及默认值见 [Gateway env](../../apps/gateway/src/env.ts) |
+| 配置项                                                         | 运维要求                                                                                                                                      |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IAM_GATEWAY_DATABASE_URL`                                     | 专用只读账号，仅授库 `CONNECT`、schema `USAGE` 与 `public.client` 列级 `SELECT (client_code, client_secret, status, is_delete)`               |
+| `IAM_GATEWAY_APISIX_ADMIN_URL`、`IAM_GATEWAY_APISIX_ADMIN_KEY` | 从 Gateway 可达的 Admin API 地址（不含凭据/query/fragment）与 Admin Key（生产由 `APISIX_ADMIN_KEY` 注入）                                     |
+| 执行 / 单次请求 / 关闭超时                                     | 单次请求不超过执行预算，关闭超时须大于执行预算且受 Compose 停止宽限约束。变量及默认值见 [Gateway env](../../apps/gateway/src/platform/env.ts) |
 
 ## IAM 路由与代理配置
 

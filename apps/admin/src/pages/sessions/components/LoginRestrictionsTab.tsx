@@ -1,12 +1,15 @@
+import {
+  formatSessionUser,
+  SessionManagementError,
+  SessionManagementErrorKind,
+} from "@admin/domain/session-management";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import UserSummary from "@admin/pages/sessions/components/UserSummary";
-import { formatSessionUser, requestUserOptions } from "@admin/pages/sessions/session-selectors";
+import { requestUserOptions } from "@admin/pages/sessions/session-selectors";
 import {
   type LoginRestrictionListItem,
   listLoginRestrictions,
   releaseLoginRestriction,
-  SessionManagementError,
-  SessionManagementErrorKind,
 } from "@admin/services/session-management";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space } from "antd";

@@ -1,15 +1,12 @@
-import { createPageResult } from "@backend/directory/admin/pagination";
-import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
-import type { AdminActiveEmploymentRoles } from "@backend/directory/authorization/admin";
-import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { UserFacts } from "@backend/directory/user/facts";
+import { type User, UserNotFoundError } from "@backend/directory/domain/user";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import type { SessionKernel } from "@backend/identity/session-kernel";
 import {
-  type createSubjectAccessRuntime,
+  type createSubjectAccessOperations,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+} from "@backend/identity/subject-access/operation";
+import { createPageResult } from "@backend/platform/runtime/pagination";
 import { UserStatus } from "@iam/contracts-core";
 import {
   type AdminLoginRestrictionListInput,
@@ -30,19 +27,33 @@ import {
 } from "./admin-schema";
 import { AdminLoginStateUnavailableError } from "./internal/errors";
 
-export interface AdminPermittedActor {
-  id: number;
-  username: string;
-  name: string;
-  roles: string[];
-  activeEmploymentRoles: readonly AdminActiveEmploymentRoles[];
+type AdminActorIdentity = Pick<User, "id" | "username" | "name">;
+
+interface AdminRole {
+  readonly roleCode: string;
+  readonly clientCode: string | null;
 }
 
-export function createAdminAccountQueries(
-  deps: Pick<UserFacts, "getPermittedAdminActorIdentityBySubjectIdentifier"> & {
-    roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoleDetails">;
-  },
-) {
+export interface AdminPermittedActor extends AdminActorIdentity {
+  roles: string[];
+  activeEmploymentRoles: readonly {
+    readonly organizationId: number;
+    readonly roles: readonly AdminRole[];
+  }[];
+}
+
+interface AdminAccount extends AdminActorIdentity {
+  activeEmployments: readonly { id: number; organizationId: number; hasValidCarrier: boolean }[];
+}
+
+interface AdminAccountQueryDeps {
+  getPermittedAdminActorIdentityBySubjectIdentifier: (subjectIdentifier: string) => Promise<AdminAccount | null>;
+  resolveEffectiveRoleDetails: (input: {
+    employmentIds: readonly number[];
+  }) => Promise<ReadonlyMap<number, readonly AdminRole[]>>;
+}
+
+export function createAdminAccountQueries(deps: AdminAccountQueryDeps) {
   async function getUserDetailForPermittedAdmin(
     operation: SubjectAccessOperation,
     subjectIdentifier: string,
@@ -54,7 +65,7 @@ export function createAdminAccountQueries(
     const rolesByEmployment =
       activeEmployments.length === 0
         ? undefined
-        : await deps.roleAssignmentResolver.resolveEffectiveRoleDetails({
+        : await deps.resolveEffectiveRoleDetails({
             employmentIds: activeEmployments.map((employment) => employment.id),
           });
     const activeEmploymentRoles = activeEmployments.map((employment) => ({
@@ -85,7 +96,7 @@ export type AdminAccountQueries = ReturnType<typeof createAdminAccountQueries>;
 type SessionInventoryInput = Parameters<
   ReturnType<SessionKernel<SubjectAccessOperation>["forOperation"]>["listSessions"]
 >[0];
-type AdminSessionUserSummary = Awaited<ReturnType<UserFacts["getSessionManagementUserSummaries"]>>[number];
+type AdminSessionUserSummary = Pick<User, "id" | "username" | "name" | "subjectIdentifier" | "status" | "isDelete">;
 type AdminLoginRestrictionState = Awaited<ReturnType<LoginRestriction["listRestrictions"]>>["items"][number];
 
 export interface AdminSessionInventoryItem {
@@ -100,7 +111,7 @@ export interface AdminSessionInventoryItem {
 
 export function createAdminSessionInventory(
   kernel: SessionKernel<SubjectAccessOperation>,
-  operations: ReturnType<typeof createSubjectAccessRuntime>["operations"],
+  operations: Pick<ReturnType<typeof createSubjectAccessOperations>, "run">,
 ) {
   return async function listPrincipalSessions(
     input: Omit<SessionInventoryInput, "kind"> & { kind?: SessionInventoryInput["kind"] },
@@ -143,8 +154,10 @@ export function createAdminSessionInventory(
 export interface AdminSessionQueryDeps {
   listPrincipalSessions: ReturnType<typeof createAdminSessionInventory>;
   listRestrictions: LoginRestriction["listRestrictions"];
-  getSessionManagementUserSummaries: UserFacts["getSessionManagementUserSummaries"];
-  getSessionManagementUserSummariesBySubjectIdentifiers: UserFacts["getSessionManagementUserSummariesBySubjectIdentifiers"];
+  getSessionManagementUserSummaries: (userIds: readonly number[]) => Promise<readonly AdminSessionUserSummary[]>;
+  getSessionManagementUserSummariesBySubjectIdentifiers: (
+    subjectIdentifiers: readonly string[],
+  ) => Promise<readonly AdminSessionUserSummary[]>;
 }
 
 export function createAdminSessionQueries(deps: AdminSessionQueryDeps) {

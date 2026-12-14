@@ -1,13 +1,10 @@
+import type { LoginContinuation } from "@sso/domain/login-continuation";
+import type { SubmissionCoordinator } from "@sso/domain/login-entry-controller";
+import { createWechatQrController, type WechatQrEffectsPort } from "@sso/domain/wechat-qr-controller";
 import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
-import type { LoginContinuation } from "@sso/services/login-continuation";
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { SubmissionCoordinator } from "../login-entry-controller";
-import {
-  createBrowserWechatQrTransport,
-  createWechatQrController,
-  type WechatQrEffectsPort,
-} from "../wechat-qr-controller";
+import { createBrowserWechatQrTransport } from "../wechat-qr-browser-transport";
 
 export function useWechatQr(active: boolean, continuation: LoginContinuation, submission: SubmissionCoordinator) {
   const { verify, cancel, captcha } = useHumanVerification();

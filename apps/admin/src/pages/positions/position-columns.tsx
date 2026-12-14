@@ -1,5 +1,5 @@
-import type { useAccess } from "@admin/app/access";
 import StatusTag from "@admin/components/StatusTag";
+import type { AdminAccess } from "@admin/domain/access";
 import type { PositionVo } from "@admin/services/position";
 import type { ProColumns } from "@ant-design/pro-components";
 import { getPositionStatusOptions } from "@iam/contracts-core";
@@ -7,7 +7,7 @@ import { Button, Dropdown } from "antd";
 import type { usePositionsController } from "./usePositionsController";
 
 export function createPositionColumns(
-  access: Pick<ReturnType<typeof useAccess>, "canEditPosition" | "canChangePositionStatus" | "canDeletePosition">,
+  access: Pick<AdminAccess, "canEditPosition" | "canChangePositionStatus" | "canDeletePosition">,
   {
     isOpening,
     openPosition,

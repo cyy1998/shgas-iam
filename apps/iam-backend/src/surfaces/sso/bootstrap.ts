@@ -14,7 +14,7 @@ import {
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { createDatabasePool, verifyDatabaseConnection } from "@backend/platform/db";
-import { createAuditLogWriter, createAuditRepository } from "@backend/platform/db/audit";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -24,6 +24,7 @@ import {
   CUSTOM_SSO_SESSION_AUTHORIZATION_SECURITY_SCHEME,
 } from "@backend/platform/http/http/custom-sso-delivery.openapi";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
+import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import type { CustomSsoAuthorizationOptions, CustomSsoOperationsOptions } from "@backend/protocols/custom-sso/sso";
