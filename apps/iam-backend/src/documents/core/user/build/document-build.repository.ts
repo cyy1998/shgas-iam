@@ -1,7 +1,4 @@
-import type {
-  EffectiveOrganizationResponsibility,
-  OrganizationResponsibilityResolver,
-} from "@backend/directory/assignment-resolution/organization-responsibility";
+import type { OrganizationResponsibilityResolver } from "@backend/directory/assignment-resolution/organization-responsibility";
 import type { DbClient } from "@backend/platform/db";
 import {
   organizationClosures,
@@ -12,33 +9,17 @@ import type { DocumentResponsibility } from "@iam/contracts-core";
 import type { CustomAttributeEntityType, CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import {
-  type DocumentCustomAttributeDefinition,
-  hasCustomAttributeValues,
-  loadEnabledDocumentCustomAttributeDefinitions,
-} from "../../custom-attributes";
+import { hasCustomAttributeValues, loadEnabledDocumentCustomAttributeDefinitions } from "../../custom-attributes";
 import { isOrganizationPathNodeInOrder } from "../../organization-path";
 import { UserDocumentSourceIntegrityError } from "./document-build.error";
+import type { DocumentBuildEnrichment } from "./document-build-input";
 import { compareCodes, groupItemsBy } from "./user-document-build.helpers";
 import type { UserDocumentBuildDataset, UserDocumentEffectiveRoleResolverPort } from "./user-document-build.repository";
 import { createUserDocumentBuildRepository } from "./user-document-build.repository";
 
-export interface DocumentResponsibilityRow extends Omit<DocumentResponsibility, "type"> {
-  employmentId: number;
-  typeCode: EffectiveOrganizationResponsibility["typeCode"];
-  customAttributes: CustomAttributeValues;
-}
+export type { DocumentResponsibilityRow } from "./document-build-input";
 
-type DocumentResponsibilityType = Pick<
-  typeof organizationResponsibilityTypes.$inferSelect,
-  "code" | "name" | "displayOrder"
->;
-
-export type DocumentBuildDataset = UserDocumentBuildDataset & {
-  responsibilityRows: DocumentResponsibilityRow[];
-  responsibilityTypes: DocumentResponsibilityType[];
-  customAttributeDefinitions: DocumentCustomAttributeDefinition[];
-};
+export type DocumentBuildDataset = UserDocumentBuildDataset & DocumentBuildEnrichment;
 
 export interface DocumentBuildRepository {
   loadByUserIds: (userIds: number[], at: Date, signal?: AbortSignal) => Promise<DocumentBuildDataset>;

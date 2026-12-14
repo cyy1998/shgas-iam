@@ -1,31 +1,23 @@
+import type { FilterCondition, FilterExpression, SearchFactShape } from "@backend/documents/filter-engine";
 import {
-  type FilterCondition,
-  type FilterExpression,
-  type FilterForShape,
-  type ParsedFilter,
-  type SearchFactShape,
-  searchStructureFromSchema,
-} from "@backend/documents/filter-engine";
-import {
-  createSqlFilterEngine,
+  compileFilter,
   type FilterPathHooks,
   jsonbPathEqualsAny,
   textArray,
 } from "@backend/documents/filter-engine/sql";
 import { userDocuments as table } from "@backend/platform/db/schema/public";
-import { UserDocumentQueryableSchema } from "@iam/contracts-core";
 import { type SQLWrapper, sql } from "drizzle-orm";
 import { clientRoleBucketKey, clientRoleIndexPrefix, globalRoleIndexKey } from "../document";
+import { type ParsedUserDocumentFilter, userDocumentFilterScope, userDocumentStructure } from "../user-document-filter";
 import { userScalarColumns } from "./user-document-search.projection";
 
-const structure = searchStructureFromSchema(UserDocumentQueryableSchema);
-const engine = createSqlFilterEngine(structure);
-type UserFilterFields = typeof structure.fields;
-export type UserDocumentFilter = FilterForShape<UserFilterFields>;
-export type ParsedUserDocumentFilter = ParsedFilter<UserFilterFields>;
-export const UserDocumentFilterSchema = engine.filterSchema;
-export const UserDocumentParsedFilterSchema = engine.parsedFilterSchema;
-export const parseUserDocumentFilter = engine.parse;
+export {
+  type ParsedUserDocumentFilter,
+  parseUserDocumentFilter,
+  type UserDocumentFilter,
+  UserDocumentFilterSchema,
+  UserDocumentParsedFilterSchema,
+} from "../user-document-filter";
 
 const canonicalUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 
@@ -105,7 +97,7 @@ const basePaths: Record<string, FilterPathHooks> = {
       scalarCondition(column, field === "mobile" || field === "wxId"),
     ]),
   ),
-  ...employmentCandidates(structure.fields.employments.fields),
+  ...employmentCandidates(userDocumentStructure.fields.employments.fields),
   subjectIdentifier: { compileCondition: uuidCondition },
   "employments.organization.path.code": {
     extractCandidate(condition) {
@@ -201,7 +193,7 @@ export function compileParsedUserDocumentFilter(
       },
     },
   };
-  return engine.compile(filter, {
+  return compileFilter(filter, userDocumentFilterScope, {
     paths,
     includeCandidates,
     wrapExact(predicate) {

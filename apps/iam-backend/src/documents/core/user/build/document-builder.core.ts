@@ -1,4 +1,3 @@
-import type { User } from "@backend/platform/db/schema/public";
 import {
   ClientCodeSchema,
   EmploymentStatus,
@@ -8,7 +7,7 @@ import {
   PositionStatus,
   RoleType,
 } from "@iam/contracts-core";
-import { documentCustomAttributeFields } from "../../custom-attributes";
+import { documentCustomAttributeFields } from "../../custom-attribute-fields";
 import { isOrganizationPathNodeInOrder } from "../../organization-path";
 import {
   clientRoleBucketKey,
@@ -17,9 +16,8 @@ import {
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "../document";
 import { UserDocumentSourceIntegrityError } from "./document-build.error";
-import type { DocumentBuildDataset } from "./document-build.repository";
+import type { DocumentBuildInput, DocumentUserInput } from "./document-build-input";
 import { compareCodes, groupItemsBy } from "./user-document-build.helpers";
-import type { UserDocumentBuildOrgPathRow } from "./user-document-build.repository";
 
 export type UserDocumentEmploymentIntegrityFailureReason = "organization-not-effective" | "position-not-effective";
 export class UserDocumentEmploymentIntegrityError extends UserDocumentSourceIntegrityError {
@@ -40,7 +38,7 @@ export type DocumentBuildResult<TDocument = PublishedUserDocument> =
 
 /** Source rows are already bound to one snapshot and one observation time by the caller. */
 export function buildUserDocumentsFromDataset(
-  dataset: DocumentBuildDataset,
+  dataset: DocumentBuildInput,
   observedAt: Date,
   versions: ReadonlyMap<number, string>,
 ): PublishedUserDocument[] {
@@ -48,11 +46,11 @@ export function buildUserDocumentsFromDataset(
 }
 
 export function buildUserDocumentResultsFromDataset(
-  dataset: DocumentBuildDataset,
+  dataset: DocumentBuildInput,
   observedAt: Date,
   versions: ReadonlyMap<number, string>,
 ): DocumentBuildResult[] {
-  const users = new Map<number, User>();
+  const users = new Map<number, DocumentUserInput>();
   for (const user of dataset.users) {
     if (!versions.has(user.id)) throw new Error("Document build returned an unexpected user");
     if (users.has(user.id)) throw new Error("Document build returned a duplicate user");
@@ -70,11 +68,7 @@ export function buildUserDocumentResultsFromDataset(
   });
 }
 
-function createDocumentAssembler(
-  dataset: DocumentBuildDataset,
-  observedAt: Date,
-  versions: ReadonlyMap<number, string>,
-) {
+function createDocumentAssembler(dataset: DocumentBuildInput, observedAt: Date, versions: ReadonlyMap<number, string>) {
   const employmentsByUser = groupItemsBy(dataset.employments, (row) => row.userId);
   const positions = new Map(dataset.positions.map((row) => [row.id, row]));
   const paths = groupItemsBy(dataset.orgPathRows, (row) => row.descendantId);
@@ -86,7 +80,7 @@ function createDocumentAssembler(
   if (dataset.responsibilityRows.some((row) => !employmentIds.has(row.employmentId)))
     throw new Error("Document responsibility references an unexpected Employment");
   const responsibilityTypes = new Map(dataset.responsibilityTypes.map((entry) => [entry.code, entry]));
-  return (user: User) => {
+  return (user: DocumentUserInput) => {
     const sourceVersion = versions.get(user.id);
     if (sourceVersion === undefined) throw new Error("Document build returned an unexpected user");
     const metadata = {
@@ -186,7 +180,7 @@ function createDocumentAssembler(
   };
 }
 
-function toOrganizationReference(rows: UserDocumentBuildOrgPathRow[], targetId: number) {
+function toOrganizationReference(rows: DocumentBuildInput["orgPathRows"], targetId: number) {
   const path = [...rows].sort((left, right) => right.depth - left.depth);
   const target = path.at(-1);
   if (

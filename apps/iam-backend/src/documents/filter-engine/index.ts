@@ -16,6 +16,7 @@ export {
   findFilterBudgetViolation,
   type ParsedFilter,
 } from "./filter-engine";
+export { evaluateFilter } from "./filter-eval";
 export { createFilterTransportSchemas } from "./filter-transport";
 export { searchStructureFromSchema } from "./schema-structure";
 export {

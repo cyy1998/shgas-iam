@@ -5,6 +5,7 @@ import { compileFilter, type FilterCompileContext } from "./filter-sql";
 import type { SearchFactShape, SearchObjectFact } from "./structure";
 
 export {
+  compileFilter,
   FILTER_MAX_CANDIDATE_CLAUSES,
   type FilterCompileContext,
   type FilterPathHooks,

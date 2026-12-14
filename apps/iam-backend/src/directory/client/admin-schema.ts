@@ -1,13 +1,13 @@
+import { createStatusField } from "@backend/directory/admin/create-status";
 import { createPageQuerySchema } from "@backend/directory/admin/pagination";
-import { GenericClientRecordSchema } from "@backend/directory/domain/client";
-import { insertClientSchema, selectClientSchema, updateClientSchema } from "@backend/platform/db/schema/public";
+import { ClientSsoRuntimeDtoSchema, GenericClientRecordSchema } from "@backend/directory/domain/client";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { z } from "zod";
 
 /** Ordinary management projection; SSO credentials are never selected into this record. */
 export const ClientAdminStorageSchema = GenericClientRecordSchema.extend({
-  ssoEnabled: selectClientSchema.shape.ssoEnabled,
-  ssoConfig: selectClientSchema.shape.ssoConfig,
+  ssoEnabled: ClientSsoRuntimeDtoSchema.shape.ssoEnabled,
+  ssoConfig: ClientSsoRuntimeDtoSchema.shape.ssoConfig,
   hasSsoSecret: z.boolean(),
 });
 const ClientAdminDtoSchema = ClientAdminStorageSchema.extend({ extAttributes: z.object({}).strict() });
@@ -20,36 +20,11 @@ export function toClientAdminDetailDto(input: unknown) {
   return ClientAdminDetailDtoSchema.parse({ ...ClientAdminStorageSchema.parse(input), extAttributes: {} });
 }
 
-const genericClientFields = {
-  clientCode: true,
-  clientName: true,
-  clientSecret: true,
-  url: true,
-  status: true,
-  description: true,
-  extAttributes: true,
-} as const;
-
-const AdminClientStorageWithoutLegacyAttributesSchema = ClientAdminStorageSchema;
-const genericClientExtAttributesSchema = z.object({}).strict();
-
-export const AdminClientRecordSchema = AdminClientStorageWithoutLegacyAttributesSchema.extend({
-  extAttributes: genericClientExtAttributesSchema,
-});
+export const AdminClientRecordSchema = ClientAdminDtoSchema;
 
 export function toAdminClientRecord(input: unknown) {
-  return AdminClientRecordSchema.parse({
-    ...AdminClientStorageWithoutLegacyAttributesSchema.parse(input),
-    extAttributes: {},
-  });
+  return AdminClientRecordSchema.parse({ ...ClientAdminStorageSchema.parse(input), extAttributes: {} });
 }
-
-const genericClientInsertSchema = insertClientSchema
-  .pick(genericClientFields)
-  .extend({ extAttributes: genericClientExtAttributesSchema.default({}) });
-const genericClientUpdateSchema = updateClientSchema
-  .pick(genericClientFields)
-  .extend({ extAttributes: genericClientExtAttributesSchema.optional() });
 
 export const ClientPaginationQueryDtoSchema = createPageQuerySchema(
   z
@@ -70,9 +45,29 @@ export const ClientPaginationQueryDtoSchema = createPageQuerySchema(
     .strict(),
 );
 
-export const ClientCreateDtoSchema = z.object(genericClientInsertSchema.shape).strict();
+const clientWriteFields = GenericClientRecordSchema.shape;
+const extAttributes = z.strictObject({});
 
-export const ClientUpdateDtoSchema = z.object(genericClientUpdateSchema.omit({ clientCode: true }).shape).strict();
+export const ClientCreateDtoSchema = z.strictObject({
+  clientCode: clientWriteFields.clientCode,
+  status: createStatusField(clientWriteFields.status),
+  clientName: clientWriteFields.clientName,
+  clientSecret: clientWriteFields.clientSecret,
+  description: clientWriteFields.description.optional(),
+  url: clientWriteFields.url.optional(),
+  extAttributes: extAttributes.default({}),
+});
+
+export const ClientUpdateDtoSchema = GenericClientRecordSchema.pick({
+  description: true,
+  status: true,
+  clientName: true,
+  clientSecret: true,
+  url: true,
+})
+  .extend({ extAttributes })
+  .partial()
+  .strict();
 
 export const ClientStatusUpdateDtoSchema = z.object({
   status: z.enum(ClientStatus),

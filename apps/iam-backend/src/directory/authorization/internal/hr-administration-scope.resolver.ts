@@ -1,21 +1,18 @@
-import type {
-  EffectiveRoleDetail,
-  RoleAssignmentResolver,
-} from "@backend/directory/assignment-resolution/role-assignment";
+import type { RoleAssignmentResolver } from "@backend/directory/assignment-resolution/role-assignment";
 import type { DbClient } from "@backend/platform/db";
 import { employments, organizationClosures, organizations } from "@backend/platform/db/schema/public";
 import { EmploymentStatus, OrganizationLevel } from "@iam/contracts-core";
 import { and, eq, sql } from "drizzle-orm";
+import {
+  type AdminActiveEmploymentRoles,
+  calculateHrAdministrationScope,
+  type HrAdministrationScope,
+  hrCarrierOrganizationIds,
+  preloadedHrCarrierOrganizationIds,
+  type ScopeRow,
+} from "./hr-administration-scope.policy";
 
-export interface AdminActiveEmploymentRoles {
-  readonly organizationId: number;
-  readonly roles: readonly Pick<EffectiveRoleDetail, "roleCode" | "clientCode">[];
-}
-
-export interface HrAdministrationScope {
-  rootOrganizationIds: readonly number[];
-  organizationIds: readonly number[];
-}
+export type { AdminActiveEmploymentRoles, HrAdministrationScope } from "./hr-administration-scope.policy";
 
 export interface HrAdministrationScopeResolver {
   resolveForActor: (
@@ -29,13 +26,6 @@ export interface CreateHrAdministrationScopeResolverDeps {
   roleAssignmentResolver: Pick<RoleAssignmentResolver, "resolveEffectiveRoles">;
   adminClientCodes?: readonly string[];
 }
-
-type ScopeRow =
-  | { kind: "root"; carrierOrganizationId: number; organizationId: number }
-  | { kind: "self"; carrierOrganizationId: number; organizationId: number }
-  | { kind: "scope"; carrierOrganizationId: null; organizationId: number };
-
-const HR_ADMIN_ROLE_CODE = "iam:hr-admin";
 
 export function createHrAdministrationScopeResolver({
   db,
@@ -60,26 +50,21 @@ export function createHrAdministrationScopeResolver({
       employmentIds: employmentRows.map((employment) => employment.id),
       clientCodes: adminClientCodes,
     });
-    return employmentRows
-      .filter(({ id }) => rolesByEmployment.get(id)?.some((role) => role.roleCode === HR_ADMIN_ROLE_CODE))
-      .map((employment) => employment.organizationId);
+    return hrCarrierOrganizationIds(
+      employmentRows.map(({ id, organizationId }) => ({
+        organizationId,
+        roles: rolesByEmployment.get(id) ?? [],
+      })),
+    );
   }
 
   return {
     async resolveForActor(userId, { preloadedEmployments } = {}) {
       if (adminClientCodeSet.size === 0) return null;
-      const carrierOrganizationIds = uniqueSorted(
+      const carrierOrganizationIds =
         preloadedEmployments === undefined
           ? await loadCarrierOrganizations(userId)
-          : preloadedEmployments
-              .filter(({ roles }) =>
-                roles.some(
-                  ({ roleCode, clientCode }) =>
-                    roleCode === HR_ADMIN_ROLE_CODE && clientCode !== null && adminClientCodeSet.has(clientCode),
-                ),
-              )
-              .map((employment) => employment.organizationId),
-      );
+          : preloadedHrCarrierOrganizationIds(preloadedEmployments, adminClientCodeSet);
       if (carrierOrganizationIds.length === 0) return null;
 
       const scopeRows = await db.execute<ScopeRow>(sql`
@@ -109,39 +94,7 @@ export function createHrAdministrationScopeResolver({
           and ${organizations.isDelete} = false
       `);
 
-      const rootsByCarrier = new Map<number, Set<number>>();
-      const selfClosureCarrierIds = new Set<number>();
-      const orgIdSet = new Set<number>();
-      for (const row of scopeRows) {
-        if (row.kind === "scope") {
-          orgIdSet.add(row.organizationId);
-        } else if (row.kind === "self") {
-          selfClosureCarrierIds.add(row.carrierOrganizationId);
-        } else {
-          const roots = rootsByCarrier.get(row.carrierOrganizationId) ?? new Set<number>();
-          roots.add(row.organizationId);
-          rootsByCarrier.set(row.carrierOrganizationId, roots);
-        }
-      }
-      if (carrierOrganizationIds.some((id) => rootsByCarrier.get(id)?.size !== 1 || !selfClosureCarrierIds.has(id))) {
-        return null;
-      }
-
-      const rootOrganizationIds = uniqueSorted(
-        carrierOrganizationIds.flatMap((id) => [...(rootsByCarrier.get(id) ?? [])]),
-      );
-      if (
-        rootOrganizationIds.some((id) => !orgIdSet.has(id)) ||
-        carrierOrganizationIds.some((id) => !orgIdSet.has(id))
-      ) {
-        return null;
-      }
-
-      return { rootOrganizationIds, organizationIds: [...orgIdSet].sort((left, right) => left - right) };
+      return calculateHrAdministrationScope(carrierOrganizationIds, scopeRows);
     },
   };
-}
-
-function uniqueSorted(values: readonly number[]) {
-  return [...new Set(values)].sort((left, right) => left - right);
 }

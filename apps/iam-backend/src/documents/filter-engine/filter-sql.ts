@@ -1,5 +1,6 @@
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import type { FilterCondition, FilterExpression, FilterScalarValue, SearchScope } from "./filter-ast";
+import { comparableCondition, isPostgresRepresentable } from "./filter-values";
 
 export const FILTER_MAX_CANDIDATE_CLAUSES = 64;
 
@@ -82,7 +83,7 @@ function compileExactFilter(filter: FilterExpression, scope: SearchScope, contex
       )`;
     }
 
-    const condition = postgresCondition(node);
+    const condition = comparableCondition(node);
     if (condition === undefined) return sql`FALSE`;
     const custom = getPathHooks(context.paths, qualifyPath(prefix, condition.field))?.compileCondition?.(
       condition,
@@ -125,7 +126,7 @@ function compileCandidateFilter(filter: FilterExpression, paths: NonNullable<Fil
 
     const extractCandidate = getPathHooks(paths, qualifyPath(prefix, node.field))?.extractCandidate;
     if (extractCandidate === undefined) return undefined;
-    const condition = postgresCondition(node);
+    const condition = comparableCondition(node);
     if (condition === undefined) return undefined;
     const clauses = extractCandidate(condition);
     if (!clauses?.length) return undefined;
@@ -164,19 +165,6 @@ function compileJsonbCondition(condition: FilterCondition, fieldValue: SQL): SQL
     condition.value.map((value) => sql`COALESCE(${fieldValue} = ${JSON.stringify(value)}::text::jsonb, FALSE)`),
     sql` OR `,
   );
-}
-
-function postgresCondition(condition: FilterCondition): FilterCondition | undefined {
-  if (condition.op === "eq") return isPostgresRepresentable(condition.value) ? condition : undefined;
-  const values = condition.value.filter(isPostgresRepresentable);
-  if (values.length === 0 || (condition.op === "containsAll" && values.length !== condition.value.length)) {
-    return undefined;
-  }
-  return values.length === condition.value.length ? condition : { ...condition, value: values };
-}
-
-function isPostgresRepresentable(value: FilterScalarValue): boolean {
-  return typeof value !== "string" || (!value.includes("\0") && value.isWellFormed());
 }
 
 /** Bind PostgreSQL-representable strings as unbounded text, preserving values longer than the column width. */

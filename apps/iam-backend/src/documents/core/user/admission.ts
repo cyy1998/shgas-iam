@@ -7,7 +7,10 @@ import {
   authoritativeUserDocumentColumns,
   validateLiveUserDocumentAuthority,
 } from "./publication/user-document-columns";
-import { compileParsedUserDocumentFilter, parseUserDocumentFilter } from "./query/user-document.filter";
+import { compileParsedUserDocumentFilter } from "./query/user-document.filter";
+import { parseUserDocumentFilter } from "./user-document-filter";
+
+export { evaluateUserDocumentAdmission } from "./admission-evaluator";
 
 export function createApplicationAdmissionEvaluator(db: DbClient) {
   return {

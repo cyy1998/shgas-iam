@@ -19,8 +19,7 @@ import {
 import { and, eq, getTableName, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { EffectiveRole, EffectiveRoleDetail, ResolveEffectiveRolesInput, RoleAssignmentResolver } from "../types";
-
-type EmploymentRoleRow<Role extends EffectiveRole> = Role & { employmentId: number };
+import { type EmploymentRoleRow, groupEffectiveRoles } from "./effective-roles";
 
 const assignmentOrganization = alias(organizations, "role_resolution_assignment_organization");
 const employmentTarget = sql.raw(`'${RoleAssignmentTargetType.Employment}'`);
@@ -158,22 +157,6 @@ async function loadEffectiveRoles(
     ${includeDetails || clientCodes !== undefined ? sql`left join ${clients} on ${clients.id} = ${roles.clientId} and ${clients.isDelete} = false` : sql.empty()}
     ${clientFilter === undefined ? sql.empty() : sql`where ${clientFilter}`}
   `);
-}
-
-function groupEffectiveRoles<Role extends EffectiveRole>(
-  employmentIds: readonly number[],
-  rows: readonly EmploymentRoleRow<Role>[],
-) {
-  const result = new Map<number, Omit<EmploymentRoleRow<Role>, "employmentId">[]>(employmentIds.map((id) => [id, []]));
-  for (const { employmentId, ...role } of rows) result.get(employmentId)?.push(role);
-  for (const roles of result.values()) roles.sort(compareEffectiveRoles);
-  return result;
-}
-
-function compareEffectiveRoles(left: EffectiveRole, right: EffectiveRole) {
-  if (left.roleCode < right.roleCode) return -1;
-  if (left.roleCode > right.roleCode) return 1;
-  return left.id - right.id;
 }
 
 function unique(values: readonly number[]) {

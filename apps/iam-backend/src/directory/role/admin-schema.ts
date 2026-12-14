@@ -1,48 +1,38 @@
+import { createStatusField } from "@backend/directory/admin/create-status";
 import { DomainBusinessError, DomainHttpStatus } from "@backend/directory/domain";
-import {
-  insertRoleSchema,
-  selectClientSchema,
-  selectRoleAssignmentSchema,
-  selectRoleSchema,
-  updateRoleSchema,
-} from "@backend/platform/db/schema/public";
-import type { RoleKind } from "@iam/contracts-core";
+import { GenericClientRecordSchema } from "@backend/directory/domain/client";
 import {
   GLOBAL_ROLE_PREFIX,
   isGlobalRoleCode,
   RoleAssignmentTargetType,
+  RoleKind,
   RoleStatus,
   RoleType,
 } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { z } from "zod";
 
-const DbClientSchema = z.object(selectClientSchema.shape);
-const DbRoleSchema = z.object(
-  selectRoleSchema.pick({
-    id: true,
-    roleCode: true,
-    roleName: true,
-    roleKind: true,
-    roleType: true,
-    clientId: true,
-    status: true,
-    description: true,
-    isDelete: true,
-    createTime: true,
-    updateTime: true,
-  }).shape,
-);
-const DbRoleAssignmentSchema = z.object(selectRoleAssignmentSchema.shape);
+const int32 = z.int().min(-2_147_483_648).max(2_147_483_647);
 
-export const RoleClientSummaryDtoSchema = DbClientSchema.pick({
+export const RoleClientSummaryDtoSchema = GenericClientRecordSchema.pick({
   id: true,
   clientCode: true,
   clientName: true,
   status: true,
 });
 
-export const RoleDtoSchema = DbRoleSchema.extend({
+export const RoleDtoSchema = z.object({
+  id: int32,
+  roleCode: z.string().max(64),
+  description: z.string().max(500).nullable(),
+  clientId: int32.nullable(),
+  status: z.enum(RoleStatus),
+  createTime: z.date(),
+  updateTime: z.date(),
+  isDelete: z.boolean(),
+  roleName: z.string().max(128),
+  roleKind: z.enum(RoleKind),
+  roleType: z.enum(RoleType),
   client: RoleClientSummaryDtoSchema.nullable(),
   assignmentCount: z.number().int().nonnegative().default(0),
 });
@@ -55,7 +45,14 @@ export const RoleAssignmentTargetSummaryDtoSchema = z.object({
   description: z.string().nullable().default(null),
 });
 
-export const RoleAssignmentDtoSchema = DbRoleAssignmentSchema.extend({
+export const RoleAssignmentDtoSchema = z.object({
+  id: int32,
+  roleId: int32,
+  targetType: z.enum(RoleAssignmentTargetType),
+  targetId: int32,
+  includeDescendants: z.boolean(),
+  createTime: z.date(),
+  updateTime: z.date(),
   target: RoleAssignmentTargetSummaryDtoSchema,
 });
 
@@ -139,9 +136,13 @@ export const RolePaginationQueryDtoSchema = z.object({
   pageSize: z.int().positive().default(10),
 });
 
-const RoleCreateFieldsSchema = z.object(
-  insertRoleSchema.pick({ roleCode: true, roleName: true, roleKind: true, status: true, description: true }).shape,
-);
+const RoleCreateFieldsSchema = z.object({
+  status: createStatusField(RoleDtoSchema.shape.status),
+  roleCode: RoleDtoSchema.shape.roleCode,
+  roleName: RoleDtoSchema.shape.roleName,
+  description: RoleDtoSchema.shape.description.optional(),
+  roleKind: RoleDtoSchema.shape.roleKind.optional(),
+});
 
 export const RoleCreateDtoSchema = z.union([
   RoleCreateFieldsSchema.extend({
@@ -184,14 +185,8 @@ const RoleInclusionPatchSchema = z
     return !addRoleIds.some((id) => removed.has(id));
   }, "同一角色不能同时加入和移除");
 
-export const RoleUpdateDtoSchema = z
-  .object(
-    updateRoleSchema.pick({
-      roleName: true,
-      description: true,
-      status: true,
-    }).shape,
-  )
+export const RoleUpdateDtoSchema = RoleDtoSchema.pick({ roleName: true, description: true, status: true })
+  .partial()
   .extend({ inclusions: RoleInclusionPatchSchema.optional() })
   .strict();
 

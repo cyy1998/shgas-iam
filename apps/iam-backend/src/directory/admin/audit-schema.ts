@@ -1,4 +1,3 @@
-import { selectAuditLogSchema } from "@backend/platform/db/schema/public";
 import {
   AuditActionSchema,
   AuditActorTypeSchema,
@@ -9,7 +8,24 @@ import {
 import { z } from "zod";
 import { createPageQuerySchema } from "./pagination";
 
-export const AuditLogDtoSchema = z.object(selectAuditLogSchema.shape).extend({
+const auditId = z.int().min(-2_147_483_648).max(2_147_483_647);
+
+export const AuditLogDtoSchema = z.object({
+  id: auditId,
+  eventTime: z.date(),
+  actorUserId: auditId.nullable(),
+  actorUsername: z.string().max(64).nullable(),
+  actorClientCode: z.string().max(64).nullable(),
+  actorSystemKey: z.string().max(128).nullable(),
+  targetId: auditId.nullable(),
+  targetCode: z.string().max(128).nullable(),
+  sourceApp: z.string().max(32),
+  requestId: z.string().max(128).nullable(),
+  traceId: z.string().max(128).nullable(),
+  ip: z.string().max(64).nullable(),
+  userAgent: z.string().max(512).nullable(),
+  route: z.string().max(255).nullable(),
+  method: z.string().max(16).nullable(),
   action: AuditActionSchema,
   outcome: AuditOutcomeSchema.clone(),
   actorType: AuditActorTypeSchema.clone(),
