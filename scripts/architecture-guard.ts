@@ -4,6 +4,36 @@ import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import ts from "typescript";
+import { backendSource, namedInterfaceFiles } from "./architecture-backend-interfaces.ts";
+import { checkWorkspaceCycles } from "./architecture-cycles.ts";
+import {
+  checkGlobalReferences,
+  forbiddenBackendCoreDependency,
+  forbiddenContractPackage,
+  forbiddenFrontendDomainPackage,
+  forbiddenGatewayPackage,
+  isAntDesign,
+  isBackendCore,
+  reactPackages,
+} from "./architecture-purity.ts";
+import {
+  type ArchitectureViolation,
+  compareText,
+  createModuleResolver,
+  type DependencyDecl,
+  hasValueDependency,
+  type IndexedFile,
+  isAtOrBelow,
+  isModuleLoad,
+  isRelative,
+  lineOf,
+  loadWorkspaceSources,
+  modulePackageName,
+  normalizeModuleTarget,
+  type Report,
+  stripExt,
+  unwrapExpression,
+} from "./architecture-sources.ts";
 import { analyzeEntrypointReachability, customSsoAuthModules, oidcContinuationModules } from "./entrypoint-audit.ts";
 import { discoverIntegrationWorkspaces, validateIntegrationManifest } from "./test-resources/integration-selection.ts";
 import {
@@ -13,45 +43,10 @@ import {
   type WorkspaceNode,
 } from "./workspace-graph.ts";
 
-export type ArchitectureViolation = Readonly<{
-  ruleId: string;
-  file: string;
-  line: number;
-  message: string;
-}>;
+export type { ArchitectureViolation } from "./architecture-sources.ts";
 
-type DependencyDecl =
-  | ts.ImportDeclaration
-  | ts.ExportDeclaration
-  | ts.ImportEqualsDeclaration
-  | ts.ImportTypeNode
-  | ts.CallExpression;
-type IndexedFile = Readonly<{
-  file: string;
-  sourceFile: ts.SourceFile;
-  dependencies: readonly { declaration: DependencyDecl; moduleSpecifier: string }[];
-}>;
-type PathAlias = Readonly<{ prefix: string; target: string; exact: boolean }>;
-type SelfPackageExport = Readonly<{ prefix: string; suffix: string; targets: readonly string[]; exact: boolean }>;
 type ModuleResolver = (file: string, specifier: string) => string | undefined;
-type BackendModuleResolver = (file: string, specifier: string) => readonly string[];
-const excludedDirs = new Set([
-  "__generated__",
-  "__mocks__",
-  "__tests__",
-  ".turbo",
-  "build",
-  "coverage",
-  "dist",
-  "generated",
-  "node_modules",
-  "out",
-  "test",
-  "test-integration",
-  "testing",
-  "tests",
-]);
-const testFilePattern = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
+
 const e2eSourceUnitTests = new Set(["managed-iam-input.test.ts", "e2e-stubs-server.test.ts"]);
 const runnerAgnosticTestSupportEntries = ["./external-test-resources", "./assertions"];
 const contractWorkspaces = new Set(["@iam/contracts-core", "@iam/contracts-auth", "@iam/contracts-directory"]);
@@ -64,24 +59,38 @@ const browserContracts = new Map<string, ReadonlySet<string>>([
 
 const frontendDependencies = new Map<string, readonly string[]>([
   ["entry", ["app", "assets", "constants", "utils"]],
-  ["app", ["app", "assets", "pages", "features", "components", "hooks", "services", "utils", "constants", "types"]],
-  ["pages", ["app", "assets", "pages", "features", "components", "hooks", "services", "utils", "constants", "types"]],
-  ["features", ["app", "assets", "features", "components", "hooks", "services", "utils", "constants", "types"]],
-  ["components", ["assets", "components", "utils", "constants", "types"]],
-  ["hooks", ["hooks", "utils", "constants", "types"]],
-  ["services", ["services", "lib", "utils", "constants", "types"]],
-  ["lib", ["lib", "utils", "constants", "types"]],
-  ["utils", ["utils", "constants", "types"]],
+  [
+    "app",
+    ["app", "assets", "pages", "features", "components", "hooks", "services", "domain", "utils", "constants", "types"],
+  ],
+  [
+    "pages",
+    ["assets", "pages", "features", "components", "hooks", "services", "domain", "utils", "constants", "types"],
+  ],
+  ["features", ["assets", "features", "components", "hooks", "services", "domain", "utils", "constants", "types"]],
+  ["components", ["assets", "components", "hooks", "domain", "utils", "constants", "types"]],
+  ["hooks", ["hooks", "domain", "utils", "constants", "types"]],
+  ["services", ["services", "lib", "domain", "utils", "constants", "types"]],
+  ["lib", ["lib", "domain", "utils", "constants", "types"]],
+  ["domain", ["domain", "constants", "types"]],
+  ["utils", ["domain", "utils", "constants", "types"]],
   ["constants", ["constants", "types"]],
   ["types", ["types"]],
 ]);
-const frontendAppInterfaces = new Map<string, ReadonlySet<string>>([
-  ["@iam/admin", new Set(["app/access.ts", "app/session.ts", "app/route-registry.ts", "app/theme.ts"])],
-  ["@iam/sso", new Set(["app/feedback.ts"])],
-]);
-const frontendNonUiLayers = new Set(["services", "lib", "utils", "hooks", "constants", "types"]);
+const frontendNonReactLayers = new Set(["services", "lib", "domain", "utils", "constants", "types"]);
+const frontendNonUiLayers = new Set([...frontendNonReactLayers, "hooks"]);
 
-const backendSource = "apps/iam-backend/src";
+const gatewaySource = "apps/gateway/src";
+const gatewayDependencies = new Map<string, readonly string[]>([
+  ["entry", ["composition", "platform"]],
+  ["composition", ["adapters", "application", "composition", "http", "platform"]],
+  ["http", ["application", "http"]],
+  ["adapters", ["adapters", "application", "domain"]],
+  ["application", ["application", "domain"]],
+  ["domain", ["domain"]],
+  ["platform", ["platform"]],
+]);
+
 const authSource = `${backendSource}/surfaces/auth`;
 const authEntry = `${backendSource}/entry/auth.ts`;
 const oidcSource = `${backendSource}/protocols/oidc`;
@@ -105,136 +114,8 @@ const backendDependencies = new Map<string, readonly string[]>([
 ]);
 const protocolDirectoryNamedInterfaces = new Set([`${backendSource}/directory/domain/client/index.ts`]);
 const backendHttpPackages = new Set(["hono", "@hono/zod-openapi", "@trpc/server"]);
-const surfaceStoragePackages = new Set(["drizzle-orm", "postgres"]);
+const databasePackages = new Set(["drizzle-orm", "postgres"]);
 const forbiddenSurfaceDirectories = new Set(["composition", "services", "use-cases", "repositories", "domain"]);
-const sourceExtensions = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
-const sourceExtensionSubstitutions: Readonly<Record<string, readonly string[]>> = {
-  ".js": [".ts", ".tsx", ".d.ts"],
-  ".jsx": [".tsx"],
-  ".mjs": [".mts"],
-  ".cjs": [".cts"],
-};
-const backendRoles = ["admin", "auth", "integration", "sso", "worker", "ops"];
-const namedInterfacesByOwner = {
-  directory: [
-    "admin/audit.ts",
-    "admin/pagination.ts",
-    "admin/source-command.ts",
-    "assignment-resolution/organization-responsibility/index.ts",
-    "assignment-resolution/role-assignment/index.ts",
-    "authorization/admin.ts",
-    "client/admin.ts",
-    "custom-attribute/admin.ts",
-    "delegation/index.ts",
-    "delegation/resolve.ts",
-    "domain/audit/index.ts",
-    "domain/client/index.ts",
-    "domain/custom-attributes/custom-attribute.rules.ts",
-    "domain/employment/employment-date.ts",
-    "domain/organization/index.ts",
-    "domain/user/index.ts",
-    "employment/admin.ts",
-    "employment/sweep.ts",
-    "employment/verify.ts",
-    "initialization/source.ts",
-    "organization-responsibility/admin.ts",
-    "organization/admin.ts",
-    "organization/internal-commands.ts",
-    "organization/internal-queries.ts",
-    "position/admin.ts",
-    "role/admin.ts",
-    "source-changes.ts",
-    "system-config/admin.ts",
-    "system-config/runtime.ts",
-    "user/admin.ts",
-    "user/auth-facts.ts",
-    "user/facts.ts",
-    "user/purveyor-facts.ts",
-    "user/purveyor-registration.ts",
-  ],
-  identity: [
-    "authentication/human-verification.ts",
-    "authentication/login.ts",
-    "authentication/sms-challenge.ts",
-    "authentication/wechat-qr.ts",
-    "client-snapshot/index.ts",
-    "credentials/index.ts",
-    "login-restriction/login-restriction.ts",
-    "login-restriction/redis-login-restriction-store.ts",
-    "refresh-token-family/index.ts",
-    "session-kernel/index.ts",
-    "session-management/admin.ts",
-    "session-management/offline.ts",
-    "sms/index.ts",
-    "subject-access/index.ts",
-  ],
-  documents: [
-    "core/organization/index.ts",
-    "core/organization/maintenance.ts",
-    "core/user/admission.ts",
-    "core/user/index.ts",
-    "core/user/login-query.ts",
-    "core/user/maintenance/index.ts",
-    "core/user/query/index.ts",
-    "core/user/subject-facts/index.ts",
-    "filter-engine/index.ts",
-    "jobs/documents/command/index.ts",
-    "jobs/documents/organization/worker-module.ts",
-    "jobs/documents/organization/write-resources.ts",
-    "jobs/documents/user/worker-module.ts",
-    "jobs/documents/user/write-resources.ts",
-    "jobs/options.ts",
-  ],
-  protocols: ["custom-sso/auth.ts", "custom-sso/sso.ts", "oidc/sso.ts", "oidc/wechat-qr.ts"],
-  platform: [
-    "db/audit/index.ts",
-    "db/index.ts",
-    "db/maintenance.ts",
-    "db/postgres-error.ts",
-    "db/query-utils.ts",
-    "db/schema/public.ts",
-    "db/schema/role-assignments.ts",
-    "db/sql.ts",
-    "http/audit-request-context.ts",
-    "http/core/create-app.ts",
-    "http/core/create-router.ts",
-    "http/core/define-config.ts",
-    "http/core/openapi/helpers/common-error-responses.ts",
-    "http/core/openapi/helpers/json-content-required.ts",
-    "http/core/openapi/helpers/json-content.ts",
-    "http/core/openapi/schemas/create-success-schema.ts",
-    "http/core/openapi/schemas/error-response-schema.ts",
-    "http/core/request-context.ts",
-    "http/http/custom-sso-delivery.openapi.ts",
-    "http/http/index.ts",
-    "http/http/subject-access.ts",
-    "http/middlewares/public-authentication.ts",
-    "http/server-lifecycle.ts",
-    "http/types/lib.ts",
-    "runtime/env-schema.ts",
-    "runtime/errors/index.ts",
-    "runtime/logger/index.ts",
-    "runtime/maintenance/index.ts",
-    "runtime/observability/index.ts",
-    "runtime/password-hasher.ts",
-    "runtime/process/owned-process-tree.ts",
-    "runtime/pkce.ts",
-    "runtime/reauth.ts",
-    "runtime/redis/atomic-state-scripts.ts",
-    "runtime/redis/client-auth-rate-limit.ts",
-    "runtime/redis/config.ts",
-    "runtime/redis/connection.ts",
-    "runtime/redis/fixed-window-counter.ts",
-    "runtime/runtime-primitives.ts",
-    "unit-of-work/index.ts",
-  ],
-  surfaces: backendRoles.map((role) => `${role}/bootstrap.ts`),
-};
-const namedInterfaceFiles = new Set(
-  Object.entries(namedInterfacesByOwner).flatMap(([owner, files]) =>
-    files.map((file) => `${backendSource}/${owner}/${file}`),
-  ),
-);
 const wildcardExportExceptions = new Set([
   `${roleAssignmentSchema}/public.ts`,
   `${roleAssignmentSchema}/role-assignments.ts`,
@@ -257,20 +138,23 @@ export function analyzeRepositoryArchitecture(repoRoot: string): readonly Archit
 
   for (const workspace of workspaces.filter(hasProtectedSources)) {
     const sourceRoot = `${workspace.directory}/src`;
-    const aliases = readWorkspacePathAliases(repoRoot, workspace);
-    const sources = loadWorkspaceSources(repoRoot, sourceRoot, workspace.iamWorkspace?.kind === "frontend");
+    const resolveModules = createModuleResolver(repoRoot, workspace);
+    const sources = loadWorkspaceSources(repoRoot, sourceRoot, resolveModules);
     checkUnusedWorkspaceDependencies(sources, workspace, report);
     if (workspace.iamWorkspace?.kind === "frontend") {
-      checkBrowserDependencies(sources, workspace, aliases, report);
-      checkModularFrontend(sources, sourceRoot, workspace, aliases, report);
+      checkBrowserDependencies(sources, workspace, report);
+      checkModularFrontend(sources, sourceRoot, workspace, report);
       continue;
     }
-    checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, aliases, report);
+    checkWorkspaceSourceDependencies(sources, sourceRoot, workspace, report);
     if (sourceRoot === backendSource) {
-      const resolveModules = createBackendModuleResolver(workspace, aliases);
       resolveBackendModule = (file, specifier) => resolveModules(file, specifier)[0];
-      checkModularBackend(sources, resolveModules, report);
-      checkBackendModuleBoundaries(sources, resolveModules, report);
+      checkModularBackend(sources, report);
+      checkBackendModuleBoundaries(sources, report);
+    } else if (sourceRoot === gatewaySource) {
+      checkModularGateway(sources, report);
+    } else if (workspace.directory.startsWith("packages/contracts-")) {
+      checkWorkspaceCycles(sources, sourceRoot, "contracts", (path) => stripExt(path.split("/")[0] ?? ""), report);
     }
   }
   checkProductionDependencies(graph, workspaces, report);
@@ -304,163 +188,6 @@ const hasProtectedSources = (workspace: WorkspaceNode) =>
   (isApp(workspace) ||
     (workspace.directory.startsWith("packages/") && workspace.iamWorkspace?.kind !== "test-support"));
 const isTestHelper = (file: string) => /(?:testing|-fixture)\.ts$/u.test(file);
-
-function readWorkspacePathAliases(repoRoot: string, workspace: WorkspaceNode): PathAlias[] {
-  const configPath = join(repoRoot, workspace.directory, "tsconfig.json");
-  if (!existsSync(configPath)) return [];
-  const paths = ts.parseConfigFileTextToJson(configPath, readFileSync(configPath, "utf8")).config?.compilerOptions
-    ?.paths as Record<string, unknown> | undefined;
-  if (!paths || typeof paths !== "object") return [];
-  return Object.entries(paths).flatMap(([pattern, targets]) => {
-    const target = Array.isArray(targets) && typeof targets[0] === "string" ? targets[0] : undefined;
-    if (!target) return [];
-    const exact = !pattern.endsWith("*");
-    return [{ prefix: exact ? pattern : pattern.slice(0, -1), target: target.replace(/\*$/u, ""), exact }];
-  });
-}
-
-function resolveAliasTarget(workspace: WorkspaceNode, specifier: string, aliases: readonly PathAlias[]) {
-  for (const { prefix, target, exact } of aliases) {
-    if (exact ? specifier === prefix : specifier.startsWith(prefix)) {
-      return posix.join(workspace.directory, `${target}${exact ? "" : specifier.slice(prefix.length)}`);
-    }
-  }
-}
-
-function exportTargets(entry: unknown): string[] {
-  if (typeof entry === "string") return [entry];
-  if (!entry || typeof entry !== "object") return [];
-  return Object.values(entry).flatMap(exportTargets);
-}
-
-function readWorkspaceSelfExports(workspace: WorkspaceNode): SelfPackageExport[] {
-  const packageName = workspace.name;
-  if (!packageName) return [];
-  const manifest = JSON.parse(workspace.manifestText) as { exports?: unknown };
-  const exportsField = manifest.exports;
-  const entries = exportsField && typeof exportsField === "object" ? Object.entries(exportsField) : [];
-  if (!entries.some(([key]) => key.startsWith("."))) {
-    return [{ prefix: packageName, suffix: "", targets: exportTargets(exportsField), exact: true }];
-  }
-  return entries
-    .map<SelfPackageExport>(([subpath, value]) => {
-      const targets = exportTargets(value);
-      const fullSpec = subpath === "." ? packageName : `${packageName}${subpath.replace(/^\.\//u, "/")}`;
-      const starIndex = fullSpec.indexOf("*");
-      if (starIndex === -1) return { prefix: fullSpec, suffix: "", targets, exact: true };
-      return { prefix: fullSpec.slice(0, starIndex), suffix: fullSpec.slice(starIndex + 1), targets, exact: false };
-    })
-    .sort(
-      (a, b) =>
-        Number(b.exact) - Number(a.exact) || b.prefix.length - a.prefix.length || b.suffix.length - a.suffix.length,
-    );
-}
-
-function resolveSelfExportTargets(
-  workspace: WorkspaceNode,
-  specifier: string,
-  selfExports: readonly SelfPackageExport[],
-) {
-  for (const { prefix, suffix, targets, exact } of selfExports) {
-    if (exact) {
-      if (specifier === prefix) return targets.map((target) => posix.join(workspace.directory, target));
-      continue;
-    }
-    if (
-      specifier.startsWith(prefix) &&
-      specifier.endsWith(suffix) &&
-      specifier.length >= prefix.length + suffix.length
-    ) {
-      const matched = specifier.slice(prefix.length, suffix.length > 0 ? -suffix.length : undefined);
-      return targets.map((target) => posix.join(workspace.directory, target.replaceAll("*", matched)));
-    }
-  }
-  return [];
-}
-
-function createBackendModuleResolver(workspace: WorkspaceNode, aliases: readonly PathAlias[]): BackendModuleResolver {
-  const selfExports = readWorkspaceSelfExports(workspace);
-  return (file, specifier) => {
-    const alias = resolveAliasTarget(workspace, specifier, aliases);
-    if (alias) return [alias];
-    if (isRelative(specifier)) return [posix.join(posix.dirname(file), specifier)];
-    return [...new Set(resolveSelfExportTargets(workspace, specifier, selfExports))];
-  };
-}
-
-function loadWorkspaceSources(repoRoot: string, sourceRoot: string, includeJs = false): IndexedFile[] {
-  const root = join(repoRoot, sourceRoot);
-  if (!existsSync(root)) return [];
-  const files: string[] = [];
-  const sourceFilePattern = includeJs || sourceRoot === backendSource ? /\.[cm]?[jt]sx?$/u : /\.(?:ts|tsx|mts)$/u;
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareText(a.name, b.name))) {
-      const fullPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!excludedDirs.has(entry.name)) walk(fullPath);
-      } else if (entry.isFile() && sourceFilePattern.test(entry.name) && !testFilePattern.test(entry.name)) {
-        files.push(fullPath);
-      }
-    }
-  };
-  walk(root);
-
-  return files.map((absoluteFile) => {
-    const file = relative(repoRoot, absoluteFile).split(sep).join("/");
-    const sourceFile = ts.createSourceFile(file, readFileSync(absoluteFile, "utf8"), ts.ScriptTarget.Latest, true);
-    const dependencies: { declaration: DependencyDecl; moduleSpecifier: string }[] = [];
-    const visit = (node: ts.Node) => {
-      if (
-        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-        node.moduleSpecifier &&
-        ts.isStringLiteral(node.moduleSpecifier)
-      ) {
-        dependencies.push({ declaration: node, moduleSpecifier: node.moduleSpecifier.text });
-      } else if (
-        ts.isImportEqualsDeclaration(node) &&
-        ts.isExternalModuleReference(node.moduleReference) &&
-        ts.isStringLiteralLike(node.moduleReference.expression)
-      ) {
-        dependencies.push({ declaration: node, moduleSpecifier: node.moduleReference.expression.text });
-      } else if (
-        ts.isImportTypeNode(node) &&
-        ts.isLiteralTypeNode(node.argument) &&
-        ts.isStringLiteralLike(node.argument.literal)
-      ) {
-        dependencies.push({ declaration: node, moduleSpecifier: node.argument.literal.text });
-      } else if (isModuleLoad(node)) {
-        const specifier = node.arguments[0] && unwrapExpression(node.arguments[0]);
-        if (specifier && ts.isStringLiteralLike(specifier)) {
-          dependencies.push({ declaration: node, moduleSpecifier: specifier.text });
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
-    return { file, sourceFile, dependencies };
-  });
-}
-
-function isModuleLoad(node: ts.Node): node is ts.CallExpression {
-  if (!ts.isCallExpression(node)) return false;
-  const callee = unwrapExpression(node.expression);
-  return callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require");
-}
-
-function unwrapExpression(expression: ts.Expression): ts.Expression {
-  while (
-    ts.isParenthesizedExpression(expression) ||
-    ts.isAsExpression(expression) ||
-    ts.isTypeAssertionExpression(expression) ||
-    ts.isSatisfiesExpression(expression) ||
-    ts.isNonNullExpression(expression)
-  ) {
-    expression = expression.expression;
-  }
-  return expression;
-}
-
-type Report = (ruleId: string, file: string, line: number, message: string) => void;
 
 function checkRunnerAgnosticTestSupport(repoRoot: string, workspace: WorkspaceNode | undefined, report: Report) {
   if (!workspace) return;
@@ -544,7 +271,7 @@ function checkCapAssets(repoRoot: string, report: Report) {
 }
 
 function checkBunAsyncAssertions(repoRoot: string, workspaces: readonly WorkspaceNode[], report: Report) {
-  const patterns = ["e2e/system/src/**/*.{ts,tsx}"];
+  const patterns = ["e2e/system/src/**/*.{ts,tsx}", "scripts/__tests__/**/*.{ts,tsx}"];
   for (const { directory, iamWorkspace } of workspaces) {
     if (iamWorkspace?.kind === "frontend" || directory === "apps/admin" || directory === "apps/sso") continue;
     patterns.push(
@@ -805,38 +532,29 @@ function checkUnusedWorkspaceDependencies(sources: readonly IndexedFile[], works
   }
 }
 
-function checkBrowserDependencies(
-  sources: readonly IndexedFile[],
-  workspace: WorkspaceNode,
-  aliases: readonly PathAlias[],
-  report: Report,
-) {
+function checkBrowserDependencies(sources: readonly IndexedFile[], workspace: WorkspaceNode, report: Report) {
   const contracts = browserContracts.get(workspace.name ?? "");
   for (const source of sources) {
     if (isTestHelper(source.file)) continue;
-    for (const { declaration, moduleSpecifier } of source.dependencies) {
+    for (const { declaration, moduleSpecifier, resolved: localTarget, line } of source.dependencies) {
       const pkg = modulePackageName(moduleSpecifier);
-      const localTarget = isRelative(moduleSpecifier)
-        ? posix.join(posix.dirname(source.file), moduleSpecifier)
-        : resolveAliasTarget(workspace, moduleSpecifier, aliases);
       const isExternalSource = localTarget !== undefined && !isAtOrBelow(localTarget, workspace.directory);
       if (!isExternalSource && (!pkg.startsWith("@iam/") || contracts?.has(pkg))) continue;
       report(
         "browser-dependency-boundary",
         source.file,
-        lineOf(source.sourceFile, declaration),
+        line,
         `Browser modules may only ${depOp(declaration)} their own sources and assigned workspace contracts, received "${moduleSpecifier}".`,
       );
     }
   }
 }
 
-function frontendLocation(file: string, sourceRoot: string) {
-  const path = file.slice(sourceRoot.length + 1);
+function frontendLocation(path: string) {
   const parts = path.split("/");
   const [directory, slice] = parts;
   const layer = path === "main.tsx" ? "entry" : slice !== undefined && directory !== "entry" ? directory : undefined;
-  return { path, parts, layer, slice };
+  return { parts, layer, slice };
 }
 
 function checkFrontendSourceSyntax(
@@ -939,22 +657,25 @@ function checkModularFrontend(
   sources: readonly IndexedFile[],
   sourceRoot: string,
   workspace: WorkspaceNode,
-  aliases: readonly PathAlias[],
   report: Report,
 ) {
-  const appInterfaces = frontendAppInterfaces.get(workspace.name ?? "");
-  const sourceFiles = new Set(sources.map(({ file }) => file));
-  const graph = new Map<string, Map<string, number>>();
-  const frontendSourceFile = /\.[cm]?[jt]sx?$/u;
+  checkWorkspaceCycles(
+    sources,
+    sourceRoot,
+    "frontend",
+    (path) => {
+      const { layer, slice } = frontendLocation(path);
+      if (layer === "pages" || layer === "features") return `${layer}/${slice}`;
+      if (layer && layer !== "entry" && frontendDependencies.has(layer)) return layer;
+    },
+    report,
+  );
   const barrelFile = /^index\.[cm]?[jt]sx?$/u;
 
   for (const { file, sourceFile, dependencies } of sources) {
-    const { layer, parts, slice } = frontendLocation(file, sourceRoot);
+    const { layer, parts, slice } = frontendLocation(file.slice(sourceRoot.length + 1));
     const allowedLayers = layer === undefined ? undefined : frontendDependencies.get(layer);
-    const edges = new Map<string, number>();
-    graph.set(file, edges);
-
-    if (!allowedLayers && frontendSourceFile.test(file)) {
+    if (!allowedLayers) {
       report("frontend-module-matrix", file, 1, "Place frontend source under a known layer or in main.tsx.");
     }
     if (layer === "pages" && parts.slice(1, -1).some((part) => part === "_components" || part === "_hooks")) {
@@ -976,13 +697,20 @@ function checkModularFrontend(
       report("frontend-feature-privacy", file, 1, "Expose focused Named Interfaces instead of a feature barrel.");
     }
 
-    const isFeatureInterface = layer === "features" && parts.length === 3 && frontendSourceFile.test(file);
+    const isFeatureInterface = layer === "features" && parts.length === 3;
     checkFrontendSourceSyntax(file, sourceFile, isFeatureInterface, report);
+    if (layer === "domain") checkGlobalReferences(sourceFile, "frontend-domain-purity", report);
 
-    for (const { declaration, moduleSpecifier } of dependencies) {
-      const line = lineOf(sourceFile, declaration);
+    for (const { moduleSpecifier, resolved: candidate, targetFile, line } of dependencies) {
       const pkg = modulePackageName(moduleSpecifier);
-      if (layer !== undefined && frontendNonUiLayers.has(layer) && (pkg === "antd" || pkg.startsWith("@ant-design/"))) {
+      if (layer === "domain" && forbiddenFrontendDomainPackage(pkg)) {
+        report("frontend-domain-purity", file, line, `Keep "${moduleSpecifier}" out of the frontend domain.`);
+      }
+      if (
+        layer &&
+        ((frontendNonUiLayers.has(layer) && isAntDesign(pkg)) ||
+          (frontendNonReactLayers.has(layer) && reactPackages.has(pkg)))
+      ) {
         report("frontend-framework-boundary", file, line, `Keep "${moduleSpecifier}" in a UI layer.`);
       }
       if (pkg.startsWith("@trpc/") && !(workspace.name === "@iam/admin" && (layer === "services" || layer === "lib"))) {
@@ -994,10 +722,6 @@ function checkModularFrontend(
         );
       }
 
-      const cleanSpecifier = moduleSpecifier.split(/[?#]/u, 1)[0] ?? moduleSpecifier;
-      const candidate = isRelative(cleanSpecifier)
-        ? posix.join(posix.dirname(file), cleanSpecifier)
-        : resolveAliasTarget(workspace, cleanSpecifier, aliases);
       if (candidate === undefined) continue;
       if (!isAtOrBelow(candidate, sourceRoot)) {
         report(
@@ -1009,11 +733,8 @@ function checkModularFrontend(
         continue;
       }
 
-      const targetFile = resolveSourceFile(candidate, sourceFiles);
-      if (targetFile !== undefined && !edges.has(targetFile)) edges.set(targetFile, line);
-
       const resolvedPath = targetFile ?? candidate;
-      const target = frontendLocation(resolvedPath, sourceRoot);
+      const target = frontendLocation(resolvedPath.slice(sourceRoot.length + 1));
 
       if (allowedLayers && (target.layer === undefined || !allowedLayers.includes(target.layer))) {
         report("frontend-module-matrix", file, line, `Invalid frontend layer dependency: "${moduleSpecifier}".`);
@@ -1024,20 +745,10 @@ function checkModularFrontend(
           line,
           `Keep page dependencies within the same slice: "${moduleSpecifier}".`,
         );
-      } else if (
-        (layer === "pages" || layer === "features") &&
-        target.layer === "app" &&
-        !appInterfaces?.has(target.path)
-      ) {
-        report("frontend-module-matrix", file, line, `Use a public app interface instead of "${moduleSpecifier}".`);
       }
 
       const sameFeature = layer === "features" && slice === target.slice;
-      if (
-        target.layer === "features" &&
-        !sameFeature &&
-        (target.parts.length !== 3 || targetFile === undefined || !frontendSourceFile.test(targetFile))
-      ) {
+      if (target.layer === "features" && !sameFeature && (target.parts.length !== 3 || targetFile === undefined)) {
         report(
           "frontend-feature-privacy",
           file,
@@ -1047,49 +758,46 @@ function checkModularFrontend(
       }
     }
   }
-
-  checkFrontendImportCycles(graph, sourceRoot, report);
 }
 
-function checkFrontendImportCycles(
-  graph: ReadonlyMap<string, ReadonlyMap<string, number>>,
-  sourceRoot: string,
-  report: Report,
-) {
-  const importers = new Map<string, string[]>();
-  for (const [file, edges] of graph) {
-    for (const target of edges.keys()) {
-      const incoming = importers.get(target);
-      if (incoming) incoming.push(file);
-      else importers.set(target, [file]);
+function gatewayLocation(path: string) {
+  if (path === "main.ts") return { layer: "entry", module: "entry" };
+  const [layer, adapter, file] = path.split("/");
+  if (!layer || !adapter || layer === "entry" || !gatewayDependencies.has(layer)) return;
+  if (layer === "adapters") return file ? { layer, module: `adapters/${adapter}` } : undefined;
+  return { layer, module: layer };
+}
+
+function checkModularGateway(sources: readonly IndexedFile[], report: Report) {
+  checkWorkspaceCycles(sources, gatewaySource, "gateway", (path) => gatewayLocation(path)?.module, report);
+  for (const { file, sourceFile, dependencies } of sources) {
+    const source = gatewayLocation(file.slice(gatewaySource.length + 1));
+    if (!source) {
+      report("gateway-module-matrix", file, 1, "Place gateway source under a known layer or in main.ts.");
+      continue;
     }
-  }
-
-  for (const start of importers.keys()) {
-    const canReachStart = new Set([start]);
-    const collectCycleCandidatesFromStart = (file: string) => {
-      for (const importer of importers.get(file) ?? []) {
-        if (compareText(importer, start) < 0 || canReachStart.has(importer)) continue;
-        canReachStart.add(importer);
-        collectCycleCandidatesFromStart(importer);
+    const allowed = gatewayDependencies.get(source.layer);
+    const purityRule =
+      source.layer === "domain"
+        ? "gateway-domain-purity"
+        : source.layer === "application"
+          ? "gateway-application-purity"
+          : undefined;
+    if (purityRule) checkGlobalReferences(sourceFile, purityRule, report);
+    for (const { moduleSpecifier, line, resolved, targetFile } of dependencies) {
+      if (purityRule && forbiddenGatewayPackage(source.layer, modulePackageName(moduleSpecifier), moduleSpecifier)) {
+        report(purityRule, file, line, `Keep "${moduleSpecifier}" out of gateway ${source.layer}.`);
       }
-    };
-    collectCycleCandidatesFromStart(start);
-
-    const path = new Set<string>();
-    const visit = (file: string) => {
-      path.add(file);
-      for (const [target, line] of graph.get(file) ?? []) {
-        if (target === start) {
-          const cycle = [...path, start].map((member) => member.slice(sourceRoot.length + 1)).join(" -> ");
-          report("frontend-import-cycle", file, line, `Import cycle: ${cycle}.`);
-        } else if (canReachStart.has(target) && !path.has(target)) {
-          visit(target);
-        }
+      if (!resolved) continue;
+      const target = gatewayLocation((targetFile ?? resolved).slice(gatewaySource.length + 1));
+      if (
+        !target ||
+        !allowed?.includes(target.layer) ||
+        (source.layer === "adapters" && target.layer === "adapters" && source.module !== target.module)
+      ) {
+        report("gateway-module-matrix", file, line, `Invalid gateway layer dependency: "${moduleSpecifier}".`);
       }
-      path.delete(file);
-    };
-    visit(start);
+    }
   }
 }
 
@@ -1097,16 +805,34 @@ function checkWorkspaceSourceDependencies(
   sources: readonly IndexedFile[],
   sourceRoot: string,
   workspace: WorkspaceNode,
-  aliases: readonly PathAlias[],
   report: Report,
 ) {
   const prodDeps = new Set(workspace.productionDependencies);
+  const contracts = workspace.directory.startsWith("packages/contracts-");
   for (const source of sources) {
-    for (const { declaration, moduleSpecifier } of source.dependencies) {
-      const line = lineOf(source.sourceFile, declaration);
-      if (isRelative(moduleSpecifier)) {
-        const target = posix.join(posix.dirname(source.file), moduleSpecifier);
-        if (!isAtOrBelow(target, sourceRoot)) {
+    if (contracts && source.file.endsWith(".type-contract.ts")) {
+      report("contracts-purity", source.file, 1, "Keep type-contract files in __tests__/ or use a .test.ts suffix.");
+    }
+    for (const { declaration, moduleSpecifier, resolved, line } of source.dependencies) {
+      const pkg = modulePackageName(moduleSpecifier);
+      if (
+        source.file === "packages/contracts-directory/src/admin-router.generated.ts" &&
+        pkg === "@trpc/server" &&
+        !hasValueDependency(declaration)
+      )
+        continue;
+      if (contracts && (pkg === workspace.name || forbiddenContractPackage(pkg))) {
+        report(
+          "contracts-purity",
+          source.file,
+          line,
+          pkg === workspace.name
+            ? `Use a relative import instead of the package's own export "${moduleSpecifier}".`
+            : `Keep "${moduleSpecifier}" out of shared contracts.`,
+        );
+      }
+      if (resolved && isRelative(moduleSpecifier)) {
+        if (!isAtOrBelow(resolved, sourceRoot)) {
           report(
             "workspace-relative-import",
             source.file,
@@ -1116,26 +842,18 @@ function checkWorkspaceSourceDependencies(
         }
         continue;
       }
-      const aliasTarget = resolveAliasTarget(workspace, moduleSpecifier, aliases);
-      if (aliasTarget !== undefined) {
-        if (!isAtOrBelow(aliasTarget, workspace.directory)) {
+      if (resolved !== undefined) {
+        if (!isAtOrBelow(resolved, workspace.directory)) {
           report(
             "workspace-relative-import",
             source.file,
             line,
-            `Path alias "${moduleSpecifier}" resolves to "${aliasTarget}" outside workspace "${workspace.directory}".`,
+            `Path alias "${moduleSpecifier}" resolves to "${resolved}" outside workspace "${workspace.directory}".`,
           );
         }
         continue;
       }
       if (isTestHelper(source.file) || isBuiltin(moduleSpecifier) || moduleSpecifier === "bun") continue;
-      const pkg = modulePackageName(moduleSpecifier);
-      if (
-        source.file === "packages/contracts-directory/src/admin-router.generated.ts" &&
-        pkg === "@trpc/server" &&
-        !hasValueDependency(declaration)
-      )
-        continue;
       if (pkg !== workspace.name && !prodDeps.has(pkg)) {
         report(
           "undeclared-production-dependency",
@@ -1148,14 +866,14 @@ function checkWorkspaceSourceDependencies(
   }
 }
 
-function resolveBackendDependencies(source: IndexedFile, resolveModules: BackendModuleResolver) {
-  return source.dependencies.flatMap((dependency) => {
-    const targets = resolveModules(source.file, dependency.moduleSpecifier);
-    return (targets.length === 0 ? [undefined] : targets).map((resolved) => ({ ...dependency, resolved }));
-  });
-}
-
-function checkModularBackend(sources: readonly IndexedFile[], resolveModules: BackendModuleResolver, report: Report) {
+function checkModularBackend(sources: readonly IndexedFile[], report: Report) {
+  checkWorkspaceCycles(
+    sources,
+    backendSource,
+    "backend",
+    (path) => stripExt(path).split("/").slice(0, 2).join("/"),
+    report,
+  );
   const dbPath = `${backendSource}/platform/db`;
   const httpPath = `${backendSource}/platform/http`;
   const sourceFiles = new Set(sources.map(({ file }) => file));
@@ -1170,9 +888,10 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
     const allowedOwners = backendDependencies.get(owner);
     if (!allowedOwners) {
       report("backend-module-matrix", file, 1, "Unknown top-level backend owner.");
-      continue;
     }
 
+    const core = isBackendCore(file);
+    if (core) checkGlobalReferences(sourceFile, "backend-core-purity", report);
     const businessModule = owner !== "entry" && owner !== "surfaces" && owner !== "platform";
     const surface = owner === "surfaces";
     const bootstrap = file === `${backendSource}/surfaces/${role}/bootstrap.ts`;
@@ -1195,17 +914,22 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
       report("surface-adapter-purity", file, 1, "Keep business logic and storage in their owning backend modules.");
     }
 
-    for (const { declaration, moduleSpecifier, resolved } of resolveBackendDependencies(source, resolveModules)) {
-      const line = lineOf(sourceFile, declaration);
+    for (const { moduleSpecifier, resolved, targetFile, line } of source.dependencies) {
       const target = resolved === undefined ? "" : normalizeModuleTarget(resolved);
       const npmPackage = modulePackageName(moduleSpecifier);
 
+      if (
+        (core && forbiddenBackendCoreDependency(npmPackage, target)) ||
+        (owner === "protocols" && (databasePackages.has(npmPackage) || isAtOrBelow(target, dbPath)))
+      ) {
+        report("backend-core-purity", file, line, `Keep "${moduleSpecifier}" out of backend core and protocol logic.`);
+      }
       if (businessModule && (backendHttpPackages.has(npmPackage) || isAtOrBelow(target, httpPath))) {
         report("backend-http-boundary", file, line, `Use a framework-neutral interface: "${moduleSpecifier}".`);
       }
       if (
         surface &&
-        (surfaceStoragePackages.has(npmPackage) ||
+        (databasePackages.has(npmPackage) ||
           isAtOrBelow(target, `${dbPath}/schema`) ||
           isAtOrBelow(target, `${dbPath}/relations`) ||
           target === `${dbPath}/sql` ||
@@ -1214,20 +938,28 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
       ) {
         report("surface-adapter-purity", file, line, `Use the owning module's operation: "${moduleSpecifier}".`);
       }
-      if (!isAtOrBelow(target, backendSource)) continue;
+      if (!resolved || !isAtOrBelow(target, backendSource)) continue;
 
       const [targetOwner = "", targetRole] = target.slice(backendSource.length + 1).split("/");
+      const targetPath = targetFile ?? resolved;
+      const internal = targetPath.lastIndexOf("/internal/");
+      if (internal >= 0 && !isAtOrBelow(file, targetPath.slice(0, internal))) {
+        report(
+          "backend-submodule-privacy",
+          file,
+          line,
+          `Keep "${moduleSpecifier}" private to "${targetPath.slice(0, internal)}".`,
+        );
+      }
+      if (!allowedOwners) continue;
       const sameOwner = owner === targetOwner && (owner !== "surfaces" || role === targetRole);
-      const targetFile = resolved === undefined ? undefined : resolveSourceFile(resolved, sourceFiles);
-      if (!sameOwner && resolved !== undefined) {
-        if (!targetFile || targetFile.split("/").includes("internal") || !namedInterfaceFiles.has(targetFile)) {
-          report(
-            "named-interface-privacy",
-            file,
-            line,
-            `Use a Named Interface for "${moduleSpecifier}" (resolved to "${targetFile ?? resolved}").`,
-          );
-        }
+      if (!sameOwner && (!targetFile || internal >= 0 || !namedInterfaceFiles.has(targetFile))) {
+        report(
+          "named-interface-privacy",
+          file,
+          line,
+          `Use a Named Interface for "${moduleSpecifier}" (resolved to "${targetPath}").`,
+        );
       }
       const allowed =
         owner === "entry"
@@ -1240,20 +972,6 @@ function checkModularBackend(sources: readonly IndexedFile[], resolveModules: Ba
       }
     }
   }
-}
-
-function resolveSourceFile(target: string, sourceFiles: ReadonlySet<string>) {
-  if (sourceFiles.has(target)) return target;
-  const stem = stripExt(target);
-  if (stem !== target) {
-    const extension = target.slice(stem.length);
-    const replacements = sourceExtensionSubstitutions[extension] ?? [];
-    return replacements.map((suffix) => stem + suffix).find((file) => sourceFiles.has(file));
-  }
-  const directory = target.replace(/\/+$/u, "");
-  return [target, `${directory}/index`]
-    .flatMap((path) => sourceExtensions.map((extension) => path + extension))
-    .find((file) => sourceFiles.has(file));
 }
 
 function checkBackendSourceSyntax(file: string, sourceFile: ts.SourceFile, report: Report) {
@@ -1337,11 +1055,7 @@ function checkBackendSourceSyntax(file: string, sourceFile: ts.SourceFile, repor
   visit(sourceFile);
 }
 
-function checkBackendModuleBoundaries(
-  sources: readonly IndexedFile[],
-  resolveModules: BackendModuleResolver,
-  report: Report,
-) {
+function checkBackendModuleBoundaries(sources: readonly IndexedFile[], report: Report) {
   for (const source of sources) {
     const { file, sourceFile } = source;
     const auth = isAtOrBelow(file, authSource) || file === authEntry;
@@ -1360,10 +1074,9 @@ function checkBackendModuleBoundaries(
       isAtOrBelow(file, `${backendSource}/platform/db/relations`) ||
       file === `${backendSource}/platform/db/schema-export-contract.typecheck.ts`;
     const roleAssignmentBindings = new Set<string>();
-    for (const { declaration, moduleSpecifier, resolved } of resolveBackendDependencies(source, resolveModules)) {
+    for (const { declaration, moduleSpecifier, resolved, line } of source.dependencies) {
       if (!resolved) continue;
       const target = normalizeModuleTarget(resolved);
-      const line = lineOf(sourceFile, declaration);
       if ((oidc && isAtOrBelow(target, customSsoSource)) || (customSso && isAtOrBelow(target, oidcSource))) {
         report(
           "protocol-dependency-boundary",
@@ -1643,34 +1356,9 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
   }
 }
 
-function hasValueDependency(declaration: DependencyDecl) {
-  if (ts.isImportTypeNode(declaration)) return false;
-  if (ts.isImportEqualsDeclaration(declaration)) return !declaration.isTypeOnly;
-  if (ts.isExportDeclaration(declaration)) {
-    if (declaration.isTypeOnly) return false;
-    if (!declaration.exportClause || !ts.isNamedExports(declaration.exportClause)) return true;
-    const { elements } = declaration.exportClause;
-    return elements.length === 0 || elements.some((el) => !el.isTypeOnly);
-  }
-  if (!ts.isImportDeclaration(declaration)) return true;
-  const clause = declaration.importClause;
-  if (!clause) return true;
-  if (clause.isTypeOnly) return false;
-  if (clause.name || (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings))) return true;
-  const elements = clause.namedBindings?.elements;
-  return elements !== undefined && (elements.length === 0 || elements.some((el) => !el.isTypeOnly));
-}
-
 const dependencyLine = (manifestText: string, name: string) =>
   manifestText.split("\n").findIndex((line) => line.includes(`"${name}"`)) + 1 || 1;
 const depOp = (decl: DependencyDecl) => (ts.isExportDeclaration(decl) ? "re-export" : "import");
-const isRelative = (spec: string) => /^\.{1,2}(?:\/|$)/u.test(spec);
-const modulePackageName = (spec: string) => spec.split("/", spec.startsWith("@") ? 2 : 1).join("/");
-const stripExt = (path: string) => path.replace(/\.[cm]?[jt]sx?$/u, "");
-const normalizeModuleTarget = (path: string) => stripExt(path.replace(/\/+$/u, "")).replace(/\/index$/u, "");
-const isAtOrBelow = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
-const lineOf = (sf: ts.SourceFile, node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const compareViolations = (a: ArchitectureViolation, b: ArchitectureViolation) =>
   compareText(a.ruleId, b.ruleId) ||
   compareText(a.file, b.file) ||

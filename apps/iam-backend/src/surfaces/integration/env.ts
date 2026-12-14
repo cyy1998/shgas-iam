@@ -10,7 +10,7 @@ import {
 } from "@backend/platform/runtime/env-schema";
 import { z } from "zod";
 import { INTERNAL_QUERY_POOL_MAX, INTERNAL_STATEMENT_TIMEOUT_MS } from "./database-pool-limits";
-import { INTERNAL_HANDLER_TIMEOUT_MS } from "./routes/internal/_handler-budget";
+import { INTERNAL_HANDLER_TIMEOUT_MS } from "./routes/handler-budget";
 
 const productionSmsRule = "Required for production welcome SMS";
 

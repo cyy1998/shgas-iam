@@ -51,15 +51,18 @@ import { type Env, parseIntegrationApiEnv } from "./env";
 import { createInternalAuthenticationHandler } from "./middlewares/internal-client-authentication";
 import { createPublicDelegationHandlers } from "./routes/delegations/delegation.handlers";
 import { createPublicDelegationRoute } from "./routes/delegations/delegation.index";
-import { describeDirectoryReadError, redactDirectoryLogPath } from "./routes/internal/_directory-read-diagnostic";
-import { getActiveQueryBudgetGuard } from "./routes/internal/_handler-budget";
-import { createInternalAuthzRoute } from "./routes/internal/authz";
-import { createDelegationHandlers } from "./routes/internal/delegation/delegation.handlers";
-import { createDelegationRoute } from "./routes/internal/delegation/delegation.index";
-import { createOrganizationHandlers } from "./routes/internal/organization/organization.handlers";
-import { createOrganizationRoute } from "./routes/internal/organization/organization.index";
-import { createUserHandlers } from "./routes/internal/user/user.handlers";
-import { createUserRoute } from "./routes/internal/user/user.index";
+import { getActiveQueryBudgetGuard } from "./routes/handler-budget";
+import {
+  createDelegationHandlers,
+  createDelegationRoute,
+  createInternalAuthzRoute,
+  createOrganizationHandlers,
+  createOrganizationRoute,
+  createUserHandlers,
+  createUserRoute,
+  describeDirectoryReadError,
+  redactDirectoryLogPath,
+} from "./routes/internal-api";
 import { createProbeRoutes } from "./routes/probes";
 
 export function createDatabaseResource(
