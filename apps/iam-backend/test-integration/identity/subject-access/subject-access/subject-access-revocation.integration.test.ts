@@ -6,7 +6,7 @@ import { auditLogs } from "@backend/platform/db/schema/public";
 import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 
 const pg = useDrizzlePostgresTestHarness();
-test("captured targets retain their original owner, exclude the actor and revoke a duplicate exactly once", async () => {
+test("revokes only the specified root and audits the idempotent retry", async () => {
   const { db } = pg();
   const user = await seedUser(db);
   const { kernel, operations } = createSubjectAccessSessionStack({
@@ -20,27 +20,24 @@ test("captured targets retain their original owner, exclude the actor and revoke
         ...(await op.acquireForLogin(user.subjectIdentifier)),
         amr: ["pwd"],
       });
-      const id = root.observation.userSession.userSessionId;
-      return {
-        kind: "userSession" as const,
-        id,
-        instance: id,
-        subjectIdentifier: user.subjectIdentifier,
-        userSessionId: id,
-      };
+      return root.observation.userSession.userSessionId;
     });
   const [actor, target, later] = await Promise.all([issue(), issue(), issue()]);
   const commands = createAdminSessionCommands({ uow: createSourceUnitOfWork(db, { warn() {} }) });
-  const context = { actorType: "admin" as const, actorUserId: user.id, principalSessionId: actor.id };
-  const targets = [actor, target, target, { ...later, instance: target.id }];
-  const result = await commands.revokeSessions({ target: { type: "captured", targets } }, context, context);
-  expect(result.result.batch?.results.map((r) => r.status)).toEqual(["excluded", "terminated", "replaced"]);
-  expect(result.result.sessions).toMatchObject({ excluded: 1, userSessionsTerminated: 1 });
-  expect(await db.$count(auditLogs)).toBe(1);
+  const context = { actorType: "admin" as const, actorUserId: user.id, principalSessionId: actor };
+  const revoke = () =>
+    commands.revokeSessions({ target: { type: "session", principalSessionId: target } }, context, context);
+  expect((await revoke()).result.sessions).toEqual({
+    excluded: 0,
+    userSessionsTerminated: 1,
+    clientSessionsTerminated: 0,
+  });
+  expect((await revoke()).changed).toBe(false);
+  expect(await db.$count(auditLogs)).toBe(2);
   await operations.run(async (op) => {
     const sessions = kernel.forOperation(op);
     for (const session of [actor, later])
-      expect((await sessions.resolveUserSessionById(session.id)).status).toBe("resolved");
-    expect((await sessions.resolveUserSessionById(target.id)).status).toBe("terminated");
+      expect((await sessions.resolveUserSessionById(session)).status).toBe("resolved");
+    expect((await sessions.resolveUserSessionById(target)).status).toBe("terminated");
   });
 });

@@ -8,7 +8,7 @@ Custom SSO 与 OIDC 共享协议中性的 Subject Facts 与裁剪能力，消费
 
 ## 已发布 Facts 与在线解耦
 
-- **消费已发布事实**。投影以已发布 User Document 为依据，角色与资料撤权随文档异步发布，重建长期失败时旧合法事实仍可能交付。账号访问按独立的 [Subject Access](0029-check-subject-access-once-per-business-operation.md) 许可判断，缓存时效见 [ADR-0063](0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。只请求主体标识符时无需读取 Facts。选取可选声明时，若 Facts 缺失或为删除墓碑，服务拒绝交付。
+- **消费已发布事实**。投影以已发布 User Document 为依据，角色与资料撤权随文档异步发布，重建长期失败时旧合法事实仍可能交付。账号访问按独立的 [Subject Access](0029-check-subject-access-once-per-business-operation.md) 许可判断。Subject Facts 的缓存时效见 [ADR-0063](0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。只请求主体标识符时无需读取 Facts。选取可选声明时，若 Facts 缺失或为删除墓碑，服务拒绝交付。
 
 ## 单一 Catalog 与披露边界
 

@@ -30,7 +30,6 @@ const pkceChallenge = computePkceS256Challenge(pkceVerifier);
 
 function expectExchangeNotAttempted(response: Response) {
   expect(response.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
-  expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
   expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
 }
 
@@ -96,7 +95,6 @@ test.each([
     } else {
       const consumed = verifiers.length < 2;
       expect(exchanged.headers.get("X-IAM-Code-Consumption")).toBe(consumed ? "consumed" : "not_attempted");
-      expect(exchanged.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
       expect(Boolean(await f.codes.inspectCode("app", code))).toBe(!consumed);
       expect((await f.scope.inspect(await f.target(code))).record?.state).toBe("active");
       expect(await f.codes.tokenInventory()).toEqual([]);
@@ -952,7 +950,6 @@ test("limiter Redis failure during successful delivery compensates the prepared 
     expect(failed.status).toBe(503);
     expect(failed.headers.get("Retry-After")).toBe("3");
     expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(failed.headers.get("X-IAM-Token-Compensation")).toBe("removed");
     expect(await f.codes.inspectCode("app", code)).toBeNull();
     expect(await f.codes.tokenInventory()).toEqual([]);
@@ -974,7 +971,6 @@ test.each(["access_token", "issued_token_digest"])(
       const response = await f.exchange(code);
       expect(response.status).toBe(status);
       expect(response.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
       expect(response.headers.get("X-IAM-Token-Compensation")).toBe(
         fault === "access_token" ? "not_attempted" : "removed",
       );
@@ -1036,7 +1032,7 @@ test.each([
   { fault: "redirect-format", status: 400, consumption: "not_attempted" },
   { fault: "redirect-mismatch", status: 400, consumption: "consumed" },
   { fault: "corrupt", status: 503, consumption: "corrupt" },
-  { fault: "instance", status: 400, consumption: "consumed" },
+  { fault: "session-id", status: 400, consumption: "consumed" },
   { fault: "payload-expiry", status: 400, consumption: "consumed" },
   { fault: "permission", status: 401, consumption: "consumed" },
   { fault: "projection", status: 500, consumption: "consumed" },
@@ -1050,7 +1046,7 @@ test.each([
     const original = await f.codes.inspectCode("app", code);
     if (fault === "maintenance") f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
     if (fault === "corrupt") await f.codes.corruptCode("app", code);
-    if (fault === "instance") await f.codes.replaceCode("app", code, { userSessionInstance: randomUUID() });
+    if (fault === "session-id") await f.codes.replaceCode("app", code, { userSessionId: randomUUID() });
     if (fault === "payload-expiry") await f.codes.replaceCode("app", code, { expiresAt: Date.now() - 1 });
     if (fault === "permission") await f.scope.setPermission(f.subjectIdentifier, "disabled");
     if (fault === "projection")
@@ -1067,7 +1063,6 @@ test.each([
       redirect,
     );
     expect(response.status).toBe(status);
-    expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(response.headers.get("X-IAM-Code-Consumption")).toBe(consumption);
     expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
     if (fault === "permission") {
@@ -1145,7 +1140,6 @@ test("Custom SSO Code replay revokes only its Token and preserves the shared Cli
       expect(replay.status).toBe(400);
       expect(replay.headers.get("X-IAM-Code-Consumption")).toBe("missing");
       expect(replay.headers.get("X-IAM-Token-Compensation")).toBe(status);
-      expect(replay.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
       expect((await f.use(firstToken.sid)).status).toBe(401);
       expect((await f.use(siblingToken.sid)).status).toBe(200);
     }
@@ -1225,7 +1219,6 @@ test("terminating the original root revokes the child and prevents exchange", as
     const failed = await f.exchange(next);
     expect(failed.status).toBe(401);
     expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(await f.codes.inspectCode("app", next)).toBeNull();
     expect(before.record?.state).toBe("active");
     expect((await f.scope.inspect(target)).record?.state).toBe("terminated");

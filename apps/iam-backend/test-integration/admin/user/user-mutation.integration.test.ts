@@ -97,9 +97,7 @@ function createCommand({
   const repositories = createAdminApiRepositories(getPg().db);
   const warn = mock(() => undefined);
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["user-job"] }));
-  const revokeUserSessions = mock(async () => {
-    return { userSessionsTerminated: 0, clientSessionsTerminated: 0, excluded: 1, failed: 0, unknown: 0 };
-  });
+  const revokeUserSessions = mock(async () => {});
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
   const random = { uuid: randomUUID, password: mock(async () => "Random123!") };
   const source = createTestSourceCommandDependencies({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
@@ -1446,7 +1444,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     const { service, revokeUserSessions, warn } = createCommand();
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await service.resetPasswordByUsername("user");
-      expect(result).toEqual({ changed: true, result: "Random123!", sessions: null });
+      expect(result).toEqual({ changed: true, result: "Random123!" });
     }
     const after = await facts();
     expect(after.users[0]!.password).toBe("hash:Random123!");

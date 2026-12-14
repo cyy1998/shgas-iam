@@ -50,7 +50,7 @@ it("sends a recovery SMS, retains the code after validation and resets with the 
     }),
     http.post(resetPath, async ({ request }) => {
       writes.push(await request.json());
-      return ok({ passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" });
+      return ok({ passwordReset: true });
     }),
   );
   const submit = await enterNewPassword();
@@ -74,7 +74,7 @@ function setPasswords(password: string) {
   fill(screen.getByPlaceholderText("请再次输入新密码"), password);
 }
 
-it.each([true, { passwordReset: true, sessionRevocation: "complete" }])(
+it.each([true, { passwordReset: false }])(
   "asks the user to confirm the result after a malformed success response",
   async (body) => {
     let submissions = 0;
@@ -164,9 +164,7 @@ it("verifies each recovery operation inline and reports revocation and audit aft
     http.post(resetPath, async ({ request }) => {
       const proof = proofHeader(request);
       submissions.push({ body: await request.json(), proof });
-      return proof === "test-proof"
-        ? ok({ passwordReset: true, sessionRevocation: "incomplete", revocationAudit: "failed_after_effect" })
-        : requireImageCaptcha();
+      return proof === "test-proof" ? ok({ passwordReset: true }) : requireImageCaptcha();
     }),
   );
   renderSsoApp("/portal/reset-password?client=iam-admin");
@@ -181,8 +179,8 @@ it("verifies each recovery operation inline and reports revocation and audit aft
   fireEvent.click(screen.getByRole("button", { name: /确\s*定/ }));
   await verifyInlineCaptcha();
   const done = within(await screen.findByRole("dialog", { name: "密码重置完成" }));
-  expect(done.getByText(/部分会话尚未确认下线.*核对活跃会话/)).toBeVisible();
-  expect(done.getByText(/会话撤销审计尚未确认/)).toBeVisible();
+  expect(done.getByText(/密码已重置，已有 IAM 会话已失效/)).toBeVisible();
+  expect(done.queryByRole("alert")).not.toBeInTheDocument();
   expect(capAttempts.filter(({ action }) => action === "passwordReset")).toEqual([
     { method: "POST", action: "passwordReset" },
   ]);

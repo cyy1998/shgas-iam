@@ -3,7 +3,6 @@ import { z } from "zod";
 import * as pg from "../postgres";
 import {
   type ClientSession,
-  captureIdentity,
   clientRecord,
   type RevocationResult,
   SessionObservationRequiredError,
@@ -69,13 +68,12 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       owners.set(result, operation);
       return result;
     }
-    async function revoke(target: RevocationResult["target"]): Promise<RevocationResult> {
-      const result = await read(() => pg.revokeUserSession(db, target.id)).catch((error: unknown) => {
+    async function revoke(userSessionId: string): Promise<RevocationResult> {
+      const result = await read(() => pg.revokeUserSession(db, userSessionId)).catch((error: unknown) => {
         if (error instanceof SessionStorageError) return null;
         throw error;
       });
       return {
-        target,
         status: !result ? "unknown" : result.userSessionsTerminated ? "terminated" : "already_terminated",
       };
     }
@@ -108,7 +106,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         return {
           subjectIdentifier,
           clientCode: row.clientCode,
-          revoke: () => revoke({ kind: "userSession", id, instance: id, userSessionId: id, subjectIdentifier }),
+          revoke: () => revoke(id),
         };
       },
       resolveUserSession: (bearer: string) => resolveUser(() => pg.resolveUserSessionByBearer(db, bearer)),
@@ -177,7 +175,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       async revokeObservedUserSession(observation: UserSessionObservation): Promise<RevocationResult> {
         requireObservation(observation);
         if ("clientSession" in observation) throw new SessionObservationRequiredError();
-        return revoke(captureIdentity(observation.userSession));
+        return revoke(observation.userSession.userSessionId);
       },
     };
   }

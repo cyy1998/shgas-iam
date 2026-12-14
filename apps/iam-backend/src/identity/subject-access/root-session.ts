@@ -129,7 +129,7 @@ export function createIamRootSessionService({
             return true;
           }
           const result = await root.revoke();
-          if (result.status === "failed" || result.status === "unknown") throw new SubjectAccessUnavailableError();
+          if (result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },
       };

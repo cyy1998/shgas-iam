@@ -299,7 +299,6 @@ test("OIDC new authorization uses the last valid publication and preserves earli
     const target = {
       kind: "clientSession" as const,
       id: original.clientSessionId,
-      instance: original.clientSessionInstance,
       userSessionId: original.userSessionId,
       subjectIdentifier: f.subjectIdentifier,
       clientId: f.clientId,
@@ -360,7 +359,6 @@ test("OIDC new authorization uses the last valid publication and preserves earli
     const record = await f.oidcState.readCode(f.clientId, newCode);
     expect(record).toMatchObject({
       clientSessionId: original.clientSessionId,
-      clientSessionInstance: original.clientSessionInstance,
     });
     expect(record).not.toHaveProperty("admissionFilter");
     expect(record).not.toHaveProperty("admissionEnabled");

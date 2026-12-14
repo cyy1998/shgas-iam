@@ -108,9 +108,9 @@ Basic 客户端认证缺失或凭据无效时返回 `401`（`SSO.INVALID_CLIENT`
 
 IAM 在消费前检查凭据、应用状态、参数格式与原会话归属。消费后核对 `redirect_uri` 与原落地地址完全一致，并确认原回调仍在当前登记列表内。Code 已消费或消费结果未知时，弃用旧 Code 并重新授权。
 
-识别到 Code 重放时，IAM 尝试撤销该 Code 签发的 Token 及其 Refresh Token 族。保存或交付 Token 失败时，IAM 尝试清理此次签发的凭据，仅在补偿结果未知时尝试撤销原 `ClientSession`。
+识别到 Code 重放时，IAM 撤销该 Code 签发的 Token 和关联刷新令牌族。消费 Code 后签发失败，IAM 回滚本次签发，保留原应用会话。请重新授权。
 
-可选响应头 `X-IAM-Code-Consumption` 表示消费结果。`X-IAM-Token-Compensation` 表示 Token 补偿或重放撤销的结果。`X-IAM-Client-Session-Revocation` 表示原应用会话的撤销结果。
+可选响应头 `X-IAM-Code-Consumption` 表示消费结果。`X-IAM-Token-Compensation` 表示 Token 补偿或重放撤销的结果。
 
 ## 在线刷新
 
@@ -125,9 +125,9 @@ refresh_token={urlencoded_refresh_token}
 ```
 
 - 成功响应的 `data` 包含新的 `sid`、`ttl`、`refreshToken` 和 `refreshTtl`。用这组凭据替换旧值。UserInfo、`authz` 和退出入口只接受相应的会话凭据。
-- 默认 5 秒内可重试同一 Refresh Token 并取回原响应，前提是后继令牌尚未使用。宽限结束后检测到重放时，IAM 返回 `401` 并尝试撤销令牌族、当前 `sid` 及最近记录的 64 个仍有效的历史 `sid`。遇到明确失效时重新授权。
+- 默认 5 秒内可重试同一 Refresh Token 并取回原响应，前提是后继令牌尚未使用。宽限结束后检测到重放时，IAM 返回 `401` 并撤销令牌族，该族签发的全部 `sid` 随之失效。遇到明确失效时重新授权。
 - 刷新与 Code 兑换共享 Client Code 和来源 IP 的认证失败限流，并保持一致的认证错误语义：Basic 认证失败返回 `401` 与 `WWW-Authenticate`，认证限流返回 `429`，维护返回 `503`（均带 `Retry-After`），认证后禁用或协议不匹配返回 `400` 且不计入限流。限流及维护检查发生在令牌消费前，成功刷新同样清除共享失败记录。
-- 响应带 `Cache-Control: no-store`。刷新失败时可读取 `X-IAM-Refresh-Outcome` 判断消费结果，`X-IAM-Token-Compensation` 和 `X-IAM-Client-Session-Revocation` 分别报告补偿及应用会话撤销状态。
+- 响应带 `Cache-Control: no-store`。刷新失败时可读取 `X-IAM-Refresh-Outcome` 判断消费结果，`X-IAM-Token-Compensation` 报告补偿或重放撤销结果。
 
 ## APISIX 网关回调
 

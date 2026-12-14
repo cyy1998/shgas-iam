@@ -46,7 +46,7 @@ export function createUserSessionAuthenticationAdapter(
         // The claim stays consumed. A root whose bearer was never sent can be revoked exactly.
         try {
           const result = await sessions.revokeObservedUserSession(observation);
-          if (result.status === "failed" || result.status === "unknown") {
+          if (result.status === "unknown") {
             throw new Error("Undelivered WeChat QR session revocation was not confirmed");
           }
         } catch (cleanupError) {

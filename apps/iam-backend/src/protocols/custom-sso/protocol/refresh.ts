@@ -3,11 +3,7 @@ import {
   type OnlineRefreshSessionPort,
   resolveOnlineRefreshLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
-import type {
-  ClientSessionObservation,
-  ClientSessionTarget,
-  RevocationResult,
-} from "@backend/identity/session-kernel/core";
+import type { ClientSessionObservation, ClientSessionTarget } from "@backend/identity/session-kernel/core";
 import { SessionStorageError } from "@backend/identity/session-kernel/core";
 import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError, CustomError } from "@backend/platform/runtime/errors";
@@ -36,8 +32,7 @@ export type CustomSsoRefreshEffect =
   | {
       kind: "replay_family_revoked";
       status: Awaited<ReturnType<RefreshTokenState["revokeOnReplay"]>>["kind"] | "unknown";
-    }
-  | { kind: "client_session_revoked"; revocation: RevocationResult };
+    };
 
 export function classifyCustomSsoFailure(failure: unknown): string {
   if (

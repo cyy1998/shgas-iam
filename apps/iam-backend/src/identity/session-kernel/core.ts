@@ -4,10 +4,8 @@ export type {
   SessionKernelOptions,
 } from "./kernel/factory";
 export type {
-  CapturedSession,
   ClientSession,
   RevocationResult,
-  SessionRecord,
   SessionResolution,
   UserSession,
   UserSessionAuthentication,
@@ -15,7 +13,6 @@ export type {
 export {
   SessionObservationRequiredError,
   SessionStorageError,
-  targetSchema as CapturedSessionSchema,
 } from "./kernel/model";
 export {
   assertSessionObservation,

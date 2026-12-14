@@ -465,8 +465,6 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       kernel,
       db: getPg().db,
       clients: observer.client,
-      redis: scope.clients.observer,
-      namespace: code,
       codeTtlSeconds: 60,
       continuationTtlSeconds: 60,
       redirectUrls: createSsoRedirectUrlValidator({ logger }),

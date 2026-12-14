@@ -5,13 +5,11 @@ import { resolveOnlineRefreshLifetimes } from "../online-session";
 const observation = {
   userSession: {
     userSessionId: "u-1",
-    instance: "u-inst-1",
     subjectIdentifier: "sub-1",
     expiresAt: 100_000,
   },
   clientSession: {
     clientSessionId: "c-1",
-    instance: "c-inst-1",
     clientId: "app",
     userSessionId: "u-1",
     subjectIdentifier: "sub-1",

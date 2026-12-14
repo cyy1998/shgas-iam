@@ -6,7 +6,8 @@ import {
 
 function sessionVo(subjectId: string) {
   return {
-    principalSessionId: "ps-42",
+    principalSessionId: "00000000-0000-4000-8000-000000000042",
+    record: { kind: "userSession" },
     user: {
       id: 42,
       subjectId,

@@ -66,7 +66,6 @@ export default function ResetPasswordPage() {
   const navigate = useNavigate();
   const [state, dispatch] = useReducer(resetPasswordTransition, initialResetState);
   const account = state.step === "lookup" ? undefined : state.account;
-  const result = state.step === "complete" ? state.result : undefined;
   const loading = state.status !== "idle" && state.status !== "missing";
   const { countdown, isCounting, startCountdown, restoreCountdown } = useSmsCodeCountdown(resetSmsTarget(state));
   const [form1] = Form.useForm<Step1>();
@@ -96,10 +95,10 @@ export default function ResetPasswordPage() {
     const body = { username: state.account.username, phoneNumber: state.account.mobile, code, newPassword };
     dispatch({ type: "submit" });
     try {
-      const next = await withHumanVerification("passwordReset", (capToken, imageCaptchaProof) =>
+      await withHumanVerification("passwordReset", (capToken, imageCaptchaProof) =>
         passwordReset({ ...body, capToken }, imageCaptchaProof),
       );
-      dispatch({ type: "completed", result: next });
+      dispatch({ type: "completed" });
       form2.resetFields();
     } catch (error) {
       dispatch({ type: "settled" });
@@ -247,7 +246,7 @@ export default function ResetPasswordPage() {
 
       <Modal
         className="reset-done-modal"
-        open={result !== undefined}
+        open={state.step === "complete"}
         title="密码重置完成"
         closable={false}
         mask={{ closable: false }}
@@ -258,14 +257,7 @@ export default function ResetPasswordPage() {
           </Button>
         }
       >
-        <p>已完成密码重置，请使用新密码重新登录。</p>
-        {result?.sessionRevocation === "complete" && <p>本次选定的会话均已下线。</p>}
-        {result?.sessionRevocation === "incomplete" && (
-          <p role="alert">部分会话尚未确认下线。请重新登录后核对活跃会话，或联系管理员。</p>
-        )}
-        {result && result.revocationAudit !== "recorded" && (
-          <p role="alert">会话撤销审计尚未确认，请联系管理员核对。</p>
-        )}
+        <p>密码已重置，已有 IAM 会话已失效。请使用新密码重新登录。</p>
       </Modal>
     </div>
   );

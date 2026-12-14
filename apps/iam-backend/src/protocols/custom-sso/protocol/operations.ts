@@ -4,7 +4,7 @@ import {
   type OnlineRefreshIssuanceLifetime,
   resolveOnlineRefreshLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
-import type { ClientSessionTarget, RevocationResult, SessionKernel } from "@backend/identity/session-kernel/core";
+import type { ClientSessionTarget, SessionKernel } from "@backend/identity/session-kernel/core";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
@@ -36,11 +36,7 @@ import {
   classifyCustomSsoFailure,
   executeCustomSsoRefresh,
 } from "./refresh";
-import {
-  authenticateCustomSsoToken,
-  matchesSessionInstances,
-  resolvePermittedClientSession,
-} from "./token-authentication";
+import { authenticateCustomSsoToken, resolvePermittedClientSession } from "./token-authentication";
 
 export interface CustomSsoOperationsCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -72,9 +68,8 @@ export type CustomSsoCodeConsumption = "not_attempted" | "consumed" | "missing" 
 
 export type CustomSsoExchangeEffect =
   | { kind: "none" }
-  | { kind: "token_compensated"; status: "removed" | "missing" | "replaced" }
-  | { kind: "replay_token_revoked"; status: "removed" | "missing" | "unknown" }
-  | { kind: "client_session_revoked"; revocation: RevocationResult };
+  | { kind: "token_compensated"; status: "removed" }
+  | { kind: "replay_token_revoked"; status: "removed" | "missing" | "unknown" };
 
 export class CustomSsoExchangeFailure extends Error {
   readonly failureCode: string;
@@ -242,11 +237,7 @@ export function createCustomSsoOperationsCore(
                   target,
                 );
                 const { userSession, clientSession } = access.observation;
-                if (
-                  !matchesSessionInstances(code, access.observation) ||
-                  code.expiresAt > userSession.expiresAt ||
-                  code.expiresAt > clientSession.expiresAt
-                ) {
+                if (code.expiresAt > userSession.expiresAt || code.expiresAt > clientSession.expiresAt) {
                   throw new BadRequestError("Code 原实例已失效");
                 }
                 const subject = await project(input.clientCode, access, config.subjectClaims);
@@ -384,7 +375,7 @@ export function createCustomSsoOperationsCore(
             throw new AuthzUnauthorizedError();
           }
           const result = await token.revoke();
-          if (result.status === "failed" || result.status === "unknown") throw new SubjectAccessUnavailableError();
+          if (result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },
         async resolveUserInfo(bearer: string, clientCode: string) {

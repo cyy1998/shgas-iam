@@ -287,8 +287,6 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           codeId,
           userSessionId: userSession.userSessionId,
           clientSessionId: clientSession.clientSessionId,
-          userSessionInstance: userSession.instance,
-          clientSessionInstance: clientSession.instance,
           issuedAt: lifetime.issuedAt,
           expiresAt: lifetime.expiresAt,
         });
@@ -319,7 +317,6 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           if (accepted.prompt === "none") return loginRequired(accepted, clearGlobalSessionCookie);
           const reauthFrom = parent && {
             userSessionId: parent.userSession.userSessionId,
-            instance: parent.userSession.instance,
             authTime: parent.userSession.authTime,
           };
           const browserBinding = browser.browserBinding || randomHandle();

@@ -71,8 +71,6 @@ export const codeRecordSchema = acceptedAuthorizationSchema.safeExtend({
   codeId: OidcReturnHandleSchema,
   userSessionId: z.uuid(),
   clientSessionId: z.uuid(),
-  userSessionInstance: z.uuid(),
-  clientSessionInstance: z.uuid(),
   issuedAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().positive(),
 });
@@ -87,7 +85,6 @@ export const continuationSchema = z
     reauthFrom: z
       .object({
         userSessionId: z.uuid(),
-        instance: z.uuid(),
         authTime: z.number().int().nonnegative(),
       })
       .strict()

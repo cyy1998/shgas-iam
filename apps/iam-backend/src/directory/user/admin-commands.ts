@@ -20,21 +20,17 @@ import { type AdminUserParticipants, bindAdminUserParticipants } from "./interna
 
 type UserRecord = NonNullable<Awaited<ReturnType<UserFacts["lockUserByUsername"]>>>;
 
-export interface AdminUserCommandDeps<SessionEffect = unknown>
-  extends Pick<AdminSourceCommandDeps, "uow" | "recordUserDocumentChanges"> {
+export interface AdminUserCommandDeps extends Pick<AdminSourceCommandDeps, "uow" | "recordUserDocumentChanges"> {
   userRepository: Pick<
     UserFacts,
     "getAnyUserByUsername" | "getOpenEmploymentOrganizationIdsByUserId" | "getUserByUsernameForAdmin"
   >;
   passwordHasher: { hashPassword: (password: string) => Promise<string> };
   random: { password: () => Promise<string>; uuid: () => string };
-  revokeOtherSessions: (tx: SourceTx["db"], userId: number, exceptPrincipalSessionId: string) => Promise<SessionEffect>;
+  revokeOtherSessions: (tx: SourceTx["db"], userId: number, exceptPrincipalSessionId: string) => Promise<void>;
 }
 
-export function createAdminUserCommands<SessionEffect = never>(
-  deps: AdminUserCommandDeps<SessionEffect>,
-  bind = bindAdminUserParticipants,
-) {
+export function createAdminUserCommands(deps: AdminUserCommandDeps, bind = bindAdminUserParticipants) {
   const adminMutation = createAdminMutation(deps.uow);
 
   async function withLockedUser<Result>(
@@ -331,33 +327,26 @@ export function createAdminUserCommands<SessionEffect = never>(
       throw new UserNotFoundError("用户不存在或状态不可用");
     const newPassword = await deps.random.password();
     const newPasswordHash = await deps.passwordHasher.hashPassword(newPassword);
-    let sessions: SessionEffect | undefined;
-    const result = await withLockedUser(
-      username,
-      authorization?.kind === "scoped",
-      auditContext,
-      async (tx, user, db) => {
-        await requireResetAllowed(tx.userRepository, user);
-        const exceptPrincipalSessionId = currentPrincipalSessionException(user.id, auditContext);
-        const revokeAllSessions = exceptPrincipalSessionId === undefined;
-        const updatedUser = await tx.userRepository.setPassword(user.id, newPasswordHash, revokeAllSessions);
-        if (updatedUser === null) throw new UserNotFoundError("用户不存在或状态不可用");
-        await tx.auditService.recordAuditLog(
-          buildAdminUserAudit(
-            userMutationActions.resetPassword.auditAction,
-            user,
-            {
-              passwordReset: true,
-              changed: true,
-            },
-            auditContext,
-          ),
-        );
-        if (exceptPrincipalSessionId) sessions = await deps.revokeOtherSessions(db, user.id, exceptPrincipalSessionId);
-        return { changed: true, result: newPassword };
-      },
-    );
-    return { ...result, sessions: sessions ?? null };
+    return withLockedUser(username, authorization?.kind === "scoped", auditContext, async (tx, user, db) => {
+      await requireResetAllowed(tx.userRepository, user);
+      const exceptPrincipalSessionId = currentPrincipalSessionException(user.id, auditContext);
+      const revokeAllSessions = exceptPrincipalSessionId === undefined;
+      const updatedUser = await tx.userRepository.setPassword(user.id, newPasswordHash, revokeAllSessions);
+      if (updatedUser === null) throw new UserNotFoundError("用户不存在或状态不可用");
+      await tx.auditService.recordAuditLog(
+        buildAdminUserAudit(
+          userMutationActions.resetPassword.auditAction,
+          user,
+          {
+            passwordReset: true,
+            changed: true,
+          },
+          auditContext,
+        ),
+      );
+      if (exceptPrincipalSessionId) await deps.revokeOtherSessions(db, user.id, exceptPrincipalSessionId);
+      return { changed: true, result: newPassword };
+    });
   }
 
   return {
@@ -371,4 +360,4 @@ export function createAdminUserCommands<SessionEffect = never>(
   };
 }
 
-export type AdminUserCommands<SessionEffect> = ReturnType<typeof createAdminUserCommands<SessionEffect>>;
+export type AdminUserCommands = ReturnType<typeof createAdminUserCommands>;

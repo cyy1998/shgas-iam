@@ -36,6 +36,7 @@ function fixture(overrides: Partial<AdminSessionQueryDeps> = {}) {
 function session(principalSessionId = "current", properties: Partial<AdminSessionInventoryItem> = {}) {
   return {
     principalSessionId,
+    record: { kind: "userSession" as const },
     principal: { subjectId: subjectIdentifier },
     authTime: 100,
     expiresAt: 200,
@@ -45,11 +46,18 @@ function session(principalSessionId = "current", properties: Partial<AdminSessio
 }
 
 test("pages application sessions within the requested root and returns only public fields", async () => {
+  const record = {
+    kind: "clientSession",
+    clientSessionId: "client-session",
+    clientId: "app",
+    protocol: "oidc",
+  } as const;
   const listPrincipalSessions = mock(async () => ({
     total: 30,
     items: [
       {
         ...session("current", {
+          record,
           amr: ["pwd", "sms", "custom", "pwd"],
           origin: { ip: "203.0.113.7", userAgent: "iPhone MicroMessenger/8.0.0" },
         }),
@@ -73,12 +81,13 @@ test("pages application sessions within the requested root and returns only publ
     result: [
       {
         principalSessionId: "current",
+        record,
         user: { id: 7, subjectId: subjectIdentifier, username: "alice", name: "Alice", accountStatus: "normal" },
         authMethods: ["password", "mobile", "unknown"],
         authTime: 100,
         expiresAt: 200,
         origin: { ip: "203.0.113.7", deviceType: "mobile", operatingSystem: "ios", browser: "wechat" },
-        isCurrentSession: true,
+        isCurrentSession: false,
         isCurrentUser: true,
       },
     ],

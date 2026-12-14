@@ -52,6 +52,8 @@ function identifySessionRevocation(input: AdminOperationInput) {
   switch (readOwnProperty(target, "type")) {
     case "session":
       return readResourceIdentifier(target, ["principalSessionId"]);
+    case "clientSession":
+      return readResourceIdentifier(target, ["clientSessionId"]);
     case "user":
       return readResourceIdentifier(target, ["userId"]);
     default:

@@ -311,7 +311,6 @@ describe("Auth API environment", () => {
     ["IAM_AUTH_API_LOG_FORMAT", "text"],
     ["IAM_AUTH_API_HOSTNAME", "auth/internal"],
     ["IAM_AUTH_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
-    ["IAM_AUTH_API_OIDC_NAMESPACE", "invalid/namespace"],
   ])("rejects an invalid %s", (key, value) => {
     expect(() => parseAuthApiEnv({ ...validEnv(), [key]: value })).toThrow(key);
   });
@@ -344,7 +343,7 @@ describe("Auth API environment", () => {
     ).toThrow("IAM_AUTH_API_REDIS_URL");
   });
 
-  test("accepts production configuration with the default port and shared namespaces", () => {
+  test("accepts production configuration with the default port and WeChat QR namespace", () => {
     const env = parseAuthApiEnv({
       ...validEnv(),
       NODE_ENV: "production",
@@ -353,7 +352,6 @@ describe("Auth API environment", () => {
     expect(env.nodeEnv).toBe("production");
     expect(env.port).toBe(30000);
     expect(env.sessionKernel.namespace).toBe("iam:session");
-    expect(env.oidc).toEqual({ namespace: "iam:oidc" });
   });
 
   test.each([
@@ -515,7 +513,6 @@ test("parses transport, login policy and cache overrides from Auth API variables
     IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST: "0",
     IAM_AUTH_API_LOG_EXTRA_REDACT_PATHS: " payload.otp, , extensions.token ",
     IAM_AUTH_API_CLIENT_CACHE_TTL_SECONDS: "6",
-    IAM_AUTH_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: "3",
     IAM_AUTH_API_IMAGE_CAPTCHA_CHALLENGE_TTL_MS: "1000",
     IAM_AUTH_API_IMAGE_CAPTCHA_TICKET_TTL_MS: "2000",
     IAM_AUTH_API_IMAGE_CAPTCHA_PROOF_TTL_MS: "3000",
@@ -532,7 +529,6 @@ test("parses transport, login policy and cache overrides from Auth API variables
     oaLoginMaxSkewMs: 5000,
     wechatQrTtlSeconds: 30,
     clientCacheTtlSeconds: 6,
-    subjectAccessCacheTtlSeconds: 3,
   });
 });
 

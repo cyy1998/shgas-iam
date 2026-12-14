@@ -28,8 +28,6 @@ export async function createOidcProtocolFixture({
   const oidc = createOidcAuthorization({
     kernel,
     db,
-    redis: state.redis,
-    namespace: state.namespace,
     codeTtlSeconds: 30,
     continuationTtlSeconds: 60,
     admission: {

@@ -76,10 +76,10 @@ it.each([
   [unavailable, SessionManagementErrorKind.LoginStateUnavailable, "登录状态服务暂时不可用"],
   [unrelated, SessionManagementErrorKind.RequestFailed, "会话下线失败"],
 ])("maps revocation %s to a safe error without replay", async (code, kind, message) => {
-  const input = { target: { type: "session", principalSessionId: "ps-target" } } as const;
+  const target = { type: "session", principalSessionId: "00000000-0000-4000-8000-000000000043" } as const;
   rpc.revokeSessions.mutate.mockRejectedValue(transportError(code));
-  const request = revokeSessions(input);
+  const request = revokeSessions(target);
   await expect(request).rejects.toThrow(SessionManagementError);
   await expect(request).rejects.toMatchObject({ kind, message });
-  expect(rpc.revokeSessions.mutate).toHaveBeenCalledExactlyOnceWith(input);
+  expect(rpc.revokeSessions.mutate).toHaveBeenCalledExactlyOnceWith({ target });
 });

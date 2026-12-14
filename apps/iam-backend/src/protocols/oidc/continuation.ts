@@ -35,7 +35,7 @@ function invalid(description: string): never {
 }
 
 export function qrRootDigest({ userSession }: UserSessionObservation) {
-  return digest(JSON.stringify([userSession.userSessionId, userSession.instance]));
+  return digest(userSession.userSessionId);
 }
 
 export function createOidcAuthorizationContext(options: OidcContinuationOptions, state: OidcContinuationStore) {

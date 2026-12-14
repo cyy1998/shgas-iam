@@ -12,7 +12,6 @@ import { UserStatus } from "@iam/contracts-core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { createSessionKernel } from "../kernel/factory";
-import type { CapturedSession } from "../kernel/model";
 import { digest, verifyAccessToken } from "../postgres";
 
 export function createSessionPostgresTestScope(db: Database, ttl: { user?: number; client?: number } = {}) {
@@ -66,20 +65,8 @@ export function createSessionPostgresTestScope(db: Database, ttl: { user?: numbe
               if (fault?.action !== "revoke") return target.revoke();
               const { after } = fault;
               fault = undefined;
-              const root = await session.resolveUserSession(bearer);
-              if (root.status !== "resolved") throw new Error("missing root");
-              const id = root.value.userSession.userSessionId;
               if (after) await target.revoke();
-              return {
-                target: {
-                  id,
-                  instance: id,
-                  userSessionId: id,
-                  kind: "userSession" as const,
-                  subjectIdentifier: target.subjectIdentifier,
-                },
-                status: "unknown" as const,
-              };
+              return { status: "unknown" as const };
             },
           };
         },
@@ -117,7 +104,7 @@ export function createSessionPostgresTestScope(db: Database, ttl: { user?: numbe
         .set({ accessVersion: sql`${users.accessVersion}+1` })
         .where(eq(users.subjectIdentifier, subject));
     },
-    async inspect(target: Pick<CapturedSession, "kind" | "id">) {
+    async inspect(target: { kind: "userSession" | "clientSession"; id: string }) {
       const [row] =
         target.kind === "userSession"
           ? await db.select().from(userSessions).where(eq(userSessions.id, target.id))
@@ -126,7 +113,6 @@ export function createSessionPostgresTestScope(db: Database, ttl: { user?: numbe
       const record = row
         ? {
             ...row,
-            instance: row.id,
             kind: target.kind,
             state: row.revokedAt ? "terminated" : "active",
             createdAt: row.createdAt.getTime(),

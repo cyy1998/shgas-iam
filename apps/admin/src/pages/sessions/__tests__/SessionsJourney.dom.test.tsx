@@ -38,10 +38,8 @@ it("loads application sessions per root on demand, paginates, and clears actions
           changed: true,
           result: {
             scope: "session",
-            generation: "unified",
             currentPrincipalSessionExcluded: false,
-            sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 1, excluded: 0, failed: 0, unknown: 0 },
-            batch: { results: [], unfinished: [] },
+            sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 1, excluded: 0 },
           },
         };
       },

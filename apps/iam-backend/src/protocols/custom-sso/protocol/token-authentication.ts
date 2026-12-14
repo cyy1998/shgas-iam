@@ -1,6 +1,5 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import {
-  type ClientSessionObservation,
   type ClientSessionTarget,
   type SessionKernel,
   SessionStorageError,
@@ -35,16 +34,6 @@ export async function resolvePermittedClientSession(
   }
   await operation.acquireForSession(resolved.value);
   return { observation: resolved.value };
-}
-
-export function matchesSessionInstances(
-  record: { userSessionInstance: string; clientSessionInstance: string },
-  observation: ClientSessionObservation,
-) {
-  return (
-    record.userSessionInstance === observation.userSession.instance &&
-    record.clientSessionInstance === observation.clientSession.instance
-  );
 }
 
 export async function authenticateCustomSsoToken({

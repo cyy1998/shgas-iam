@@ -169,7 +169,6 @@ export function useFullStackAdminHarness() {
     const overrides = {
       IAM_ADMIN_API_DATABASE_URL: wrapped?.url ?? pg.databaseUrl,
       IAM_ADMIN_API_REDIS_URL: redisHarness.url,
-      IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: `iam:test:admin-api:${randomUUID()}:`,
       IAM_ADMIN_API_ADMIN_CLIENT_CODES: "iam-admin",
       IAM_ADMIN_API_LOG_LEVEL: "silent",
     };

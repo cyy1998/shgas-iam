@@ -14,4 +14,4 @@
 
 ## 修改密码与全部下线
 
-密码写入、访问版本变化与清理在线会话可能在不同时间被观察到。判断改密是否成功时，不能仅凭浏览器是否仍显示登录状态。见[账号访问许可](../../apps/iam-backend/src/identity/subject-access/README.md)和[会话管理测试](../../apps/iam-backend/test-integration/admin/session-management)。
+验证旧密码后主动改密会保留已有会话。找回密码和管理员重置他人密码会递增账号访问版本，使所有旧会话失效。管理员重置本人密码或下线本人全部会话时，只保留当前管理端根会话。见[账号访问许可](../../apps/iam-backend/src/identity/subject-access/README.md)和[会话管理测试](../../apps/iam-backend/test-integration/admin/session-management)。

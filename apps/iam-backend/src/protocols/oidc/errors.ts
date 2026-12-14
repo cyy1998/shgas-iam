@@ -1,4 +1,3 @@
-import type { RevocationResult } from "@backend/identity/session-kernel/core";
 import type { OidcAuthorizationResponse } from "./wire";
 
 export type OidcProtocolErrorReason = "client_auth_rate_limited";
@@ -24,17 +23,16 @@ export type OidcFamilyRevocationStatus = "removed" | "revoked" | "family_revoked
 
 export type OidcExchangeEffect =
   | { kind: "none" }
-  | { kind: "token_compensated"; status: "removed" | "missing" | "replaced" }
+  | { kind: "token_compensated"; status: "removed" }
   | { kind: "replay_token_revoked"; status: TokenRevocationStatus }
   | { kind: "code_replay_family_revoked"; status: TokenRevocationStatus; familyStatus: OidcFamilyRevocationStatus }
   | { kind: "replay_family_revoked"; status: OidcFamilyRevocationStatus }
   | {
       kind: "refresh_family_compensated";
-      status: "removed" | "missing" | "replaced";
+      status: "removed";
       familyStatus: OidcFamilyRevocationStatus;
     }
-  | { kind: "refresh_delivery_retriable" }
-  | { kind: "client_session_revoked"; revocation: RevocationResult };
+  | { kind: "refresh_delivery_retriable" };
 
 /** Internal operation evidence; transport keeps the standard OAuth error body. */
 export class OidcExchangeFailure extends Error {

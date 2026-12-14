@@ -38,12 +38,10 @@ const RawEnvSchema = z.object({
   IAM_ADMIN_API_REDIS_COMMAND_TIMEOUT_MS: backendEnvFields.redisCommandTimeoutMs,
   IAM_ADMIN_API_REDIS_MAX_RETRIES_PER_REQUEST: backendEnvFields.redisMaxRetriesPerRequest,
   IAM_ADMIN_API_CLIENT_CACHE_TTL_SECONDS: backendEnvFields.clientCacheTtlSeconds,
-  IAM_ADMIN_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: backendEnvFields.subjectAccessCacheTtlSeconds,
   IAM_ADMIN_API_LOG_LEVEL: backendEnvFields.logLevel,
   IAM_ADMIN_API_LOG_FORMAT: backendEnvFields.logFormat,
   IAM_ADMIN_API_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
   IAM_ADMIN_API_ADMIN_CLIENT_CODES: listString("iam-admin"),
-  IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
 });
 
 type RawEnv = z.infer<typeof RawEnvSchema>;
@@ -53,7 +51,6 @@ export interface Env extends Record<string, unknown> {
   dbPool: DatabasePoolConfig;
   http: HttpServerConfig;
   clientCacheTtlSeconds: number;
-  subjectAccessCacheTtlSeconds: number;
   passwordHashRounds: number;
   hostname?: string;
   port: number;
@@ -66,9 +63,6 @@ export interface Env extends Record<string, unknown> {
   };
   auth: {
     adminClientCodes: string[];
-  };
-  sessionKernel: {
-    namespace: string;
   };
 }
 
@@ -96,7 +90,6 @@ function toAdminApiEnv(raw: RawEnv): Env {
       maxRetriesPerRequest: raw.IAM_ADMIN_API_REDIS_MAX_RETRIES_PER_REQUEST,
     },
     clientCacheTtlSeconds: raw.IAM_ADMIN_API_CLIENT_CACHE_TTL_SECONDS,
-    subjectAccessCacheTtlSeconds: raw.IAM_ADMIN_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS,
     log: {
       level: raw.IAM_ADMIN_API_LOG_LEVEL,
       format: raw.IAM_ADMIN_API_LOG_FORMAT,
@@ -104,9 +97,6 @@ function toAdminApiEnv(raw: RawEnv): Env {
     },
     auth: {
       adminClientCodes: raw.IAM_ADMIN_API_ADMIN_CLIENT_CODES,
-    },
-    sessionKernel: {
-      namespace: raw.IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE,
     },
   };
 }

@@ -42,7 +42,6 @@ async function setup({
         target: {
           kind: "clientSession" as const,
           id: record.clientSessionId,
-          instance: record.clientSessionInstance,
           userSessionId: record.userSessionId,
           subjectIdentifier: f.subjectIdentifier,
           clientId: f.clientId,
@@ -378,7 +377,7 @@ test.each([
     expect(response.headers.get("Pragma")).toBe("no-cache");
     const value: OidcTokenResponse = await response.json();
     const resolved = await f.resolve(value.access_token);
-    expect(resolved.observation.clientSession.instance).toBe(issued.record.clientSessionInstance);
+    expect(resolved.observation.clientSession.clientSessionId).toBe(issued.record.clientSessionId);
     expect(f.reports).toEqual([]);
   } finally {
     await f.close();

@@ -1,14 +1,7 @@
 import { toRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { clearLoginStateInTx } from "@backend/identity/login-restriction/postgres-login-restriction-store";
+import { type SessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
 import {
-  type CapturedSession,
-  type RevocationResult,
-  type SessionKernel,
-  SessionStorageError,
-} from "@backend/identity/session-kernel";
-import {
-  resolveClientSessionForUse,
-  resolveUserSessionById,
   revokeClientSession,
   revokeUserSession,
   revokeUserSessionsExcept,
@@ -30,12 +23,7 @@ import type {
   AdminSessionRevokeInput,
   AdminSessionRevokeResult,
 } from "./admin-schema";
-import {
-  buildAdminLoginRestrictionReleaseAudit,
-  buildAdminSessionBatchRevokeAudit,
-  buildAdminSessionRevokeAudit,
-  buildAdminSessionRevokeUserAudit,
-} from "./internal/audit";
+import { buildAdminLoginRestrictionReleaseAudit, buildAdminSessionRevokeAudit } from "./internal/audit";
 import {
   AdminLoginStateAuditFailedError,
   AdminLoginStateUnavailableError,
@@ -60,48 +48,17 @@ export function createAdminRootResolver(kernel: SessionKernel<SubjectAccessOpera
   };
 }
 
-type Summary = { userSessionsTerminated: number; clientSessionsTerminated: number; results: RevocationResult[] };
-function emptySummary(): Summary {
-  return { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [] };
-}
-
-async function revokeCaptured(db: SqlSession, targets: CapturedSession[], current: string) {
-  const summary = emptySummary();
-  const seen = new Set<string>();
-  async function revoke(target: CapturedSession): Promise<RevocationResult["status"]> {
-    if (target.id !== target.instance) return "replaced";
-    if (target.kind === "userSession") {
-      if (target.id === current) return "excluded";
-      const root = await resolveUserSessionById(db, target.id);
-      if (root.status === "terminated") return "already_terminated";
-      if (root.status === "expired") return "expired";
-      if (root.status !== "resolved") return "missing";
-      if (target.userSessionId !== target.id || root.value.subjectIdentifier !== target.subjectIdentifier)
-        return "replaced";
-      const counts = await revokeUserSession(db, target.id, "admin_revoke");
-      summary.userSessionsTerminated += counts.userSessionsTerminated;
-      summary.clientSessionsTerminated += counts.clientSessionsTerminated;
-      return counts.userSessionsTerminated ? "terminated" : "already_terminated";
-    }
-    if (!target.clientId) return "replaced";
-    const related = await resolveClientSessionForUse(db, {
-      clientSessionId: target.id,
-      userSessionId: target.userSessionId,
-      clientCode: target.clientId,
-    });
-    if (!related) return "missing";
-    if (related.userSession.subjectIdentifier !== target.subjectIdentifier) return "replaced";
-    const counts = await revokeClientSession(db, target.id);
-    summary.clientSessionsTerminated += counts.clientSessionsTerminated;
-    return counts.clientSessionsTerminated ? "terminated" : "already_terminated";
+async function revokeTarget(db: SqlSession, target: AdminSessionRevokeInput["target"], exceptSessionId?: string) {
+  switch (target.type) {
+    case "session":
+      return revokeUserSession(db, target.principalSessionId, "admin_revoke");
+    case "clientSession":
+      return { userSessionsTerminated: 0, ...(await revokeClientSession(db, target.clientSessionId)) };
+    case "user":
+      return revokeUserSessionsExcept(db, target.userId, exceptSessionId, "admin_revoke", {
+        revokeExcludedChildren: true,
+      });
   }
-  for (const target of targets) {
-    const key = [target.kind, target.id, target.instance].join(":");
-    if (seen.has(key)) continue;
-    seen.add(key);
-    summary.results.push({ target, status: await revoke(target) });
-  }
-  return summary;
 }
 
 export interface AdminSessionCommandDeps {
@@ -135,38 +92,23 @@ export function createAdminSessionCommands({ uow }: AdminSessionCommandDeps) {
     const current = actor.principalSessionId?.trim();
     const self = target.type === "user" && target.userId === actor.actorUserId;
     const protectedSession =
-      target.type === "session"
-        ? !current || current === target.principalSessionId
-        : !current && (target.type === "captured" || self);
+      target.type === "user"
+        ? self && !current
+        : !current || (target.type === "session" && current.toLowerCase() === target.principalSessionId.toLowerCase());
     const response = await audited(auditContext, async (db) => {
-      let summary = emptySummary();
-      if (!protectedSession) {
-        if (target.type === "captured" && current) summary = await revokeCaptured(db, target.targets, current);
-        else if (target.type === "session")
-          Object.assign(summary, await revokeUserSession(db, target.principalSessionId, "admin_revoke"));
-        else if (target.type === "user") {
-          const counts = await revokeUserSessionsExcept(db, target.userId, self ? current : undefined, "admin_revoke", {
-            revokeExcludedChildren: self,
-          });
-          summary = { ...counts, results: [] };
-        }
-      }
-      const result = toSessionRevokeResult(
-        summary,
-        target.type === "user" ? "user" : "session",
-        self && !protectedSession,
-      );
-      const fields = {
-        result,
-        outcome: protectedSession ? ("failure" as const) : ("success" as const),
-        currentPrincipalSessionProtected: protectedSession,
+      const counts = protectedSession
+        ? { userSessionsTerminated: 0, clientSessionsTerminated: 0 }
+        : await revokeTarget(db, target, self ? current : undefined);
+      const excluded = self && !protectedSession;
+      const result: AdminSessionRevokeResult = {
+        changed: counts.userSessionsTerminated > 0 || counts.clientSessionsTerminated > 0,
+        result: {
+          scope: target.type === "user" ? "user" : "session",
+          currentPrincipalSessionExcluded: excluded,
+          sessions: { ...counts, excluded: excluded ? 1 : 0 },
+        },
       };
-      const audit =
-        target.type === "captured"
-          ? buildAdminSessionBatchRevokeAudit(fields, auditContext)
-          : target.type === "user"
-            ? buildAdminSessionRevokeUserAudit({ ...fields, userId: target.userId }, auditContext)
-            : buildAdminSessionRevokeAudit({ ...fields, principalSessionId: target.principalSessionId }, auditContext);
+      const audit = buildAdminSessionRevokeAudit({ target, result, protectedSession }, auditContext);
       return { result, audit };
     });
     if (protectedSession) throw new AdminSessionCurrentProtectedError();
@@ -199,30 +141,3 @@ export function createAdminSessionCommands({ uow }: AdminSessionCommandDeps) {
   return { releaseLoginRestriction, revokeSessions };
 }
 export type AdminSessionCommands = ReturnType<typeof createAdminSessionCommands>;
-
-function toSessionRevokeResult(
-  summary: Summary,
-  scope: AdminSessionRevokeResult["result"]["scope"],
-  currentPrincipalSessionExcluded = false,
-): AdminSessionRevokeResult {
-  return {
-    changed: summary.userSessionsTerminated > 0 || summary.clientSessionsTerminated > 0,
-    result: {
-      scope,
-      generation: "unified",
-      currentPrincipalSessionExcluded:
-        currentPrincipalSessionExcluded || summary.results.some((result) => result.status === "excluded"),
-      sessions: {
-        userSessionsTerminated: summary.userSessionsTerminated,
-        clientSessionsTerminated: summary.clientSessionsTerminated,
-        excluded: currentPrincipalSessionExcluded
-          ? 1
-          : summary.results.filter((result) => result.status === "excluded").length,
-        failed: summary.results.filter((result) => result.status === "failed").length,
-        unknown: summary.results.filter((result) => result.status === "unknown").length,
-      },
-      batch: { results: summary.results, unfinished: [] },
-      artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
-    },
-  };
-}

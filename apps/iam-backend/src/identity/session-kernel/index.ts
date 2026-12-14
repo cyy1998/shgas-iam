@@ -1,7 +1,5 @@
 export {
   assertSessionObservation,
-  type CapturedSession,
-  CapturedSessionSchema,
   type ClientSession,
   type ClientSessionObservation,
   type ClientSessionTarget,
@@ -11,7 +9,6 @@ export {
   type SessionKernelOptions,
   SessionObservationRequiredError,
   type SessionOrigin,
-  type SessionRecord,
   type SessionResolution,
   SessionStorageError,
   type UserSession,

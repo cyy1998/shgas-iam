@@ -160,7 +160,7 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
             };
           }
           const revocation = observed ? await observed.revoke() : null;
-          if (revocation && !["terminated", "already_terminated", "missing", "expired"].includes(revocation.status)) {
+          if (revocation?.status === "unknown") {
             throw new OidcLogoutFailure(revocation);
           }
           return {

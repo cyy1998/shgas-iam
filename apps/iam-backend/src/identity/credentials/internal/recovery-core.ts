@@ -212,7 +212,7 @@ export function createRecoveryCore(deps: RecoveryCoreDeps) {
       },
       { observability: options.requestContext },
     );
-    return { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" };
+    return { passwordReset: true };
   }
 
   async function takeRecoverySlot(kind: "send" | "reset", value: string, windowMs: number, limit: number) {
@@ -248,7 +248,6 @@ function buildPasswordResetSuccessAudit(user: UserAuditTarget, phoneNumber: stri
     details: {
       phoneNumber: maskMobileForAudit(phoneNumber),
       passwordReset: true,
-      sessionRevocation: "complete",
     },
   };
 }

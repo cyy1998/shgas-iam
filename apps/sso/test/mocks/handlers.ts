@@ -11,9 +11,7 @@ export const handlers = [
   http.get("*/api/iam/sso/user-info", () => ok(currentUserInfo)),
   http.post("*/api/iam/delegations/search", () => ok([])),
   http.post("*/api/iam/auth/sms/send", () => ok({ retryAfterSeconds: 37 })),
-  http.post("*/api/iam/auth/recovery/password-reset", () =>
-    ok({ passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" }),
-  ),
+  http.post("*/api/iam/auth/recovery/password-reset", () => ok({ passwordReset: true })),
   http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: true })),
   http.post("*/api/iam/auth/account/mobile/send-code", () => ok({ retryAfterSeconds: 60 })),
   http.post("*/api/iam/auth/account/mobile", () => ok(null)),

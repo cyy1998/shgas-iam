@@ -31,10 +31,8 @@ const revokeResult = {
   changed: true,
   result: {
     scope: "user" as const,
-    generation: "unified" as const,
     currentPrincipalSessionExcluded: false,
-    sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0, failed: 0, unknown: 0 },
-    artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
+    sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0 },
   },
 };
 const releaseResult = { changed: false, result: { failureStateCleared: true as const } };
@@ -48,7 +46,13 @@ const restriction = {
 };
 const subjectId = "00000000-0000-4000-8000-000000000042";
 const session = {
-  principalSessionId: "ps-target",
+  principalSessionId: subjectId,
+  record: {
+    kind: "clientSession" as const,
+    clientSessionId: "00000000-0000-4000-8000-000000000001",
+    clientId: "app",
+    protocol: "oidc" as const,
+  },
   user: { ...user, subjectId },
   authMethods: ["password" as const],
   authTime: 1_753_689_600_000,
@@ -107,7 +111,7 @@ test("propagates the revoke operation ID and server actor through tRPC", async (
   ]);
 });
 
-test("projects the session and restriction compatibility fields and forwards search filters", async () => {
+test("projects public session and restriction fields and forwards search filters", async () => {
   const { query, listSessions, listLoginRestrictions } = fixture();
   const { lastActiveAt, userAgent, ...safeSession } = session;
   const { rawRestrictionValue, ...safeRestriction } = restriction;
@@ -160,7 +164,9 @@ test.each([
   { target, actorUserId: 999 },
   { target: { ...target, exceptPrincipalSessionId: "client-supplied" } },
   { target: { ...target, userId: "42" } },
-  { target: { type: "captured", targets: [] } },
+  { target: { type: "session", principalSessionId: "bad-id" } },
+  { target: { type: "clientSession", clientSessionId: "bad-id" } },
+  { target: { type: "clientSession", clientSessionId: subjectId, userId: 42 } },
 ])("rejects a client-owned actor, exception or malformed target (%j)", async (input) => {
   const { mutate, revokeSessions } = fixture();
   expect((await mutate("revokeSessions", input)).status).toBe(400);

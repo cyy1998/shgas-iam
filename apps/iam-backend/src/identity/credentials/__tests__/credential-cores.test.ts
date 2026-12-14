@@ -90,8 +90,6 @@ test("recovery verifies the bound phone, commits password reset with its audit",
   expect(smsChallenge.issue).toHaveBeenCalledWith({ purpose: "password_reset", userId: 1, phone: user.mobile });
   expect(await recovery.resetPassword({ ...input, phoneNumber: "138****0000" })).toEqual({
     passwordReset: true,
-    sessionRevocation: "complete",
-    revocationAudit: "recorded",
   });
   expect(resetPasswordForBoundMobile).toHaveBeenCalledWith(1, user.mobile, "hashed:newPass123");
   expect(release).toHaveBeenCalledTimes(1);

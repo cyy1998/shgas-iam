@@ -18,8 +18,9 @@
 | 用户、任职、组织、角色、Client          | PostgreSQL 业务表                            | 业务入口维护源事实                                              |
 | User Document / Subject Facts           | PostgreSQL Document、Outbox 与 Rebuild State | Worker 重建发布，Facts 缓存未命中时从已发布文档加载             |
 | Organization Document                   | PostgreSQL Outbox、Rebuild State、文档与墓碑 | 独立读模型与 Worker 恢复两阶段工作                              |
-| UserSession、ClientSession、登录限制    | Redis 实时状态                               | Session Kernel / Login Restriction；丢失不可从审计重建          |
-| Subject Access                          | PostgreSQL 账号状态、删除标记与访问版本      | 账号写入在事务内更新事实，提交后尽力使 Redis 缓存失效           |
+| 会话、令牌、授权码与协议临时状态        | PostgreSQL 会话与协议表                      | 业务请求校验有效期和撤销状态，Worker 清理过期行                 |
+| 登录失败与临时登录限制                  | PostgreSQL 登录失败与限制表                  | 登录时检查，管理员可解除，Worker 清理过期行                     |
+| Subject Access                          | PostgreSQL 账号状态、删除标记与访问版本      | 登录时查询，已有会话在解析时关联账号核验                        |
 | Client Snapshot 与通用 Client 缓存      | PostgreSQL Client 配置与凭据                 | 写入提交后尽力失效，未命中或 Redis 读取故障时回源               |
 | 动态系统配置（`system_config_section`） | PostgreSQL 系统配置区段表                    | 写入提交后尽力失效（默认 30 秒 TTL），未命中或 Redis 故障时回源 |
 | 重建队列                                | PostgreSQL 持久待处理事实                    | 队列仅负责唤醒，repair 补偿丢失唤醒                             |
@@ -27,7 +28,7 @@
 | 运行日志                                | 应用 stdout/stderr                           | 外部统一监控平台负责采集、存储、展示与告警                      |
 | Gateway 配置                            | 调用方 YAML、APISIX/etcd 生效配置            | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复                |
 
-Redis 保存会话、登录限制与限流等短期运行状态。登录态丢失后须重新认证。Subject Access、Client 和 Subject Facts 可在缓存未命中或读取失败时从各自的 PostgreSQL 事实加载。参见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md)。
+Redis 承载 BullMQ 文档队列、短 TTL 读取缓存、登录前的临时认证状态和限流。缓存未命中或读取失败时从 PostgreSQL 加载。参见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 和 [ADR-0066](../adr/0066-store-sessions-tokens-and-login-restrictions-in-postgres.md)。
 
 ## 部署与观测
 

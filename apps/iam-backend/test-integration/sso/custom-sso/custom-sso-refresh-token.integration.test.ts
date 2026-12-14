@@ -347,7 +347,6 @@ test("both token endpoints use the same Basic, rate-limit and Client configurati
     async function failure(response: Response, outcomeHeader: string) {
       expect(response.headers.get(outcomeHeader)).toBe("not_attempted");
       expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
       const { code } = await response.json();
       return {
         status: response.status,

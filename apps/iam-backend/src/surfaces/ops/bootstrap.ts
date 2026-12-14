@@ -97,8 +97,7 @@ function help(group?: keyof typeof commands, operation?: string) {
       "backfill / verify: --batch-size <n> --deadline-ms <ms>; repair: --limit <n> --stale-before <date> --deadline-ms <ms>",
     "organization-document":
       "backfill: --batch-size <n>; repair: --limit <n> --stale-before <date>; all operations: --deadline-ms <ms>",
-    session:
-      "--layout unified --owner <all|kernel|custom-sso|oidc> --kernel-namespace <value> --custom-namespace <value> --oidc-namespace <value> --writers-stopped --drained [--deadline-ms <ms>]",
+    session: "--writers-stopped --drained [--deadline-ms <ms>]",
     employment: "verify is a read-only full inventory diagnostic; no repair or filtering options",
     initialize: "source: --input <file> [--deadline-ms <ms>]",
     "audit-action": "inventory / verify are read-only; apply requires --writers-stopped",

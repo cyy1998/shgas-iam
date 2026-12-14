@@ -40,7 +40,6 @@ const RawEnvSchema = z.object({
   IAM_SSO_API_REDIS_COMMAND_TIMEOUT_MS: backendEnvFields.redisCommandTimeoutMs,
   IAM_SSO_API_REDIS_MAX_RETRIES_PER_REQUEST: backendEnvFields.redisMaxRetriesPerRequest,
   IAM_SSO_API_CLIENT_CACHE_TTL_SECONDS: backendEnvFields.clientCacheTtlSeconds,
-  IAM_SSO_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: backendEnvFields.subjectAccessCacheTtlSeconds,
   IAM_SSO_API_LOGIN_ENDPOINT: rootRelativePathString("/portal/login"),
   IAM_SSO_API_SSO_ORIGIN: httpOriginString(),
   IAM_SSO_API_COOKIE_SECURE: optionalBooleanString(),
@@ -92,7 +91,6 @@ export function parseSsoApiEnv(source: NodeJS.ProcessEnv = process.env) {
       maxRetriesPerRequest: raw.IAM_SSO_API_REDIS_MAX_RETRIES_PER_REQUEST,
     },
     clientCacheTtlSeconds: raw.IAM_SSO_API_CLIENT_CACHE_TTL_SECONDS,
-    subjectAccessCacheTtlSeconds: raw.IAM_SSO_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS,
     log: {
       level: raw.IAM_SSO_API_LOG_LEVEL,
       format: raw.IAM_SSO_API_LOG_FORMAT,

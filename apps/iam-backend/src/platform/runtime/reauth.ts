@@ -1,6 +1,5 @@
 export interface ReauthFrom {
   userSessionId: string;
-  instance: string;
   authTime: number;
 }
 
@@ -14,11 +13,7 @@ export function isAuthenticationTooOld(maxAge: number, { observedAt, userSession
 }
 
 export function isReauthSatisfied(reauthFrom: ReauthFrom, { userSession }: ReauthSessionObservation) {
-  return (
-    userSession.userSessionId !== reauthFrom.userSessionId ||
-    userSession.instance !== reauthFrom.instance ||
-    userSession.authTime > reauthFrom.authTime
-  );
+  return userSession.userSessionId !== reauthFrom.userSessionId || userSession.authTime > reauthFrom.authTime;
 }
 
 export function needsContinuationReauthentication(

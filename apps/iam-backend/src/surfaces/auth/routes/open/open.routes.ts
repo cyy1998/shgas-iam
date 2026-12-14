@@ -141,7 +141,7 @@ export const passwordReset = createRoute({
   method: "post",
   path: `${routePrefix}/recovery/password-reset`,
   tags,
-  description: "同次提交六位验证码与新密码。密码更新提交后尝试撤销既有会话，响应同时报告撤销与审计结果。",
+  description: "同次提交六位验证码与新密码。重置成功后，已有 IAM 会话全部失效。",
   request: {
     headers: humanVerificationHeaders,
     body: jsonContentRequired(
@@ -159,10 +159,7 @@ export const passwordReset = createRoute({
     ...commonErrorResponses,
     [HttpStatusCodes.BAD_REQUEST]: humanVerificationBadRequest,
     [HttpStatusCodes.SERVICE_UNAVAILABLE]: jsonContent(StandardErrorResponseSchema, "账号恢复服务暂时不可用"),
-    [HttpStatusCodes.OK]: jsonContent(
-      createSuccessResponseSchema(z.object(PasswordResetResultSchema.shape)),
-      "密码重置结果",
-    ),
+    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(PasswordResetResultSchema), "密码重置结果"),
     [HttpStatusCodes.TOO_MANY_REQUESTS]: {
       ...jsonContent(StandardErrorResponseSchema, "找回密码尝试过于频繁"),
       headers: retryAfter,

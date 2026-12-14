@@ -1175,7 +1175,7 @@ async function issueRecoveryCode(f: Awaited<ReturnType<typeof fixture>>) {
   return deliveredCode(f.sms.at(-1));
 }
 
-test("a recovery code resets the password once and revokes all captured roots and ClientSessions", async () => {
+test("a recovery code resets the password once and invalidates all existing user and client sessions", async () => {
   const f = await fixture();
   const root = await f.issueRoot();
   const secondRoot = await f.issueRoot();
@@ -1193,7 +1193,7 @@ test("a recovery code resets the password once and revokes all captured roots an
   expect(replay.status).toBe(400);
   expect(await replay.json()).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
   expect(await reset.json()).toMatchObject({
-    data: { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" },
+    data: { passwordReset: true },
   });
   const updated = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
   expect(updated?.accessVersion).toBe(2);
@@ -1216,7 +1216,7 @@ test("a recovery code resets the password once and revokes all captured roots an
     expect.objectContaining({
       action: "auth.password.reset",
       outcome: "success",
-      details: expect.objectContaining({ sessionRevocation: "complete" }),
+      details: expect.objectContaining({ passwordReset: true }),
     }),
   );
 });
@@ -1319,25 +1319,18 @@ test("a zero-row password update neither reports success nor writes a success au
   }
 });
 
-async function rejectAuditInsert(
-  { pg: { db } }: Awaited<ReturnType<typeof fixture>>,
-  action: "auth.password.reset" | "auth.password.reset.revoke_sessions",
-) {
-  const args =
-    action === "auth.password.reset"
-      ? sql`'auth.password.reset', 'success'`
-      : sql`'auth.password.reset.revoke_sessions', 'any'`;
+async function rejectAuditInsert({ pg: { db } }: Awaited<ReturnType<typeof fixture>>) {
   await db.transaction(async (tx) => {
     await tx.execute(sql`CREATE FUNCTION reject_recovery_audit_insert() RETURNS trigger
       LANGUAGE plpgsql AS $$
       BEGIN
-        IF NEW.action = TG_ARGV[0] AND (TG_ARGV[1] <> 'success' OR NEW.outcome = 'success') THEN
+        IF NEW.action = 'auth.password.reset' AND NEW.outcome = 'success' THEN
           RAISE EXCEPTION 'forced audit write failure';
         END IF;
         RETURN NEW;
       END $$`);
     await tx.execute(sql`CREATE TRIGGER reject_recovery_audit_insert BEFORE INSERT ON ${auditLogs}
-      FOR EACH ROW EXECUTE FUNCTION reject_recovery_audit_insert(${args})`);
+      FOR EACH ROW EXECUTE FUNCTION reject_recovery_audit_insert()`);
   });
   return () => db.execute(sql`DROP FUNCTION reject_recovery_audit_insert() CASCADE`);
 }
@@ -1348,7 +1341,7 @@ test("a failed password audit rolls back the password and spends the challenge",
   const f = await fixture({}, fixtureLogger);
   const root = await f.issueRoot();
   const code = await issueRecoveryCode(f);
-  const restoreAudit = await rejectAuditInsert(f, "auth.password.reset");
+  const restoreAudit = await rejectAuditInsert(f);
   try {
     const reset = await f.resetPassword(code);
     expect(reset.status).toBe(500);

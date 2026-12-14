@@ -103,14 +103,14 @@ grant_type=refresh_token&client_id={client_id}&refresh_token={refresh_token}&sco
 
 - **Scope**。省略 `scope` 时继承该授权最初授予的范围与 Client 当前允许范围的交集。显式填写时须包含 `openid`，且只能选取该交集内的 scope，否则返回 `invalid_scope`。单次刷新缩小 Access Token 的 scope 不会永久缩减 Refresh Token 原本获授的 scope（参见 [RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)），如需超出原授权的新 scope 仍须重新授权。
 - **响应**。成功后用响应中的新 `refresh_token` 替换旧值。IAM 按刷新后的 scope 签发 Access Token 和 RS256 ID Token。ID Token 保留 `iss`、`aud` 和 `sub`，使用新 `iat`，省略 `nonce`，`auth_time` 与 `amr` 保留原授权的认证时间与方式。使用 JWKS 验证签名并核对 issuer、audience 和期限。参见 [OIDC Core 12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse)。
-- **重试与重放**。默认 5 秒内（且不超过新 Access Token 过期时间）可用上一代令牌按相同 scope 重试并取得原响应，前提是后继令牌尚未使用。超出宽限或在后继令牌使用后再提交已消费的令牌，IAM 返回 `invalid_grant` 并尝试撤销整个令牌族、当前 Access Token 和最近记录的 64 个仍有效的历史 Access Token。未绑定发送者的 Public Client 共用该可配置宽限以规避多标签页并发误杀；如需严格零宽限重放检测，可将 `IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS` 设为 `0`。根会话失效后须重新登录。
+- **重试与重放**。默认 5 秒内（且不超过新 Access Token 过期时间）可用上一代令牌按相同 scope 重试并取得原响应，前提是后继令牌尚未使用。超出宽限或在后继令牌使用后再提交已消费的令牌，IAM 返回 `invalid_grant` 并撤销整个令牌族，该族签发的全部 Access Token 随之失效。未绑定发送者的 Public Client 共用该可配置宽限以规避多标签页并发误杀；如需严格零宽限重放检测，可将 `IAM_SSO_API_REFRESH_TOKEN_GRACE_WINDOW_MS` 设为 `0`。根会话失效后须重新登录。
 - **暂态失败**。维护期间返回 `503`（`temporarily_unavailable`）与 `Retry-After`，令牌保持原有效期。Confidential Client 的刷新与 Code 兑换共用 Client/IP 认证失败配额。达到限制时返回 `429`（`invalid_client`）与 `Retry-After`。
 
 ## HTTP、CORS 与兑换失败
 
 - **端点约束**。Token 错误返回标准 OAuth JSON 并带 `Cache-Control: no-store`。Basic 认证失败或提供了无效的 `Authorization` 请求头时，返回 `401 invalid_client` 和 Basic `WWW-Authenticate`。使用 `client_secret_post` 或 `none` 认证失败时返回 `400 invalid_client`。依赖暂不可用时返回 `503` 和 `Retry-After`。UserInfo 支持 `GET` 和 `POST`。凭据通过 `Authorization: Bearer` 或 `POST` form 的单个 `access_token` 发送，每次请求只使用一种方式。query 中的 `access_token` 会被拒绝。UserInfo 的 `400`、`401` 和 `403` 响应附 Bearer `WWW-Authenticate`。Client 维护中 UserInfo 返回 `503`（`temporarily_unavailable`）和 `Retry-After`，保留会话。Discovery、JWKS 与 IAM 退出仍可用。
 - **CORS 行为**。授权端点通过浏览器导航访问。Discovery 和 JWKS 回显 `Origin`。Token 仅对 Public Client 已登记的 HTTP(S) 回调 origin 返回 `Access-Control-Allow-Origin`。UserInfo 对两类 Client 均按 Token 所属应用当前登记的 HTTP(S) 回调 origin 放行。实际请求来自未登记 origin 时仍按协议处理，响应省略 `Access-Control-Allow-Origin`，浏览器据此限制跨域读取。Token 与 UserInfo 的预检返回 `204`，实际响应仍检查 Client 和 origin。
-- **兑换失败**。Public 与 Confidential Client 使用相同规则。认证、维护状态和请求参数格式在消费前检查。Code 消费后若校验失败，须重新授权。检测到 Code 重放时，IAM 尝试撤销该 Code 签发的 Access Token 及其 Refresh Token 族。保存或交付 Token 失败时，IAM 尝试清理此次签发的凭据，只有补偿结果未知时才有界尝试撤销原 `ClientSession`。兑换结果未知时，弃用旧 Code 并重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
+- **兑换失败**。Public 与 Confidential Client 使用相同规则。认证、维护状态和请求参数格式在消费前检查。Code 消费后若校验失败，须重新授权。检测到 Code 重放时，IAM 撤销该 Code 签发的 Access Token 及其 Refresh Token 族。消费 Code 后签发失败时，IAM 回滚本次签发并保留原 `ClientSession`。兑换结果未知时，弃用旧 Code 并重新授权。见 [ADR-0035](../adr/0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
 
 ## 退出确认与取消
 

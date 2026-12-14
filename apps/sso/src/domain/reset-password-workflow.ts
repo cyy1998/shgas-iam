@@ -1,16 +1,14 @@
-import type { PasswordResetResult } from "@iam/contracts-auth";
-
 type Account = { username: string; mobile: string };
 
 type ResetState =
   | { step: "lookup"; status: "idle" | "checking" | "missing" }
   | { step: "password"; status: "idle" | "sending" | "submitting"; account: Account }
-  | { step: "complete"; status: "idle"; account: Account; result: PasswordResetResult };
+  | { step: "complete"; status: "idle"; account: Account };
 
 type ResetEvent =
   | { type: "edit" | "check" | "back" | "send" | "submit" | "settled" }
   | { type: "checked"; username: string; mobile: string | null }
-  | { type: "completed"; result: PasswordResetResult };
+  | { type: "completed" };
 
 export const initialResetState: ResetState = { step: "lookup", status: "idle" };
 
@@ -35,7 +33,7 @@ export function resetPasswordTransition(state: ResetState, event: ResetEvent): R
     return state;
   }
   if (event.type === "completed" && state.status === "submitting") {
-    return { step: "complete", status: "idle", account: state.account, result: event.result };
+    return { step: "complete", status: "idle", account: state.account };
   }
   return event.type === "settled" ? { ...state, status: "idle" } : state;
 }

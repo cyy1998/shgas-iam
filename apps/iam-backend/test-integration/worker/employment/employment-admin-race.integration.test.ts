@@ -31,7 +31,6 @@ import { createWorkerRedisTestHarness, type WorkerRedisTestHarness } from "../su
 
 const adminApiRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const clientCode = "iam-admin";
-const namespace = "employment-admin-race";
 const date = Temporal.Now.plainDateISO("Asia/Shanghai");
 const dueDate = date.add({ days: 2 }).toString();
 const extendedEnd = date.add({ days: 4 }).toString();
@@ -263,7 +262,6 @@ async function startAdmin(
           IAM_ADMIN_API_REDIS_URL: requireDedicatedRedisTestUrl(),
           IAM_ADMIN_API_PORT: String(port),
           IAM_ADMIN_API_ADMIN_CLIENT_CODES: clientCode,
-          IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: namespace,
           IAM_ADMIN_API_LOG_FORMAT: "json",
           IAM_ADMIN_API_LOG_LEVEL: "info",
         },

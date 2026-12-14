@@ -36,17 +36,12 @@ export const codeRecordSchema = acceptedSchema.safeExtend({
   codeId: ContinuationHandleSchema,
   userSessionId: z.uuid(),
   clientSessionId: z.uuid(),
-  userSessionInstance: z.uuid(),
-  clientSessionInstance: z.uuid(),
   issuedAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().positive(),
 });
 export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
 export const pendingAuthorizationSchema = acceptedSchema.safeExtend({
-  reauthFrom: z
-    .object({ userSessionId: z.uuid(), instance: z.uuid(), authTime: z.number().int().nonnegative() })
-    .strict()
-    .optional(),
+  reauthFrom: z.object({ userSessionId: z.uuid(), authTime: z.number().int().nonnegative() }).strict().optional(),
 });
 export type PendingAuthorization = z.infer<typeof pendingAuthorizationSchema>;
 export const continuationSchema = pendingAuthorizationSchema.safeExtend({

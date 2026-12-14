@@ -40,7 +40,6 @@ async function authorize(f: Fixture, entry: Entry, extra: Record<string, string>
     target: {
       kind: "clientSession" as const,
       id: record.clientSessionId,
-      instance: record.clientSessionInstance,
       userSessionId: record.userSessionId,
       subjectIdentifier: f.subjectIdentifier,
       clientId: record.clientId,

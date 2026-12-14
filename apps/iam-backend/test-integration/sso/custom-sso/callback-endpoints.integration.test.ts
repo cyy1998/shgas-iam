@@ -156,7 +156,6 @@ test("the old IAM callback is absent and exchange rejects a deregistered callbac
     const exchange = await f.exchange(code, undefined, undefined, redirectUrl);
     expect(exchange.status).toBe(400);
     expect(exchange.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(exchange.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(await f.codes.inspectCode("app", code)).toBeNull();
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
     expect(await f.codes.tokenInventory()).toEqual([]);

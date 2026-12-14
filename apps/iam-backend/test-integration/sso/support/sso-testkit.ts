@@ -718,7 +718,6 @@ export async function userInfoFixture(
         target: {
           kind: "clientSession" as const,
           id: record.clientSessionId,
-          instance: record.clientSessionInstance,
           userSessionId: record.userSessionId,
           subjectIdentifier: f.subjectIdentifier,
           clientId: client,
@@ -805,7 +804,6 @@ export async function businessFixture(
         return {
           kind: "clientSession" as const,
           id: result.value.clientSession.clientSessionId,
-          instance: result.value.clientSession.instance,
           clientId: client,
           subjectIdentifier: f.subjectIdentifier,
           userSessionId: result.value.userSession.userSessionId,

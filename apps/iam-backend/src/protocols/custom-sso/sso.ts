@@ -38,7 +38,9 @@ interface CustomSsoStorageOptions {
   namespace: string;
 }
 
-export interface CustomSsoAuthorizationOptions extends CustomSsoAuthorizationCoreOptions, CustomSsoStorageOptions {}
+export interface CustomSsoAuthorizationOptions
+  extends CustomSsoAuthorizationCoreOptions,
+    Pick<CustomSsoStorageOptions, "db"> {}
 
 export function createCustomSsoAuthorization({ db, ...options }: CustomSsoAuthorizationOptions) {
   return createCustomSsoAuthorizationCore(options, createCustomSsoState(db));

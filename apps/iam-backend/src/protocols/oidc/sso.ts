@@ -41,7 +41,7 @@ interface OidcStorageOptions {
   namespace: string;
 }
 
-export interface OidcAuthorizationOptions extends OidcAuthorizationCoreOptions, OidcStorageOptions {}
+export interface OidcAuthorizationOptions extends OidcAuthorizationCoreOptions, Pick<OidcStorageOptions, "db"> {}
 
 export interface OidcTokenOptions extends OidcTokenCoreOptions, OidcStorageOptions {
   clientAuthRateLimit?: { limit?: number; windowSeconds?: number };
@@ -59,6 +59,6 @@ export function createOidcTokens({ db, redis, namespace, clientAuthRateLimit, ..
   });
 }
 
-export function createOidcLogout({ db, ...options }: OidcLogoutCoreOptions & OidcStorageOptions) {
+export function createOidcLogout({ db, ...options }: OidcLogoutCoreOptions & Pick<OidcStorageOptions, "db">) {
   return createOidcLogoutCore(options, createOidcLogoutState(db));
 }

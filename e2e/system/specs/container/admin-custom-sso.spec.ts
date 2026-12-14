@@ -190,29 +190,22 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     adminRpcOptions,
   );
   expect(inventory.total).toBeLessThanOrEqual(100);
-  const targets = inventory.result.flatMap(({ record }) =>
-    record?.kind === "clientSession" && record.clientId === customSsoClientCode ? [record.identity] : [],
+  const clientSessionIds = inventory.result.flatMap(({ record }) =>
+    record.kind === "clientSession" && record.clientId === customSsoClientCode ? [record.clientSessionId] : [],
   );
-  expect(targets.length).toBeGreaterThan(0);
-  const revoked = await callAdminTrpcMutation(
-    context.request,
-    "admin.sessionManagement.revokeSessions",
-    {
-      target: { type: "captured", targets },
-    },
-    adminRpcOptions,
-  );
-  expect(revoked).toMatchObject({
-    changed: true,
-    result: {
-      sessions: {
-        userSessionsTerminated: 0,
-        clientSessionsTerminated: targets.length,
-        failed: 0,
-        unknown: 0,
-      },
-    },
-  });
+  expect(clientSessionIds.length).toBeGreaterThan(0);
+  for (const clientSessionId of clientSessionIds) {
+    const revoked = await callAdminTrpcMutation(
+      context.request,
+      "admin.sessionManagement.revokeSessions",
+      { target: { type: "clientSession", clientSessionId } },
+      adminRpcOptions,
+    );
+    expect(revoked).toMatchObject({
+      changed: true,
+      result: { sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 1, excluded: 0 } },
+    });
+  }
   const revokedUserInfo = await userInfoRequest();
   expect(revokedUserInfo.status()).toBe(401);
 

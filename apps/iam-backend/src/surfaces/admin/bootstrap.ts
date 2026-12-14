@@ -349,15 +349,9 @@ export function createRootSecurityComposition(options: RootSecurityCompositionOp
   const userCommands = createAdminUserCommands({
     ...options.user,
     async revokeOtherSessions(tx, userId, current) {
-      const counts = await revokeUserSessionsExcept(tx, userId, current, "admin_revoke", {
+      await revokeUserSessionsExcept(tx, userId, current, "admin_revoke", {
         revokeExcludedChildren: true,
       });
-      return {
-        ...counts,
-        excluded: 1,
-        failed: 0,
-        unknown: 0,
-      };
     },
   });
   const userQueries = createAdminUserQueries(options.user);

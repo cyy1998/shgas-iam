@@ -96,7 +96,7 @@ type AdminLoginRestrictionState = Awaited<ReturnType<LoginRestriction["listRestr
 
 export interface AdminSessionInventoryItem {
   principalSessionId: string;
-  record?: AdminSessionListItem["record"];
+  record: AdminSessionListItem["record"];
   principal: { subjectId: string };
   authTime: number;
   expiresAt: number;
@@ -124,18 +124,15 @@ export function createAdminSessionInventory(db: DbClient) {
         amr: record.kind === "userSession" ? record.amr : [],
         expiresAt: record.expiresAt.getTime(),
         ...(record.kind === "userSession" && record.origin ? { origin: record.origin } : {}),
-        record: {
-          kind: record.kind,
-          identity: {
-            kind: record.kind,
-            id: record.kind === "userSession" ? record.userSessionId : record.clientSessionId,
-            instance: record.kind === "userSession" ? record.userSessionId : record.clientSessionId,
-            userSessionId: record.userSessionId,
-            subjectIdentifier: record.subjectIdentifier,
-            ...(record.kind === "clientSession" ? { clientId: record.clientCode } : {}),
-          },
-          ...(record.kind === "clientSession" ? { clientId: record.clientCode, protocol: record.protocol } : {}),
-        },
+        record:
+          record.kind === "userSession"
+            ? { kind: record.kind }
+            : {
+                kind: record.kind,
+                clientSessionId: record.clientSessionId,
+                clientId: record.clientCode,
+                protocol: record.protocol,
+              },
       })),
     };
   };
@@ -225,7 +222,7 @@ function toAdminSessionListItem(
 
   return {
     principalSessionId: item.principalSessionId,
-    ...(item.record ? { record: item.record } : {}),
+    record: item.record,
     user: {
       id: user?.id ?? null,
       subjectId: item.principal.subjectId,
@@ -237,7 +234,7 @@ function toAdminSessionListItem(
     authTime: item.authTime,
     expiresAt: item.expiresAt,
     origin: summarizeOrigin(item.origin),
-    isCurrentSession: item.record?.kind !== "clientSession" && actor.principalSessionId === item.principalSessionId,
+    isCurrentSession: item.record.kind === "userSession" && actor.principalSessionId === item.principalSessionId,
     isCurrentUser: user?.id === actor.actorUserId,
   };
 }

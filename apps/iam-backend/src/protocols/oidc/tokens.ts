@@ -229,8 +229,6 @@ export function createOidcTokensCore(
               if (
                 codeDigest(code.clientId, code) !== codeDigest(input.clientId, identity) ||
                 code.clientId !== input.clientId ||
-                code.userSessionInstance !== target.userSessionId ||
-                code.clientSessionInstance !== target.clientSessionId ||
                 code.issuedAt > Date.now() ||
                 code.expiresAt <= Date.now() ||
                 code.expiresAt <= code.issuedAt

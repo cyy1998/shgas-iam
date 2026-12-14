@@ -454,8 +454,6 @@ test("logout during Client Maintenance consumes confirmation and terminates the 
     db: f.db,
     kernel: f.kernel,
     clients: oidcClients(ClientStatus.Maintenance),
-    redis: f.state.redis,
-    namespace: f.state.namespace,
     verification: signing,
     confirmationTtlSeconds: 60,
   });

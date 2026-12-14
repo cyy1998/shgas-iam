@@ -35,7 +35,6 @@ describe("admin API environment", () => {
     });
 
     expect(env.nodeEnv).toBe("production");
-    expect(env.sessionKernel.namespace).toBe("iam:session");
   });
 
   test("uses numeric defaults when environment overrides are blank", () => {
@@ -48,7 +47,6 @@ describe("admin API environment", () => {
     expect(env).toMatchObject({
       port: 30001,
       passwordHashRounds: 10,
-      sessionKernel: { namespace: "iam:session" },
     });
   });
 
@@ -117,7 +115,6 @@ describe("admin API environment", () => {
       NODE_ENV: "Production",
       IAM_ADMIN_API_LOG_LEVEL: "verbose",
       IAM_ADMIN_API_LOG_FORMAT: "text",
-      IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: "iam/session",
     };
     const previousDatabaseUrl = process.env.DATABASE_URL;
 

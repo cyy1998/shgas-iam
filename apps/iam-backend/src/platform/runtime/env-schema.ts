@@ -214,7 +214,6 @@ export const backendEnvFields = {
   logFormat: logFormatSchema(),
   logExtraRedactPaths: optionalStringList(),
   clientCacheTtlSeconds: intString({ default: 30, min: 1 }),
-  subjectAccessCacheTtlSeconds: intString({ default: 15, min: 1 }),
   passwordHashRounds: intString({ default: 10, min: 4, max: 31 }),
   sessionKernelNamespace: namespaceString("iam:session"),
 };

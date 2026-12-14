@@ -3,65 +3,39 @@ import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import type {
   AdminLoginRestrictionReleaseResult,
   AdminLoginRestrictionTriggerMethodValue,
+  AdminSessionRevokeInput,
   AdminSessionRevokeResult,
 } from "../admin-schema";
 import { AdminLoginRestrictionCause, AdminLoginRestrictionTriggerMethod } from "../admin-schema";
 
-interface BuildAdminSessionRevokeAuditBaseInput {
-  outcome: "success" | "failure";
-  result: AdminSessionRevokeResult;
-  currentPrincipalSessionProtected?: boolean;
-}
-
-export interface BuildAdminSessionRevokeAuditInput extends BuildAdminSessionRevokeAuditBaseInput {
-  principalSessionId: string;
-}
-
 export function buildAdminSessionRevokeAudit(
-  input: BuildAdminSessionRevokeAuditInput,
+  {
+    target,
+    result,
+    protectedSession,
+  }: AdminSessionRevokeInput & {
+    result: AdminSessionRevokeResult;
+    protectedSession: boolean;
+  },
   auditContext: AdminAuditContext,
 ): AuditLogInput {
-  return {
-    ...buildSafeAdminSessionRevokeAuditFields(input, auditContext),
-    action: "admin.session.revoke",
-    targetType: "principal_session",
-    targetCode: input.principalSessionId,
+  const fields = {
+    ...toSafeAdminSessionManagementAuditContext(auditContext),
+    outcome: protectedSession ? ("failure" as const) : ("success" as const),
+    details: {
+      changed: result.changed,
+      ...result.result,
+      ...(protectedSession ? { currentPrincipalSessionProtected: true } : {}),
+    },
   };
-}
-
-export function buildAdminSessionBatchRevokeAudit(
-  input: BuildAdminSessionRevokeAuditBaseInput,
-  auditContext: AdminAuditContext,
-): AuditLogInput {
-  const fields = buildSafeAdminSessionRevokeAuditFields(input, auditContext);
-  const results = "sessions" in input.result.result ? (input.result.result.batch?.results ?? []) : [];
+  if (target.type === "user") {
+    return { ...fields, action: "admin.session.revoke_user", targetType: "user", targetId: target.userId };
+  }
   return {
     ...fields,
     action: "admin.session.revoke",
-    targetType: "session_batch",
-    details: {
-      ...fields.details,
-      alreadyTerminated: results.filter((result) => result.status === "already_terminated").length,
-      missing: results.filter((result) => result.status === "missing").length,
-      expired: results.filter((result) => result.status === "expired").length,
-      replaced: results.filter((result) => result.status === "replaced").length,
-    },
-  };
-}
-
-export interface BuildAdminSessionRevokeUserAuditInput extends BuildAdminSessionRevokeAuditBaseInput {
-  userId: number;
-}
-
-export function buildAdminSessionRevokeUserAudit(
-  input: BuildAdminSessionRevokeUserAuditInput,
-  auditContext: AdminAuditContext,
-): AuditLogInput {
-  return {
-    ...buildSafeAdminSessionRevokeAuditFields(input, auditContext),
-    action: "admin.session.revoke_user",
-    targetType: "user",
-    targetId: input.userId,
+    targetType: target.type === "session" ? "principal_session" : "client_session",
+    targetCode: target.type === "session" ? target.principalSessionId : target.clientSessionId,
   };
 }
 
@@ -87,23 +61,6 @@ export function buildAdminLoginRestrictionReleaseAudit(
       triggerMethod: input.triggerMethod ?? AdminLoginRestrictionTriggerMethod.Unknown,
       changed: input.result.changed,
       failureStateCleared: input.result.result.failureStateCleared,
-    },
-  };
-}
-
-function buildSafeAdminSessionRevokeAuditFields(
-  input: BuildAdminSessionRevokeAuditBaseInput,
-  auditContext: AdminAuditContext,
-) {
-  return {
-    ...toSafeAdminSessionManagementAuditContext(auditContext),
-    outcome: input.outcome,
-    details: {
-      scope: input.result.result.scope,
-      changed: input.result.changed,
-      sessions: { ...input.result.result.sessions },
-      currentPrincipalSessionExcluded: input.result.result.currentPrincipalSessionExcluded,
-      ...(input.currentPrincipalSessionProtected ? { currentPrincipalSessionProtected: true } : {}),
     },
   };
 }

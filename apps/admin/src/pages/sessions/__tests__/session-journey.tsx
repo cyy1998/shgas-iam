@@ -28,13 +28,6 @@ export const firstPageSessions = [
     isCurrentUser: true,
     record: {
       kind: "userSession" as const,
-      identity: {
-        kind: "userSession" as const,
-        id: "ps-current",
-        instance: "00000000-0000-4000-8000-000000000194",
-        userSessionId: "ps-current",
-        subjectIdentifier: "00000000-0000-4000-8000-000000000042",
-      },
     },
   },
   {
@@ -54,13 +47,6 @@ export const firstPageSessions = [
     isCurrentUser: false,
     record: {
       kind: "userSession" as const,
-      identity: {
-        kind: "userSession" as const,
-        id: "ps-deleted",
-        instance: "00000000-0000-4000-8000-000000000194",
-        userSessionId: "ps-deleted",
-        subjectIdentifier: "00000000-0000-4000-8000-000000000043",
-      },
     },
   },
 ] satisfies SessionListItem[];
@@ -87,13 +73,6 @@ export const secondPageSession = {
   isCurrentUser: false,
   record: {
     kind: "userSession" as const,
-    identity: {
-      kind: "userSession" as const,
-      id: "ps-page-two",
-      instance: "00000000-0000-4000-8000-000000000194",
-      userSessionId: "ps-page-two",
-      subjectIdentifier: "00000000-0000-4000-8000-999999999999",
-    },
   },
 } satisfies SessionListItem;
 
@@ -160,7 +139,7 @@ export function childOf(root: (typeof firstPageSessions)[number], clientId: stri
       kind: "clientSession" as const,
       clientId,
       protocol: "oidc" as const,
-      identity: { ...root.record.identity, kind: "clientSession" as const, id: clientId, clientId },
+      clientSessionId: "00000000-0000-4000-8000-000000000194",
     },
   };
 }

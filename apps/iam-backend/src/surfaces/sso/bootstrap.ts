@@ -208,7 +208,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
 }
 
 export interface OidcCompositionOptions {
-  authorization: OidcAuthorizationOptions;
+  authorization: OidcAuthorizationOptions & Pick<OidcTokenOptions, "redis" | "namespace">;
   tokens?: Pick<
     OidcTokenOptions,
     | "credentials"
@@ -296,7 +296,8 @@ export function createOidcComposition(options: OidcCompositionOptions) {
 }
 
 export interface CustomSsoCompositionOptions {
-  authorization: Omit<CustomSsoAuthorizationOptions, "redirectUrls">;
+  authorization: Omit<CustomSsoAuthorizationOptions, "redirectUrls"> &
+    Pick<CustomSsoOperationsOptions, "redis" | "namespace">;
   access: Pick<
     CustomSsoOperationsOptions,
     | "credentials"
@@ -420,8 +421,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
           event: "custom_sso_refresh_failed",
           outcome,
           failure: failureCode,
-          effect:
-            effect.kind === "client_session_revoked" ? { kind: effect.kind, status: effect.revocation.status } : effect,
+          effect,
         },
         "Custom SSO refresh failure effect",
       ),

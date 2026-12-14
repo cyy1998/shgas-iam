@@ -187,8 +187,8 @@ test.each(Object.values(OidcTokenEndpointAuthMethod))(
     const third = await readTokens(await f.refresh(refreshBearer(second)));
     const latest = await resolve(f.issuer, third.access_token);
     expect(new Set([refreshBearer(first), refreshBearer(second), refreshBearer(third)]).size).toBe(3);
-    expect(renewed.observation.clientSession.instance).toBe(initial.observation.clientSession.instance);
-    expect(latest.observation.clientSession.instance).toBe(initial.observation.clientSession.instance);
+    expect(renewed.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
+    expect(latest.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
     expect(renewed.observation.clientSession.expiresAt).toBeGreaterThanOrEqual(
       initial.observation.clientSession.expiresAt,
     );

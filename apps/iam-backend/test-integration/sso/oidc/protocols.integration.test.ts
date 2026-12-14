@@ -101,7 +101,6 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     });
     expect(lateCustom.status).toBe(400);
     expect(await lateCustom.json()).toMatchObject({ code: "COMMON.BAD_REQUEST", data: null });
-    expect(lateCustom.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(lateCustom.headers.get("X-IAM-Token-Compensation")).toBe("removed");
     expect((await useCustom(custom.token)).status).toBe(401);
     await select(false);

@@ -18,8 +18,7 @@ export type LoginRestrictionListInput = SessionManagementInputs["listLoginRestri
 export type LoginRestrictionListResult = SessionManagementOutputs["listLoginRestrictions"];
 export type LoginRestrictionListItem = LoginRestrictionListResult["result"][number];
 export type LoginRestrictionReleaseInput = SessionManagementInputs["releaseLoginRestriction"];
-export type LoginRestrictionReleaseResult = SessionManagementOutputs["releaseLoginRestriction"];
-export type SessionRevokeInput = SessionManagementInputs["revokeSessions"];
+export type SessionRevokeTarget = SessionManagementInputs["revokeSessions"]["target"];
 export type SessionRevokeResult = SessionManagementOutputs["revokeSessions"];
 
 async function runSessionManagementRequest<T>(operation: SessionManagementOperation, request: () => Promise<T>) {
@@ -47,8 +46,8 @@ export function releaseLoginRestriction(input: LoginRestrictionReleaseInput) {
   );
 }
 
-export function revokeSessions(input: SessionRevokeInput) {
+export function revokeSessions(target: SessionRevokeTarget) {
   return runSessionManagementRequest("revokeSessions", () =>
-    apiClient.admin.sessionManagement.revokeSessions.mutate(input),
+    apiClient.admin.sessionManagement.revokeSessions.mutate({ target }),
   );
 }

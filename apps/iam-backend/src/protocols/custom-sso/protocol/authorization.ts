@@ -191,8 +191,6 @@ export function createCustomSsoAuthorizationCore(
           codeId,
           userSessionId: userSession.userSessionId,
           clientSessionId: clientSession.clientSessionId,
-          userSessionInstance: userSession.instance,
-          clientSessionInstance: clientSession.instance,
           issuedAt: lifetime.issuedAt,
           expiresAt: lifetime.expiresAt,
         });
@@ -233,7 +231,6 @@ export function createCustomSsoAuthorizationCore(
           }
           const reauthFrom = observation && {
             userSessionId: observation.userSession.userSessionId,
-            instance: observation.userSession.instance,
             authTime: observation.userSession.authTime,
           };
           const browserBinding = input.browserBinding || randomHandle();

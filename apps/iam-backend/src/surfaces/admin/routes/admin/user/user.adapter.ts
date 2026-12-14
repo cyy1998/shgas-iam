@@ -5,7 +5,6 @@ import {
   UserUpdateDtoSchema,
   UserWecomExternalBindingSchema,
 } from "@backend/directory/user/admin";
-import type { SessionEffectSchema } from "@backend/identity/session-management/admin";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
@@ -20,7 +19,7 @@ const openEmploymentStatuses: readonly EmploymentStatus[] = OPEN_EMPLOYMENT_STAT
 export interface CreateUserAdapterDeps {
   random: { password: () => Promise<string> };
   userService: Pick<
-    AdminUserCommands<z.infer<typeof SessionEffectSchema>> & AdminUserQueries,
+    AdminUserCommands & AdminUserQueries,
     | "deleteUser"
     | "getUserDetailByUsernameForAdmin"
     | "listWecomExternalBindings"

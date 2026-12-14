@@ -8,7 +8,7 @@ import {
 } from "@backend/identity/client-snapshot";
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
-import type { CapturedSession, ClientSession, UserSession } from "@backend/identity/session-kernel";
+import type { ClientSession, UserSession } from "@backend/identity/session-kernel";
 import { createSessionPostgresTestScope } from "@backend/identity/session-kernel/testing";
 import { AdminSessionRevokeResultSchema } from "@backend/identity/session-management/admin";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
@@ -263,29 +263,6 @@ function actorFor(f: RootSecurityFixture, current: UserSession) {
   return { actorUserId: f.account.id, principalSessionId: current.userSessionId };
 }
 
-function capturedRoot(root: UserSession): CapturedSession {
-  return {
-    kind: "userSession",
-    id: root.userSessionId,
-    instance: root.instance,
-    userSessionId: root.userSessionId,
-    subjectIdentifier: root.subjectIdentifier,
-  };
-}
-
-async function requestCapturedRevoke(
-  app: ReturnType<typeof createSessionManagementTestApp>,
-  bearer: string,
-  target: CapturedSession,
-) {
-  return await requestAdminMutation(
-    app,
-    revokeSessions,
-    { target: { type: "captured", targets: [target] } },
-    adminHeaders(bearer),
-  );
-}
-
 test("Admin restriction release audits the effective change and repeated intent while leaving the root active", async () => {
   await withFixture(async (f) => {
     const current = await f.create();
@@ -352,32 +329,20 @@ test("formal self revoke and password reset preserve current root, terminate its
       changed: true,
       result: {
         scope: "user",
-        generation: "unified",
         currentPrincipalSessionExcluded: true,
         sessions: {
           userSessionsTerminated: 1,
           clientSessionsTerminated: 2,
           excluded: 1,
-          failed: 0,
-          unknown: 0,
         },
       },
     });
     const statuses = [await f.status(current.bearer), await f.status(other.bearer)];
     expect(statuses).toEqual(["resolved", "terminated"]);
+    expect((await f.resolveChild(current.child)).status).toBe("missing");
     const later = await f.create();
     const reset = await f.user.resetPasswordByUsername(f.account.username, audit);
-    expect(reset).toMatchObject({
-      changed: true,
-      result: "New-Password-183",
-      sessions: {
-        userSessionsTerminated: 1,
-        clientSessionsTerminated: 1,
-        excluded: 1,
-        failed: 0,
-        unknown: 0,
-      },
-    });
+    expect(reset).toEqual({ changed: true, result: "New-Password-183" });
     const finalStatuses = [await f.status(current.bearer), await f.status(later.bearer)];
     expect(finalStatuses).toEqual(["resolved", "terminated"]);
     const updated = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
@@ -427,7 +392,7 @@ test("resetting another account advances its version and audits the reset withou
     const session = await f.create(target.subjectIdentifier);
     const audit = { actorType: "admin" as const, ...actorFor(f, current.root) };
     const result = await f.user.resetPasswordByUsername(target.username, audit);
-    expect(result.sessions).toBeNull();
+    expect(result).toEqual({ changed: true, result: "New-Password-183" });
     expect(await f.status(session.bearer)).toBe("version_stale");
     expect(await f.status(current.bearer)).toBe("resolved");
     expect(await getPg().db.query.users.findFirst({ where: { id: target.id } })).toMatchObject({
@@ -471,7 +436,7 @@ test("formal Admin authentication does not clear global_session when only Author
   });
 });
 
-test("Admin tRPC serializes only unified counts after real root authentication and password commit", async () => {
+test("Admin tRPC serializes only session counts after real root authentication and password commit", async () => {
   await withFixture(async (f) => {
     const root = await f.create();
     await f.create();
@@ -491,14 +456,11 @@ test("Admin tRPC serializes only unified counts after real root authentication a
     const body = AdminSessionRevokeResultSchema.parse(await readAdminResult(revoke));
     expect(body.result).toMatchObject({
       scope: "user",
-      generation: "unified",
       currentPrincipalSessionExcluded: true,
       sessions: {
         userSessionsTerminated: 1,
         clientSessionsTerminated: 2,
         excluded: 1,
-        failed: 0,
-        unknown: 0,
       },
     });
     const reset = await requestAdminMutation(
@@ -508,10 +470,9 @@ test("Admin tRPC serializes only unified counts after real root authentication a
       headers,
     );
     expect(reset.status).toBe(200);
-    expect(await readAdminResult(reset)).toMatchObject({
+    expect(await readAdminResult(reset)).toEqual({
       changed: true,
       result: "New-Password-183",
-      sessions: { excluded: 1 },
     });
   });
 });
@@ -532,7 +493,7 @@ test("self password reset without the current root rejects before changing Postg
   });
 });
 
-test("lists both kinds of session and revokes only captured instances", async () => {
+test("lists both session kinds and revokes only the specified client session", async () => {
   await withFixture(async (f) => {
     const current = await f.create();
     const targetUser = await seedUser(getPg().db, {
@@ -569,14 +530,24 @@ test("lists both kinds of session and revokes only captured instances", async ()
       expect(response.status).toBe(200);
       return AdminSessionRevokeResultSchema.parse(await readAdminResult(response));
     }
-    const identity = children.result[0]?.record?.identity;
-    if (!identity) throw new Error("Expected a captured client session");
-    expect(await revoke({ type: "captured", targets: [identity] })).toMatchObject({
+    const record = children.result[0]?.record;
+    if (record?.kind !== "clientSession") throw new Error("Expected a client session");
+    const target = { type: "clientSession", clientSessionId: record.clientSessionId };
+    expect(target.clientSessionId).toBe(original.child.clientSessionId);
+    expect(await revoke(target)).toEqual({
       changed: true,
-      result: { sessions: { clientSessionsTerminated: 1 } },
+      result: {
+        scope: "session",
+        currentPrincipalSessionExcluded: false,
+        sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 1, excluded: 0 },
+      },
     });
+    expect(await f.status(original.bearer)).toBe("resolved");
+    expect((await f.resolveChild(original.child)).status).not.toBe("resolved");
+    const audit = await getPg().db.query.auditLogs.findFirst({ where: { action: "admin.session.revoke" } });
+    expect(audit).toMatchObject({ targetType: "client_session", targetCode: record.clientSessionId });
     const later = await f.create(targetUser.subjectIdentifier);
-    expect(await revoke({ type: "captured", targets: [identity] })).toMatchObject({ changed: false });
+    expect(await revoke(target)).toMatchObject({ changed: false });
     expect((await f.resolveChild(later.child)).status).toBe("resolved");
     await getPg().db.update(users).set({ accessVersion: 2 }).where(eq(users.id, targetUser.id));
     expect((await list("userSession")).total).toBe(0);
@@ -904,13 +875,34 @@ test("Admin tRPC keep HR outside session management without changing real record
   });
 });
 
-test("captured revocation without a current principal session returns 409 and persists failure audit", async () => {
+test("a UUID in a different case cannot bypass protection of the current session", async () => {
+  await withFixture(async (f) => {
+    const current = await f.create();
+    const app = createSessionManagementTestApp(f);
+    const response = await requestAdminMutation(
+      app,
+      revokeSessions,
+      { target: { type: "session", principalSessionId: current.root.userSessionId.toUpperCase() } },
+      adminHeaders(current.bearer),
+    );
+    expect(response.status).toBe(409);
+    expect(await f.status(current.bearer)).toBe("resolved");
+    expect((await f.resolveChild(current.child)).status).toBe("resolved");
+  });
+});
+
+test("session revocation without a current principal session returns 409 and persists failure audit", async () => {
   await withFixture(async (f) => {
     const current = await f.create();
     const original = await f.create();
     const app = createSessionManagementTestApp(f, true);
 
-    const response = await requestCapturedRevoke(app, current.bearer, capturedRoot(original.root));
+    const response = await requestAdminMutation(
+      app,
+      revokeSessions,
+      { target: { type: "session", principalSessionId: original.root.userSessionId } },
+      adminHeaders(current.bearer),
+    );
     const body = await readAdminError(response);
     const rows = await getPg().db.query.auditLogs.findMany({ where: { action: "admin.session.revoke" } });
     const targetStatus = await f.status(original.bearer);
@@ -921,13 +913,13 @@ test("captured revocation without a current principal session returns 409 and pe
     expect(rows[0]).toMatchObject({
       actorUserId: f.account.id,
       outcome: "failure",
-      targetType: "session_batch",
-      targetCode: null,
+      targetType: "principal_session",
+      targetCode: original.root.userSessionId,
       details: {
         scope: "session",
         changed: false,
         currentPrincipalSessionProtected: true,
-        sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0, failed: 0, unknown: 0 },
+        sessions: { userSessionsTerminated: 0, clientSessionsTerminated: 0 },
       },
     });
     expect(targetStatus).toBe("resolved");

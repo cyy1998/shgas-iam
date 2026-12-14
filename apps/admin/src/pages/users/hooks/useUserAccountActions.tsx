@@ -98,7 +98,7 @@ export function useUserAccountActions({ detail, onChanged, onDeleted, onError }:
     if (!detail) return;
     Modal.confirm({
       title: `办理用户 ${detail.name} 离职？`,
-      content: "该操作将结束全部开放任职并停用用户，提交后会尝试撤销现有会话。",
+      content: "该操作将结束全部开放任职并停用用户，已有 IAM 会话将同时失效。",
       okType: "danger",
       onOk: async () => {
         try {
