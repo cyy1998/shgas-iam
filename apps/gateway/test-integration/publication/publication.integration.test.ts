@@ -122,7 +122,7 @@ test("real APISIX validates Custom SSO plugin modes on terminal routes", async (
     ];
     const published = await publish(routes);
     expect(published.status).toBe(200);
-    const before = await remote.read();
+    const { resources: before } = await remote.read();
     for (const { key, methods, plugins } of routes) {
       const plugin = plugins["iam-sso-callback"];
       expect(before.routes.find(({ id }) => id === `tender.${key}.test`)).toMatchObject({
@@ -161,7 +161,7 @@ test("real APISIX validates Custom SSO plugin modes on terminal routes", async (
       const body = await rejected.json();
       expect(rejected.status).toBe(502);
       expect(body).toMatchObject({ code: "GATEWAY_APPLY_ROLLED_BACK", data: { outcome: "rolled_back" } });
-      const after = await remote.read();
+      const { resources: after } = await remote.read();
       expect(comparable(after)).toEqual(comparable(before));
     }
   });
@@ -187,7 +187,7 @@ test("real APISIX validates internal auth routes and rolls back rejected changes
     const authz_endpoint = "https://iam.example.test/internal/authz";
     const plugin = { authz_endpoint, allowed_clients: ["采购 🚚/+&=", "🚚".repeat(64)], timeout_ms: 500 };
     expect((await publish(plugin, "initial")).status).toBe(200);
-    const before = await remote.read();
+    const { resources: before } = await remote.read();
     expect(before.routes.find(({ id }) => id === "tender.internal.test")).toMatchObject({
       plugins: { "iam-internal-auth": plugin },
     });
@@ -209,7 +209,7 @@ test("real APISIX validates internal auth routes and rolls back rejected changes
         code: "GATEWAY_APPLY_ROLLED_BACK",
         data: { outcome: "rolled_back" },
       });
-      expect(comparable(await remote.read())).toEqual(comparable(before));
+      expect(comparable((await remote.read()).resources)).toEqual(comparable(before));
     }
   });
 }, 180_000);
@@ -298,14 +298,14 @@ test("real APISIX restores seven writable pre-states after prune failure and pre
       labels: { managed_by: "shgas-iam", source: "repo-manifest", app: "iam", env: "test" },
     });
     await remote.upsert("upstreams", "unmanaged", { nodes: { "127.0.0.1:30001": 1 }, type: "roundrobin" });
-    const before = await remote.read();
+    const { resources: before } = await remote.read();
     journal.length = 0;
     rejectDelete = true;
     const response = await request("service: {}", true);
     const body = await response.json();
     expect(response.status, JSON.stringify({ code: body.code, journal })).toBe(502);
     expect(body.data, JSON.stringify({ code: body.code, childLists })).toMatchObject({ outcome: "rolled_back" });
-    const after = await remote.read();
+    const { resources: after } = await remote.read();
     expect(comparable(after)).toEqual(comparable(before));
     const restored = new Set(journal.filter((item) => item.method === "PUT").map((item) => item.kind));
     expect(restored).toEqual(new Set(resourceDefinitions.map((definition) => definition.kind)));
@@ -343,7 +343,7 @@ test("real APISIX removes newly created targets after a rejected route write", a
       }),
     });
     await remote.upsert("upstreams", "unmanaged", { nodes: { "127.0.0.1:30001": 1 }, type: "roundrobin" });
-    const before = await remote.read();
+    const { resources: before } = await remote.read();
     const desired = source("new");
     const response = await app.request("/apply", {
       method: "POST",
@@ -357,7 +357,7 @@ test("real APISIX removes newly created targets after a rejected route write", a
     const body = await response.json();
     expect(response.status).toBe(502);
     expect(body.data.outcome).toBe("rolled_back");
-    const after = await remote.read();
+    const { resources: after } = await remote.read();
     expect(comparable(after)).toEqual(comparable(before));
   });
 }, 180_000);

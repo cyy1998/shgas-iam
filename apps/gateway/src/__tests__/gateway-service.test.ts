@@ -8,8 +8,8 @@ import {
   type GatewayRemoteWriter,
 } from "../application/gateway.port";
 import { createGatewayService } from "../application/gateway.service";
+import type { serializePlan } from "../domain/output";
 import { getDefinition, getResourceId } from "../domain/resources";
-import type { ChangePlan } from "../domain/types";
 import { createResourceState, repoObject } from "./test-helpers";
 
 const secret = "密钥🔑";
@@ -62,7 +62,7 @@ function memoryRemote() {
       state[kind] = state[kind].filter((resource) => getResourceId(getDefinition(kind), resource) !== id);
     },
   };
-  return { remote: { read: async () => structuredClone(state) }, writer, state };
+  return { remote: { read: async () => ({ resources: structuredClone(state), invalidItems: [] }) }, writer, state };
 }
 
 test("diff and dry-run plan without writing, then publication converges on the same plan", async () => {
@@ -78,7 +78,7 @@ test("diff and dry-run plan without writing, then publication converges on the s
     deletes: [],
     ignored: [],
     conflicts: [],
-  } satisfies ChangePlan;
+  } satisfies ReturnType<typeof serializePlan>;
   expect(await service.diff(input, secret)).toEqual({ outcome: "preview", plan });
   expect(await service.apply({ ...applyInput, dryRun: true }, secret)).toMatchObject({ outcome: "preview", plan });
   expect(state).toEqual(before);
@@ -134,6 +134,6 @@ test.each([
   expect(await captureRejection(service.diff(input, secret))).toMatchObject({ code, message });
   expect(await captureRejection(service.apply(applyInput, secret))).toMatchObject({
     code,
-    message: "APISIX resource reading failed",
+    message,
   });
 });

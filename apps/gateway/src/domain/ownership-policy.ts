@@ -17,7 +17,7 @@ export function classifyRemoteOwnership(
   kind: ResourceKind,
   resource: ManifestObject,
   scope: ManifestScope,
-): IgnoredReason | "owned" {
+): Exclude<IgnoredReason, "unreadable"> | "owned" {
   const { labels } = resource;
   const { managedBy, dynamicSource, repoSource, labelKeys } = ownershipPolicy;
   if (!isRecord(labels) || labels[labelKeys.managedBy] !== managedBy) return "unmanaged";

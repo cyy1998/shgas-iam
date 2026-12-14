@@ -5,7 +5,13 @@ import { renderEnvKeysOnly, renderEnvValue } from "../domain/manifest-placeholde
 import { serializePlan } from "../domain/output";
 import { planChanges } from "../domain/planner";
 import { countResources } from "../domain/resources";
-import { isRecord, type LoadedManifest, type ManifestScope, type ValidationIssue } from "../domain/types";
+import {
+  isRecord,
+  type LoadedManifest,
+  type ManifestScope,
+  type RemoteInventory,
+  type ValidationIssue,
+} from "../domain/types";
 import { validationIssueMessages } from "../domain/validation-issue";
 import { validateManifest, validateSensitiveValues } from "../domain/validators";
 import { GatewayError } from "./gateway.error";
@@ -102,17 +108,28 @@ export function createGatewayService(deps: {
     return manifest;
   }
 
-  async function preview(manifest: LoadedManifest) {
+  async function readPlan(manifest: LoadedManifest, signal: AbortSignal) {
     if (!deps.remote) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
+    let remote: RemoteInventory;
     try {
-      const remote = await deps.remote.read(controller.signal);
-      return { outcome: "preview", plan: serializePlan(planChanges(manifest, remote)) };
+      remote = await deps.remote.read(signal);
     } catch (error) {
       if (error instanceof GatewayRemoteReadError && error.reason === "invalid")
         throw new GatewayError("GATEWAY_REMOTE_INVALID", error.message);
       throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX resource reading failed");
+    }
+    const plan = planChanges(manifest, remote);
+    if (plan.invalidScopeItems.length > 0) {
+      throw new GatewayError("GATEWAY_REMOTE_INVALID", "APISIX returned an invalid resource affecting this scope");
+    }
+    return plan;
+  }
+
+  async function preview(manifest: LoadedManifest) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
+    try {
+      return { outcome: "preview", plan: serializePlan(await readPlan(manifest, controller.signal)) };
     } finally {
       clearTimeout(timer);
     }
@@ -126,24 +143,13 @@ export function createGatewayService(deps: {
       const manifest = await prepare(input, secret);
       return execution.run(async () => {
         if (input.dryRun) return { ...(await preview(manifest)), dryRun: true, prune: input.prune };
-        if (!deps.remote || !deps.writer) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
+        if (!deps.writer) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
         try {
-          let remote: Awaited<ReturnType<GatewayRemoteReader["read"]>>;
-          try {
-            remote = await deps.remote.read(controller.signal);
-          } catch (error) {
-            throw new GatewayError(
-              error instanceof GatewayRemoteReadError && error.reason === "invalid"
-                ? "GATEWAY_REMOTE_INVALID"
-                : "GATEWAY_REMOTE_UNAVAILABLE",
-              "APISIX resource reading failed",
-            );
-          }
           return await publishGatewayPlan({
             writer: deps.writer,
-            plan: planChanges(manifest, remote),
+            plan: await readPlan(manifest, controller.signal),
             prune: input.prune,
             signal: controller.signal,
             block: execution.block,

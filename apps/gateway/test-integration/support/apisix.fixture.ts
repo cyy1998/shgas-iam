@@ -60,7 +60,7 @@ async function resetApisix(fixture: ApisixFixture) {
   const started = performance.now();
   // Direct Admin access bypasses each case's rejected/delayed requests and journal.
   const client = new ApisixAdminClient(fixture);
-  const state = await client.read();
+  const { resources: state } = await client.read();
   for (const kind of deleteOrder) {
     for (const resource of state[kind]) {
       const id = getResourceId(getDefinition(kind), resource);

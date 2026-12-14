@@ -153,6 +153,8 @@ routes:
 
 仅正式 `/apply` 且 `prune: true` 才会删除本 scope 下已从 YAML 移除的 `repo-manifest` 资源（保留动态注册、其他 scope 与未受管资源）；待删 Consumer 存在独立子凭据或无法确认列表为空时，正式发布在写入前拒绝。APISIX 回读的 SSL 私钥已加密，重复提交同一证书仍可能触发更新。
 
+APISIX 列表结构、分页或资源键异常时，请求返回 `502 GATEWAY_REMOTE_INVALID`。单条记录内容不可读或标识与键不符时，若键命中声明、符合本 scope 的命名规则或标签指向本 scope，请求也会失败。其他坏记录只在 `data.plan.ignored` 中标为 `unreadable`。
+
 声明的标识已被动态注册、其他 scope 或未受管资源占用时，`/diff` 和试运行会在 `data.plan.conflicts` 列出对应 `{kind, id, reason}`。即使配置内容相同，也需要先处理所有权冲突。
 
 ## 判断结果与恢复

@@ -2,7 +2,19 @@ import { describe, expect, it } from "bun:test";
 import { planChanges } from "../domain/planner";
 import { createLoadedManifest, createResourceState, dynamicObject, repoObject } from "./test-helpers";
 
+function inventory(resources: Parameters<typeof createResourceState>[0]) {
+  return { resources: createResourceState(resources), invalidItems: [] };
+}
+
 describe("apisix sync planning", () => {
+  it("a declared identity is protected even when it does not follow the generated format", () => {
+    const manifest = createLoadedManifest({ routes: [{ id: "legacy" }] });
+    const item = { kind: "routes", id: "legacy" } as const;
+    const plan = planChanges(manifest, { resources: createResourceState({}), invalidItems: [item] });
+    expect(plan.invalidScopeItems).toEqual([item]);
+    expect(plan.ignored).toEqual([]);
+  });
+
   it("plans creates, updates, delete candidates, and ignored objects by source label", () => {
     const desiredRoute = repoObject({ id: "route-a", uri: "/a/*" });
     const manifest = createLoadedManifest({
@@ -11,7 +23,7 @@ describe("apisix sync planning", () => {
 
     const plan = planChanges(
       manifest,
-      createResourceState({
+      inventory({
         routes: [
           repoObject({ id: "route-a", uri: "/changed/*" }),
           repoObject({ id: "route-b", uri: "/removed/*" }),
@@ -38,7 +50,7 @@ describe("apisix sync planning", () => {
     { reason: "unmanaged", remote: { id: "route-a", uri: "/a/*" } },
   ])("reports a $reason conflict even when the desired resource matches", ({ reason, remote }) => {
     for (const desired of [remote, { ...remote, uri: "/changed/*" }]) {
-      const plan = planChanges(createLoadedManifest({ routes: [desired] }), createResourceState({ routes: [remote] }));
+      const plan = planChanges(createLoadedManifest({ routes: [desired] }), inventory({ routes: [remote] }));
 
       expect(plan.conflicts).toMatchObject([{ kind: "routes", id: "route-a", reason }]);
       expect(plan.creates).toEqual([]);
@@ -59,7 +71,7 @@ describe("apisix sync planning", () => {
 
     const plan = planChanges(
       manifest,
-      createResourceState({
+      inventory({
         routes: [
           repoObject({ id: "route-a", uri: "/a/*", labels: { env: "prod", app: "tender" } }),
           repoObject({ id: "route-b", uri: "/iam/*", labels: { env: "prod", app: "iam" } }),
@@ -75,7 +87,7 @@ describe("apisix sync planning", () => {
     const manifest = createLoadedManifest({}, { env: "test", app: "business" });
     const plan = planChanges(
       manifest,
-      createResourceState({
+      inventory({
         plugin_metadata: [repoObject({ id: "opentelemetry", labels: { env: "test", app: "business" } })],
       }),
     );

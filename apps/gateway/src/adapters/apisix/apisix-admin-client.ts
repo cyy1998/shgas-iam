@@ -5,7 +5,14 @@ import {
   type GatewayRemoteWriter,
 } from "../../application/gateway.port";
 import { createEmptyResourceMap, getDefinition, getResourceId, resourceDefinitions } from "../../domain/resources";
-import { isRecord, type ManifestObject, type ResourceDefinition, type ResourceKind } from "../../domain/types";
+import {
+  isRecord,
+  type ManifestObject,
+  type RemoteInvalidItem,
+  type RemoteInventory,
+  type ResourceDefinition,
+  type ResourceKind,
+} from "../../domain/types";
 
 export type FetchLike = (
   input: Parameters<typeof fetch>[0],
@@ -41,8 +48,12 @@ export class ApisixAdminClient implements GatewayRemoteReader, GatewayRemoteWrit
       throw new Error("Invalid APISIX read budget or page size");
   }
 
-  async list(definition: ResourceDefinition, signal?: AbortSignal): Promise<ManifestObject[]> {
+  async list(definition: ResourceDefinition, signal?: AbortSignal) {
+    const prefix = `/apisix/${definition.endpoint}/`;
+    const identityField = definition.idFields[0];
+    if (!identityField) throw new GatewayRemoteReadError("invalid");
     const resources: ManifestObject[] = [];
+    const invalidItems: RemoteInvalidItem[] = [];
     const identities = new Set<string>();
     let total: number | undefined;
     for (let page = 1; ; page++) {
@@ -62,27 +73,36 @@ export class ApisixAdminClient implements GatewayRemoteReader, GatewayRemoteWrit
       const completeFirstResponse = page === 1 && items.length === total;
       if (
         body.total !== total ||
-        (!completeFirstResponse && items.length !== Math.min(this.pageSize, total - resources.length))
+        (!completeFirstResponse && items.length !== Math.min(this.pageSize, total - identities.size))
       ) {
         throw new GatewayRemoteReadError("invalid");
       }
       for (const item of items) {
-        const value = unwrapApisixItem(definition, item);
-        const id = getResourceId(definition, value);
-        if (!id || identities.has(id)) throw new GatewayRemoteReadError("invalid");
+        if (!isRecord(item) || typeof item.key !== "string" || !item.key.startsWith(prefix))
+          throw new GatewayRemoteReadError("invalid");
+        const id = item.key.slice(prefix.length);
+        if (!id || id.includes("/") || identities.has(id)) throw new GatewayRemoteReadError("invalid");
         identities.add(id);
-        resources.push(value);
+        const { value } = item;
+        if (!isRecord(value) || !hasMatchingIdentity(definition, value, id)) {
+          invalidItems.push(invalidItem(definition.kind, id, value));
+          continue;
+        }
+        resources.push({ ...value, [identityField]: id });
       }
-      if (resources.length === total) return resources;
+      if (identities.size === total) return { resources, invalidItems };
     }
   }
 
-  async read(signal?: AbortSignal): Promise<Record<ResourceKind, ManifestObject[]>> {
-    const remote = createEmptyResourceMap();
+  async read(signal?: AbortSignal): Promise<RemoteInventory> {
+    const resources = createEmptyResourceMap();
+    const invalidItems: RemoteInvalidItem[] = [];
     for (const definition of resourceDefinitions) {
-      remote[definition.kind] = await this.list(definition, signal);
+      const list = await this.list(definition, signal);
+      resources[definition.kind] = list.resources;
+      invalidItems.push(...list.invalidItems);
     }
-    return remote;
+    return { resources, invalidItems };
   }
 
   async assertRestorableDeletions(targets: ReadonlyArray<{ kind: ResourceKind; id: string }>, signal?: AbortSignal) {
@@ -240,24 +260,25 @@ export class ApisixAdminClient implements GatewayRemoteReader, GatewayRemoteWrit
   }
 }
 
-function unwrapApisixItem(definition: ResourceDefinition, item: unknown): ManifestObject {
-  if (!isRecord(item) || typeof item.key !== "string" || !isRecord(item.value)) {
-    throw new GatewayRemoteReadError("invalid");
-  }
-  const segments = item.key.split("/");
-  const id = segments.at(-1);
-  if (!id || segments.at(-2) !== definition.endpoint) throw new GatewayRemoteReadError("invalid");
-  const value = { ...item.value };
-  for (const field of definition.idFields) {
+function hasMatchingIdentity(definition: ResourceDefinition, value: ManifestObject, id: string): boolean {
+  return definition.idFields.every((field) => {
     const identity = value[field];
-    if (
-      identity !== undefined &&
-      ((typeof identity !== "string" && typeof identity !== "number") || String(identity) !== id)
-    )
-      throw new GatewayRemoteReadError("invalid");
-  }
-  const identityField = definition.idFields[0];
-  if (!identityField) throw new GatewayRemoteReadError("invalid");
-  value[identityField] = id;
-  return value;
+    return (
+      identity === undefined ||
+      ((typeof identity === "string" || typeof identity === "number") && String(identity) === id)
+    );
+  });
+}
+
+function invalidItem(kind: ResourceKind, id: string, value: unknown): RemoteInvalidItem {
+  if (!isRecord(value) || !isRecord(value.labels)) return { kind, id };
+  const { env, app } = value.labels;
+  return {
+    kind,
+    id,
+    labels: {
+      ...(typeof env === "string" && { env }),
+      ...(typeof app === "string" && { app }),
+    },
+  };
 }

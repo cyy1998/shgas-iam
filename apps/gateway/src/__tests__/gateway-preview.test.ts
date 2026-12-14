@@ -158,7 +158,7 @@ test.each(["complete", "unpaginated complete", "duplicate", "changed total", "mi
     if (mode === "complete" || mode === "unpaginated complete") {
       expect(response.status).toBe(200);
       expect(body.data.plan.ignored.map((item: { id: string }) => item.id)).toEqual(
-        Array.from({ length: 11 }, (_, index) => `u${index}`),
+        Array.from({ length: 11 }, (_, index) => `u${index}`).sort(),
       );
     } else {
       expect(response.status).toBe(502);
@@ -215,8 +215,20 @@ test.each([
   ["invalid total", { list: [], total: -1 }],
   ["missing item", { list: [], total: 1 }],
   ["invalid item", { list: [null], total: 1 }],
-  ["invalid value", { list: [{ key: "/apisix/upstreams/u", value: "remote-secret" }], total: 1 }],
-  ["mismatched identity", { list: [{ key: "/apisix/upstreams/u", value: { id: "different" } }], total: 1 }],
+  ["wrong root", { list: [{ key: "/unexpected/upstreams/u", value: {} }], total: 1 }],
+  ["extra path", { list: [{ key: "/apisix/nested/upstreams/u", value: {} }], total: 1 }],
+  ["wrong kind", { list: [{ key: "/apisix/routes/u", value: {} }], total: 1 }],
+  ["empty id", { list: [{ key: "/apisix/upstreams/", value: {} }], total: 1 }],
+  [
+    "duplicate unreadable id",
+    {
+      list: [
+        { key: "/apisix/upstreams/u", value: null },
+        { key: "/apisix/upstreams/u", value: {} },
+      ],
+      total: 2,
+    },
+  ],
 ])("diff rejects %s rather than planning against an empty remote", async (_name, envelope) => {
   const methods: string[] = [];
   const app = createApp(async (_url, init) => {
@@ -232,6 +244,49 @@ test.each([
     data: null,
   });
   expect(methods).toEqual(["GET"]);
+});
+
+test("unrelated bad records are ignored without exposing their payload or labels", async () => {
+  const app = createApp(async (url) => {
+    const list = new URL(String(url)).pathname.endsWith("/upstreams")
+      ? [
+          { key: "/apisix/upstreams/z", value: "private-secret" },
+          {
+            key: "/apisix/upstreams/a",
+            value: { id: "private-id", labels: { env: "test", app: "private-app" }, nodes: { "private-host": 1 } },
+          },
+        ]
+      : [];
+    return Response.json({ total: list.length, list });
+  });
+  const response = await request(app, "/diff");
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.data.plan.ignored).toEqual([
+    { kind: "upstreams", id: "a", reason: "unreadable" },
+    { kind: "upstreams", id: "z", reason: "unreadable" },
+  ]);
+  expect(JSON.stringify(body)).not.toContain("private-");
+});
+
+test.each([
+  { id: "tender.api.test", value: null },
+  { id: "tender.old.test", value: { id: "private-id" } },
+  { id: "legacy", value: { id: "private-id", labels: { env: "test", app: "tender" } } },
+])("diff rejects a bad record affecting the scope at $id", async ({ id, value }) => {
+  const app = createApp(async (url) => {
+    const list = new URL(String(url)).pathname.endsWith("/upstreams")
+      ? [{ key: `/apisix/upstreams/${id}`, value }]
+      : [];
+    return Response.json({ total: list.length, list });
+  });
+  const response = await request(app, "/diff");
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({
+    code: "GATEWAY_REMOTE_INVALID",
+    message: "APISIX returned an invalid resource affecting this scope",
+    data: null,
+  });
 });
 
 test("dry-run holds this instance's apply right until reading finishes and rereads on the next request", async () => {

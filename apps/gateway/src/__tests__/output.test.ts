@@ -5,6 +5,7 @@ import { repoObject } from "./test-helpers";
 describe("apisix sync JSON output", () => {
   it("serializes ignored entries and conflicts with reasons while omitting resource contents", () => {
     const output = serializePlan({
+      invalidScopeItems: [],
       creates: [],
       updates: [],
       deletes: [],

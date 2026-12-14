@@ -156,6 +156,22 @@ test.each([
   expect(f.state).toEqual(before);
 });
 
+test("formal apply skips unrelated invalid records but refuses bad records within the scope", async () => {
+  const f = fixture();
+  f.state.consumers.push({ username: "other_user_test", id: "private-id" });
+  const first = await f.request();
+  expect(first.status).toBe(200);
+  expect((await first.json()).data.plan.ignored).toEqual([
+    { kind: "consumers", id: "other_user_test", reason: "unreadable" },
+  ]);
+  f.state.consumers.push({ username: "tender_user_test", id: "private-id" });
+  f.writes.length = 0;
+  const rejected = await f.request({ yaml: "service: {}", prune: true });
+  expect(rejected.status).toBe(502);
+  expect((await rejected.json()).code).toBe("GATEWAY_REMOTE_INVALID");
+  expect(f.writes).toEqual([]);
+});
+
 test("a rejected create restores every attempted target, preserves non-targets and allows the next apply", async () => {
   const f = fixture();
   f.state.routes.push({ id: "manual", uri: "/untouched", plugins: { "key-auth": { key: "remote-secret" } } });

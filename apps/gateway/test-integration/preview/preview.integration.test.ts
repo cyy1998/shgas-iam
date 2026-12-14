@@ -63,7 +63,7 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
         plugin_config_id: "fixture-plugins",
         service_id: "tender.test",
       });
-      const before = await client.read();
+      const { resources: before } = await client.read();
       for (const definition of resourceDefinitions) expect(before[definition.kind].length).toBeGreaterThan(0);
       const request = (endpoint: string, options = {}) =>
         composition.app.request(endpoint, {
@@ -89,7 +89,7 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
       expect(JSON.stringify(preview)).not.toMatch(
         /consumer-test-key|integration-client-key|BEGIN|collector|127\.0\.0\.1/,
       );
-      const after = await client.read();
+      const { resources: after } = await client.read();
       expect(after).toEqual(before);
     });
   });

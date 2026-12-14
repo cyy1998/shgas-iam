@@ -37,7 +37,7 @@ export async function verifySevenKinds(
   const { status, body } = await gateway.apply(input);
   expect(status, JSON.stringify({ code: body.code, journal: proxy.journal })).toBe(200);
   expect(body.data).toMatchObject({ outcome: "applied", written: true });
-  const actual = await remote.read();
+  const { resources: actual } = await remote.read();
   for (const definition of resourceDefinitions) expect(actual[definition.kind]).toHaveLength(1);
   expect(actual.ssls[0]?.key).toBeDefined();
   expect(JSON.stringify(body)).not.toMatch(/BEGIN|consumer-test-key|lifecycle-client-key|collector/);
@@ -76,7 +76,7 @@ export async function verifySevenKinds(
   expect(removed.status).toBe(200);
   const next = await gateway.apply({ ...input, yaml: "service: {}", prune: true });
   expect(next).toMatchObject({ status: 200, body: { data: { outcome: "applied", written: true } } });
-  const afterPrune = await remote.read();
+  const { resources: afterPrune } = await remote.read();
   expect(afterPrune.consumers).toEqual([]);
   expect(afterPrune.ssls).toEqual([]);
   const unchanged = await gateway.apply({ ...input, yaml: "service: {}", prune: true });
