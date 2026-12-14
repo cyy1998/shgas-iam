@@ -58,3 +58,14 @@ test("strings that cannot be stored never match even when present in memory", ()
     expect(matches({ not: condition })).toBe(true);
   }
 });
+
+test("array values are not traversed as objects by path lookup", () => {
+  const numericKey = { field: "profile.label", op: "eq", value: "x" };
+  expect(evaluateFilter(engine.parse(numericKey), { profile: ["x"] })).toBe(false);
+  const lengthEngine = createFilterEngine(
+    searchStructureFromSchema(z.object({ profile: z.object({ length: z.int() }) })),
+  );
+  expect(evaluateFilter(lengthEngine.parse({ field: "profile.length", op: "eq", value: 1 }), { profile: ["x"] })).toBe(
+    false,
+  );
+});

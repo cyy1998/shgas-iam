@@ -10,7 +10,15 @@ import {
 
 function lazyRepository<T>(create: (adapter: typeof import("./internal/postgres")) => T) {
   let repository: Promise<T> | undefined;
-  return () => (repository ??= import("./internal/postgres").then(create));
+  return () => {
+    if (!repository) {
+      repository = import("./internal/postgres").then(create).catch((error) => {
+        repository = undefined;
+        throw error;
+      });
+    }
+    return repository;
+  };
 }
 
 export function createClientSnapshotRuntime(options: {

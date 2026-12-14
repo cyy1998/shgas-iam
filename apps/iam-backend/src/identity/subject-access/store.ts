@@ -19,14 +19,30 @@ function cacheKey(subjectIdentifier: string) {
   return `iam:subject-access:v1:${subjectIdentifier}`;
 }
 
+let dbSourceDeps:
+  | Promise<{
+      users: typeof import("@backend/platform/db/schema/public")["users"];
+      eq: typeof import("drizzle-orm")["eq"];
+    }>
+  | undefined;
+
+function loadDbSourceDeps() {
+  if (!dbSourceDeps) {
+    dbSourceDeps = Promise.all([import("@backend/platform/db/schema/public"), import("drizzle-orm")])
+      .then(([{ users }, { eq }]) => ({ users, eq }))
+      .catch((error) => {
+        dbSourceDeps = undefined;
+        throw error;
+      });
+  }
+  return dbSourceDeps;
+}
+
 export function createSubjectAccessStore({ db, redis, ttlSeconds = 15, logger }: SubjectAccessStoreOptions) {
   return createSubjectAccessStoreCore({
     logger,
     async sourceReader(subjectIdentifier) {
-      const [{ users }, { eq }] = await Promise.all([
-        import("@backend/platform/db/schema/public"),
-        import("drizzle-orm"),
-      ]);
+      const { users, eq } = await loadDbSourceDeps();
       const [row] = await db
         .select({ status: users.status, isDelete: users.isDelete, accessVersion: users.accessVersion })
         .from(users)

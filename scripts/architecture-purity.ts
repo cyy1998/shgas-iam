@@ -39,9 +39,12 @@ export function forbiddenGatewayPackage(layer: string, pkg: string, specifier: s
 const backendCoreModules = new Set([
   "directory/admin/audit-schema",
   "directory/client/admin-schema",
+  "directory/client/internal/admin-types",
   "directory/client/sso-schema",
   "directory/position/admin-schema",
   "directory/role/admin-schema",
+  "directory/user/internal/admin-schema",
+  "documents/core/custom-attribute-fields",
   "documents/filter-engine/filter-ast",
   "documents/filter-engine/filter-engine",
   "documents/filter-engine/filter-eval",
@@ -55,11 +58,15 @@ const backendCoreModules = new Set([
   "documents/core/user/build/document-builder.core",
   "identity/login-restriction/login-restriction",
   "identity/authentication/internal/wechat-qr/wechat-qr-completion.use-case",
+  "identity/subject-access/operation",
   "protocols/custom-sso/protocol/authorization",
+  "protocols/custom-sso/protocol/continuation",
   "protocols/custom-sso/protocol/operations",
   "protocols/custom-sso/protocol/ports",
   "protocols/custom-sso/protocol/refresh",
+  "protocols/custom-sso/protocol/token-authentication",
   "protocols/oidc/authorization",
+  "protocols/oidc/continuation",
   "protocols/oidc/tokens",
   "protocols/oidc/logout",
   "protocols/oidc/userinfo",
@@ -96,6 +103,7 @@ export function forbiddenBackendCoreDependency(pkg: string, target: string) {
 
 const browserGlobals = new Set([
   "window",
+  "self",
   "document",
   "localStorage",
   "sessionStorage",
@@ -107,6 +115,8 @@ const browserGlobals = new Set([
   "PopStateEvent",
   "history",
 ]);
+const gatewayGlobals = new Set(["fetch", "process", "Bun"]);
+const backendCoreGlobals = new Set(["fetch"]);
 
 function isReference(node: ts.Identifier) {
   const parent = node.parent;
@@ -135,24 +145,54 @@ type PurityRule =
   | "gateway-domain-purity"
   | "gateway-application-purity";
 
+function isPropertyBase(node: ts.Identifier) {
+  let current: ts.Node = node;
+  while (
+    current.parent &&
+    (ts.isParenthesizedExpression(current.parent) ||
+      ts.isAsExpression(current.parent) ||
+      ts.isTypeAssertionExpression(current.parent) ||
+      ts.isSatisfiesExpression(current.parent) ||
+      ts.isNonNullExpression(current.parent))
+  ) {
+    current = current.parent;
+  }
+  return (
+    current.parent !== undefined &&
+    (ts.isPropertyAccessExpression(current.parent) || ts.isElementAccessExpression(current.parent)) &&
+    current.parent.expression === current
+  );
+}
+
 export function checkGlobalReferences(sourceFile: ts.SourceFile, ruleId: PurityRule, report: Report) {
-  const browser = ruleId === "frontend-domain-purity";
+  const forbidden =
+    ruleId === "frontend-domain-purity"
+      ? browserGlobals
+      : ruleId === "backend-core-purity"
+        ? backendCoreGlobals
+        : gatewayGlobals;
   let checker: ts.TypeChecker | undefined;
   function check(node: ts.Node) {
     let reference: ts.Identifier;
     let name: string;
     if (ts.isIdentifier(node) && isReference(node)) {
-      reference = node;
-      name = node.text;
+      if (node.text === "globalThis" && !isPropertyBase(node)) {
+        reference = node;
+        name = "globalThis";
+      } else {
+        reference = node;
+        name = node.text;
+        if (!forbidden.has(name)) return;
+      }
     } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const object = unwrapExpression(node.expression);
       if (!ts.isIdentifier(object) || object.text !== "globalThis") return;
       reference = object;
       if (ts.isPropertyAccessExpression(node)) name = node.name.text;
       else if (ts.isStringLiteralLike(node.argumentExpression)) name = node.argumentExpression.text;
-      else return;
+      else name = "globalThis";
+      if (name !== "globalThis" && !forbidden.has(name)) return;
     } else return;
-    if (browser ? !browserGlobals.has(name) : name !== "fetch") return;
     checker ??= localTypeChecker(sourceFile);
     if (checker.resolveName(reference.text, reference, ts.SymbolFlags.Value, false)?.declarations?.length) return;
     report(ruleId, sourceFile.fileName, lineOf(sourceFile, node), `Do not use global "${name}" in pure code.`);
@@ -160,8 +200,7 @@ export function checkGlobalReferences(sourceFile: ts.SourceFile, ruleId: PurityR
 
   function visit(node: ts.Node) {
     if (ts.isPartOfTypeNode(node)) return;
-    if (browser) check(node);
-    else if (ts.isCallExpression(node)) check(unwrapExpression(node.expression));
+    check(node);
     ts.forEachChild(node, visit);
   }
   visit(sourceFile);

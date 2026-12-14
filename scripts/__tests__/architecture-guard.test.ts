@@ -537,4 +537,28 @@ describe("shared contracts", () => {
       violation("contracts-purity", `${directory}/audit/model.ts`, "@trpc/server"),
     ]);
   });
+
+  test("blocks import.meta.require, aliased globals and non-literal dynamic loads across pure layers", () => {
+    const backendCore = `${backend}/directory/domain/user/rule.ts`;
+    const gatewayApp = `${gateway}/application/use-case.ts`;
+    const frontendDomain = `${admin}/domain/rule.ts`;
+    const contractFile = `${contracts}/loader.ts`;
+    const result = analyze({
+      [backendCore]: 'const orm = import.meta.require("drizzle-orm");\nexport const fn = fetch;\nvoid orm;',
+      [gatewayApp]:
+        "export const env = process.env;\nexport const runtime = Bun.version;\nexport async function load(name: string) { return import(name); }",
+      [frontendDomain]: "export const { location: loc } = globalThis;\nexport const workerSelf = self;",
+      [contractFile]: "export async function load(name: string) { return import(name); }",
+    });
+    expect(result.filter((v) => v.ruleId !== "undeclared-production-dependency")).toEqual([
+      violation("backend-core-purity", backendCore, '"drizzle-orm"', 1),
+      violation("backend-core-purity", backendCore, 'global "fetch"', 2),
+      violation("contracts-purity", contractFile, "literal module specifier", 1),
+      violation("frontend-domain-purity", frontendDomain, 'global "globalThis"', 1),
+      violation("frontend-domain-purity", frontendDomain, 'global "self"', 2),
+      violation("gateway-application-purity", gatewayApp, 'global "process"', 1),
+      violation("gateway-application-purity", gatewayApp, 'global "Bun"', 2),
+      violation("gateway-module-matrix", gatewayApp, "literal module specifier", 3),
+    ]);
+  });
 });

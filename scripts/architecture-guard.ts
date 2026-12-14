@@ -768,9 +768,23 @@ function gatewayLocation(path: string) {
   return { layer, module: layer };
 }
 
+function checkLiteralModuleLoads(file: string, sourceFile: ts.SourceFile, ruleId: string, report: Report) {
+  const visit = (node: ts.Node) => {
+    if (isModuleLoad(node)) {
+      const [specifier] = node.arguments;
+      if (!specifier || !ts.isStringLiteralLike(unwrapExpression(specifier))) {
+        report(ruleId, file, lineOf(sourceFile, node), "Use a literal module specifier in import() and require().");
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+}
+
 function checkModularGateway(sources: readonly IndexedFile[], report: Report) {
   checkWorkspaceCycles(sources, gatewaySource, "gateway", (path) => gatewayLocation(path)?.module, report);
   for (const { file, sourceFile, dependencies } of sources) {
+    checkLiteralModuleLoads(file, sourceFile, "gateway-module-matrix", report);
     const source = gatewayLocation(file.slice(gatewaySource.length + 1));
     if (!source) {
       report("gateway-module-matrix", file, 1, "Place gateway source under a known layer or in main.ts.");
@@ -789,7 +803,10 @@ function checkModularGateway(sources: readonly IndexedFile[], report: Report) {
         report(purityRule, file, line, `Keep "${moduleSpecifier}" out of gateway ${source.layer}.`);
       }
       if (!resolved) continue;
-      const target = gatewayLocation((targetFile ?? resolved).slice(gatewaySource.length + 1));
+      const targetPath = targetFile ?? resolved;
+      const target = isAtOrBelow(targetPath, gatewaySource)
+        ? gatewayLocation(targetPath.slice(gatewaySource.length + 1))
+        : undefined;
       if (
         !target ||
         !allowed?.includes(target.layer) ||
@@ -810,8 +827,11 @@ function checkWorkspaceSourceDependencies(
   const prodDeps = new Set(workspace.productionDependencies);
   const contracts = workspace.directory.startsWith("packages/contracts-");
   for (const source of sources) {
-    if (contracts && source.file.endsWith(".type-contract.ts")) {
-      report("contracts-purity", source.file, 1, "Keep type-contract files in __tests__/ or use a .test.ts suffix.");
+    if (contracts) {
+      checkLiteralModuleLoads(source.file, source.sourceFile, "contracts-purity", report);
+      if (source.file.endsWith(".type-contract.ts")) {
+        report("contracts-purity", source.file, 1, "Keep type-contract files in __tests__/ or use a .test.ts suffix.");
+      }
     }
     for (const { declaration, moduleSpecifier, resolved, line } of source.dependencies) {
       const pkg = modulePackageName(moduleSpecifier);

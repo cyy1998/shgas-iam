@@ -215,7 +215,14 @@ export function loadWorkspaceSources(
 export function isModuleLoad(node: ts.Node): node is ts.CallExpression {
   if (!ts.isCallExpression(node)) return false;
   const callee = unwrapExpression(node.expression);
-  return callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require");
+  if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require")) {
+    return true;
+  }
+  if (ts.isPropertyAccessExpression(callee) && callee.name.text === "require") {
+    const meta = unwrapExpression(callee.expression);
+    return ts.isMetaProperty(meta) && meta.keywordToken === ts.SyntaxKind.ImportKeyword;
+  }
+  return false;
 }
 
 export function unwrapExpression(expression: ts.Expression): ts.Expression {

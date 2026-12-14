@@ -1,9 +1,10 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { AuditLogWriter } from "@backend/platform/runtime/audit";
-import { type HumanVerification, HumanVerificationAction } from "../../human-verification";
+import type { HumanVerification } from "../../human-verification";
 import { buildPasswordLoginFailureAudit, buildPasswordLoginSuccessAudit } from "../auth.audit";
 import { isHumanVerificationRequiredError } from "../human-verification/human-verification.error";
+import { HumanVerificationAction } from "../human-verification/human-verification-action";
 import { LoginFailedError } from "./login.error";
 import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
 import { runLoginProtectionOperation } from "./login-protection.helper";

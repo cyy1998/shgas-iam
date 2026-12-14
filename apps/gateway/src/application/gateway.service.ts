@@ -25,6 +25,7 @@ export function createGatewayService(deps: {
   remote?: GatewayRemoteReader;
   writer?: GatewayRemoteWriter;
   operationTimeoutMs?: number;
+  timingSafeEqual?: (left: Uint8Array, right: Uint8Array) => boolean;
 }) {
   const execution = createGatewayExecution();
   async function prepare(input: GatewayInput, secret: string) {
@@ -44,7 +45,7 @@ export function createGatewayService(deps: {
       !credential ||
       credential.isDelete ||
       credential.status !== ClientStatus.Enable ||
-      !constantTimeEqual(secret, credential.clientSecret)
+      !constantTimeEqual(secret, credential.clientSecret, deps.timingSafeEqual)
     ) {
       throw new GatewayError("GATEWAY_UNAUTHORIZED", "Client authentication failed");
     }
@@ -170,10 +171,18 @@ function safeIssues(issues: ValidationIssue[]) {
 
 export type GatewayService = ReturnType<typeof createGatewayService>;
 
-function constantTimeEqual(supplied: string, expected: string): boolean {
-  const encoder = new TextEncoder();
-  const left = encoder.encode(supplied);
-  const right = encoder.encode(expected);
+const utf8Encoder = new TextEncoder();
+
+function constantTimeEqual(
+  supplied: string,
+  expected: string,
+  compareBytes?: (left: Uint8Array, right: Uint8Array) => boolean,
+): boolean {
+  const left = utf8Encoder.encode(supplied);
+  const right = utf8Encoder.encode(expected);
+  if (compareBytes) {
+    return left.length === right.length && compareBytes(left, right);
+  }
   const length = Math.max(left.length, right.length);
   let difference = left.length ^ right.length;
   for (let i = 0; i < length; i++) {

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import postgres from "postgres";
 import { ApisixAdminClient } from "../adapters/apisix/apisix-admin-client";
 import { createClientCredentialReader } from "../adapters/postgres/client-credential.repository";
@@ -29,6 +30,7 @@ export function createGatewayComposition(env: GatewayEnv) {
     operationTimeoutMs: env.operationTimeoutMs,
     remote,
     writer: remote,
+    timingSafeEqual,
   });
   const lifecycle = createGatewayLifecycle();
   const app = createGatewayApp({ service, maxRequestBytes: env.maxRequestBytes, lifecycle });

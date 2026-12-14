@@ -4,7 +4,8 @@ import { comparableCondition } from "./filter-values";
 function readPath(document: unknown, path: string): unknown {
   let value = document;
   for (const field of path.split(".")) {
-    if (typeof value !== "object" || value === null || !Object.hasOwn(value, field)) return undefined;
+    if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, field))
+      return undefined;
     value = Reflect.get(value, field);
   }
   return value;
