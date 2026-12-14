@@ -1,6 +1,6 @@
-import { useAccess } from "@admin/app/access";
 import StatusTag from "@admin/components/StatusTag";
 import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import { useAccess } from "@admin/hooks/useAccess";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import UserDetailDrawer from "@admin/pages/users/components/UserDetailDrawer";
 import UserFormModal from "@admin/pages/users/components/UserFormModal";

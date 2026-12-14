@@ -1,10 +1,12 @@
 import {
+  OrganizationResponsibilityMutationError,
+  OrganizationResponsibilityMutationErrorKind,
+} from "@admin/domain/organization-responsibility";
+import {
   createOrganizationResponsibilityAssignment,
   createOrganizationResponsibilityType,
   endOrganizationResponsibilityAssignment,
   isOrganizationResponsibilityAccessLostError,
-  OrganizationResponsibilityMutationError,
-  OrganizationResponsibilityMutationErrorKind,
   pauseOrganizationResponsibilityAssignment,
   resumeOrganizationResponsibilityAssignment,
   setOrganizationResponsibilityTypeEnabled,

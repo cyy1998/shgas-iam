@@ -1,3 +1,4 @@
+import { type ClientSsoFormValues, parseClientSsoForm, readClientSsoForm } from "@admin/domain/client-sso-form";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
@@ -36,7 +37,6 @@ import {
 } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "../ClientSettings.module.less";
-import { type ClientSsoFormValues, parseClientSsoForm, readClientSsoForm } from "../client-sso-form";
 
 export function ClientSsoSettings({
   clientCode,

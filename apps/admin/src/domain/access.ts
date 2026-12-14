@@ -1,12 +1,12 @@
+import { ADMIN_MODULE_ACCESS_KEYS } from "@admin/domain/route-registry";
 import type { AdminCapabilitySummary, AdminModuleCode } from "@iam/contracts-directory";
-import { createContext, useContext } from "react";
-import { ADMIN_MODULE_ACCESS_KEYS } from "./route-registry";
 
 export function createAdminAccess(initialState: { capabilities?: AdminCapabilitySummary }) {
-  const capabilities = initialState?.capabilities;
+  const capabilities = initialState.capabilities;
   const visibleModules = new Set(capabilities?.visibleModules ?? []);
 
   return {
+    hasAnyModuleAccess: visibleModules.size > 0,
     canCreateDelegation: capabilities?.collectionActions.delegation?.create.allowed ?? false,
     ...(Object.fromEntries(
       Object.entries(ADMIN_MODULE_ACCESS_KEYS).map(([module, key]) => [
@@ -28,8 +28,4 @@ export function createAdminAccess(initialState: { capabilities?: AdminCapability
   };
 }
 
-export const AdminAccessContext = createContext(createAdminAccess({}));
-
-export function useAccess() {
-  return useContext(AdminAccessContext);
-}
+export type AdminAccess = ReturnType<typeof createAdminAccess>;

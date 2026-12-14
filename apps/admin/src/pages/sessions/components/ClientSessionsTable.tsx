@@ -1,10 +1,6 @@
+import { SessionManagementError, SessionManagementErrorKind } from "@admin/domain/session-management";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
-import {
-  listSessions,
-  type SessionListItem,
-  SessionManagementError,
-  SessionManagementErrorKind,
-} from "@admin/services/session-management";
+import { listSessions, type SessionListItem } from "@admin/services/session-management";
 import { type ActionType, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Space } from "antd";
 import { type RefObject, useState } from "react";

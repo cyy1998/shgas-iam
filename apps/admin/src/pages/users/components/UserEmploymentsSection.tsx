@@ -1,13 +1,13 @@
-import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import StatusTag from "@admin/components/StatusTag";
+import { formatEmploymentOrgPath } from "@admin/domain/employment-options";
 import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
 import EmploymentLifecycleActions from "@admin/features/employment/EmploymentLifecycleActions";
 import EmploymentPrimaryActions from "@admin/features/employment/EmploymentPrimaryActions";
-import { formatEmploymentOrgPath } from "@admin/features/employment/employment-select-options";
 import TransferModal from "@admin/features/employment/TransferModal";
 import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
+import { useAccess } from "@admin/hooks/useAccess";
 import type { UserDetailVo } from "@admin/services/user";
 import { EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { Button, Checkbox, ConfigProvider, Space, Table, Tag, Tooltip, Typography, theme } from "antd";

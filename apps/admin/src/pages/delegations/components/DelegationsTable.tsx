@@ -1,7 +1,7 @@
+import { formatDelegationIdentity, periodState } from "@admin/domain/delegation";
 import type { DelegationVo } from "@admin/services/delegation";
 import { ClientDelegationStatus } from "@iam/contracts-core";
 import { Button, Modal, Space, Table, Tag } from "antd";
-import { formatDelegationIdentity, periodState } from "../delegation-status";
 
 export function DelegationsTable({
   rows,

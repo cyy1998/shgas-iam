@@ -1,9 +1,9 @@
+import { actorTypeLabels, auditActionOptions, outcomeLabels, targetTypeLabels } from "@admin/domain/audit-display";
 import { FilterOutlined } from "@ant-design/icons";
 import { Button, Checkbox, DatePicker, Input, Select } from "antd";
 import dayjs from "dayjs";
 import { useState } from "react";
 import styles from "./AuditLogFilters.module.less";
-import { actorTypeLabels, auditActionOptions, outcomeLabels, targetTypeLabels } from "./auditLogDisplay";
 
 export type AuditLogFilterValues = {
   eventTimeRange?: [string, string];

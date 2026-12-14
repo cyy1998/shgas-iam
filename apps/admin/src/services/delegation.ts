@@ -1,3 +1,4 @@
+import { isDelegationWriteUnconfirmed } from "@admin/domain/delegation";
 import { apiClient } from "@admin/lib/api-client";
 import { readTrpcErrorData } from "@admin/lib/rpc-error";
 import type { AppRouter } from "@iam/contracts-directory/admin-router";
@@ -22,7 +23,7 @@ async function write<T>(operation: () => Promise<T>) {
     return await operation();
   } catch (error) {
     const status = readTrpcErrorData(error)?.httpStatus;
-    if (status !== undefined && [400, 401, 403, 404, 409, 422].includes(status)) throw error;
+    if (!isDelegationWriteUnconfirmed(status)) throw error;
     throw new DelegationWriteUnconfirmedError(error);
   }
 }

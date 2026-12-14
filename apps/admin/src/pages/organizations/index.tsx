@@ -1,5 +1,5 @@
-import { useAccess } from "@admin/app/access";
 import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import { useAccess } from "@admin/hooks/useAccess";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import OrgDetailPanel from "@admin/pages/organizations/components/OrgDetailPanel";
 import OrgFormModal from "@admin/pages/organizations/components/OrgFormModal";

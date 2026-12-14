@@ -1,5 +1,3 @@
-import type { ThemeConfig } from "antd";
-
 const formControlTokens = {
   colorText: "#182535",
   colorBgContainer: "#fff",
@@ -59,4 +57,4 @@ export const adminTheme = {
       controlOutlineWidth: 3,
     },
   },
-} satisfies ThemeConfig;
+};

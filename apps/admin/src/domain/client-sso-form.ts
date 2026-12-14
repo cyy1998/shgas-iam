@@ -1,5 +1,5 @@
-import type { ClientSsoDetail } from "@admin/services/client-sso";
 import {
+  type ClientSsoConfig,
   ClientSsoConfigSchema,
   ClientSsoProtocol,
   getClientSsoTokenEndpointAuthMethod,
@@ -25,7 +25,7 @@ export type ClientSsoFormValues = {
   refreshTokenTtlSeconds: number | null;
 };
 
-export function readClientSsoForm(config: ClientSsoDetail["ssoConfig"]): Partial<ClientSsoFormValues> {
+export function readClientSsoForm(config: ClientSsoConfig | null): Partial<ClientSsoFormValues> {
   return {
     protocol: config?.protocol,
     clientType: config?.protocol === ClientSsoProtocol.Oidc ? config.clientType : OidcClientType.Public,

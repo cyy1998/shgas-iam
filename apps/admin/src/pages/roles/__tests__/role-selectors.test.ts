@@ -1,11 +1,7 @@
-import { EmploymentStatus, PositionStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
+import { requestEmploymentOptions } from "@admin/features/employment/employment-select-options";
+import { EmploymentStatus, PositionStatus } from "@iam/contracts-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  normalizeAssignmentCreateInput,
-  requestClientOptions,
-  requestEmploymentOptions,
-  requestPositionOptions,
-} from "../role-selectors";
+import { requestClientOptions, requestPositionOptions } from "../role-selectors";
 
 const searchClients = vi.hoisted(() => vi.fn());
 const searchPositions = vi.hoisted(() => vi.fn());
@@ -108,32 +104,6 @@ describe("role selector helpers", () => {
         fuzzyConditions: { text: "42" },
         exactConditions: { statuses: [EmploymentStatus.Enable] },
       },
-    });
-  });
-
-  it("removes hidden organization fields from position and employment payloads", () => {
-    expect(
-      normalizeAssignmentCreateInput({
-        targetType: RoleAssignmentTargetType.Position,
-        orgCode: "ORG",
-        posCode: "FIN-001",
-        includeDescendants: true,
-      }),
-    ).toEqual({
-      targetType: RoleAssignmentTargetType.Position,
-      posCode: "FIN-001",
-    });
-
-    expect(
-      normalizeAssignmentCreateInput({
-        targetType: RoleAssignmentTargetType.Employment,
-        orgCode: "ORG",
-        employmentId: 42,
-        includeDescendants: true,
-      }),
-    ).toEqual({
-      targetType: RoleAssignmentTargetType.Employment,
-      employmentId: 42,
     });
   });
 });

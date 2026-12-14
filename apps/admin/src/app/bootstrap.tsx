@@ -1,6 +1,7 @@
 import "antd/dist/reset.css";
 import "dayjs/locale/zh-cn";
 import "./global.less";
+import { adminTheme } from "@admin/constants/theme";
 import { ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import dayjs from "dayjs";
@@ -9,7 +10,6 @@ import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { restoreLoginRedirectState } from "../utils/auth";
 import { adminRoutes } from "./routes";
-import { adminTheme } from "./theme";
 
 export function mountAdmin() {
   restoreLoginRedirectState();

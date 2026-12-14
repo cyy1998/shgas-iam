@@ -1,13 +1,13 @@
+import {
+  formatOrganizationResponsibilityStatus,
+  formatOrganizationResponsibilityType,
+  organizationResponsibilityStatusColors,
+} from "@admin/domain/organization-responsibility";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { searchOrganizationResponsibilityAssignments } from "@admin/services/organization-responsibility";
 import { Button, List, Skeleton, Space, Tag, Typography, theme } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
-import {
-  formatOrganizationResponsibilityStatus,
-  formatOrganizationResponsibilityType,
-  organizationResponsibilityStatusColors,
-} from "./internal/presentation";
 
 function assignmentPath(employmentId: number, assignmentId?: number) {
   const params = new URLSearchParams({

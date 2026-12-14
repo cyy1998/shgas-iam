@@ -1,5 +1,6 @@
-import { listSystemConfigSections, type SystemConfigSection } from "@admin/services/system-config";
+import { listSystemConfigSections } from "@admin/services/system-config";
 import { PageContainer } from "@ant-design/pro-components";
+import type { SystemConfigSectionRecord as SystemConfigSection } from "@iam/contracts-directory";
 import { Alert, App, Button, Flex, Spin } from "antd";
 import { useEffect, useState } from "react";
 import SystemConfigSectionForm from "./SystemConfigSectionForm";

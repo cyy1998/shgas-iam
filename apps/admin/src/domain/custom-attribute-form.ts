@@ -1,13 +1,13 @@
 import type { CustomAttributeDefinition, CustomAttributePatch } from "@iam/contracts-core/custom-attributes";
 
 export function getCustomAttributeFormPatch(
-  form: { isFieldTouched: (name: ["customAttributes", string]) => boolean },
+  isTouched: (code: string) => boolean,
   definitions: readonly CustomAttributeDefinition[],
   values?: CustomAttributePatch,
 ): CustomAttributePatch | undefined {
   const patch = Object.fromEntries(
     definitions
-      .filter(({ enabled, code }) => enabled && form.isFieldTouched(["customAttributes", code]))
+      .filter(({ enabled, code }) => enabled && isTouched(code))
       .map(({ code }) => {
         const value = values?.[code];
         if (Array.isArray(value)) {

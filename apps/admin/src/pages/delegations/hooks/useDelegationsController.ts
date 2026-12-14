@@ -1,3 +1,4 @@
+import { type BusinessState, delegationStatuses, matchesState } from "@admin/domain/delegation";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
@@ -7,12 +8,11 @@ import {
   searchDelegations,
   updateDelegation,
 } from "@admin/services/delegation";
-import { ClientDelegationStatus } from "@iam/contracts-core";
+import type { ClientDelegationStatus } from "@iam/contracts-core";
 import { Form, type FormInstance, message } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useCallback, useEffect, useState } from "react";
 import type { DelegationFormValues } from "../components/DelegationFormModal";
-import { type BusinessState, matchesState } from "../delegation-status";
 
 export type DelegationFilters = {
   delegator?: string;
@@ -46,18 +46,7 @@ export function useDelegationsController(filterForm: FormInstance<DelegationFilt
       ...(values.orgCode ? { orgCodes: [values.orgCode] } : {}),
       ...(values.startTime ? { startTime: values.startTime.startOf("minute").toDate() } : {}),
       ...(values.endTime ? { endTime: values.endTime.startOf("minute").toDate() } : {}),
-      ...(values.businessState
-        ? {
-            statuses:
-              values.businessState === "ended"
-                ? [ClientDelegationStatus.Disable]
-                : values.businessState === "paused"
-                  ? [ClientDelegationStatus.Pause]
-                  : values.businessState === "active"
-                    ? [ClientDelegationStatus.Enable]
-                    : [ClientDelegationStatus.Enable, ClientDelegationStatus.Pause],
-          }
-        : {}),
+      ...(values.businessState ? { statuses: delegationStatuses(values.businessState) } : {}),
     };
     setLoading(true);
     setError(undefined);

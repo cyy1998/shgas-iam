@@ -1,19 +1,19 @@
 import {
-  classifySystemConfigUpdateError,
-  listSystemConfigSections,
-  type SystemConfigSection,
-  updateSystemConfigSection,
-} from "@admin/services/system-config";
-import { UpdateSystemConfigSectionInputSchema } from "@iam/contracts-directory";
+  affectedConfigFields,
+  type ConfigFormEvent,
+  type ConfigFormState,
+  configChanges,
+  type RecoveryReason,
+  transitionConfigForm,
+  validateConfigUpdate,
+} from "@admin/domain/system-config";
+import { listSystemConfigSections, updateSystemConfigSection } from "@admin/services/system-config";
+import type { SystemConfigSectionRecord as SystemConfigSection } from "@iam/contracts-directory";
 import { Alert, App, Button, Card, Col, Flex, Form, Input, InputNumber, Row, Switch, Tag, Typography } from "antd";
 import dayjs from "dayjs";
-import { useId, useState } from "react";
-import type { z } from "zod";
+import { useId, useReducer } from "react";
 import EnabledPositionSelect from "./EnabledPositionSelect";
 import { type ConfigField, getSectionDefinition } from "./section-fields";
-
-type RecoveryReason = "conflict" | "unconfirmed";
-type FormStatus = { kind: "editing" | "saving" } | { kind: "recovery" | "reloading"; reason: RecoveryReason };
 
 const recoveryMessages: Record<RecoveryReason, string> = {
   conflict: "此区段已被其他管理员更新。重新加载最新配置后，可重新编辑。",
@@ -21,18 +21,6 @@ const recoveryMessages: Record<RecoveryReason, string> = {
 };
 
 const selectValues = (values: Record<string, unknown>) => (Object.keys(values).length > 0 ? values : undefined);
-
-function fieldError(issue: z.core.$ZodIssue) {
-  if (issue.code === "too_small") {
-    return issue.origin === "string" ? "请输入此项" : `请输入不小于 ${issue.minimum} 的整数`;
-  }
-  if (issue.code === "too_big") {
-    return issue.origin === "string" ? `请输入不超过 ${issue.maximum} 个字符` : `请输入不大于 ${issue.maximum} 的整数`;
-  }
-  if (issue.code === "invalid_type")
-    return issue.expected === "number" || issue.expected === "int" ? "请输入整数" : "请填写此项";
-  return issue.message;
-}
 
 function renderControl(field: ConfigField, savedPositionCode: string) {
   switch (field.control) {
@@ -48,41 +36,36 @@ function renderControl(field: ConfigField, savedPositionCode: string) {
 }
 
 export default function SystemConfigSectionForm({ initialSection }: { initialSection: SystemConfigSection }) {
-  const [snapshot, setSnapshot] = useState({ section: initialSection, revision: 0 });
+  const [state, dispatch] = useReducer(transitionConfigForm, {
+    section: initialSection,
+    revision: 0,
+    status: { kind: "editing" },
+  });
   const titleId = useId();
 
   return (
     <section aria-labelledby={titleId}>
-      <SectionEditor
-        key={snapshot.revision}
-        section={snapshot.section}
-        titleId={titleId}
-        onReconcile={(section) => setSnapshot(({ revision }) => ({ section, revision: revision + 1 }))}
-      />
+      <SectionEditor key={state.revision} state={state} titleId={titleId} dispatch={dispatch} />
     </section>
   );
 }
 
 function SectionEditor({
-  section,
+  state,
   titleId,
-  onReconcile,
+  dispatch,
 }: {
-  section: SystemConfigSection;
+  state: ConfigFormState;
   titleId: string;
-  onReconcile: (section: SystemConfigSection) => void;
+  dispatch: (event: ConfigFormEvent) => void;
 }) {
-  const [status, setStatus] = useState<FormStatus>({ kind: "editing" });
+  const { section, status } = state;
   const [form] = Form.useForm<Record<string, unknown>>();
   const values = Form.useWatch(selectValues, { form, preserve: true });
   const { message } = App.useApp();
   const { title, description, fields } = getSectionDefinition(section.sectionKey);
-  const dirty = values !== undefined && Object.entries(section.value).some(([name, value]) => values[name] !== value);
-  const purveyor = section.sectionKey === "purveyor_registration" ? section.value : undefined;
-  const smsTemplateEdited =
-    purveyor &&
-    values &&
-    (values.welcomeSignName !== purveyor.welcomeSignName || values.portalUrl !== purveyor.portalUrl);
+  const { dirty, smsTemplateEdited } = configChanges(section, values);
+  const savedPositionCode = section.sectionKey === "purveyor_registration" ? section.value.defaultPositionCode : "";
 
   function clearErrors(names: Iterable<string>) {
     form.setFields([...names].map((name) => ({ name, errors: [] })));
@@ -94,66 +77,43 @@ function SectionEditor({
   }
 
   function handleValuesChange(changedValues: Record<string, unknown>) {
-    const names = new Set(Object.keys(changedValues));
-    if (section.sectionKey === "sms_challenge" && names.has("hourlyLimit")) {
-      names.add("dailyLimit");
-    }
-    clearErrors(names);
+    clearErrors(affectedConfigFields(section.sectionKey, changedValues));
   }
 
   async function save(value: unknown) {
     if (status.kind !== "editing" || !dirty) return;
-    const parsed = UpdateSystemConfigSectionInputSchema.safeParse({
-      sectionKey: section.sectionKey,
-      expectedVersion: section.version,
-      value,
-    });
+    const parsed = validateConfigUpdate(section, value);
     if (!parsed.success) {
-      const errorsByField = new Map<string, string[]>();
-      for (const issue of parsed.error.issues) {
-        const name = issue.path[1];
-        if (typeof name === "string") {
-          const list = errorsByField.get(name) ?? [];
-          list.push(fieldError(issue));
-          errorsByField.set(name, list);
-        }
-      }
-      form.setFields(Object.keys(fields).map((name) => ({ name, errors: errorsByField.get(name) ?? [] })));
+      form.setFields(Object.keys(fields).map((name) => ({ name, errors: parsed.errors.get(name) ?? [] })));
       return;
     }
 
     clearErrors(Object.keys(fields));
-    setStatus({ kind: "saving" });
-    try {
-      const { changed, result } = await updateSystemConfigSection(parsed.data);
-      onReconcile(result);
-      if (changed) void message.success("配置已保存");
+    dispatch("save");
+    const outcome = await updateSystemConfigSection(parsed.data);
+    if (outcome.ok) {
+      dispatch({ reconciled: outcome.result });
+      if (outcome.changed) void message.success("配置已保存");
       else void message.info("配置未发生变化");
-    } catch (error) {
-      const kind = classifySystemConfigUpdateError(error);
-      if (kind === "conflict" || kind === "unconfirmed") {
-        setStatus({ kind: "recovery", reason: kind });
-        return;
-      }
-      setStatus({ kind: "editing" });
-      if (kind === "position-unavailable" && section.sectionKey === "purveyor_registration") {
-        form.setFields([{ name: "defaultPositionCode", errors: ["请选择存在且已启用的岗位"] }]);
-      } else {
-        void message.error("配置保存被拒绝，请检查输入和权限后重试。");
-      }
+      return;
+    }
+    dispatch(outcome.failure);
+    if (outcome.failure === "position-unavailable" && section.sectionKey === "purveyor_registration") {
+      form.setFields([{ name: "defaultPositionCode", errors: ["请选择存在且已启用的岗位"] }]);
+    } else if (outcome.failure === "position-unavailable" || outcome.failure === "rejected") {
+      void message.error("配置保存被拒绝，请检查输入和权限后重试。");
     }
   }
 
   async function reload() {
     if (status.kind !== "recovery") return;
-    const { reason } = status;
-    setStatus({ kind: "reloading", reason });
+    dispatch("reload");
     try {
       const latest = (await listSystemConfigSections()).find(({ sectionKey }) => sectionKey === section.sectionKey);
       if (!latest) throw new Error("Missing system configuration section");
-      onReconcile(latest);
+      dispatch({ reconciled: latest });
     } catch {
-      setStatus({ kind: "recovery", reason });
+      dispatch("reload-failed");
       void message.error("重新加载配置失败，请重试。");
     }
   }
@@ -193,7 +153,7 @@ function SectionEditor({
                 label={field.label}
                 valuePropName={field.control === "switch" ? "checked" : "value"}
               >
-                {renderControl(field, purveyor?.defaultPositionCode ?? "")}
+                {renderControl(field, savedPositionCode)}
               </Form.Item>
             </Col>
           ))}

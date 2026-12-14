@@ -1,4 +1,4 @@
-import { adminTheme } from "@admin/app/theme";
+import { adminTheme } from "@admin/constants/theme";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import type { OrganizationChildrenPage, OrganizationTreeNode } from "@admin/services/organization";
 import type { RequestToken } from "@admin/utils/request-sequence";

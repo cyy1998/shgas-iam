@@ -1,12 +1,12 @@
 import brandLogo from "@admin/assets/logo.png";
 import { APP_TITLE, BRAND_NAME } from "@admin/constants/config";
+import { HR_MANUAL_PATH } from "@admin/domain/route-registry";
+import { useAccess } from "@admin/hooks/useAccess";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { ProLayout } from "@ant-design/pro-components";
 import { isValidElement, useMemo } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
-import { useAccess } from "../access";
 import { buildAdminMenu } from "../navigation";
-import { HR_MANUAL_PATH } from "../route-registry";
 import { useAdminSession } from "../session";
 import AvatarDropdown from "./AvatarDropdown";
 

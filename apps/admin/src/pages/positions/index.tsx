@@ -1,5 +1,5 @@
-import { useAccess } from "@admin/app/access";
 import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import { useAccess } from "@admin/hooks/useAccess";
 import type { PositionVo } from "@admin/services/position";
 import { PlusOutlined } from "@ant-design/icons";
 import { PageContainer, ProTable } from "@ant-design/pro-components";

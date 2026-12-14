@@ -1,8 +1,8 @@
-import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
 import StatusTag from "@admin/components/StatusTag";
 import CustomAttributeDetails from "@admin/features/custom-attributes/CustomAttributeDetails";
+import { useAccess } from "@admin/hooks/useAccess";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   deleteOrganization,

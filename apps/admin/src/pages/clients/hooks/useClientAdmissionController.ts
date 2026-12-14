@@ -1,10 +1,18 @@
+import {
+  buildUserScope,
+  type ConditionDraft,
+  userScope as emptyUserScope,
+  fieldDraft,
+  readDraft,
+  writeFilter,
+} from "@admin/domain/client-admission";
 import { useOrganizationResponsibilityTypes } from "@admin/features/organization-responsibility/useOrganizationResponsibilityTypes";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   type ClientAdmissionDetail,
   type ClientAdmissionPolicy,
   type ClientAdmissionPreview,
-  classifyAdmissionFailure,
+  getAdmissionFailure,
   getClientAdmissionDetail,
   previewClientAdmission,
   saveClientAdmission,
@@ -13,8 +21,6 @@ import {
 import { searchUsers } from "@admin/services/user";
 import { message } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type ConditionDraft, fieldDraft, readDraft, writeFilter } from "../client-admission-draft";
-import { buildUserScope, userScope as emptyUserScope } from "../client-admission-fields";
 
 export type UserOption = { label: string; value: number };
 
@@ -121,7 +127,7 @@ export function useClientAdmissionController({
       await action();
     } catch (error) {
       preserveDraft = dirty;
-      const failure = classifyAdmissionFailure(error);
+      const failure = getAdmissionFailure(error);
       if (failure === "invalid-input" && kind === "save") setInvalidCondition(true);
       else if (failure === "invalid-input") setOperationNotice("开启准入策略前须保存有效条件。");
       else if (failure === "rejected") setOperationNotice("准入策略操作已被拒绝，请检查权限与应用状态。");
@@ -165,7 +171,7 @@ export function useClientAdmissionController({
       });
       setResult(tested.status);
     } catch (error) {
-      const failure = classifyAdmissionFailure(error);
+      const failure = getAdmissionFailure(error);
       await load(dirty);
       if (failure === "invalid-input") setInvalidCondition(true);
       else if (failure === "rejected") setOperationNotice("试算请求已被拒绝，请检查权限与应用状态。");

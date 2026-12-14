@@ -1,3 +1,4 @@
+import { type AdmissionReferenceKind, classifyAdmissionFailure } from "@admin/domain/client-admission";
 import { apiClient } from "@admin/lib/api-client";
 import { readRpcErrorData } from "@admin/lib/rpc-error";
 import { getOrganization } from "@admin/services/organization";
@@ -13,7 +14,6 @@ type AdmissionInputs = inferRouterInputs<AppRouter>["admin"]["clientAdmission"];
 type AdmissionOutputs = inferRouterOutputs<AppRouter>["admin"]["clientAdmission"];
 export type ClientAdmissionPolicy = Pick<AdmissionOutputs["detail"], "enabled" | "filter">;
 export type ClientAdmissionDetail = AdmissionOutputs["detail"];
-export type ClientAdmissionFilter = NonNullable<ClientAdmissionPolicy["filter"]>;
 export type ClientAdmissionPreview = AdmissionOutputs["preview"]["status"];
 
 export function getClientAdmissionDetail(clientCode: string) {
@@ -37,15 +37,10 @@ const notFoundCodes = {
   position: DirectoryErrorCode.PositionNotFound,
   role: DirectoryErrorCode.RoleNotFound,
 };
-export type AdmissionReferenceKind = keyof typeof notFoundCodes;
 export type AdmissionReferenceStatus = "found" | "missing" | "unavailable";
 
-export function classifyAdmissionFailure(error: unknown) {
-  const status = readRpcErrorData(error)?.httpStatus;
-  if (status === 400 || status === 422) return "invalid-input";
-  if (status === 401 || status === 403 || status === 404 || status === 409) return "rejected";
-  if (status === 429 || status === 503) return "unavailable";
-  return "unknown";
+export function getAdmissionFailure(error: unknown) {
+  return classifyAdmissionFailure(readRpcErrorData(error)?.httpStatus);
 }
 
 export async function checkAdmissionReference(

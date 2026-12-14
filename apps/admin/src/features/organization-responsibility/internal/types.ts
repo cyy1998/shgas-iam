@@ -1,23 +1,4 @@
-import type { OrganizationResponsibilityAssignmentLifecycle } from "@admin/services/organization-responsibility";
-
-export type AssignmentFilterValues = {
-  targetOrganizationCode?: string;
-  employmentId?: number;
-  userText?: string;
-  typeCode?: string;
-  lifecycle?: OrganizationResponsibilityAssignmentLifecycle;
-};
-
-export type AssignmentFilters = AssignmentFilterValues & { lifecycle: OrganizationResponsibilityAssignmentLifecycle };
-
-export type AssignmentListState = AssignmentFilters & {
-  pageNum?: number;
-  pageSize?: number;
-};
-
-export type OrganizationResponsibilityAssignmentState = AssignmentListState & {
-  assignmentId: number | null;
-};
+import type { OrganizationResponsibilityAssignmentState } from "@admin/domain/organization-responsibility";
 
 export type AssignmentHost =
   | {

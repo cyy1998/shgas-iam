@@ -1,4 +1,3 @@
-import { useAccess } from "@admin/app/access";
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
 import styles from "@admin/components/detail/DetailDrawer.module.less";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
@@ -10,6 +9,7 @@ import EmploymentLifecycleActions from "@admin/features/employment/EmploymentLif
 import EmploymentPrimaryActions from "@admin/features/employment/EmploymentPrimaryActions";
 import TransferModal from "@admin/features/employment/TransferModal";
 import EmploymentResponsibilitySummary from "@admin/features/organization-responsibility/EmploymentResponsibilitySummary";
+import { useAccess } from "@admin/hooks/useAccess";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import {
   type EmploymentDetailVo,

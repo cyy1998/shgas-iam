@@ -1,6 +1,6 @@
 import styles from "@admin/components/detail/DetailDrawer.module.less";
+import { getCustomAttributeFormPatch } from "@admin/domain/custom-attribute-form";
 import CustomAttributeFields from "@admin/features/custom-attributes/CustomAttributeFields";
-import { getCustomAttributeFormPatch } from "@admin/features/custom-attributes/custom-attribute-form";
 import type { UserDetailVo, updateUser } from "@admin/services/user";
 import { ProForm } from "@ant-design/pro-components";
 import { Button, ConfigProvider, Form, message, Space } from "antd";
@@ -58,7 +58,7 @@ export default function UserProfileForm({ detail, saving, onCancel, onSave, onDi
           if (form.isFieldTouched("mobile")) data.mobile = values.mobile || null;
           if (form.isFieldTouched("userType")) data.userType = values.userType;
           const attributeChanges = getCustomAttributeFormPatch(
-            form,
+            (code) => form.isFieldTouched(["customAttributes", code]),
             definitions,
             form.getFieldsValue().customAttributes,
           );

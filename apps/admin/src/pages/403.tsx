@@ -1,12 +1,11 @@
-import { useAdminSession } from "@admin/app/session";
+import { useAccess } from "@admin/hooks/useAccess";
 import { logout } from "@admin/utils/auth";
 import { Button, Result } from "antd";
 import { useNavigate } from "react-router";
 
 export default function NoPermission() {
-  const { capabilities } = useAdminSession();
+  const { hasAnyModuleAccess: canReturnHome } = useAccess();
   const navigate = useNavigate();
-  const canReturnHome = Boolean(capabilities?.visibleModules.length);
 
   return (
     <Result

@@ -1,10 +1,10 @@
 import SystemConfigPage from "@admin/pages/system-config";
-import type { SystemConfigSection } from "@admin/services/system-config";
 import { PositionStatus } from "@iam/contracts-core";
 import {
   DirectoryErrorCode,
   SYSTEM_CONFIG_DEFAULTS,
   SYSTEM_CONFIG_SECTION_KEYS,
+  type SystemConfigSectionRecord as SystemConfigSection,
   SystemConfigSectionRecordSchema,
 } from "@iam/contracts-directory";
 import { expect, it } from "vitest";

@@ -1,10 +1,9 @@
+import { SessionManagementError, SessionManagementErrorKind } from "@admin/domain/session-management";
 import {
   listLoginRestrictions,
   listSessions,
   releaseLoginRestriction,
   revokeSessions,
-  SessionManagementError,
-  SessionManagementErrorKind,
 } from "@admin/services/session-management";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { beforeEach, expect, it, vi } from "vitest";

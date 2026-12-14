@@ -1,3 +1,10 @@
+import {
+  buildConditions,
+  getActionLabel,
+  getActorDisplay,
+  getTargetDisplay,
+  outcomeLabels,
+} from "@admin/domain/audit-display";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import type { AuditLogSearchConditions, AuditLogVo } from "@admin/services/audit";
 import { searchAuditLogs } from "@admin/services/audit";
@@ -7,8 +14,6 @@ import { Alert, Button, Space, Tag, Typography } from "antd";
 import { useLayoutEffect, useRef, useState } from "react";
 import AuditLogDetailDrawer from "./internal/AuditLogDetailDrawer";
 import AuditLogFilters, { type AuditLogFilterValues } from "./internal/AuditLogFilters";
-import { getActionLabel, getActorDisplay, getTargetDisplay, outcomeLabels } from "./internal/auditLogDisplay";
-import { buildConditions } from "./internal/auditLogTable.helpers";
 
 type AuditLogTableRow = AuditLogVo & {
   actorKeyword?: string;

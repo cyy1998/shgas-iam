@@ -1,3 +1,5 @@
+import type { AdminAccess } from "@admin/domain/access";
+import { type AdminManagementPath, adminManagementPaths, getAdminRouteAccess } from "@admin/domain/route-registry";
 import {
   ApartmentOutlined,
   AppstoreOutlined,
@@ -13,8 +15,6 @@ import {
 } from "@ant-design/icons";
 import type { ComponentType, ReactNode } from "react";
 import { Navigate, type RouteObject } from "react-router";
-import type { createAdminAccess } from "./access";
-import { type AdminManagementPath, adminManagementPaths, getAdminRouteAccess } from "./route-registry";
 
 type ManagementPage = {
   route: RouteObject;
@@ -106,10 +106,7 @@ const menuEntries = adminManagementPaths
   })
   .sort((first, second) => first.order - second.order);
 
-export function buildAdminMenu(
-  access: ReturnType<typeof createAdminAccess>,
-  parent?: AdminManagementPath,
-): ManagementMenuItem[] {
+export function buildAdminMenu(access: AdminAccess, parent?: AdminManagementPath): ManagementMenuItem[] {
   return menuEntries
     .filter((entry) => entry.parent === parent && access[getAdminRouteAccess(entry.path)])
     .map(({ path, name, icon }) => {
