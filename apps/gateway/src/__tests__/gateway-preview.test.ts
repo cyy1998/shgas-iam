@@ -197,7 +197,7 @@ test.each(["http", "json", "body", "network"])(
 test.each([
   { requestTimeoutMs: 15, operationTimeoutMs: 100 },
   { requestTimeoutMs: 100, operationTimeoutMs: 15 },
-])("read budgets bound an unresponsive adapter and release apply ownership: %j", async (options) => {
+])("read budgets bound an unresponsive adapter and allow another preview: %j", async (options) => {
   let stalled = true;
   const app = createApp(
     async () => (stalled ? new Promise<Response>(() => {}) : Response.json({ list: [], total: 0 })),
@@ -290,7 +290,7 @@ test.each([
   });
 });
 
-test("dry-run holds this instance's apply right until reading finishes and rereads on the next request", async () => {
+test("concurrent dry-runs read independently and never write", async () => {
   let entered!: () => void;
   let release!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -316,10 +316,10 @@ test("dry-run holds this instance's apply right until reading finishes and rerea
       first.then((response) => ({ kind: "completed", status: response.status })),
     ]);
     expect(firstPhase).toEqual({ kind: "reading" });
-    const busy = await request(app, "/apply", { dryRun: true });
-    expect(busy.status).toBe(409);
-    expect((await busy.json()).code).toBe("GATEWAY_BUSY");
-    expect(reads).toBe(1);
+    const second = await request(app, "/apply", { dryRun: true });
+    expect(second.status).toBe(200);
+    expect((await second.json()).data).toMatchObject({ outcome: "preview", dryRun: true });
+    expect(reads).toBe(8);
   } finally {
     release();
     await Promise.allSettled([first]);
@@ -330,7 +330,7 @@ test("dry-run holds this instance's apply right until reading finishes and rerea
   const next = await request(app, "/apply", { dryRun: true, prune: true });
   expect(next.status).toBe(200);
   expect((await next.json()).data.prune).toBe(true);
-  expect(reads).toBe(14);
+  expect(reads).toBe(21);
   expect(new Set(methods)).toEqual(new Set(["GET"]));
 });
 

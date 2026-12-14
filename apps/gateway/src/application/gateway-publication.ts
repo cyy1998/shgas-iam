@@ -4,17 +4,19 @@ import { deleteOrder, writeOrder } from "../domain/resources";
 import type { ChangePlan, ManifestObject, PlannedChange } from "../domain/types";
 import { GatewayError } from "./gateway.error";
 import { GatewayRemoteWriteError, type GatewayRemoteWriter } from "./gateway.port";
+import type { ApplyControls } from "./gateway-execution";
 import { writableSnapshot } from "./gateway-snapshot";
 
 type Target = PlannedChange & { before?: ManifestObject; after?: ManifestObject };
 
-export async function publishGatewayPlan(input: {
-  writer: GatewayRemoteWriter;
-  plan: ChangePlan;
-  prune: boolean;
-  signal: AbortSignal;
-  block(): void;
-}) {
+export async function publishGatewayPlan(
+  input: ApplyControls & {
+    writer: GatewayRemoteWriter;
+    plan: ChangePlan;
+    prune: boolean;
+    signal: AbortSignal;
+  },
+) {
   const { writer, plan, signal } = input;
   if (plan.conflicts.length > 0) {
     throw new GatewayError(
@@ -90,16 +92,30 @@ export async function publishGatewayPlan(input: {
         else failed = true;
       }
     }
-    const outcome = unknown ? "unknown" : failed ? "rollback_failed" : "rolled_back";
-    if (outcome !== "rolled_back") input.block();
-    throw new GatewayError(
-      unknown ? "GATEWAY_APPLY_UNKNOWN" : failed ? "GATEWAY_ROLLBACK_FAILED" : "GATEWAY_APPLY_ROLLED_BACK",
-      unknown
-        ? "Publishing outcome is unknown; manual recovery is required"
-        : failed
-          ? "Publishing and recovery failed; manual recovery is required"
-          : "Publishing failed and was rolled back",
-      { outcome, writeAttempted: true, plan: serializePlan(plan) },
-    );
+    const data = { writeAttempted: true, plan: serializePlan(plan) };
+    if (unknown) {
+      const blocked = input.block("apply_unknown");
+      throw new GatewayError("GATEWAY_APPLY_UNKNOWN", "Publishing outcome is unknown and requires manual recovery", {
+        ...data,
+        outcome: "unknown",
+        recoveryToken: blocked.recoveryToken,
+      });
+    }
+    if (failed) {
+      const blocked = input.block("rollback_failed");
+      throw new GatewayError(
+        "GATEWAY_ROLLBACK_FAILED",
+        "Publishing and rollback failed. Manual recovery is required.",
+        {
+          ...data,
+          outcome: "rollback_failed",
+          recoveryToken: blocked.recoveryToken,
+        },
+      );
+    }
+    throw new GatewayError("GATEWAY_APPLY_ROLLED_BACK", "Publishing failed and was rolled back", {
+      ...data,
+      outcome: "rolled_back",
+    });
   }
 }

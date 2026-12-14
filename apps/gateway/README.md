@@ -8,4 +8,8 @@
 
 ## 故障恢复
 
-每实例同时仅执行一个 `/apply`，包括 dry-run。失败在原预算内同步补偿。补偿失败或结果未知会触发进程内阻断，关闭时等待在途请求。设计取舍见 [ADR-0044](../../docs/adr/0044-publish-gateway-configurations-through-a-stateless-api.md)，首次配置与恢复见[网关运维手册](../../docs/releases/apisix-gateway-release.md)，最小调用见[网关接入](../../docs/guides/gateway.md#第一次校验)。
+同一实例的正式发布和补偿串行执行。`/diff` 随时可读，试运行可以并发，正式发布期间新试运行返回 `409 GATEWAY_BUSY`。所有权或流量冲突会在写入前拒绝发布。
+
+写入结果未知或补偿失败时，仅当前 scope 被阻断。核验并修复 APISIX 后，从该 scope 的 `/diff` 或试运行读取 `recoveryToken`，随正式发布提交。恢复成功即解除阻断，无需重启。
+
+设计取舍见 [ADR-0044](../../docs/adr/0044-publish-gateway-configurations-through-a-stateless-api.md)，首次配置与恢复见[网关运维手册](../../docs/releases/apisix-gateway-release.md)，最小调用见[网关接入](../../docs/guides/gateway.md#第一次校验)。

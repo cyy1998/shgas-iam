@@ -1,6 +1,6 @@
 import { ClientStatus } from "@iam/contracts-core";
 import { parseDocument } from "yaml";
-import { materializeManifest, parseManifestScope, scopeSegmentPattern } from "../domain/manifest";
+import { formatScope, materializeManifest, parseManifestScope, scopeSegmentPattern } from "../domain/manifest";
 import { renderEnvKeysOnly, renderEnvValue } from "../domain/manifest-placeholders";
 import { serializePlan } from "../domain/output";
 import { planChanges } from "../domain/planner";
@@ -14,6 +14,7 @@ import {
 } from "../domain/types";
 import { validationIssueMessages } from "../domain/validation-issue";
 import { validateManifest, validateSensitiveValues } from "../domain/validators";
+import { constantTimeEqual, type TimingSafeEqual } from "./constant-time";
 import { GatewayError } from "./gateway.error";
 import {
   type GatewayClientCredential,
@@ -32,11 +33,13 @@ export function createGatewayService(deps: {
   remote?: GatewayRemoteReader;
   writer?: GatewayRemoteWriter;
   operationTimeoutMs?: number;
-  timingSafeEqual?: (left: Uint8Array, right: Uint8Array) => boolean;
+  timingSafeEqual?: TimingSafeEqual;
+  generateRecoveryToken?: () => string;
 }) {
   if (typeof deps.gatewayEnv !== "string" || !scopeSegmentPattern.test(deps.gatewayEnv))
     throw new Error("Invalid gateway environment");
-  const execution = createGatewayExecution();
+  const execution = createGatewayExecution(deps);
+
   async function prepare(input: GatewayInput, secret: string) {
     let scope: ManifestScope;
     try {
@@ -129,11 +132,18 @@ export function createGatewayService(deps: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
     try {
-      return { outcome: "preview", plan: serializePlan(await readPlan(manifest, controller.signal)) };
+      const plan = serializePlan(await readPlan(manifest, controller.signal));
+      const block = execution.getBlock(formatScope(manifest.scope));
+      return {
+        outcome: "preview",
+        plan,
+        ...(block && { blocked: true, blockReason: block.reason, recoveryToken: block.recoveryToken }),
+      };
     } finally {
       clearTimeout(timer);
     }
   }
+
   return {
     prepare,
     async diff(input: GatewayInput, secret: string) {
@@ -141,23 +151,32 @@ export function createGatewayService(deps: {
     },
     async apply(input: GatewayApplyInput, secret: string) {
       const manifest = await prepare(input, secret);
-      return execution.run(async () => {
-        if (input.dryRun) return { ...(await preview(manifest)), dryRun: true, prune: input.prune };
-        if (!deps.writer) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
-        try {
-          return await publishGatewayPlan({
-            writer: deps.writer,
-            plan: await readPlan(manifest, controller.signal),
-            prune: input.prune,
-            signal: controller.signal,
-            block: execution.block,
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-      });
+      if (input.dryRun) {
+        if (input.recoveryToken !== undefined)
+          throw new GatewayError("GATEWAY_INPUT_INVALID", "recoveryToken is only allowed for formal apply");
+        execution.assertNoActiveWrite();
+        return { ...(await preview(manifest)), dryRun: true, prune: input.prune };
+      }
+      const { result, recovered } = await execution.runApply(
+        { scopeKey: formatScope(manifest.scope), recoveryToken: input.recoveryToken },
+        async ({ block }) => {
+          if (!deps.writer) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
+          try {
+            return await publishGatewayPlan({
+              writer: deps.writer,
+              plan: await readPlan(manifest, controller.signal),
+              prune: input.prune,
+              signal: controller.signal,
+              block,
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+      );
+      return recovered ? { ...result, recovered: true } : result;
     },
     async validate(input: GatewayInput, secret: string) {
       const manifest = await prepare(input, secret);
@@ -185,23 +204,3 @@ function safeIssues(issues: ValidationIssue[]) {
 }
 
 export type GatewayService = ReturnType<typeof createGatewayService>;
-
-const utf8Encoder = new TextEncoder();
-
-function constantTimeEqual(
-  supplied: string,
-  expected: string,
-  compareBytes?: (left: Uint8Array, right: Uint8Array) => boolean,
-): boolean {
-  const left = utf8Encoder.encode(supplied);
-  const right = utf8Encoder.encode(expected);
-  if (compareBytes) {
-    return left.length === right.length && compareBytes(left, right);
-  }
-  const length = Math.max(left.length, right.length);
-  let difference = left.length ^ right.length;
-  for (let i = 0; i < length; i++) {
-    difference |= (left[i] ?? 0) ^ (right[i] ?? 0);
-  }
-  return difference === 0;
-}

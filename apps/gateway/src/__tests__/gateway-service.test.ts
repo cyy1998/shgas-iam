@@ -111,9 +111,11 @@ test.each([
     data: { outcome, writeAttempted: true },
   });
   expect(state).toEqual(before);
-  const retry = service.apply({ ...applyInput, dryRun: true }, secret);
-  if (effect === "unknown") expect(await captureRejection(retry)).toMatchObject({ code: "GATEWAY_BLOCKED" });
-  else expect(await retry).toMatchObject({ outcome: "preview" });
+  const retry = await service.apply({ ...applyInput, dryRun: true }, secret);
+  expect(retry).toMatchObject({ outcome: "preview" });
+  if (effect === "unknown")
+    expect(retry).toMatchObject({ blocked: true, blockReason: "apply_unknown", recoveryToken: expect.any(String) });
+  else expect(retry).not.toHaveProperty("blocked");
 });
 
 test.each([

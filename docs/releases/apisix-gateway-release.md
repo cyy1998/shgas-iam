@@ -56,7 +56,7 @@ gateway_apply() {
 }
 
 preview_gateway() {
-  unset preview_request
+  unset preview_request recovery_request
   : "${IAM_GATEWAY_URL:?请设置 IAM_GATEWAY_URL}" "${IAM_GATEWAY_CLIENT_SECRET:?请设置 IAM_GATEWAY_CLIENT_SECRET}"
   gateway_endpoint=${IAM_GATEWAY_URL%/}
   gateway_api_key=$IAM_GATEWAY_CLIENT_SECRET
@@ -72,14 +72,20 @@ preview_gateway() {
   jq -es --argjson prune "$prune" '
     (if length == 1 then .[0].data else null end)
     | if .outcome == "preview" and .dryRun == true and .prune == $prune and (.plan | type) == "object"
-    then .plan else error("未确认本次发布选项") end
+    then {plan, blocked: (.blocked // false), blockReason} else error("未确认本次发布选项") end
   ' <<<"$preview" || return
-  preview_request=$request
+  if jq -e '.data.blocked == true' <<<"$preview" >/dev/null; then
+    recovery_request=$(jq -e --slurpfile preview <(printf '%s' "$preview") '
+      .dryRun = false | .recoveryToken = ($preview[0].data.recoveryToken | strings | select(length > 0))
+    ' <<<"$request") || return
+  else
+    preview_request=$request
+  fi
 }
 preview_gateway
 ```
 
-确认 `conflicts` 为空，并核对 `creates`、`updates`、`deletes`、`ignored` 后再执行正式发布。
+确认 `plan.conflicts` 和 `plan.trafficConflicts` 均为空，核对 `creates`、`updates`、`deletes`、`ignored`。若 `blocked=true`，跳过第 2 步，按[失败与恢复](#失败与恢复)处理。
 
 **2. 正式发布**（沿用已核对请求仅改 `dryRun=false`，随后回读 Admin API 并完成数据面检查）：
 
@@ -115,15 +121,28 @@ Admin API 回读成功不替代数据面检查；任一入口未通过前暂缓�
 
 ## 失败与恢复
 
-- **写入前拒绝**（400/401/409 `GATEWAY_BUSY`、`GATEWAY_SNAPSHOT_INVALID`、Consumer 存在子凭据）：修正原因或等待在途结束后从试运行重启。
+- **写入前拒绝**（400/401/409 `GATEWAY_BUSY`、`GATEWAY_SNAPSHOT_INVALID`、Consumer 存在子凭据）：修正原因或等待在途发布结束后重新试运行。
 - **流量冲突**（`409 GATEWAY_TRAFFIC_CONFLICT`）会在写入前拒绝。根据 `data.trafficConflicts` 中的标识核对已存在的路由或证书，协调 URI、Host、方法或 SNI 后重新试运行。
 - **所有权冲突**（`409 GATEWAY_OWNERSHIP_CONFLICT`）：`data.writeAttempted=false`。按 `data.conflicts` 检查占用相同标识的动态注册、其他 scope 或未受管资源。协调资源归属或调整 manifest 后重新试运行。
 - **已确认补偿**（`502 GATEWAY_APPLY_ROLLED_BACK`）：触及配置已恢复（补偿期间已处理业务请求不受影响），查明原因后重新预览。
-- **结果未知、补偿失败或实例阻断**（超时/断连/进程退出/`GATEWAY_APPLY_UNKNOWN`/`GATEWAY_ROLLBACK_FAILED`/`GATEWAY_BLOCKED`）：**立即停止重发**，依次执行：
-  1. 保持其他并发写入暂停，确认原发布或补偿已结束（断连不取消在途发布）；
-  2. 经受控 Admin API 回读触及对象、引用与 Consumer 子凭据，比对已知良好 YAML 手工修复并核验；
-  3. 完成现场核验后，若 Gateway 实例仍处于阻断状态，重启该实例解除内存阻断。APISIX 配置须在上一步确认恢复；
-  4. 按需选定目标 YAML 从试运行重新发布，回读与数据面检查全过后再恢复流量。
+- **结果未知、补偿失败或 scope 阻断**（超时、断连、进程退出、`GATEWAY_APPLY_UNKNOWN`、`GATEWAY_ROLLBACK_FAILED`、`GATEWAY_BLOCKED`）时，**立即停止重发**，执行以下步骤。
+
+1. 确认在途发布、补偿及可能延迟的写入已结束。断连不会取消发布。其他 scope 仍可发布，核验时协调暂停相关写入。
+2. 通过受控 Admin API 回读涉及的对象、引用与 Consumer 子凭据。对照已知良好 YAML 手工修复并核验。
+3. 对同一实例和 scope 再执行 `preview_gateway`。核对计划、冲突和阻断原因。仅当 `blocked=true` 且现场已确认安全时，执行下方恢复请求。该请求含试运行返回的 `recoveryToken`，不要打印请求或开启命令跟踪。重启会丢失内存阻断，若未阻断，现场核验后按正常流程发布。
+
+```bash
+recover_gateway() {
+  set +x
+  local request="${recovery_request:?请先核验现场并对阻断的 scope 试运行}" result
+  unset recovery_request
+  result=$(gateway_apply <<<"$request") || return
+  jq -er '.data | select(.recovered == true) | .outcome | select(. == "applied" or . == "no_change")' <<<"$result"
+}
+recover_gateway
+```
+
+恢复成功后令牌失效。写入前拒绝或已确认补偿会保留原阻断和令牌。再次发生结果未知或补偿失败时令牌轮换，须重新核验。回读和数据面检查均通过后再恢复流量。
 
 ## 本地开发
 

@@ -14,7 +14,7 @@ import { bounded } from "./apisix.fixture";
 
 const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
 type GatewayBody = { scope: string; yaml: string; variables?: Record<string, string> };
-export type GatewayApplyBody = GatewayBody & { dryRun?: boolean; prune?: boolean };
+export type GatewayApplyBody = GatewayBody & { dryRun?: boolean; prune?: boolean; recoveryToken?: string };
 
 export async function createGatewayProcessFixture(input: {
   databaseUrl: string;
