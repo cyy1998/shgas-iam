@@ -210,8 +210,6 @@ export function createOidcTokensCore(
           clientId: input.clientId,
         };
         if (!(await sessions.hasClientBinding(target))) throw invalidGrant();
-        let consumed = false;
-        let rollbackEffect: OidcExchangeFailure["effect"] = { kind: "none" };
         try {
           const taken = await exchange(
             {
@@ -220,18 +218,16 @@ export function createOidcTokensCore(
               expectedIssuer: issuer,
               codeDigest: Buffer.from(codeDigest(input.clientId, identity), "hex"),
             },
-            async (tx, payload) => {
-              consumed = true;
-              const parsed = codeRecordSchema.safeParse({ ...payload, codeId: identity.codeId });
+            async (tx, row) => {
+              const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
               if (!parsed.success)
                 throw new OidcExchangeFailure(new OidcStateUnavailableError("corrupt"), "corrupt", { kind: "none" });
               const code = parsed.data;
               if (
                 codeDigest(code.clientId, code) !== codeDigest(input.clientId, identity) ||
                 code.clientId !== input.clientId ||
-                code.issuedAt > Date.now() ||
-                code.expiresAt <= Date.now() ||
-                code.expiresAt <= code.issuedAt
+                code.issuedAt !== row.issuedAt.getTime() ||
+                code.expiresAt !== row.expiresAt.getTime()
               ) {
                 throw invalidGrant();
               }
@@ -287,19 +283,33 @@ export function createOidcTokensCore(
                   scope: code.scope,
                   bearer: response.access_token,
                   lifetime,
-                  ttlSeconds: lifetime.remainingSeconds,
                 },
                 refresh,
-                deliver: async () => {
-                  rollbackEffect = refresh
-                    ? { kind: "refresh_family_compensated", status: "removed", familyStatus: "removed" }
-                    : { kind: "token_compensated", status: "removed" };
-                  return await deliver(response);
-                },
+                deliver: async () => deliver(response),
               };
             },
             invalidGrant,
+            input.authentication === OidcTokenEndpointAuthMethod.None
+              ? undefined
+              : () => clientAuthRateLimiter.clear(input.clientId, input.clientIp),
           );
+          if (taken.kind === "failed") {
+            if (taken.error instanceof OidcExchangeFailure) throw taken.error;
+            const { compensation } = taken;
+            throw new OidcExchangeFailure(
+              taken.error,
+              "consumed",
+              !compensation
+                ? { kind: "none" }
+                : compensation.familyStatus
+                  ? {
+                      kind: "refresh_family_compensated",
+                      status: compensation.status,
+                      familyStatus: compensation.familyStatus,
+                    }
+                  : { kind: "token_compensated", status: compensation.status },
+            );
+          }
           if (taken.kind === "issuer_mismatch")
             throw new OidcExchangeFailure(invalidGrant(), "consumed", { kind: "none" });
           if (taken.kind === "issued") return taken.value;
@@ -319,7 +329,7 @@ export function createOidcTokensCore(
           );
         } catch (failure) {
           if (failure instanceof OidcExchangeFailure) throw failure;
-          throw new OidcExchangeFailure(failure, consumed ? "consumed" : "unknown", rollbackEffect);
+          throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });
         }
       }
 
@@ -334,7 +344,6 @@ export function createOidcTokensCore(
           bounded,
           permitted,
           prepareTokens,
-
           deliver,
         });
       }
@@ -403,6 +412,7 @@ export function createOidcTokensCore(
           const config = accept(client);
           if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
           if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
+          if (input.grantType === "authorization_code") return await exchangeCode(input, config, deliver);
           const deliverAndClear: Deliver<T> =
             input.authentication === OidcTokenEndpointAuthMethod.None
               ? deliver
@@ -411,7 +421,6 @@ export function createOidcTokensCore(
                   await clientAuthRateLimiter.clear(input.clientId, input.clientIp);
                   return delivered;
                 };
-          if (input.grantType === "authorization_code") return await exchangeCode(input, config, deliverAndClear);
           if (input.grantType === "refresh_token") return await exchangeRefreshToken(input, config, deliverAndClear);
           throw new OidcProtocolError("unsupported_grant_type", "Grant type is not supported");
         },

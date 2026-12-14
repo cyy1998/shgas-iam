@@ -1,0 +1,314 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "b65f69e6-efcb-4dc6-8445-cc0c02b9149f",
+  "prevIds": [
+    "29901511-9a8b-4b9f-952b-b768171fbe24"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "access_token",
+        "access_token_user_session_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.access_token_user_session_id_idx",
+        "n|idx|public.access_token_user_session_id_idx",
+        "e|idx|public.access_token_user_session_id_idx",
+        "n|rel|public.access_token_user_session_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|col|public.access_token.user_session_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "authorization_code",
+        "authorization_code_user_session_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.authorization_code_user_session_id_idx",
+        "n|idx|public.authorization_code_user_session_id_idx",
+        "e|idx|public.authorization_code_user_session_id_idx",
+        "n|rel|public.authorization_code_user_session_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.authorization_code",
+        "n|sch|public",
+        "n|col|public.authorization_code.user_session_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "authorization_code",
+        "authorization_code_client_session_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.authorization_code_client_session_id_idx",
+        "n|idx|public.authorization_code_client_session_id_idx",
+        "e|idx|public.authorization_code_client_session_id_idx",
+        "n|rel|public.authorization_code_client_session_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.authorization_code",
+        "n|sch|public",
+        "n|col|public.authorization_code.client_session_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "authorization_code",
+        "authorization_code_issued_refresh_family_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.authorization_code_issued_refresh_family_id_idx",
+        "n|idx|public.authorization_code_issued_refresh_family_id_idx",
+        "e|idx|public.authorization_code_issued_refresh_family_id_idx",
+        "n|rel|public.authorization_code_issued_refresh_family_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.authorization_code",
+        "n|sch|public",
+        "n|col|public.authorization_code.issued_refresh_family_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "client_session",
+        "client_session_user_session_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.client_session_user_session_id_idx",
+        "n|idx|public.client_session_user_session_id_idx",
+        "e|idx|public.client_session_user_session_id_idx",
+        "n|rel|public.client_session_user_session_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.client_session.user_session_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "client_session",
+        "client_session_expires_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.client_session_expires_at_idx",
+        "n|idx|public.client_session_expires_at_idx",
+        "e|idx|public.client_session_expires_at_idx",
+        "n|rel|public.client_session_expires_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.client_session.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "refresh_token_family",
+        "refresh_token_family_user_session_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.refresh_token_family_user_session_id_idx",
+        "n|idx|public.refresh_token_family_user_session_id_idx",
+        "e|idx|public.refresh_token_family_user_session_id_idx",
+        "n|rel|public.refresh_token_family_user_session_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|col|public.refresh_token_family.user_session_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_user_session_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_user_session_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_client_session_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "client_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_issued_refresh_family_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "issued_refresh_family_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_user_session_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_expires_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_user_session_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

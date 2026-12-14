@@ -39,7 +39,7 @@ export interface ListLoginRestrictionsResult {
 
 export interface LoginRestrictionAtomicState {
   userId: number;
-  triggerMethod: unknown;
+  triggerMethod: LoginRestrictionTriggerMethod;
   restrictedUntil: number;
   remainingMilliseconds: number;
 }
@@ -67,7 +67,6 @@ export interface LoginRestrictionAtomicStorePort {
   recordFailure: (input: {
     userId: number;
     triggerMethod: Exclude<LoginRestrictionTriggerMethod, "unknown">;
-    failureMember: string;
     config: LoginRestrictionConfig;
   }) => Promise<RecordLoginFailureAtomicResult>;
   getRestriction: (userId: number) => Promise<LoginRestrictionAtomicState | null>;
@@ -78,12 +77,6 @@ export interface LoginRestrictionAtomicStorePort {
 export interface CreateLoginRestrictionOptions {
   store: LoginRestrictionAtomicStorePort;
   readConfig?: () => Promise<LoginRestrictionConfig>;
-  clock: {
-    now: () => number;
-  };
-  random: {
-    uuid: () => string;
-  };
 }
 
 export class LoginRestrictionUnavailableError extends Error {
@@ -93,14 +86,9 @@ export class LoginRestrictionUnavailableError extends Error {
   }
 }
 
-function normalizeTriggerMethod(value: unknown): LoginRestrictionTriggerMethod {
-  return value === "password" || value === "mobile" ? value : "unknown";
-}
-
-function requireFiniteNumber(value: unknown, operation: string) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) throw new TypeError(`Login restriction ${operation} returned an invalid number`);
-  return parsed;
+function requireFiniteNumber(value: number, operation: string) {
+  if (!Number.isFinite(value)) throw new TypeError(`Login restriction ${operation} returned an invalid number`);
+  return value;
 }
 
 export function toRestriction(state: LoginRestrictionAtomicState | null): TemporaryLoginRestriction | null {
@@ -114,7 +102,7 @@ export function toRestriction(state: LoginRestrictionAtomicState | null): Tempor
   return {
     userId,
     cause: LOGIN_RESTRICTION_CAUSE,
-    triggerMethod: normalizeTriggerMethod(state.triggerMethod),
+    triggerMethod: state.triggerMethod,
     restrictedUntil,
     remainingSeconds: Math.max(1, Math.ceil(remainingMilliseconds / 1000)),
   };
@@ -138,11 +126,7 @@ export function createLoginRestriction(options: CreateLoginRestrictionOptions) {
   }): Promise<LoginFailureResult> {
     return await run(async () => {
       const config = await readConfig();
-      const result = await options.store.recordFailure({
-        config,
-        ...input,
-        failureMember: `${options.clock.now()}:${options.random.uuid()}`,
-      });
+      const result = await options.store.recordFailure({ config, ...input });
       const failureCount = requireFiniteNumber(result.failureCount, "record failure");
 
       return {

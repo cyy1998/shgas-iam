@@ -19,6 +19,7 @@ export const accessTokens = snakeCase.table(
   },
   (table) => [
     uniqueIndex("access_token_id_uq").on(table.tokenId),
+    index("access_token_user_session_id_idx").on(table.userSessionId),
     index("access_token_expires_at_idx").on(table.expiresAt),
     index("access_token_refresh_family_id_idx")
       .on(table.refreshFamilyId)

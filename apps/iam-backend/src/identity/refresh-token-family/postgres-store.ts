@@ -21,6 +21,12 @@ import { sealGrace, unsealGrace } from "./grace-cipher";
 
 export { revokeFamily };
 
+export class CorruptGracePayloadError extends Error {
+  constructor(cause: unknown) {
+    super("Invalid refresh grace payload", { cause });
+  }
+}
+
 function insertGeneration(tx: SqlSession, id: string, generation: number, tokenDigest: Buffer, clientCode: string) {
   return tx.insert(token).values({
     familyId: id,
@@ -31,39 +37,42 @@ function insertGeneration(tx: SqlSession, id: string, generation: number, tokenD
   });
 }
 
-export function issueFamily(
-  db: SessionDb,
-  input: ClientBinding & {
-    familyId?: string;
-    protocol: Protocol;
-    refreshToken: string;
-    ttlSeconds: number;
-    metadata?: Record<string, unknown>;
-  },
-) {
+type FamilyGrant = ClientBinding & {
+  familyId?: string;
+  protocol: Protocol;
+  refreshToken: string;
+  ttlSeconds: number;
+  metadata?: Record<string, unknown>;
+};
+
+export function issueFamily(db: SessionDb, input: FamilyGrant) {
   return inTransaction(db, async (tx) => {
     if (!(await lockClient(tx, input, "share"))) return { kind: "expired" } as const;
-    const { userSessionId, clientSessionId, clientCode, protocol, metadata } = input;
-    const id = input.familyId ?? randomUUID();
-    const currentTokenDigest = digest(input.refreshToken);
-    const [created] = await tx
-      .insert(family)
-      .values({
-        id,
-        userSessionId,
-        clientSessionId,
-        clientCode,
-        protocol,
-        metadata,
-        currentTokenDigest,
-        expiresAt: clientDeadline(clientSessionId, input.ttlSeconds),
-        replayRetentionExpiresAt: sql`(select ${userSessions.expiresAt} from ${userSessions} where ${userSessions.id}=${userSessionId})`,
-      })
-      .returning({ expiresAt: family.expiresAt });
-    if (!created) throw new Error("Refresh family insert returned no record");
-    await insertGeneration(tx, id, 1, currentTokenDigest, clientCode);
-    return { kind: "issued", familyId: id, generation: 1, expiresAt: created.expiresAt } as const;
+    return issueLockedFamily(tx, input);
   });
+}
+
+export async function issueLockedFamily(tx: SqlSession, input: FamilyGrant) {
+  const { userSessionId, clientSessionId, clientCode, protocol, metadata } = input;
+  const id = input.familyId ?? randomUUID();
+  const currentTokenDigest = digest(input.refreshToken);
+  const [created] = await tx
+    .insert(family)
+    .values({
+      id,
+      userSessionId,
+      clientSessionId,
+      clientCode,
+      protocol,
+      metadata,
+      currentTokenDigest,
+      expiresAt: clientDeadline(clientSessionId, input.ttlSeconds),
+      replayRetentionExpiresAt: sql`(select ${userSessions.expiresAt} from ${userSessions} where ${userSessions.id}=${userSessionId})`,
+    })
+    .returning({ expiresAt: family.expiresAt });
+  if (!created) throw new Error("Refresh family insert returned no record");
+  await insertGeneration(tx, id, 1, currentTokenDigest, clientCode);
+  return { kind: "issued", familyId: id, generation: 1, expiresAt: created.expiresAt } as const;
 }
 
 const identity = {
@@ -141,7 +150,7 @@ interface Rotation<Payload> {
   newRefreshToken: string;
   clientTtlSeconds: number;
   refreshTtlSeconds: number;
-  access: AccessGrant;
+  access: AccessGrant & { ttlSeconds: number };
   graceWindowMs: number;
   graceFingerprint: string;
   gracePayload: Payload;
@@ -168,9 +177,13 @@ export function rotateOrClaimGrace<Payload>(db: SessionDb, input: Rotation<Paylo
     if (row.familyId !== familyId || row.protocol !== access.protocol) return { kind: "mismatch" } as const;
     if (row.kind === "grace_eligible" && graceWindowMs > 0) {
       if (row.graceFingerprint !== graceFingerprint) return { kind: "grace_conflict", familyId } as const;
-      if (!row.graceSealedPayload) throw new Error("Missing sealed refresh payload");
-      const payload = input.gracePayloadSchema.parse(unsealGrace(row.protocol, binding, row.graceSealedPayload));
-      return { kind: "grace_hit", familyId, generation: row.currentGeneration, payload } as const;
+      try {
+        if (!row.graceSealedPayload) throw new Error("Missing sealed refresh payload");
+        const payload = input.gracePayloadSchema.parse(unsealGrace(row.protocol, binding, row.graceSealedPayload));
+        return { kind: "grace_hit", familyId, generation: row.currentGeneration, payload } as const;
+      } catch (cause) {
+        throw new CorruptGracePayloadError(cause);
+      }
     }
     if (row.kind === "replayed" || row.kind === "grace_eligible") {
       await revokeFamily(tx, familyId);
@@ -178,7 +191,9 @@ export function rotateOrClaimGrace<Payload>(db: SessionDb, input: Rotation<Paylo
     }
     if (row.kind !== "active") return { kind: row.kind } as const;
 
-    const payload = input.gracePayloadSchema.parse(input.gracePayload);
+    const parsed = input.gracePayloadSchema.safeParse(input.gracePayload);
+    if (!parsed.success) throw new CorruptGracePayloadError(parsed.error);
+    const payload = parsed.data;
     const generation = row.currentGeneration + 1;
     const nextDigest = digest(input.newRefreshToken);
     const { clientSessionId, userSessionId } = client;

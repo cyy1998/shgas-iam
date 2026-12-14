@@ -188,7 +188,9 @@ test("UserInfo rejects the original access token immediately after root revocati
 
     await f.operations.run(async (operation) => {
       const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.resolveUserSessionById(issued.record.userSessionId);
+      const bearer = f.cookies.get("global_session");
+      if (!bearer) throw new Error("Missing root cookie");
+      const root = await sessions.resolveUserSession(bearer);
       if (root.status !== "resolved") throw new Error("Missing root");
       const revoked = await sessions.revokeObservedUserSession(root.value);
       expect(revoked.status).toBe("terminated");

@@ -45,6 +45,14 @@ export const randomHandle = () => randomBytes(32).toString("base64url");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 export const digestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 const completionDigestSchema = z.string().regex(/^(?:[a-f0-9]{64}|qr:[a-f0-9]{64}:(?:[a-f0-9]{64})?)$/u);
+export function parseCompletionDigest(value: string | null) {
+  if (value === null) return { root: "", guard: "" };
+  const digest = completionDigestSchema.parse(value);
+  if (!digest.startsWith("qr:")) return { root: "", guard: digest };
+  const [, root = "", guard = ""] = digest.split(":");
+  return { root, guard };
+}
+
 export const acceptedAuthorizationSchema = z
   .object({
     issuer: z.url(),

@@ -15,4 +15,5 @@ export {
   createIamRootSessionService,
   type OptionalRootSessionOutcome,
   resolveOptionalPermittedRootSession,
+  resolvePermittedRootSession,
 } from "./root-session";

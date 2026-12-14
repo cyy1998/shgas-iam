@@ -94,7 +94,7 @@ function sessionLost(accepted: AcceptedAuthorization) {
 }
 
 function mapSessionStorageError(error: unknown): never {
-  if (error instanceof SessionStorageError) throw new CustomSsoStateUnavailableError();
+  if (error instanceof SessionStorageError) throw new CustomSsoStateUnavailableError("unknown", { cause: error });
   throw error;
 }
 

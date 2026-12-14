@@ -29,6 +29,8 @@ export const clientSessions = snakeCase.table(
     uniqueIndex("client_session_active_slot_uq")
       .on(table.userSessionId, table.clientCode)
       .where(sql`${table.revokedAt} IS NULL`),
+    index("client_session_user_session_id_idx").on(table.userSessionId),
+    index("client_session_expires_at_idx").on(table.expiresAt),
     index("client_session_client_active_idx").on(table.clientCode).where(sql`${table.revokedAt} IS NULL`),
     index("client_session_user_active_idx")
       .on(table.userId, table.createdAt.desc())

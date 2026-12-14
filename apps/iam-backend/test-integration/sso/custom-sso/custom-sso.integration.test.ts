@@ -556,7 +556,7 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
           clientId: child.clientId,
         }),
     );
-    expect(access.status).toBe("missing");
+    expect(access.status).toBe("terminated");
   } finally {
     await f.close();
   }
@@ -939,6 +939,22 @@ test("unavailable limiter Redis returns retryable 503 before touching Code or Cl
   }
 });
 
+test("an unavailable session binding returns 503 without consuming the code", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const code = await f.authorize();
+    f.scope.setUnavailable(true);
+    const failed = await f.exchange(code);
+    expect(failed.status).toBe(503);
+    expectExchangeNotAttempted(failed);
+    f.scope.setUnavailable(false);
+    expect((await f.exchange(code)).status).toBe(200);
+    expect(f.audits).toMatchObject([{ action: "auth.login.local", outcome: "success" }]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("limiter Redis failure during successful delivery compensates the prepared Token", async () => {
   const f = await businessFixture(redisHarness());
   try {
@@ -951,6 +967,7 @@ test("limiter Redis failure during successful delivery compensates the prepared 
     expect(failed.headers.get("Retry-After")).toBe("3");
     expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
     expect(failed.headers.get("X-IAM-Token-Compensation")).toBe("removed");
+    expect(f.audits).toEqual([]);
     expect(await f.codes.inspectCode("app", code)).toBeNull();
     expect(await f.codes.tokenInventory()).toEqual([]);
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
@@ -977,6 +994,7 @@ test.each(["access_token", "issued_token_digest"])(
       expect((await f.scope.inspect(target)).record?.state).toBe("active");
       expect(await f.codes.inspectCode("app", code)).toBeNull();
       expect(await f.codes.tokenInventory()).toEqual([]);
+      expect(f.audits).toEqual([]);
     } finally {
       await f.close();
     }
@@ -1212,7 +1230,7 @@ test("terminating the original root revokes the child and prevents exchange", as
     const before = await f.scope.inspect(target);
     await f.operations.run(async (operation) => {
       const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.resolveUserSessionById(target.userSessionId);
+      const root = await sessions.resolveUserSession(f.root);
       if (root.status !== "resolved") throw new Error("root missing");
       await sessions.revokeObservedUserSession(root.value);
     });
@@ -1284,6 +1302,22 @@ test("root Cookie takes precedence over query application Token during logout", 
       f.kernel.forOperation(operation).resolveUserSession(currentRoot),
     );
     expect(current.status).toBe("terminated");
+  } finally {
+    await f.close();
+  }
+});
+
+test("a failed application logout lookup returns 503 and leaves the token usable", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const response = await f.exchange(await f.authorize());
+    const {
+      data: { sid },
+    } = await response.json();
+    f.scope.afterNext("resolveUser", async () => f.scope.failNext("resolveUser"));
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: sid })}`);
+    expect(logout.status).toBe(503);
+    expect((await f.use(sid)).status).toBe(200);
   } finally {
     await f.close();
   }

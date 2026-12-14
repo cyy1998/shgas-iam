@@ -12,6 +12,7 @@ import { UserStatus } from "@iam/contracts-core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { createSessionKernel } from "../kernel/factory";
+import { SessionStorageError } from "../kernel/model";
 import { digest, verifyAccessToken } from "../postgres";
 
 export function createSessionPostgresTestScope(db: Database, ttl: { user?: number; client?: number } = {}) {
@@ -136,8 +137,6 @@ export function createSessionPostgresTestScope(db: Database, ttl: { user?: numbe
     },
   };
 }
-
-import { SessionStorageError } from "../kernel/model";
 
 export function protocolRows(
   db: Database,

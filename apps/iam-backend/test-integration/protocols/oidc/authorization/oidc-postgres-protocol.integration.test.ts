@@ -1,6 +1,6 @@
-import { beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot";
-import { accessTokens } from "@backend/platform/db/schema/public";
+import { accessTokens, refreshTokenFamilies } from "@backend/platform/db/schema/public";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
 import type { OidcAuthorizationResult, OidcTokenOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
 import {
@@ -297,7 +297,7 @@ test.each([false, true])(
       failureCode: "state_unknown",
       consumption: "consumed",
       effect: refreshEnabled
-        ? { kind: "refresh_family_compensated", status: "removed", familyStatus: "removed" }
+        ? { kind: "refresh_family_compensated", status: "removed", familyStatus: "revoked" }
         : { kind: "token_compensated", status: "removed" },
     });
     if (!prepared) throw new Error("Expected prepared tokens");
@@ -313,6 +313,37 @@ test.each([false, true])(
     }
   },
 );
+
+test("a damaged grace payload is reported as corrupt with the original cause", async () => {
+  const tokens = confidentialTokens(OidcTokenEndpointAuthMethod.ClientSecretBasic, true);
+  const initial = await tokens.exchange({ code: issuedCode(await f.authorize(clientId)) });
+  if (!initial.refresh_token) throw new Error("Expected an initial Refresh Token");
+  const request = { grantType: "refresh_token" as const, refreshToken: initial.refresh_token };
+  const rotated = await tokens.exchange(request);
+  await f.db.update(refreshTokenFamilies).set({ graceSealedPayload: "invalid" });
+  const failure = await captureRejection(tokens.exchange(request));
+  expect(failure).toMatchObject({
+    failureCode: "state_corrupt",
+    failure: { outcome: "corrupt", cause: expect.any(Error) },
+  });
+  expect(await f.state.readToken(rotated.access_token)).not.toBeNull();
+});
+
+test("OIDC uses the PostgreSQL clock across authorization and exchange", async () => {
+  const now = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(now - 3_600_000);
+  try {
+    const code = issuedCode(await f.authorize(clientId));
+    clock.mockReturnValue(now + 3_600_000);
+    const result = await tokenFixture().exchange(code);
+    const stored = await f.state.readToken(result.access_token);
+    if (!stored) throw new Error("Expected a live Access Token");
+    expect(result.expires_in).toBeGreaterThan(0);
+    expect(result.expires_in).toBe(Math.floor((stored.expiresAt - stored.issuedAt) / 1000));
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 test("refresh rotation and grace delivery each clear the shared Redis failure count", async () => {
   const tokens = confidentialTokens(OidcTokenEndpointAuthMethod.ClientSecretBasic, true);
@@ -365,7 +396,7 @@ test("Redis clientAuthClear outage during zero-grace refresh compensates access 
   expect(failure).toMatchObject({
     failureCode: "state_unknown",
     consumption: "consumed",
-    effect: { kind: "refresh_family_compensated", status: "removed", familyStatus: "revoked" },
+    effect: { kind: "refresh_family_compensated", status: "revoked", familyStatus: "revoked" },
   });
   if (!prepared?.refresh_token) throw new Error("Expected prepared refresh credentials");
   expect(await f.state.readToken(prepared.access_token)).toBeNull();

@@ -94,24 +94,24 @@ export function createUserSession(
   });
 }
 
-async function resolveUserSession(db: SessionDb, where: SQL) {
-  const [row] = await db
-    .select({
-      root: rootFields,
-      subjectIdentifier: u.subjectIdentifier,
-      status: sql<"terminated" | "expired" | "user_disabled" | "version_stale" | "resolved">`case
+const observedAt = sql<number>`floor(extract(epoch from now()) * 1000)::float8`;
+type RootStatus = "terminated" | "expired" | "user_disabled" | "version_stale" | "resolved";
+const rootStatus = sql<RootStatus>`case
       when ${us.revokedAt} is not null then 'terminated'
       when ${us.expiresAt} <= now() then 'expired'
       when not (${enabled}) then 'user_disabled'
       when ${us.accessVersion} <> ${u.accessVersion} then 'version_stale'
-      else 'resolved' end`,
-    })
+      else 'resolved' end`;
+
+async function resolveUserSession(db: SessionDb, where: SQL) {
+  const [row] = await db
+    .select({ root: rootFields, subjectIdentifier: u.subjectIdentifier, observedAt, status: rootStatus })
     .from(us)
     .innerJoin(u, eq(u.id, us.userId))
     .where(where);
   if (!row) return { status: "missing" } as const;
   if (row.status !== "resolved") return { status: row.status };
-  return { status: row.status, value: rootRecord(row.root, row.subjectIdentifier) };
+  return { status: row.status, observedAt: row.observedAt, value: rootRecord(row.root, row.subjectIdentifier) };
 }
 
 export function resolveUserSessionByBearer(db: SessionDb, bearer: string) {
@@ -160,8 +160,8 @@ export function reauthenticateUserSession(db: SessionDb, userSessionId: string, 
       .update(us)
       .set({ amr: [...amr], authTime: sql`greatest(now(), ${us.authTime} + interval '1 millisecond')` })
       .where(eq(us.id, userSessionId))
-      .returning(rootFields);
-    return row ? rootRecord(row, root.subjectIdentifier) : null;
+      .returning({ record: rootFields, observedAt });
+    return row ? { record: rootRecord(row.record, root.subjectIdentifier), observedAt: row.observedAt } : null;
   });
 }
 
@@ -232,6 +232,7 @@ function clientMatch(input: ClientBinding) {
 }
 
 export const sessionFields = {
+  observedAt,
   userSession: rootFields,
   clientSession: clientFields,
   subjectIdentifier: u.subjectIdentifier,
@@ -239,15 +240,27 @@ export const sessionFields = {
 
 export async function resolveClientSessionForUse(db: SessionDb, input: ClientBinding) {
   const [row] = await db
-    .select(sessionFields)
+    .select({
+      ...sessionFields,
+      status: sql<RootStatus | "mismatch">`case
+        when not (${clientMatch(input)}) or ${cs.userId} <> ${us.userId} then 'mismatch'
+        when ${cs.revokedAt} is not null then 'terminated'
+        when ${cs.expiresAt} <= now() then 'expired'
+        else ${rootStatus} end`,
+    })
     .from(cs)
     .innerJoin(us, eq(us.id, cs.userSessionId))
     .innerJoin(u, eq(u.id, us.userId))
-    .where(and(clientMatch(input), validClient));
-  if (!row) return null;
+    .where(eq(cs.id, input.clientSessionId));
+  if (!row) return { status: "missing" } as const;
+  if (row.status !== "resolved") return { status: row.status };
   return {
-    userSession: rootRecord(row.userSession, row.subjectIdentifier),
-    clientSession: clientRecord(row.clientSession, row.subjectIdentifier),
+    status: row.status,
+    observedAt: row.observedAt,
+    value: {
+      userSession: rootRecord(row.userSession, row.subjectIdentifier),
+      clientSession: clientRecord(row.clientSession, row.subjectIdentifier),
+    },
   };
 }
 
@@ -257,7 +270,14 @@ export async function lockClient(tx: SqlSession, input: ClientBinding, mode: "up
   const [client] = await tx
     .select(clientFields)
     .from(cs)
-    .where(and(clientMatch(input), eq(cs.userId, root.userId), liveClient))
+    .where(
+      and(
+        clientMatch(input),
+        eq(cs.userId, root.userId),
+        isNull(cs.revokedAt),
+        gt(cs.expiresAt, sql`clock_timestamp()`),
+      ),
+    )
     .for(mode);
   return client ? { root, client } : null;
 }
@@ -297,20 +317,27 @@ export async function listSessions(
     input.subjectIdentifier === undefined ? undefined : eq(u.subjectIdentifier, input.subjectIdentifier),
     input.userSessionId === undefined ? undefined : eq(us.id, input.userSessionId),
   );
-  // Count and page the same snapshot, materializing only the keys needed for sorting and display.
+  const account = {
+    userId: us.userId,
+    subjectIdentifier: u.subjectIdentifier,
+    username: u.username,
+    name: u.name,
+    status: u.status,
+    isDelete: u.isDelete,
+  };
   const visible = db.$with("visible");
   const rows =
     input.kind === "userSession"
       ? visible.as(
           db
-            .select({ id: us.id, expiresAt: us.expiresAt, subjectIdentifier: u.subjectIdentifier })
+            .select({ id: us.id, expiresAt: us.expiresAt, ...account })
             .from(us)
             .innerJoin(u, eq(us.userId, u.id))
             .where(and(where, validRoot)),
         )
       : visible.as(
           db
-            .select({ id: cs.id, expiresAt: cs.expiresAt, subjectIdentifier: u.subjectIdentifier })
+            .select({ id: cs.id, expiresAt: cs.expiresAt, ...account })
             .from(cs)
             .innerJoin(us, eq(cs.userSessionId, us.id))
             .innerJoin(u, eq(us.userId, u.id))
@@ -327,7 +354,17 @@ export async function listSessions(
     .offset(input.offset)
     .limit(input.limit)
     .as("page");
-  const fields = { total: totals.total, subjectIdentifier: page.subjectIdentifier };
+  const fields = {
+    total: totals.total,
+    user: {
+      id: page.userId,
+      subjectIdentifier: page.subjectIdentifier,
+      username: page.username,
+      name: page.name,
+      status: page.status,
+      isDelete: page.isDelete,
+    },
+  };
   const order = [desc(page.expiresAt), desc(page.id)];
   if (input.kind === "userSession") {
     const result = await db
@@ -339,8 +376,8 @@ export async function listSessions(
       .orderBy(...order);
     return {
       total: result[0]?.total ?? 0,
-      records: result.flatMap(({ record, subjectIdentifier }) =>
-        record && subjectIdentifier ? [rootRecord(record, subjectIdentifier)] : [],
+      records: result.flatMap(({ record, user }) =>
+        record && user ? [{ ...rootRecord(record, user.subjectIdentifier), user }] : [],
       ),
     };
   }
@@ -353,8 +390,8 @@ export async function listSessions(
     .orderBy(...order);
   return {
     total: result[0]?.total ?? 0,
-    records: result.flatMap(({ record, subjectIdentifier }) =>
-      record && subjectIdentifier ? [clientRecord(record, subjectIdentifier)] : [],
+    records: result.flatMap(({ record, user }) =>
+      record && user ? [{ ...clientRecord(record, user.subjectIdentifier), user }] : [],
     ),
   };
 }

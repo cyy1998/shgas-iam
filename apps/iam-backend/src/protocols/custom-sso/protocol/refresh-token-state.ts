@@ -17,6 +17,6 @@ export function createCustomSsoRefreshTokenState(db: SessionDb) {
     protocol: "custom_sso",
     gracePayloadSchema,
     metadataSchema: z.strictObject({}),
-    unavailable: (outcome) => new CustomSsoStateUnavailableError(outcome),
+    unavailable: (outcome, options) => new CustomSsoStateUnavailableError(outcome, options),
   });
 }

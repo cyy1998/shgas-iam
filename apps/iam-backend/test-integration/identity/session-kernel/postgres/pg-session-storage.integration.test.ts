@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createCodeExchange } from "@backend/identity/refresh-token-family";
 import {
   inspect,
   issueFamily,
@@ -31,7 +32,6 @@ import {
   saveAccessToken,
   saveAuthorizationCode,
   saveTransientState,
-  updateOidcContinuationCompletion,
   verifyAccessToken,
 } from "@backend/identity/session-kernel/postgres";
 import { createSourceUnitOfWork, type SqlSession } from "@backend/platform/db";
@@ -130,18 +130,22 @@ test("session digests, reauthentication, slot reuse and lease renewal preserve i
   expect(await db.select({ digest: userSessions.tokenDigest }).from(userSessions)).toEqual([
     { digest: digest(root.bearer) },
   ]);
-  expect(await resolveUserSessionByBearer(db, root.bearer)).toEqual({ status: "resolved", value: root.record });
+  expect(await resolveUserSessionByBearer(db, root.bearer)).toMatchObject({ status: "resolved", value: root.record });
   expect(await resolveUserSessionById(db, randomUUID())).toEqual({ status: "missing" });
   const reauth = await db.transaction(async (tx) => {
     const first = await reauthenticateUserSession(tx, userSessionId, ["pwd", "sms"]);
     const second = await reauthenticateUserSession(tx, userSessionId, ["sms"]);
     if (!first || !second) throw new Error("Expected reauthentication");
-    expect(second.authTime.getTime()).toBeGreaterThan(first.authTime.getTime());
-    return second;
+    expect(second.record.authTime.getTime()).toBeGreaterThan(first.record.authTime.getTime());
+    expect(second.observedAt).toBe(first.observedAt);
+    return second.record;
   });
   expect(reauth).toMatchObject({ amr: ["sms"], expiresAt: root.record.expiresAt });
-  expect(await resolveClientSessionForUse(db, binding)).toMatchObject({ userSession: reauth, clientSession: client });
-  expect(await resolveClientSessionForUse(db, { ...binding, clientCode: "other" })).toBeNull();
+  expect(await resolveClientSessionForUse(db, binding)).toMatchObject({
+    status: "resolved",
+    value: { userSession: reauth, clientSession: client },
+  });
+  expect(await resolveClientSessionForUse(db, { ...binding, clientCode: "other" })).toEqual({ status: "mismatch" });
   const reused = await openClientSession(db, { ...binding, protocol: "custom_sso", ttlSeconds: 10 });
   expect(reused).toMatchObject({
     kind: "reused",
@@ -152,7 +156,7 @@ test("session digests, reauthentication, slot reuse and lease renewal preserve i
   expect(await db.execute(sql`SELECT ctid FROM client_session`)).toEqual(before);
   expect((await renewClientSession(db, { ...binding, ttlSeconds: 7200 }))?.expiresAt).toEqual(root.record.expiresAt);
   await db.update(clientSessions).set({ createdAt: yesterday, expiresAt: expired });
-  expect(await resolveClientSessionForUse(db, binding)).toBeNull();
+  expect(await resolveClientSessionForUse(db, binding)).toEqual({ status: "expired" });
   expect(await renewClientSession(db, { ...binding, ttlSeconds: 120 })).toBeNull();
   const next = await openClientSession(db, { ...binding, ttlSeconds: 100 });
   expect(next?.kind).toBe("created");
@@ -271,7 +275,7 @@ test("account changes immediately invalidate reads, writes and paginated invento
     .where(eq(users.id, userId));
   expect(await verifyAccessToken(db, access)).toBeNull();
   expect(await resolveUserSessionById(db, binding.userSessionId)).toEqual({ status: "version_stale" });
-  expect(await resolveClientSessionForUse(db, binding)).toBeNull();
+  expect(await resolveClientSessionForUse(db, binding)).toEqual({ status: "version_stale" });
   expect(await renewClientSession(db, { ...binding, ttlSeconds: 900 })).toBeNull();
   expect(await openClientSession(db, { ...binding, ttlSeconds: 900 })).toBeNull();
   expect((await rotateOrClaimGrace(db, rotation(current))).kind).toBe("expired");
@@ -290,10 +294,10 @@ test("admin self-reset excludes the current session and revokes all other active
   const totals = await revokeUserSessionsExcept(db, self.userId, self.binding.userSessionId, "reset");
   expect(totals).toEqual({ userSessionsTerminated: 1, clientSessionsTerminated: 2 });
   expect(await resolveUserSessionByBearer(db, another.root.bearer)).toEqual({ status: "terminated" });
-  expect(await resolveClientSessionForUse(db, self.binding)).not.toBeNull();
-  expect(await resolveClientSessionForUse(db, other.binding)).not.toBeNull();
+  expect((await resolveClientSessionForUse(db, self.binding)).status).toBe("resolved");
+  expect((await resolveClientSessionForUse(db, other.binding)).status).toBe("resolved");
   expect(await revokeClientSessionsByClientCode(db, oidc.clientCode)).toEqual({ clientSessionsTerminated: 2 });
-  expect(await resolveClientSessionForUse(db, self.binding)).toBeNull();
+  expect(await resolveClientSessionForUse(db, self.binding)).toEqual({ status: "terminated" });
   expect(await revokeUserSession(db, self.binding.userSessionId)).toEqual({
     userSessionsTerminated: 1,
     clientSessionsTerminated: 0,
@@ -332,13 +336,16 @@ for (const mixed of [false, true]) {
       expect(stored).not.toContain(secret);
     }
     const before = await resolveClientSessionForUse(db, initial.binding);
-    expect(before?.clientSession.expiresAt.getTime()).toBeGreaterThan(initial.client.expiresAt.getTime());
+    expect(before.value?.clientSession.expiresAt.getTime()).toBeGreaterThan(initial.client.expiresAt.getTime());
     const retry = rotation(initial, family?.graceFingerprint ?? "");
     expect(await rotateOrClaimGrace(db, { ...retry, clientTtlSeconds: 3500 })).toMatchObject({
       kind: "grace_hit",
       payload: winner.payload,
     });
-    expect(await resolveClientSessionForUse(db, initial.binding)).toEqual(before);
+    expect(await resolveClientSessionForUse(db, initial.binding)).toMatchObject({
+      status: "resolved",
+      value: before.value,
+    });
   });
 }
 
@@ -401,7 +408,10 @@ test("a failed rotation rolls back the lease, token use, generation and both rep
   expect((await inspect(db, initial.refreshToken, oidc.clientCode)).kind).toBe("active");
   expect(await db.$count(refreshTokens)).toBe(1);
   expect(await db.$count(accessTokens)).toBe(1);
-  expect((await resolveClientSessionForUse(db, initial.binding))?.clientSession).toEqual(initial.client);
+  expect(await resolveClientSessionForUse(db, initial.binding)).toMatchObject({
+    status: "resolved",
+    value: { clientSession: initial.client },
+  });
   expect((await rotateOrClaimGrace(db, rotation(initial))).kind).toBe("rotated");
 });
 
@@ -459,7 +469,7 @@ test("refresh, verification and revocation race committed and aborted source com
   expect(await db.select({ version: users.accessVersion }).from(users)).toEqual([{ version: 2 }]);
   expect(await db.$count(auditLogs)).toBe(1);
   expect(await verifyAccessToken(db, first)).toBeNull();
-  expect(await resolveClientSessionForUse(db, binding)).toBeNull();
+  expect(await resolveClientSessionForUse(db, binding)).toEqual({ status: "terminated" });
 });
 
 async function authorization() {
@@ -481,8 +491,122 @@ async function authorization() {
     const { tokenDigest } = await saveAccessToken(tx, { ...access, ...binding, refreshFamilyId: result.familyId });
     return { issuedTokenDigest: tokenDigest, issuedRefreshFamilyId: result.familyId, value: access.bearer };
   };
-  return { key, issue, access };
+  return { key, issue, access, binding };
 }
+
+test("a transaction can revoke sessions committed after its snapshot of now()", async () => {
+  const { db } = harness();
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select now()`);
+    const { binding } = await session();
+    const [created] = await tx.execute<{ newer: boolean }>(sql`
+      select created_at > now() as newer from user_session
+    `);
+    expect(created?.newer).toBe(true);
+    expect(await revokeUserSession(tx, binding.userSessionId)).toEqual({
+      userSessionsTerminated: 1,
+      clientSessionsTerminated: 1,
+    });
+    await session();
+    expect(await revokeClientSessionsByClientCode(tx, oidc.clientCode)).toEqual({ clientSessionsTerminated: 1 });
+  });
+});
+
+test("overlapping user and client revocations terminate each client session exactly once", async () => {
+  const { db } = harness();
+  const { userId } = await session();
+  await Promise.all(Array.from({ length: 15 }, () => session(userId)));
+  const results = await releaseTogether([
+    () => revokeUserSessionsExcept(db, userId),
+    () => revokeClientSessionsByClientCode(db, oidc.clientCode),
+  ]);
+  expect(results.reduce((total, row) => total + row.clientSessionsTerminated, 0)).toBe(16);
+  expect(await db.$count(clientSessions, sql`revoked_at is not null`)).toBe(16);
+});
+
+test.each(["disable", "revoke"])("non-refresh exchange rejects a concurrent %s before delivery", async (action) => {
+  const { db } = harness();
+  const { key, access, binding } = await authorization();
+  const exchange = createCodeExchange(db, () => new Error("storage unavailable"));
+  const invalid = new Error("invalid grant");
+  let delivered = false;
+  const result = await exchange(
+    key,
+    async (tx) => {
+      expect((await resolveClientSessionForUse(tx, binding)).status).toBe("resolved");
+      if (action === "disable") await db.update(users).set({ status: UserStatus.Disable });
+      else await revokeUserSession(db, binding.userSessionId);
+      return {
+        access,
+        deliver: async () => {
+          delivered = true;
+          return "id_token";
+        },
+      };
+    },
+    () => invalid,
+  );
+  expect(delivered).toBe(false);
+  expect(result).toMatchObject({ kind: "failed", error: invalid });
+  expect(await db.$count(accessTokens)).toBe(0);
+  expect(await readAuthorizationCode(db, key)).toBeNull();
+});
+
+test("post-commit failure revokes credentials that are already visible to another connection", async () => {
+  const { db } = harness();
+  const { key, access } = await authorization();
+  const exchange = createCodeExchange(db, (cause) => new Error("Storage unavailable", { cause }));
+  const failure = new Error("Limiter unavailable");
+  const result = await exchange(
+    key,
+    async () => ({ access, deliver: async () => access.bearer }),
+    () => new Error("Invalid grant"),
+    async () => {
+      expect(await readAuthorizationCode(db, key)).toBeNull();
+      expect(await verifyAccessToken(db, access)).not.toBeNull();
+      throw failure;
+    },
+  );
+  expect(result).toMatchObject({ kind: "failed", error: failure, compensation: { status: "removed" } });
+  expect(await verifyAccessToken(db, access)).toBeNull();
+});
+
+test("a failed outer commit leaves the code usable and skips post-commit effects", async () => {
+  const { db } = harness();
+  const { key, access } = await authorization();
+  const exchange = createCodeExchange(db, (cause) => new Error("Storage unavailable", { cause }));
+  let cleared = false;
+  const failure = await captureRejection(
+    exchange(
+      key,
+      async (tx) => {
+        await tx.execute(
+          sql`create temporary table commit_failure (id int unique deferrable initially deferred) on commit drop`,
+        );
+        await tx.execute(sql`insert into commit_failure values (1), (1)`);
+        return { access, deliver: async () => access.bearer };
+      },
+      () => new Error("Invalid grant"),
+      async () => {
+        cleared = true;
+      },
+    ),
+  );
+  expect(failure).toMatchObject({ cause: { code: "23505" } });
+  expect(cleared).toBe(false);
+  expect(await readAuthorizationCode(db, key)).not.toBeNull();
+  expect(await db.$count(accessTokens)).toBe(0);
+});
+
+test("the first issuer mismatch consumes the code without issuing credentials", async () => {
+  const { db } = harness();
+  const { key, issue } = await authorization();
+  expect(await exchangeAuthorizationCode(db, { ...key, expectedIssuer: "wrong" }, issue)).toEqual({
+    kind: "issuer_mismatch",
+  });
+  expect(await readAuthorizationCode(db, key)).toBeNull();
+  expect(await db.$count(accessTokens)).toBe(0);
+});
 
 test("ten exchanges consume once and every replay revokes both issuer-bound credentials", async () => {
   const { db } = harness();
@@ -491,7 +615,7 @@ test("ten exchanges consume once and every replay revokes both issuer-bound cred
     issuer,
     payload: { redirectUri: "https://client.example" },
   });
-  expect(await exchangeAuthorizationCode(db, { ...key, expectedIssuer: "wrong" }, issue)).toEqual({ kind: "missing" });
+
   let issued = 0;
   const results = await releaseTogether(
     Array.from(
@@ -505,7 +629,7 @@ test("ten exchanges consume once and every replay revokes both issuer-bound cred
     ),
   );
   expect(issued).toBe(1);
-  expect(results.filter((row) => row.kind === "issued")).toEqual([{ kind: "issued", value: access.bearer }]);
+  expect(results.filter((row) => row.kind === "issued")).toMatchObject([{ kind: "issued", value: access.bearer }]);
   expect(results.filter((row) => row.kind === "replayed")).toHaveLength(9);
   expect(await readAuthorizationCode(db, key)).toBeNull();
   expect(await verifyAccessToken(db, access)).toBeNull();
@@ -520,13 +644,13 @@ for (const sqlError of [false, true]) {
     const { db } = harness();
     const { key, issue } = await authorization();
     const invalid = new Error("invalid PKCE verifier");
-    const error = await captureRejection(
-      exchangeAuthorizationCode(db, key, async (tx) => {
-        await issue(tx);
-        if (sqlError) await issue(tx);
-        throw invalid;
-      }),
-    );
+    const result = await exchangeAuthorizationCode(db, key, async (tx) => {
+      await issue(tx);
+      if (sqlError) await issue(tx);
+      throw invalid;
+    });
+    if (result.kind !== "failed") throw new Error("Expected failed issuance");
+    const { error } = result;
     if (sqlError) expect(extractPostgresError(error)?.code).toBe("23505");
     else expect(error).toBe(invalid);
     expect(await db.select().from(authorizationCodes)).toMatchObject([
@@ -564,41 +688,6 @@ test("wrong client, protocol, issuer and expired code cannot revoke a successful
 function stateKey() {
   return { handleDigest: digest(randomUUID()), browserDigest: digest(randomUUID()) };
 }
-
-test("OIDC completion keeps QR and guard independently, preserves reauthentication and never rounds maxAge", async () => {
-  const { db } = harness();
-  const guard = digest("guard").toString("hex"),
-    qr = digest("qr").toString("hex");
-  for (const reauth of [false, true]) {
-    const key = { ...stateKey(), kind: "oidc_cont" as const };
-    const payload = {
-      authorization: { issuer, maxAge: Number.MAX_SAFE_INTEGER },
-      ...(reauth ? { reauthFrom: { userSessionId: randomUUID() } } : {}),
-    };
-    await saveTransientState(db, { ...key, payload, ttlSeconds: 60 });
-    const read = () => readTransientState(db, key);
-    const initial = await read();
-    const update = (proof: { kind: "guard" | "qr"; digest: string } | { kind: "existing" }) =>
-      updateOidcContinuationCompletion(db, { ...key, issuer, proof });
-    expect(await updateOidcContinuationCompletion(db, { ...key, issuer: "other", proof: { kind: "existing" } })).toBe(
-      false,
-    );
-    expect(await update({ kind: "guard", digest: guard })).toBe(true);
-    expect((await read())?.completionDigest).toBe(guard);
-    expect(await update({ kind: "existing" })).toBe(true);
-    expect((await read())?.completionDigest).toBe(reauth ? guard : null);
-    await Promise.all([update({ kind: "guard", digest: guard }), update({ kind: "qr", digest: qr })]);
-    expect((await read())?.completionDigest).toBe(`qr:${qr}:${guard}`);
-    await update({ kind: "existing" });
-    expect(await read()).toMatchObject({
-      payload,
-      expiresAt: initial?.expiresAt,
-      completionDigest: `qr:${qr}:${reauth ? guard : ""}`,
-    });
-    expect(await consumeTransientState(db, key)).not.toBeNull();
-    expect(await update({ kind: "existing" })).toBe(false);
-  }
-});
 
 test("one-shot state checks browser, logout CSRF and expiry before a single atomic consume", async () => {
   const { db } = harness();

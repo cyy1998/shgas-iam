@@ -5,17 +5,31 @@ import {
   users,
 } from "@backend/platform/db/schema/public";
 import { and, count, desc, eq, gt, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { deadline, inTransaction, type SessionDb } from "../session-kernel/postgres/shared";
-import type { ClearLoginStateAtomicResult, LoginRestrictionAtomicStorePort } from "./login-restriction";
+import type {
+  ClearLoginStateAtomicResult,
+  LoginRestrictionAtomicStorePort,
+  LoginRestrictionTriggerMethod,
+} from "./login-restriction";
 
-const state = {
-  userId: restrictions.userId,
-  triggerMethod: restrictions.triggerMethod,
-  restrictedUntil: sql<number>`floor(extract(epoch from ${restrictions.restrictedUntil}) * 1000)`.mapWith(Number),
-  remainingMilliseconds: sql<number>`ceil(extract(epoch from (${restrictions.restrictedUntil}-now())) * 1000)`.mapWith(
-    Number,
-  ),
-};
+function restrictionFields(row: {
+  userId: AnyPgColumn<{ data: number; notNull: true }>;
+  triggerMethod: AnyPgColumn;
+  restrictedUntil: AnyPgColumn;
+}) {
+  return {
+    userId: row.userId,
+    triggerMethod: sql`${row.triggerMethod}`.mapWith(
+      (method: unknown): LoginRestrictionTriggerMethod =>
+        method === "password" || method === "mobile" ? method : "unknown",
+    ),
+    restrictedUntil: sql<number>`floor(extract(epoch from ${row.restrictedUntil}) * 1000)`.mapWith(Number),
+    remainingMilliseconds: sql<number>`ceil(extract(epoch from (${row.restrictedUntil}-now())) * 1000)`.mapWith(Number),
+  };
+}
+
+const state = restrictionFields(restrictions);
 const active = gt(restrictions.restrictedUntil, sql`now()`);
 
 async function lockUser(tx: SqlSession, userId: number) {
@@ -86,10 +100,9 @@ export function createPostgresLoginRestrictionStore(db: SessionDb): LoginRestric
         .limit(limit)
         .as("page");
       const results = await db
-        .select({ total: totals.total, item: state })
+        .select({ total: totals.total, item: restrictionFields(page) })
         .from(totals)
         .leftJoin(page, sql`true`)
-        .leftJoin(restrictions, eq(restrictions.userId, page.userId))
         .orderBy(desc(page.restrictedUntil), desc(page.userId));
       return { total: results[0]?.total ?? 0, items: results.flatMap(({ item }) => (item ? [item] : [])) };
     },

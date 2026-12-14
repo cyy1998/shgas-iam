@@ -22,36 +22,43 @@ test("formal Ops help discovers every maintenance group without resource configu
   expect(result.output).toContain("iam-ops <group> <operation>");
 }, 20_000);
 
-test("SIGTERM closes a CLI invocation blocked on PostgreSQL without an unhandled rejection", async () => {
-  const server = await createHangingServer();
-  try {
-    const processUnderTest = startProcess(
-      spawnOwnedProcessTree({
-        executable: process.execPath,
-        args: ["--no-env-file", "run", "src/entry/ops.ts", "session", "inventory", "--writers-stopped", "--drained"],
-        cwd: opsRoot,
-        env: { ...process.env, IAM_OPS_DATABASE_URL: `postgres://127.0.0.1:${server.port}/db` },
-      }),
-      { timeoutMs: 10_000 },
-    );
+test.each([
+  { signal: "SIGTERM", exitCode: 143 },
+  { signal: "SIGINT", exitCode: 130 },
+] as const)(
+  "$signal closes a CLI invocation blocked on PostgreSQL without an unhandled rejection",
+  async ({ signal, exitCode }) => {
+    const server = await createHangingServer();
     try {
-      await Promise.race([
-        server.waitForConnection(AbortSignal.timeout(5000)),
-        processUnderTest.completed.then(() => {
-          throw new Error(processUnderTest.output());
+      const processUnderTest = startProcess(
+        spawnOwnedProcessTree({
+          executable: process.execPath,
+          args: ["--no-env-file", "run", "src/entry/ops.ts", "session", "inventory", "--writers-stopped", "--drained"],
+          cwd: opsRoot,
+          env: { ...process.env, IAM_OPS_DATABASE_URL: `postgres://127.0.0.1:${server.port}/db` },
         }),
-      ]);
-      expect(processUnderTest.child.kill("SIGTERM")).toBe(true);
-      const result = await processUnderTest.completed;
-      expect(result.outcome).toEqual({ exitCode: 1, signal: null });
-      expect(result.executionFailure).toBeUndefined();
-      expect(result.cleanupFailure).toBeUndefined();
-      expect(processUnderTest.output()).toContain('"reason":"operation-failed"');
-      expect(processUnderTest.output()).not.toMatch(/unhandled|UnhandledPromiseRejection/u);
+        { timeoutMs: 10_000 },
+      );
+      try {
+        await Promise.race([
+          server.waitForConnection(AbortSignal.timeout(5000)),
+          processUnderTest.completed.then(() => {
+            throw new Error(processUnderTest.output());
+          }),
+        ]);
+        expect(processUnderTest.child.kill(signal)).toBe(true);
+        const result = await processUnderTest.completed;
+        expect(result.outcome).toEqual({ exitCode, signal: null });
+        expect(result.executionFailure).toBeUndefined();
+        expect(result.cleanupFailure).toBeUndefined();
+        expect(processUnderTest.output()).toContain('"reason":"operation-failed"');
+        expect(processUnderTest.output()).not.toMatch(/unhandled|UnhandledPromiseRejection/u);
+      } finally {
+        await processUnderTest.stop();
+      }
     } finally {
-      await processUnderTest.stop();
+      await server.close();
     }
-  } finally {
-    await server.close();
-  }
-}, 15_000);
+  },
+  15_000,
+);

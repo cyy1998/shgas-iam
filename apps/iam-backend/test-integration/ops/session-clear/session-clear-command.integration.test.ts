@@ -24,7 +24,6 @@ test("inventory and verification leave sessions untouched, apply clears only ses
   await createPostgresLoginRestrictionStore(db).recordFailure({
     userId,
     triggerMethod: "password",
-    failureMember: "attempt",
     config: { failureThreshold: 3, failureWindowSeconds: 60, restrictionDurationSeconds: 120 },
   });
   const { bearer } = session;

@@ -1,5 +1,4 @@
 import type { DbClient } from "@backend/platform/db";
-import { z } from "zod";
 import * as pg from "../postgres";
 import {
   type ClientSession,
@@ -12,7 +11,6 @@ import {
   type UserSessionAuthentication,
   userRecord,
 } from "./model";
-
 import {
   assertSessionObservation,
   type ClientSessionObservation,
@@ -20,17 +18,20 @@ import {
   owners,
   type UserSessionObservation,
 } from "./observations";
+
 export interface SessionKernelOptions<Operation extends object> {
   db: DbClient;
   readSessionTtls: () => Promise<{ userSessionTtlSeconds: number; clientSessionTtlSeconds: number }>;
   assertOperationActive: (operation: Operation) => void;
 }
+
 export type ClientSessionTarget = { userSessionId: string; clientSessionId: string; clientId: string };
-function lifetime(user: UserSession, client?: ClientSession, ttlSeconds = Infinity) {
-  const observedAt = Date.now();
+
+function lifetime(observedAt: number, user: UserSession, client?: ClientSession, ttlSeconds = Infinity) {
   const expiresAt = Math.min(user.expiresAt, client?.expiresAt ?? Infinity, observedAt + ttlSeconds * 1000);
   return { observedAt, expiresAt, remainingSeconds: Math.max(0, Math.floor((expiresAt - observedAt) / 1000)) };
 }
+
 export function createSessionKernel<Operation extends object>(options: SessionKernelOptions<Operation>) {
   const { readSessionTtls } = options;
   const observations = new WeakSet<Observation>();
@@ -50,19 +51,21 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       if (!observations.has(observation)) throw new SessionObservationRequiredError();
       assertSessionObservation(operation, observation);
     }
-    function observe(userSession: UserSession, clientSession?: undefined, created?: boolean): UserSessionObservation;
-    function observe(userSession: UserSession, clientSession: ClientSession): ClientSessionObservation;
-    function observe(userSession: UserSession, clientSession?: ClientSession, created = false): Observation {
-      const { observedAt, remainingSeconds } = lifetime(userSession, clientSession);
+    function observe(observedAt: number, userSession: UserSession): UserSessionObservation;
+    function observe(
+      observedAt: number,
+      userSession: UserSession,
+      clientSession: ClientSession,
+    ): ClientSessionObservation;
+    function observe(observedAt: number, userSession: UserSession, clientSession?: ClientSession): Observation {
+      const { remainingSeconds } = lifetime(observedAt, userSession, clientSession);
       Object.freeze(userSession.amr);
       Object.freeze(userSession.origin);
       const result = Object.freeze({
         userSession: Object.freeze(userSession),
         ...(clientSession ? { clientSession: Object.freeze(clientSession) } : {}),
         observedAt,
-        remainingSeconds: created
-          ? Math.floor((userSession.expiresAt - userSession.createdAt) / 1000)
-          : remainingSeconds,
+        remainingSeconds,
       }) as Observation;
       observations.add(result);
       owners.set(result, operation);
@@ -77,14 +80,6 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         status: !result ? "unknown" : result.userSessionsTerminated ? "terminated" : "already_terminated",
       };
     }
-    async function resolveUser(
-      work: () => ReturnType<typeof pg.resolveUserSessionByBearer>,
-    ): Promise<SessionResolution<UserSessionObservation>> {
-      const result = await read(work);
-      return result.status === "resolved"
-        ? { status: "resolved", value: observe(userRecord(result.value)) }
-        : { status: result.status };
-    }
     return {
       async createUserSession(authentication: UserSessionAuthentication) {
         const { userSessionTtlSeconds } = await read(readSessionTtls);
@@ -92,7 +87,10 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
           pg.createUserSession(db, { ...authentication, ttlSeconds: userSessionTtlSeconds }),
         );
         if (!result) throw new SessionStorageError("failed");
-        return { bearer: result.bearer, observation: observe(userRecord(result.record), undefined, true) };
+        return {
+          bearer: result.bearer,
+          observation: observe(result.record.createdAt.getTime(), userRecord(result.record)),
+        };
       },
       hasClientBinding: (target: ClientSessionTarget) =>
         read(() => pg.hasClientBinding(db, { ...target, clientCode: target.clientId })),
@@ -109,14 +107,18 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
           revoke: () => revoke(id),
         };
       },
-      resolveUserSession: (bearer: string) => resolveUser(() => pg.resolveUserSessionByBearer(db, bearer)),
-      resolveUserSessionById: (id: string) => resolveUser(() => pg.resolveUserSessionById(db, z.uuid().parse(id))),
+      async resolveUserSession(bearer: string): Promise<SessionResolution<UserSessionObservation>> {
+        const result = await read(() => pg.resolveUserSessionByBearer(db, bearer));
+        return result.status === "resolved"
+          ? { status: "resolved", value: observe(result.observedAt, userRecord(result.value)) }
+          : { status: result.status };
+      },
       async reauthenticateObservedUserSession(observation: UserSessionObservation, amr: readonly string[]) {
         requireObservation(observation);
         if ("clientSession" in observation) throw new SessionObservationRequiredError();
         const result = await read(() => pg.reauthenticateUserSession(db, observation.userSession.userSessionId, amr));
         return result
-          ? { status: "reauthenticated" as const, value: observe(userRecord(result)) }
+          ? { status: "reauthenticated" as const, value: observe(result.observedAt, userRecord(result.record)) }
           : { status: "missing" as const };
       },
       async openClientSession(
@@ -135,23 +137,36 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
           }),
         );
         return result
-          ? { status: result.kind, value: observe(parent.userSession, clientRecord(result.record)) }
+          ? {
+              status: result.kind,
+              value: observe(result.record.authorizedAt.getTime(), parent.userSession, clientRecord(result.record)),
+            }
           : { status: "missing" as const };
       },
       async resolveClientSessionForUse(
         input: ClientSessionTarget,
       ): Promise<SessionResolution<ClientSessionObservation>> {
         const result = await read(() => pg.resolveClientSessionForUse(db, { ...input, clientCode: input.clientId }));
-        return result
-          ? { status: "resolved", value: observe(userRecord(result.userSession), clientRecord(result.clientSession)) }
-          : { status: "missing" };
+        if (result.status !== "resolved") return { status: result.status };
+        return {
+          status: "resolved",
+          value: observe(
+            result.observedAt,
+            userRecord(result.value.userSession),
+            clientRecord(result.value.clientSession),
+          ),
+        };
       },
       async verifyAccessToken(input: Parameters<typeof pg.verifyAccessToken>[1]) {
         const result = await read(() => pg.verifyAccessToken(db, input));
         return result
           ? {
               token: result.token,
-              observation: observe(userRecord(result.userSession), clientRecord(result.clientSession)),
+              observation: observe(
+                result.observedAt,
+                userRecord(result.userSession),
+                clientRecord(result.clientSession),
+              ),
             }
           : null;
       },
@@ -165,8 +180,8 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         const lease =
           renewalSeconds === undefined
             ? client
-            : { ...client, expiresAt: Math.max(client.expiresAt, Date.now() + renewalSeconds * 1000) };
-        const { observedAt, ...rest } = lifetime(observation.userSession, lease, ttlSeconds);
+            : { ...client, expiresAt: Math.max(client.expiresAt, observation.observedAt + renewalSeconds * 1000) };
+        const { observedAt, ...rest } = lifetime(observation.observedAt, observation.userSession, lease, ttlSeconds);
         return { issuedAt: observedAt, ...rest };
       },
       async getClientTtlSeconds() {

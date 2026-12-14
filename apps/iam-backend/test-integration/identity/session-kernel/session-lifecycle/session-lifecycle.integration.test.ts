@@ -62,7 +62,7 @@ test("the root ceiling, original authentication, and issued deadlines survive cl
     expect(reused.value?.clientSession.expiresAt).toEqual(lifetime.expiresAt);
     await sessions.revokeObservedUserSession(observation);
     expect(await sessions.resolveUserSession(bearer)).toEqual({ status: "terminated" });
-    expect((await sessions.resolveClientSessionForUse(initial.value.clientSession)).status).toBe("missing");
+    expect((await sessions.resolveClientSessionForUse(initial.value.clientSession)).status).toBe("terminated");
     expect(sessions.useObservation(initial.value).userSession.amr).toEqual(["pwd"]);
   });
 });

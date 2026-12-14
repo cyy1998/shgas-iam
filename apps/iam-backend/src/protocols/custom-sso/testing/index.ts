@@ -31,13 +31,13 @@ export async function createCustomSsoPostgresTestScope(
   try {
     trackStop?.(close);
     await redis.ping();
-    if (closePromise) throw new Error("Custom SSO Redis test scope stopped during setup");
+    if (closePromise) throw new Error("Custom SSO PostgreSQL test scope stopped during setup");
     initialized = true;
   } catch (error) {
     try {
       await close();
     } catch (closeError) {
-      throw new AggregateError([error, closeError], "Custom SSO Redis test scope setup failed");
+      throw new AggregateError([error, closeError], "Custom SSO PostgreSQL test scope setup failed");
     }
     throw error;
   }

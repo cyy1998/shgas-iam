@@ -33,6 +33,7 @@ export const refreshTokenFamilies = snakeCase.table(
     revokedAt: timestamp({ withTimezone: true }),
   },
   (table) => [
+    index("refresh_token_family_user_session_id_idx").on(table.userSessionId),
     index("refresh_token_family_retention_expires_idx").on(table.replayRetentionExpiresAt),
     index("refresh_token_family_client_session_id_idx").on(table.clientSessionId),
     protocolCheck("refresh_token_family_protocol_check", table.protocol),

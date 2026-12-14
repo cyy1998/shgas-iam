@@ -6,27 +6,44 @@ import {
   readTransientState,
   saveAuthorizationCode,
   saveTransientState,
-  updateOidcContinuationCompletion,
+  updateTransientState,
 } from "@backend/identity/session-kernel/postgres";
+import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import {
   codeDigest,
   codeRecordSchema,
   continuationSchema,
   digest,
+  digestSchema,
   type OidcCodeRecord,
   type OidcContinuation,
   OidcReturnHandleSchema,
+  parseCompletionDigest,
   parseOidcCode,
   randomHandle,
 } from "./wire";
 
 export { codeDigest, digest, parseOidcCode } from "./wire";
 
+type Proof = { kind: "guard" | "qr"; digest: string } | { kind: "existing" };
+const completionPayload = z.object({
+  authorization: z.object({ issuer: z.string() }),
+  reauthFrom: z.unknown().optional(),
+});
+
+function nextCompletion(current: string | null, reauthFrom: unknown, proof: Proof) {
+  let { root, guard } = parseCompletionDigest(current);
+  if (proof.kind === "qr") root = digestSchema.parse(proof.digest);
+  else if (proof.kind === "guard") guard = digestSchema.parse(proof.digest);
+  else if (!reauthFrom) guard = "";
+  return root ? `qr:${root}:${guard}` : guard || null;
+}
+
 export function createOidcState(db: SessionDb) {
   function run<T>(work: Promise<T>) {
-    return work.catch(() => {
-      throw new OidcStateUnavailableError();
+    return work.catch((cause: unknown) => {
+      throw new OidcStateUnavailableError("unknown", { cause });
     });
   }
   function key(handle: string, binding: string) {
@@ -45,8 +62,7 @@ export function createOidcState(db: SessionDb) {
           issuer: payload.issuer,
           codeDigest: Buffer.from(codeDigest(clientId, { codeId, userSessionId, clientSessionId }), "hex"),
           payload,
-          expiresAt: new Date(payload.expiresAt),
-          ttlSeconds: Math.ceil((payload.expiresAt - payload.issuedAt) / 1000),
+          lifetime: { issuedAt: payload.issuedAt, expiresAt: payload.expiresAt },
         }),
       );
     },
@@ -97,14 +113,15 @@ export function createOidcState(db: SessionDb) {
       if (!OidcReturnHandleSchema.safeParse(handle).success || !binding) return false;
       return (await run(consumeTransientState(db, key(handle, binding)))) !== null;
     },
-    async updateCompletion(
-      handle: string,
-      binding: string,
-      issuer: string,
-      proof: Parameters<typeof updateOidcContinuationCompletion>[1]["proof"],
-    ) {
+    async updateCompletion(handle: string, binding: string, issuer: string, proof: Proof) {
       if (!OidcReturnHandleSchema.safeParse(handle).success || !binding) return false;
-      return run(updateOidcContinuationCompletion(db, { ...key(handle, binding), issuer, proof }));
+      return run(
+        updateTransientState(db, key(handle, binding), (row) => {
+          const { authorization, reauthFrom } = completionPayload.parse(row.payload);
+          if (authorization.issuer !== issuer) return null;
+          return { completionDigest: nextCompletion(row.completionDigest, reauthFrom, proof) };
+        }),
+      );
     },
   };
 }

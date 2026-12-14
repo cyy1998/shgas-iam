@@ -98,11 +98,8 @@ async function fixture() {
     };
     const userDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) };
     const clock = { nowDate: () => new Date() };
-    const random = { uuid: randomUUID };
     const store = createSubjectAccessReader(db);
     const loginRestriction = createLoginRestriction({
-      clock: { now: Date.now },
-      random,
       store: createPostgresLoginRestrictionStore(db),
     });
     const source = createAdminSourceCommandDependencies({
@@ -339,7 +336,7 @@ test("formal self revoke and password reset preserve current root, terminate its
     });
     const statuses = [await f.status(current.bearer), await f.status(other.bearer)];
     expect(statuses).toEqual(["resolved", "terminated"]);
-    expect((await f.resolveChild(current.child)).status).toBe("missing");
+    expect((await f.resolveChild(current.child)).status).toBe("terminated");
     const later = await f.create();
     const reset = await f.user.resetPasswordByUsername(f.account.username, audit);
     expect(reset).toEqual({ changed: true, result: "New-Password-183" });
@@ -841,7 +838,7 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
     const response = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
     expect(response.status).toBe(200);
     expect(await readAdminResult(response)).toMatchObject({ changed: true, result: null });
-    expect((await f.resolveChild(original.child)).status).toBe("missing");
+    expect((await f.resolveChild(original.child)).status).toBe("terminated");
     const deleted = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(deleted?.isDelete).toBe(true);
     const retry = await requestAdminMutation(app, "admin.clientSso.delete", { clientCode: code }, headers);
@@ -849,7 +846,7 @@ test("Client ordinary edits preserve real sessions; formal deletion and explicit
     expect(await readAdminResult(retry)).toMatchObject({ changed: false, result: null });
     const after = await f.resolveChild(original.child);
     const otherAfter = await f.resolveChild(other.child);
-    expect(after.status).toBe("missing");
+    expect(after.status).toBe("terminated");
     expect(otherAfter.status).toBe("resolved");
     expect(await f.status(original.bearer)).toBe("resolved");
   });
@@ -985,6 +982,6 @@ test("Client session deletion follows the actual commit even when the response i
     const committed = await getPg().db.query.clients.findFirst({ where: { clientCode: code } });
     expect(committed?.isDelete).toBe(true);
     expect(await snapshots.client.acquire(code)).toEqual(warm);
-    expect((await f.resolveChild(original.child)).status).toBe("missing");
+    expect((await f.resolveChild(original.child)).status).toBe("terminated");
   });
 });

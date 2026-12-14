@@ -11,7 +11,7 @@ import {
 const state = {
   remainingMilliseconds: 1_001,
   restrictedUntil: 1_800_000_001_001,
-  triggerMethod: "unrecognized",
+  triggerMethod: "unknown" as const,
   userId: 1001,
 };
 
@@ -32,8 +32,6 @@ test("uses the configured lockout policy and reports the correct number of attem
   const restriction = createLoginRestriction({
     store,
     readConfig: async () => ({ failureThreshold, failureWindowSeconds: 45, restrictionDurationSeconds: 90 }),
-    clock: { now: () => 1000 },
-    random: { uuid: () => "failure-id" },
   });
   expect(await restriction.recordFailure({ userId: 1001, triggerMethod: "password" })).toEqual({
     failureCount: 1,
@@ -48,8 +46,6 @@ function createSubject(store: Partial<LoginRestrictionAtomicStorePort> = {}) {
     throw new Error("Unexpected store operation");
   };
   return createLoginRestriction({
-    clock: { now: () => 1_800_000_000_000 },
-    random: { uuid: () => "failure-id" },
     store: {
       clearLoginState: unexpected,
       getRestriction: unexpected,
@@ -85,7 +81,7 @@ test.each([
   });
 });
 
-test("failure results normalize unknown methods, round remaining seconds up and clamp remaining attempts", async () => {
+test("failure results preserve unknown methods, round remaining seconds up and clamp remaining attempts", async () => {
   const subject = createSubject({
     recordFailure: async () => ({ failureCount: 6, newlyRestricted: false, restriction: state }),
   });

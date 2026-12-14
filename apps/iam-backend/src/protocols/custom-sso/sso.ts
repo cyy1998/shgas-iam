@@ -33,7 +33,7 @@ export { createSsoRedirectUrlValidator } from "./redirect-url.validator";
 export { createRootSessionService } from "./root-session";
 
 interface CustomSsoStorageOptions {
-  db: import("@backend/identity/session-kernel/postgres").SessionDb;
+  db: Parameters<typeof createCodeExchange>[0];
   redis: { eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown> };
   namespace: string;
 }
@@ -58,7 +58,7 @@ export function createCustomSsoOperations({
   ...options
 }: CustomSsoOperationsOptions) {
   return createCustomSsoOperationsCore(options, {
-    exchange: createCodeExchange(db, () => new CustomSsoStateUnavailableError()),
+    exchange: createCodeExchange(db, (cause) => new CustomSsoStateUnavailableError("unknown", { cause })),
     refreshTokens: createCustomSsoRefreshTokenState(db),
     clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({ redis, namespace, ...clientAuthRateLimit }),
   });

@@ -301,8 +301,6 @@ interface CreateAdminApiSessionOptions {
 
 function createAdminApiSession(options: CreateAdminApiSessionOptions) {
   const loginRestriction = createLoginRestriction({
-    clock: options.runtime.clock,
-    random: options.runtime.random,
     readConfig: () => options.runtime.systemConfig.readSection("login_restriction"),
     store: createPostgresLoginRestrictionStore(options.db),
   });

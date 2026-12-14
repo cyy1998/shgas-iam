@@ -62,19 +62,7 @@ export async function executeOidcRefreshToken<T>(deps: {
   ) => Promise<OidcPreparedTokens>;
   deliver: (response: OidcTokenResponse) => Promise<T> | T;
 }): Promise<T> {
-  const {
-    issuer,
-    input,
-    config,
-    sessions,
-    refreshTokens,
-    defaults,
-    bounded,
-    permitted,
-    prepareTokens,
-
-    deliver,
-  } = deps;
+  const { issuer, input, config, sessions, refreshTokens, defaults, bounded, permitted, prepareTokens, deliver } = deps;
   if (!isClientSsoRefreshTokenEnabled(config)) {
     throw new OidcProtocolError("unauthorized_client", "Refresh token is not enabled for this client");
   }
@@ -148,17 +136,15 @@ export async function executeOidcRefreshToken<T>(deps: {
   try {
     return await deliver(result.kind === "grace_hit" ? result.payload : response);
   } catch (failure) {
-    const effect: OidcExchangeEffect =
-      defaults.graceWindowMs > 0
-        ? { kind: "refresh_delivery_retriable" as const }
-        : {
-            kind: "refresh_family_compensated",
-            status: "removed",
-            familyStatus: await bounded(
-              async () => (await refreshTokens.revokeFamily(family.familyId)).kind,
-              "unknown",
-            ),
-          };
+    if (defaults.graceWindowMs > 0) {
+      throw new OidcExchangeFailure(failure, "consumed", { kind: "refresh_delivery_retriable" });
+    }
+    const familyStatus = await bounded(async () => (await refreshTokens.revokeFamily(family.familyId)).kind, "unknown");
+    const effect: OidcExchangeEffect = {
+      kind: "refresh_family_compensated",
+      status: familyStatus,
+      familyStatus,
+    };
     throw new OidcExchangeFailure(failure, "consumed", effect);
   }
 }

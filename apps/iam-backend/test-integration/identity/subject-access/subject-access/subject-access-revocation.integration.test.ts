@@ -20,13 +20,13 @@ test("revokes only the specified root and audits the idempotent retry", async ()
         ...(await op.acquireForLogin(user.subjectIdentifier)),
         amr: ["pwd"],
       });
-      return root.observation.userSession.userSessionId;
+      return { id: root.observation.userSession.userSessionId, bearer: root.bearer };
     });
   const [actor, target, later] = await Promise.all([issue(), issue(), issue()]);
   const commands = createAdminSessionCommands({ uow: createSourceUnitOfWork(db, { warn() {} }) });
-  const context = { actorType: "admin" as const, actorUserId: user.id, principalSessionId: actor };
+  const context = { actorType: "admin" as const, actorUserId: user.id, principalSessionId: actor.id };
   const revoke = () =>
-    commands.revokeSessions({ target: { type: "session", principalSessionId: target } }, context, context);
+    commands.revokeSessions({ target: { type: "session", principalSessionId: target.id } }, context, context);
   expect((await revoke()).result.sessions).toEqual({
     excluded: 0,
     userSessionsTerminated: 1,
@@ -37,7 +37,7 @@ test("revokes only the specified root and audits the idempotent retry", async ()
   await operations.run(async (op) => {
     const sessions = kernel.forOperation(op);
     for (const session of [actor, later])
-      expect((await sessions.resolveUserSessionById(session)).status).toBe("resolved");
-    expect((await sessions.resolveUserSessionById(target)).status).toBe("terminated");
+      expect((await sessions.resolveUserSession(session.bearer)).status).toBe("resolved");
+    expect((await sessions.resolveUserSession(target.bearer)).status).toBe("terminated");
   });
 });

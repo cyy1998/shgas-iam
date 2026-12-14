@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { z } from "zod";
 import type { SessionDb } from "../session-kernel/postgres";
-import { inspect, revokeFamily, revokeOnReplay, rotateOrClaimGrace } from "./postgres-store";
+import { CorruptGracePayloadError, inspect, revokeFamily, revokeOnReplay, rotateOrClaimGrace } from "./postgres-store";
 
 export function createRefreshTokenStore<Payload, Metadata>({
   db,
@@ -14,11 +14,11 @@ export function createRefreshTokenStore<Payload, Metadata>({
   protocol: "oidc" | "custom_sso";
   gracePayloadSchema: z.ZodType<Payload>;
   metadataSchema: z.ZodType<Metadata>;
-  unavailable: (outcome: "unknown" | "corrupt") => Error;
+  unavailable: (outcome: "unknown" | "corrupt", options: ErrorOptions) => Error;
 }) {
   function run<T>(work: Promise<T>) {
-    return work.catch(() => {
-      throw unavailable("unknown");
+    return work.catch((cause: unknown) => {
+      throw unavailable(cause instanceof CorruptGracePayloadError ? "corrupt" : "unknown", { cause });
     });
   }
   return {
@@ -30,7 +30,7 @@ export function createRefreshTokenStore<Payload, Metadata>({
       if (!result.family) return { kind: result.kind };
       if (result.family.protocol !== protocol) return { kind: "mismatch" as const };
       const metadata = metadataSchema.safeParse(result.family.metadata);
-      if (!metadata.success) throw unavailable("corrupt");
+      if (!metadata.success) throw unavailable("corrupt", { cause: metadata.error });
       return { kind: result.kind, family: { ...result.family, metadata: metadata.data } };
     },
     rotateOrClaimGrace(input: Omit<Parameters<typeof rotateOrClaimGrace<Payload>>[1], "gracePayloadSchema">) {

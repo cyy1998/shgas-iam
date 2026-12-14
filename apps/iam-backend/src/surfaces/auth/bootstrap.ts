@@ -60,7 +60,7 @@ import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
+import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import {
   createCustomSsoPublicTokenAuthenticator,
   createCustomSsoWechatQrContinuation,
@@ -159,7 +159,6 @@ function createAuthApiRoutes(options: {
 }): CreateAppOptions["routes"] {
   const { env, db, logger, redis, smsChallengeRedis, integrationFetch, userDocumentJobProducer } = options;
   const clock = createRuntimeClock();
-  const random = createRuntimeRandom();
   const systemConfig = createSystemConfigReader({ db, redis, logger });
   const readSessionTtls = () => systemConfig.readSection("session");
   const readSmsPolicy = () => systemConfig.readSection("sms_challenge");
@@ -225,8 +224,6 @@ function createAuthApiRoutes(options: {
   });
 
   const loginRestriction = createLoginRestriction({
-    clock,
-    random,
     readConfig: () => systemConfig.readSection("login_restriction"),
     store: createPostgresLoginRestrictionStore(db),
   });

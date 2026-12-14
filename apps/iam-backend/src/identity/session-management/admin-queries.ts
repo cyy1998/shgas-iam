@@ -97,7 +97,7 @@ type AdminLoginRestrictionState = Awaited<ReturnType<LoginRestriction["listRestr
 export interface AdminSessionInventoryItem {
   principalSessionId: string;
   record: AdminSessionListItem["record"];
-  principal: { subjectId: string };
+  user: AdminSessionUserSummary;
   authTime: number;
   expiresAt: number;
   amr: readonly string[];
@@ -108,18 +108,12 @@ export function createAdminSessionInventory(db: DbClient) {
   return async function listPrincipalSessions(
     input: Omit<SessionInventoryInput, "kind"> & { kind?: SessionInventoryInput["kind"] },
   ): Promise<{ total: number; items: AdminSessionInventoryItem[] }> {
-    const page = await listSessions(db, {
-      kind: input.kind ?? "userSession",
-      subjectIdentifier: input.subjectIdentifier,
-      userSessionId: input.userSessionId,
-      offset: input.offset,
-      limit: input.limit,
-    });
+    const page = await listSessions(db, { ...input, kind: input.kind ?? "userSession" });
     return {
       total: page.total,
       items: page.records.map((record) => ({
         principalSessionId: record.userSessionId,
-        principal: { subjectId: record.subjectIdentifier },
+        user: record.user,
         authTime: record.kind === "userSession" ? record.authTime.getTime() : record.authorizedAt.getTime(),
         amr: record.kind === "userSession" ? record.amr : [],
         expiresAt: record.expiresAt.getTime(),
@@ -142,9 +136,6 @@ export interface AdminSessionQueryDeps {
   listPrincipalSessions: ReturnType<typeof createAdminSessionInventory>;
   listRestrictions: LoginRestriction["listRestrictions"];
   getSessionManagementUserSummaries: (userIds: readonly number[]) => Promise<readonly AdminSessionUserSummary[]>;
-  getSessionManagementUserSummariesBySubjectIdentifiers: (
-    subjectIdentifiers: readonly string[],
-  ) => Promise<readonly AdminSessionUserSummary[]>;
 }
 
 export function createAdminSessionQueries(deps: AdminSessionQueryDeps) {
@@ -152,34 +143,21 @@ export function createAdminSessionQueries(deps: AdminSessionQueryDeps) {
     input: AdminSessionListInput,
     actor: AdminSessionActorContext,
   ): Promise<AdminSessionListResult> {
-    const filteredUser =
-      input.userId === undefined ? undefined : (await deps.getSessionManagementUserSummaries([input.userId]))[0];
-    if (input.userId !== undefined && filteredUser === undefined) {
-      return createPageResult({ ...input, result: [], total: 0 });
-    }
-
     let inventory: Awaited<ReturnType<typeof deps.listPrincipalSessions>>;
     try {
       inventory = await deps.listPrincipalSessions({
         offset: (input.pageNum - 1) * input.pageSize,
         limit: input.pageSize,
-        subjectIdentifier: filteredUser?.subjectIdentifier,
+        userId: input.userId,
         kind: input.kind,
         userSessionId: input.userSessionId,
       });
     } catch (cause) {
       throw new AdminLoginStateUnavailableError(cause);
     }
-    const subjectIdentifiers = uniqueSubjectIdentifiers(inventory.items);
-    const userSummaries =
-      subjectIdentifiers.length === 0
-        ? []
-        : await deps.getSessionManagementUserSummariesBySubjectIdentifiers(subjectIdentifiers);
-    const usersBySubjectIdentifier = new Map(userSummaries.map((user) => [user.subjectIdentifier, user]));
-
     return createPageResult({
       ...input,
-      result: inventory.items.map((item) => toAdminSessionListItem(item, usersBySubjectIdentifier, actor)),
+      result: inventory.items.map((item) => toAdminSessionListItem(item, actor)),
       total: inventory.total,
     });
   }
@@ -215,19 +193,18 @@ export type AdminSessionQueries = ReturnType<typeof createAdminSessionQueries>;
 
 function toAdminSessionListItem(
   item: AdminSessionInventoryItem,
-  usersBySubjectIdentifier: ReadonlyMap<string, AdminSessionUserSummary>,
   actor: AdminSessionActorContext,
 ): AdminSessionListItem {
-  const user = usersBySubjectIdentifier.get(item.principal.subjectId);
+  const { user } = item;
 
   return {
     principalSessionId: item.principalSessionId,
     record: item.record,
     user: {
-      id: user?.id ?? null,
-      subjectId: item.principal.subjectId,
-      username: user?.username ?? null,
-      name: user?.name ?? null,
+      id: user.id,
+      subjectId: user.subjectIdentifier,
+      username: user.username,
+      name: user.name,
       accountStatus: toAccountStatus(user),
     },
     authMethods: normalizeAuthMethods(item.amr),
@@ -235,7 +212,7 @@ function toAdminSessionListItem(
     expiresAt: item.expiresAt,
     origin: summarizeOrigin(item.origin),
     isCurrentSession: item.record.kind === "userSession" && actor.principalSessionId === item.principalSessionId,
-    isCurrentUser: user?.id === actor.actorUserId,
+    isCurrentUser: user.id === actor.actorUserId,
   };
 }
 
@@ -256,10 +233,6 @@ function toAdminLoginRestrictionListItem(
     restrictedUntil: item.restrictedUntil,
     remainingSeconds: item.remainingSeconds,
   };
-}
-
-function uniqueSubjectIdentifiers(items: readonly AdminSessionInventoryItem[]) {
-  return [...new Set(items.map((item) => item.principal.subjectId))];
 }
 
 function toAccountStatus(user: AdminSessionUserSummary | undefined): AdminSessionAccountStatusValue {

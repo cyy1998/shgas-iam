@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import {
@@ -19,8 +18,6 @@ beforeEach(async () => {
   await seedUser(db, { id: 1001 });
   const create = () =>
     createLoginRestriction({
-      clock: { now: Date.now },
-      random: { uuid: randomUUID },
       store: createPostgresLoginRestrictionStore(db),
     });
   writer = create();

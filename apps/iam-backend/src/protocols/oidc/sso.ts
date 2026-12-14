@@ -36,7 +36,7 @@ export {
 } from "./wire";
 
 interface OidcStorageOptions {
-  db: import("@backend/identity/session-kernel/postgres").SessionDb;
+  db: Parameters<typeof createCodeExchange>[0];
   redis: { eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown> };
   namespace: string;
 }
@@ -53,7 +53,7 @@ export function createOidcAuthorization({ db, ...options }: OidcAuthorizationOpt
 
 export function createOidcTokens({ db, redis, namespace, clientAuthRateLimit, ...options }: OidcTokenOptions) {
   return createOidcTokensCore(options, {
-    exchange: createCodeExchange(db, () => new OidcStateUnavailableError()),
+    exchange: createCodeExchange(db, (cause) => new OidcStateUnavailableError("unknown", { cause })),
     refreshTokens: createOidcRefreshTokenState(db),
     clientAuthRateLimiter: createOidcClientAuthRateLimiter({ redis, namespace, ...clientAuthRateLimit }),
   });

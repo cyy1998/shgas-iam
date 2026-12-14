@@ -18,8 +18,8 @@ export function createOidcLogoutState(db: SessionDb) {
     };
   }
   function run<T>(work: Promise<T>) {
-    return work.catch(() => {
-      throw new OidcStateUnavailableError();
+    return work.catch((cause: unknown) => {
+      throw new OidcStateUnavailableError("unknown", { cause });
     });
   }
   return {

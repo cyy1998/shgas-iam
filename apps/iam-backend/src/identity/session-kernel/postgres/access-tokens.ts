@@ -9,7 +9,6 @@ import {
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import {
   type ClientBinding,
-  clientDeadline,
   clientRecord,
   liveBinding,
   type Protocol,
@@ -17,22 +16,19 @@ import {
   sessionFields,
   validClient,
 } from "./sessions";
-import { digest, type SessionDb } from "./shared";
+import { digest, type GrantLifetime, grantTimes, type SessionDb } from "./shared";
 
-export type AccessGrant = {
+export type AccessGrant = GrantLifetime & {
   bearer: string;
   tokenId?: string;
-  ttlSeconds: number;
-  lifetime?: { issuedAt: number; expiresAt: number };
 } & ({ protocol: "oidc"; issuer: string; scope: string } | { protocol: "custom_sso"; issuer?: never; scope?: string });
 
 export async function saveAccessToken(
   db: SessionDb,
   input: ClientBinding & AccessGrant & { refreshFamilyId?: string },
 ) {
-  const expiresAt = input.lifetime
-    ? sql`least(${new Date(input.lifetime.expiresAt).toISOString()}::timestamptz,(select ${cs.expiresAt} from ${cs} where ${cs.id}=${input.clientSessionId}))`
-    : clientDeadline(input.clientSessionId, input.ttlSeconds);
+  const times = grantTimes(input);
+  const expiresAt = sql`least(${times.expiresAt},(select ${cs.expiresAt} from ${cs} where ${cs.id}=${input.clientSessionId}))`;
   const [token] = await db
     .insert(at)
     .values({
@@ -43,7 +39,7 @@ export async function saveAccessToken(
       clientCode: input.clientCode,
       protocol: input.protocol,
       issuer: input.issuer,
-      issuedAt: input.lifetime ? new Date(input.lifetime.issuedAt) : undefined,
+      issuedAt: times.issuedAt,
       scope: input.scope,
       refreshFamilyId: input.refreshFamilyId,
       expiresAt:
@@ -129,6 +125,7 @@ async function readAccessToken(
     );
   if (!row) return null;
   return {
+    observedAt: row.observedAt,
     token: row.token,
     clientSession: clientRecord(row.clientSession, row.subjectIdentifier),
     userSession: rootRecord(row.userSession, row.subjectIdentifier),

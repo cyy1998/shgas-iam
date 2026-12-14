@@ -19,7 +19,13 @@ import { OidcProtocolError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import type { OidcHintVerificationPort } from "./signing";
 import type { OidcAuthorizationResponse } from "./wire";
-import { type AcceptedAuthorization, digest, OidcResponseModeSchema, randomHandle } from "./wire";
+import {
+  type AcceptedAuthorization,
+  digest,
+  OidcResponseModeSchema,
+  parseCompletionDigest,
+  randomHandle,
+} from "./wire";
 
 export type { OidcBrowserInput } from "./continuation";
 
@@ -58,8 +64,8 @@ function hasFirstLoginProof(
   completion: string | undefined,
   root: UserSessionObservation,
 ) {
-  if (!completionDigest?.startsWith("qr:")) return Boolean(completion && completionDigest === digest(completion));
-  const [, exactRoot, guard] = completionDigest.split(":");
+  const { root: exactRoot, guard } = parseCompletionDigest(completionDigest);
+  if (!exactRoot) return Boolean(completion && guard === digest(completion));
   if (exactRoot === qrRootDigest(root)) return true;
   const amr = root.userSession.amr;
   return Boolean(

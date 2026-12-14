@@ -1,10 +1,10 @@
-import type { DbTransaction, SqlSession } from "@backend/platform/db";
+import type { Database, SqlSession } from "@backend/platform/db";
 import { authorizationCodes as codes, protocolTransientStates as states } from "@backend/platform/db/schema/public";
-import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { revokeAccessTokenByDigest } from "./access-tokens";
 import { revokeFamily } from "./revocation";
 import type { ClientBinding, Protocol } from "./sessions";
-import { deadline, inTransaction, type SessionDb } from "./shared";
+import { deadline, type GrantLifetime, grantTimes, inTransaction, type SessionDb } from "./shared";
 
 export type CodeKey = { protocol: Protocol; clientCode: string; codeDigest: Buffer; expectedIssuer?: string };
 export type CodeRow = typeof codes.$inferSelect;
@@ -13,15 +13,15 @@ type StoredPayload = { payload: Record<string, unknown>; ttlSeconds: number };
 export async function saveAuthorizationCode(
   db: SessionDb,
   input: ClientBinding &
-    StoredPayload & {
+    GrantLifetime & {
+      payload: Record<string, unknown>;
       codeDigest: Buffer;
       protocol: Protocol;
       issuer?: string;
-      expiresAt?: Date;
     },
 ) {
-  const { ttlSeconds, ...code } = input;
-  await db.insert(codes).values({ ...code, expiresAt: code.expiresAt ?? deadline(ttlSeconds) });
+  const { ttlSeconds, lifetime, ...code } = input;
+  await db.insert(codes).values({ ...code, ...grantTimes(input) });
 }
 
 function liveCode(input: CodeKey) {
@@ -30,6 +30,7 @@ function liveCode(input: CodeKey) {
     eq(codes.protocol, input.protocol),
     eq(codes.clientCode, input.clientCode),
     input.expectedIssuer === undefined ? undefined : eq(codes.issuer, input.expectedIssuer),
+    lte(codes.issuedAt, sql`now()`),
     gt(codes.expiresAt, sql`now()`),
   );
 }
@@ -42,13 +43,9 @@ export async function readAuthorizationCode(db: SessionDb, input: CodeKey) {
   return row ?? null;
 }
 
-function supportsSavepoints(tx: SqlSession): tx is DbTransaction {
-  return "transaction" in tx && typeof tx.transaction === "function";
-}
-
 export async function exchangeAuthorizationCode<T>(
-  db: SessionDb,
-  input: CodeKey & { consumeOnIssuerMismatch?: boolean },
+  db: Database,
+  input: CodeKey,
   issueFn: (
     tx: SqlSession,
     code: CodeRow,
@@ -58,17 +55,12 @@ export async function exchangeAuthorizationCode<T>(
     value: T;
   }>,
 ) {
-  const result = await inTransaction(db, async (tx) => {
+  return db.transaction(async (tx) => {
     const [code] = await tx
       .update(codes)
       .set({ consumedAt: sql`now()` })
-      // OIDC consumes a first wrong-issuer presentation. Replay still requires the original issuer.
-      .where(
-        and(
-          liveCode(input.consumeOnIssuerMismatch ? { ...input, expectedIssuer: undefined } : input),
-          isNull(codes.consumedAt),
-        ),
-      )
+      // The first presentation consumes the code. Only the original issuer can revoke on replay.
+      .where(and(liveCode({ ...input, expectedIssuer: undefined }), isNull(codes.consumedAt)))
       .returning();
     if (!code) {
       const [used] = await tx
@@ -76,15 +68,11 @@ export async function exchangeAuthorizationCode<T>(
         .from(codes)
         .where(and(liveCode(input), isNotNull(codes.consumedAt)));
       if (!used) return { kind: "missing" } as const;
-      const familyRevoked = used.issuedRefreshFamilyId ? await revokeFamily(tx, used.issuedRefreshFamilyId) : false;
-      const tokenRevoked = used.issuedTokenDigest
-        ? await revokeAccessTokenByDigest(tx, used.issuedTokenDigest, input.expectedIssuer)
-        : false;
-      return { kind: "replayed", ...used, familyRevoked, tokenRevoked } as const;
+      const revoked = await revokeCodeCredentials(tx, used, input.expectedIssuer);
+      return { kind: "replayed", ...used, ...revoked } as const;
     }
     if (input.expectedIssuer !== undefined && code.issuer !== input.expectedIssuer)
       return { kind: "issuer_mismatch" } as const;
-    if (!supportsSavepoints(tx)) throw new Error("Code exchange requires a PostgreSQL transaction");
     // The driver owns this savepoint so a SQL error does not poison the outer transaction.
     try {
       return await tx.transaction(async (exchange) => {
@@ -93,22 +81,37 @@ export async function exchangeAuthorizationCode<T>(
           .update(codes)
           .set({ issuedTokenDigest, issuedRefreshFamilyId })
           .where(eq(codes.codeDigest, code.codeDigest));
-        return { kind: "issued", value } as const;
+        return {
+          kind: "issued",
+          value,
+          issuedTokenDigest,
+          issuedRefreshFamilyId: issuedRefreshFamilyId ?? null,
+        } as const;
       });
     } catch (error) {
       return { kind: "failed", error } as const;
     }
   });
-  // Commit consumption before propagating a failed issuance to the protocol.
-  if (result.kind === "failed") throw result.error;
-  return result;
+}
+
+export function revokeCodeCredentials(
+  db: SessionDb,
+  issued: Pick<CodeRow, "issuedTokenDigest" | "issuedRefreshFamilyId">,
+  expectedIssuer?: string,
+) {
+  return inTransaction(db, async (tx) => {
+    const familyRevoked = issued.issuedRefreshFamilyId ? await revokeFamily(tx, issued.issuedRefreshFamilyId) : false;
+    const tokenRevoked = issued.issuedTokenDigest
+      ? await revokeAccessTokenByDigest(tx, issued.issuedTokenDigest, expectedIssuer)
+      : false;
+    return { familyRevoked, tokenRevoked };
+  });
 }
 
 type StateKey = { handleDigest: Buffer; browserDigest: Buffer } & (
   | { kind: "oidc_logout"; csrfDigest: Buffer }
   | { kind: "oidc_cont" | "custom_sso_cont"; csrfDigest?: never }
 );
-type Proof = { kind: "guard" | "qr"; digest: string } | { kind: "existing" };
 
 export async function saveTransientState(
   db: SessionDb,
@@ -138,45 +141,20 @@ export async function consumeTransientState(db: SessionDb, input: StateKey) {
   return row ?? null;
 }
 
-const hex = /^[a-f0-9]{64}$/u;
-function nextCompletion(current: string | null, reauthFrom: unknown, proof: Proof) {
-  let root = "",
-    guard = "";
-  if (current !== null) {
-    const qr = /^qr:([a-f0-9]{64}):([a-f0-9]{64}|)$/u.exec(current);
-    if (qr) [, root = "", guard = ""] = qr;
-    else if (hex.test(current)) guard = current;
-    else throw new Error("Invalid OIDC completion digest");
-  }
-  if (proof.kind !== "existing" && !hex.test(proof.digest)) throw new Error("Invalid OIDC proof digest");
-  if (proof.kind === "qr") root = proof.digest;
-  else if (proof.kind === "guard") guard = proof.digest;
-  else if (!reauthFrom) guard = "";
-  return root ? `qr:${root}:${guard}` : guard || null;
-}
-
-export function updateOidcContinuationCompletion(
+export function updateTransientState(
   db: SessionDb,
-  input: {
-    handleDigest: Buffer;
-    browserDigest: Buffer;
-    issuer: string;
-    proof: Proof;
-  },
+  key: StateKey,
+  updater: (
+    row: typeof states.$inferSelect,
+  ) => Partial<Pick<typeof states.$inferSelect, "completionDigest" | "payload">> | null,
 ) {
-  const where = and(
-    boundState({ ...input, kind: "oidc_cont" }),
-    sql`${states.payload} #>> '{authorization,issuer}' = ${input.issuer}`,
-  );
   return inTransaction(db, async (tx) => {
-    const [row] = await tx
-      .select({ current: states.completionDigest, reauthFrom: sql<unknown>`${states.payload}->'reauthFrom'` })
-      .from(states)
-      .where(where)
-      .for("update");
+    const where = boundState(key);
+    const [row] = await tx.select().from(states).where(where).for("update");
     if (!row) return false;
-    const completionDigest = nextCompletion(row.current, row.reauthFrom, input.proof);
-    await tx.update(states).set({ completionDigest }).where(where);
+    const patch = updater(row);
+    if (!patch) return false;
+    await tx.update(states).set(patch).where(where);
     return true;
   });
 }

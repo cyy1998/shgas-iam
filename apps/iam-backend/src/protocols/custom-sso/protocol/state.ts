@@ -32,8 +32,8 @@ export {
 
 export function createCustomSsoState(db: SessionDb) {
   function run<T>(work: Promise<T>) {
-    return work.catch(() => {
-      throw new CustomSsoStateUnavailableError();
+    return work.catch((cause: unknown) => {
+      throw new CustomSsoStateUnavailableError("unknown", { cause });
     });
   }
   function key(handle: string, binding: string) {
@@ -51,8 +51,7 @@ export function createCustomSsoState(db: SessionDb) {
           clientSessionId,
           codeDigest: Buffer.from(codeDigest(clientCode, { codeId, userSessionId, clientSessionId }), "hex"),
           payload,
-          expiresAt: new Date(payload.expiresAt),
-          ttlSeconds: Math.ceil((payload.expiresAt - payload.issuedAt) / 1000),
+          lifetime: { issuedAt: payload.issuedAt, expiresAt: payload.expiresAt },
         }),
       );
     },

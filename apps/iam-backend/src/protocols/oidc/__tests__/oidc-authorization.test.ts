@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
-import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { captureRejection } from "@iam/test-support/assertions";
 import { unusedKernel } from "../../__tests__/memory";
 import { createOidcAuthorizationCore } from "../authorization";
@@ -12,7 +11,7 @@ function unexpected(): never {
   throw new Error("Unexpected session, admission or subject lookup");
 }
 
-function fixture({ unauthorizedRoot = false } = {}) {
+function fixture({ terminatedRoot = false } = {}) {
   const operations = createSubjectAccessOperations({
     store: { read: unexpected },
   });
@@ -20,13 +19,13 @@ function fixture({ unauthorizedRoot = false } = {}) {
   const writes: unknown[] = [];
   const authorization = createOidcAuthorizationCore(
     {
-      kernel: unauthorizedRoot
+      kernel: terminatedRoot
         ? {
             forOperation(operation) {
               return {
                 ...kernel.forOperation(operation),
                 async resolveUserSession() {
-                  throw new AuthzUnauthorizedError();
+                  return { status: "terminated" };
                 },
               };
             },
@@ -55,8 +54,8 @@ function fixture({ unauthorizedRoot = false } = {}) {
   };
 }
 
-test("an unauthorized root enters interactive login and clears the stale Cookie", async () => {
-  const f = fixture({ unauthorizedRoot: true });
+test("a terminated root enters interactive login and clears the stale Cookie", async () => {
+  const f = fixture({ terminatedRoot: true });
   const result = await f.authorize(authorizationParameters("rp"), { globalSessionToken: "unauthorized" });
   expect(result).toMatchObject({ kind: "login", clearGlobalSessionCookie: true });
 });

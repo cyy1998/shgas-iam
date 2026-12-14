@@ -1,6 +1,12 @@
 import { clientSessions, refreshTokenFamilies as family, userSessions } from "@backend/platform/db/schema/public";
-import { and, eq, gt, isNull, ne, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, type SQL, sql } from "drizzle-orm";
 import type { SessionDb } from "./shared";
+
+function lockedIds(table: typeof userSessions | typeof clientSessions, where: SQL) {
+  return sql`SELECT id FROM ${table}
+    WHERE (${where}) AND revoked_at IS NULL AND expires_at > now()
+    ORDER BY id FOR NO KEY UPDATE`;
+}
 
 async function revokeRoots(
   db: SessionDb,
@@ -13,12 +19,13 @@ async function revokeRoots(
     : sql``;
   const [result] = await db.execute<{ userSessionsTerminated: number; clientSessionsTerminated: number }>(sql`
     WITH roots AS (
-      UPDATE ${userSessions} SET revoked_at = now(), revoked_reason = ${reason ?? null}
-      WHERE ${where} AND revoked_at IS NULL AND expires_at > now()
+      UPDATE ${userSessions}
+      SET revoked_at = greatest(clock_timestamp(), ${userSessions.createdAt}), revoked_reason = ${reason ?? null}
+      WHERE id IN (${lockedIds(userSessions, where)})
       RETURNING id
     ), children AS (
-      UPDATE ${clientSessions} SET revoked_at = now()
-      WHERE (user_session_id IN (SELECT id FROM roots) ${extra}) AND revoked_at IS NULL AND expires_at > now()
+      UPDATE ${clientSessions} SET revoked_at = greatest(clock_timestamp(), ${clientSessions.createdAt})
+      WHERE id IN (${lockedIds(clientSessions, sql`user_session_id IN (SELECT id FROM roots) ${extra}`)})
       RETURNING id
     )
     SELECT (SELECT count(*)::int FROM roots) AS "userSessionsTerminated",
@@ -53,8 +60,8 @@ export function revokeUserSessionsExcept(
 async function revokeClients(db: SessionDb, where: SQL) {
   const rows = await db
     .update(clientSessions)
-    .set({ revokedAt: sql`now()` })
-    .where(and(where, isNull(clientSessions.revokedAt), gt(clientSessions.expiresAt, sql`now()`)));
+    .set({ revokedAt: sql`greatest(clock_timestamp(), ${clientSessions.createdAt})` })
+    .where(sql`${clientSessions.id} IN (${lockedIds(clientSessions, where)})`);
   return { clientSessionsTerminated: rows.count };
 }
 

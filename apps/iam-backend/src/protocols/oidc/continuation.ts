@@ -65,11 +65,7 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions,
           case "resolved":
             return outcome.observation;
           case "absent":
-          case "disabled":
-          case "unauthorized":
             return null;
-          case "corrupt":
-            throw new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
           case "storage_error":
             throw outcome.error;
           case "denied":

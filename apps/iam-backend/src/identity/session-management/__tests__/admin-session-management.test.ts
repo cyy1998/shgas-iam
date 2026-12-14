@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { UserStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
+import { createAdminSessionCommands } from "../admin-commands";
 import {
   type AdminSessionInventoryItem,
   type AdminSessionQueryDeps,
@@ -28,7 +29,6 @@ function fixture(overrides: Partial<AdminSessionQueryDeps> = {}) {
       listPrincipalSessions: unexpectedTestCall,
       listRestrictions: unexpectedTestCall,
       getSessionManagementUserSummaries: async () => [currentUser],
-      getSessionManagementUserSummariesBySubjectIdentifiers: async () => [currentUser],
       ...overrides,
     }),
   };
@@ -37,7 +37,7 @@ function session(principalSessionId = "current", properties: Partial<AdminSessio
   return {
     principalSessionId,
     record: { kind: "userSession" as const },
-    principal: { subjectId: subjectIdentifier },
+    user: currentUser,
     authTime: 100,
     expiresAt: 200,
     amr: ["pwd"],
@@ -75,7 +75,7 @@ test("pages application sessions within the requested root and returns only publ
     limit: 20,
     kind: "clientSession",
     userSessionId: "root-id",
-    subjectIdentifier,
+    userId: 7,
   });
   expect(result).toEqual({
     result: [
@@ -117,16 +117,13 @@ test("preserves inventory order at equal expiry and reduces origin to coarse fam
   );
 });
 
-test("propagates a failed user-summary lookup instead of inventing an unknown user", async () => {
-  const failure = new Error("database unavailable");
+test("the session page uses the joined account without another user lookup", async () => {
   const { service } = fixture({
     listPrincipalSessions: async () => ({ items: [session()], total: 1 }),
     getSessionManagementUserSummaries: unexpectedTestCall,
-    getSessionManagementUserSummariesBySubjectIdentifiers: async () => {
-      throw failure;
-    },
   });
-  expect(await captureRejection(service.listSessions(firstPage, actor))).toBe(failure);
+  const page = await service.listSessions({ ...firstPage, userId: currentUser.id }, actor);
+  expect(page.result[0]?.user).toMatchObject({ id: currentUser.id, username: currentUser.username });
 });
 
 test.each(["session inventory", "restriction inventory"] as const)(
@@ -147,3 +144,18 @@ test.each(["session inventory", "restriction inventory"] as const)(
     expect(await captureRejection(commands[operation]())).toMatchObject({ httpStatus: 503, cause });
   },
 );
+
+test("a transaction failure before the admin command starts is reported as unavailable", async () => {
+  const cause = new Error("PostgreSQL unavailable");
+  const commands = createAdminSessionCommands({
+    uow: {
+      async transaction() {
+        throw cause;
+      },
+    },
+  });
+  const failure = await captureRejection(
+    commands.releaseLoginRestriction({ userId: 7 }, { ...actor, actorType: "admin" }),
+  );
+  expect(failure).toMatchObject({ httpStatus: 503, cause });
+});

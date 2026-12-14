@@ -3,11 +3,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
-import {
-  listSessions,
-  revokeClientSession as revokeClient,
-  digest as tokenHash,
-} from "@backend/identity/session-kernel/postgres";
+import { revokeClientSession as revokeClient, digest as tokenHash } from "@backend/identity/session-kernel/postgres";
 import {
   clients,
   customAttributeDefinitions,
@@ -590,15 +586,9 @@ test("refresh preserves original auth_time and amr after in-place root reauthent
   await Bun.sleep(1_100);
   await fixture.operations.run(async (operation) => {
     const sessions = fixture.kernel.forOperation(operation);
-    const listed = await listSessions(fixture.db, {
-      kind: "userSession",
-      subjectIdentifier: f.subjectIdentifier,
-      offset: 0,
-      limit: 10,
-    });
-    const rootRecord = listed.records[0];
-    if (!rootRecord || rootRecord.kind !== "userSession") throw new Error("Expected active userSession");
-    const resolved = await sessions.resolveUserSessionById(rootRecord.userSessionId);
+    const bearer = f.browser.cookies.get("global_session");
+    if (!bearer) throw new Error("Missing root cookie");
+    const resolved = await sessions.resolveUserSession(bearer);
     if (resolved.status !== "resolved") throw new Error("Expected resolved userSession");
     const reauth = await sessions.reauthenticateObservedUserSession(resolved.value, ["sms"]);
     expect(reauth.status).toBe("reauthenticated");

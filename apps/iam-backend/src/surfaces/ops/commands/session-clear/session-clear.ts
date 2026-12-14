@@ -42,5 +42,6 @@ export async function run(args: string[], context: CommandContext = process) {
     report.status = "failed";
   }
   context.stdout.write(`${JSON.stringify(report)}\n`);
-  context.exitCode = report.status === "completed" ? 0 : 1;
+  if (report.status === "completed") context.exitCode = 0;
+  else context.exitCode ||= 1;
 }

@@ -1,16 +1,12 @@
 import { toRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { clearLoginStateInTx } from "@backend/identity/login-restriction/postgres-login-restriction-store";
-import { type SessionKernel, SessionStorageError } from "@backend/identity/session-kernel";
+import type { SessionKernel } from "@backend/identity/session-kernel";
 import {
   revokeClientSession,
   revokeUserSession,
   revokeUserSessionsExcept,
 } from "@backend/identity/session-kernel/postgres";
-import {
-  type SubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+import { resolvePermittedRootSession, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import type { SourceUnitOfWork, SqlSession } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { type AdminAuditContext, createAdminAuditWriter } from "@backend/platform/runtime/audit";
@@ -32,19 +28,8 @@ import {
 
 export function createAdminRootResolver(kernel: SessionKernel<SubjectAccessOperation>) {
   return async (token: string, operation: SubjectAccessOperation) => {
-    try {
-      const result = await kernel.forOperation(operation).resolveUserSession(token);
-      if (result.status === "user_disabled" || result.status === "version_stale")
-        throw new SubjectAccessOperationDeniedError(
-          result.status === "user_disabled" ? "user_disabled" : "session_generation_stale",
-        );
-      if (result.status !== "resolved") return null;
-      await operation.acquireForSession(result.value);
-      return result.value.userSession;
-    } catch (error) {
-      if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError(error);
-      throw error;
-    }
+    const root = await resolvePermittedRootSession(kernel.forOperation(operation), operation, token);
+    return root?.userSession ?? null;
   };
 }
 
@@ -65,24 +50,27 @@ export interface AdminSessionCommandDeps {
   uow: SourceUnitOfWork;
 }
 export function createAdminSessionCommands({ uow }: AdminSessionCommandDeps) {
-  function audited<T>(
+  async function audited<T>(
     context: AdminAuditContext,
     command: (db: SqlSession) => Promise<{ result: T; audit: AuditLogInput }>,
   ) {
-    return uow.transaction(
-      async ({ db }) => {
-        const { result, audit } = await command(db).catch((cause: unknown) => {
-          throw new AdminLoginStateUnavailableError(cause);
-        });
-        try {
-          await createAdminAuditWriter(createAuditRepository(db)).recordAuditLog(audit);
-        } catch (cause) {
-          throw new AdminLoginStateAuditFailedError(cause);
-        }
-        return result;
-      },
-      { observability: pickObservabilityContext(context) },
-    );
+    try {
+      return await uow.transaction(
+        async ({ db }) => {
+          const { result, audit } = await command(db);
+          try {
+            await createAdminAuditWriter(createAuditRepository(db)).recordAuditLog(audit);
+          } catch (cause) {
+            throw new AdminLoginStateAuditFailedError(cause);
+          }
+          return result;
+        },
+        { observability: pickObservabilityContext(context) },
+      );
+    } catch (cause) {
+      if (cause instanceof AdminLoginStateAuditFailedError) throw cause;
+      throw new AdminLoginStateUnavailableError(cause);
+    }
   }
   async function revokeSessions(
     { target }: AdminSessionRevokeInput,

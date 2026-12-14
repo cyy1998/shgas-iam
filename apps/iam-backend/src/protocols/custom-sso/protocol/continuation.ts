@@ -112,10 +112,7 @@ export function createCustomSsoAuthorizationContext(
           case "resolved":
             return outcome.observation;
           case "absent":
-          case "disabled":
-          case "unauthorized":
             return null;
-          case "corrupt":
           case "storage_error":
             throw new SubjectAccessUnavailableError();
           case "denied":

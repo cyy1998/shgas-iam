@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import { createCodeExchange } from "@backend/identity/refresh-token-family";
@@ -108,6 +108,17 @@ async function fixture() {
   const userInfo = (sid: string) => run((op) => operations.forOperation(op).resolveUserInfo(sid, client.clientCode));
   return { exchange, refresh, userInfo, subjectIdentifier };
 }
+
+test("SSO accepts a live code when the exchanging replica clock is ahead", async () => {
+  const { exchange, userInfo } = await fixture();
+  const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+  try {
+    const issued = await exchange();
+    expect(await userInfo(issued.sid)).toEqual(issued.subject);
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 test("SSO checks PKCE before issuing tokens and consumes an invalid attempt", async () => {
   const { exchange } = await fixture();

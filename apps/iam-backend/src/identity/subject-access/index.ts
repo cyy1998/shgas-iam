@@ -9,6 +9,7 @@ export {
   type OptionalRootSessionOutcome,
   requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
+  resolvePermittedRootSession,
   SubjectAccessDisabledError,
   type SubjectAccessOperation,
   SubjectAccessOperationDeniedError,

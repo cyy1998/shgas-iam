@@ -14,6 +14,6 @@ export function createOidcRefreshTokenState(db: SessionDb) {
     protocol: "oidc",
     gracePayloadSchema,
     metadataSchema: refreshMetadataSchema,
-    unavailable: (outcome) => new OidcStateUnavailableError(outcome),
+    unavailable: (outcome, options) => new OidcStateUnavailableError(outcome, options),
   });
 }

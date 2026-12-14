@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import {
   clearLoginStateInTx,
   createPostgresLoginRestrictionStore,
@@ -15,7 +14,7 @@ const harness = useDrizzlePostgresTestHarness({ client: { onnotice: () => {} } }
 const config = { failureThreshold: 3, failureWindowSeconds: 60, restrictionDurationSeconds: 120 };
 
 function failure(userId: number, triggerMethod: "password" | "mobile" = "password") {
-  return { userId, triggerMethod, config, failureMember: randomUUID() };
+  return { userId, triggerMethod, config };
 }
 
 test("only failures inside the sliding window count and an active restriction keeps its trigger and deadline", async () => {

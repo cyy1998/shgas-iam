@@ -29,13 +29,13 @@ export async function createOidcPostgresTestScope(
   try {
     trackStop?.(close);
     await redis.ping();
-    if (closePromise) throw new Error("OIDC Redis test scope stopped during setup");
+    if (closePromise) throw new Error("OIDC PostgreSQL test scope stopped during setup");
     initialized = true;
   } catch (error) {
     try {
       await close();
     } catch (closeError) {
-      throw new AggregateError([error, closeError], "OIDC Redis test scope setup failed");
+      throw new AggregateError([error, closeError], "OIDC PostgreSQL test scope setup failed");
     }
     throw error;
   }

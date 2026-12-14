@@ -15,23 +15,20 @@ import { CustomSsoRequestMismatchError } from "../protocol-validation.error";
 
 type ScopedSessions = ReturnType<SessionKernel<SubjectAccessOperation>["forOperation"]>;
 
+export function mapSessionStorageError(error: unknown): never {
+  if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError(error);
+  throw error;
+}
+
 export async function resolvePermittedClientSession(
   sessions: ScopedSessions,
   operation: SubjectAccessOperation,
   target: ClientSessionTarget,
 ) {
-  let resolved: Awaited<ReturnType<ScopedSessions["resolveClientSessionForUse"]>>;
-  try {
-    resolved = await sessions.resolveClientSessionForUse(target);
-  } catch (error) {
-    if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-    throw error;
-  }
-  if (resolved.status !== "resolved") {
-    const root = await sessions.resolveUserSessionById(target.userSessionId);
-    if (root.status === "user_disabled" || root.status === "version_stale") throw new SubjectAccessDisabledError();
-    throw new AuthzUnauthorizedError();
-  }
+  const resolved = await sessions.resolveClientSessionForUse(target).catch(mapSessionStorageError);
+  if (resolved.status === "user_disabled" || resolved.status === "version_stale")
+    throw new SubjectAccessDisabledError();
+  if (resolved.status !== "resolved") throw new AuthzUnauthorizedError();
   await operation.acquireForSession(resolved.value);
   return { observation: resolved.value };
 }
@@ -50,9 +47,7 @@ export async function authenticateCustomSsoToken({
   clientCode: string;
 }) {
   const { ssoConfig: config } = await acquireCustomSsoClient(clients, clientCode);
-  const token = await sessions.verifyAccessToken({ bearer, protocol: "custom_sso" }).catch(() => {
-    throw new SubjectAccessUnavailableError();
-  });
+  const token = await sessions.verifyAccessToken({ bearer, protocol: "custom_sso" }).catch(mapSessionStorageError);
   if (!token) throw new AuthzUnauthorizedError();
   if (token.observation.clientSession.clientId !== clientCode) throw new CustomSsoRequestMismatchError();
 

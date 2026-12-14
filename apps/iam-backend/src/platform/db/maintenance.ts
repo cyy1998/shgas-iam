@@ -8,8 +8,8 @@ export function createMaintenancePostgresResources(options: {
   scope?: "user" | "organization" | "session";
   invocationId?: string;
 }) {
-  // PostgreSQL truncates application_name to 63 bytes. Both the longest 45-byte name
-  // and its 52-byte cancellation name must retain the full invocation UUID.
+  // PostgreSQL truncates application_name to 63 bytes. Both the longest 48-byte name
+  // and its 55-byte cancellation name must retain the full invocation UUID.
   const applicationName = invocationApplicationName(options.scope, options.invocationId ?? randomUUID());
   const client = postgres(options.databaseUrl, {
     max: 1,
@@ -100,7 +100,7 @@ async function closeInvocation(options: {
   } catch (error) {
     failures.push(error);
   }
-  if (failures.length) throw new AggregateError(failures, "Document PostgreSQL shutdown failed");
+  if (failures.length) throw new AggregateError(failures, "PostgreSQL maintenance shutdown failed");
 }
 
 async function cancelInvocation(control: ReturnType<typeof postgres>, applicationName: string) {

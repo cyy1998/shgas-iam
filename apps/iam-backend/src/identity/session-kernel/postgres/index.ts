@@ -12,9 +12,10 @@ export {
   exchangeAuthorizationCode,
   readAuthorizationCode,
   readTransientState,
+  revokeCodeCredentials,
   saveAuthorizationCode,
   saveTransientState,
-  updateOidcContinuationCompletion,
+  updateTransientState,
 } from "./protocol-state";
 export {
   revokeClientSession,

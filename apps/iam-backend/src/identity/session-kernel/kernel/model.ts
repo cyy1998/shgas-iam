@@ -1,7 +1,7 @@
 import type { resolveClientSessionForUse } from "../postgres";
 import type { SessionOrigin } from "../state/model";
 
-type Joined = NonNullable<Awaited<ReturnType<typeof resolveClientSessionForUse>>>;
+type Joined = Extract<Awaited<ReturnType<typeof resolveClientSessionForUse>>, { status: "resolved" }>["value"];
 export function userRecord(row: Joined["userSession"]) {
   return {
     ...row,
@@ -30,7 +30,7 @@ export type UserSessionAuthentication = {
 };
 
 export type SessionResolution<T> =
-  | { status: "missing" | "terminated" | "expired" | "user_disabled" | "version_stale" }
+  | { status: "missing" | "terminated" | "expired" | "user_disabled" | "version_stale" | "mismatch" }
   | { status: "resolved"; value: T };
 export type RevocationResult = {
   status: "terminated" | "already_terminated" | "unknown";

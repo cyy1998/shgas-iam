@@ -32,6 +32,35 @@ interface CreateWorkerCompositionOptions {
   clock?: WorkerRuntime["clock"];
 }
 
+export function startWorkerMaintenance(options: {
+  env: WorkerEnv;
+  entryPath?: string;
+  enabledModuleKeys: readonly string[];
+  logger: Pick<WorkerLogger, "info" | "error">;
+  cleanup: Parameters<typeof startSessionExpirySchedule>[0]["cleanup"];
+}) {
+  const { enabledModuleKeys } = options;
+  const cleanups: Array<() => Promise<void>> = [];
+  if (enabledModuleKeys.length === 0) return cleanups;
+  for (const document of ["user", "organization"] as const) {
+    const schedule = startDocumentRepairSchedule({
+      document,
+      env: options.env,
+      entryPath: options.entryPath,
+      enabledModuleKeys,
+      logger: options.logger,
+      closePostgresInvocation: closeMaintenancePostgresInvocation,
+    });
+    cleanups.push(schedule.close);
+  }
+  const sessionExpiry = startSessionExpirySchedule({
+    logger: options.logger,
+    cleanup: options.cleanup,
+  });
+  cleanups.push(sessionExpiry.close);
+  return cleanups;
+}
+
 export async function createWorkerComposition(options: CreateWorkerCompositionOptions) {
   const cleanups: Array<() => void | Promise<void>> = [];
 
@@ -119,22 +148,15 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       cleanups.push(async () => {
         await httpServer.stop(true);
       });
-    for (const document of ["user", "organization"] as const) {
-      const schedule = startDocumentRepairSchedule({
-        document,
-        env: options.env,
-        entryPath: options.entryPath,
+    scheduleCleanups.push(
+      ...startWorkerMaintenance({
         enabledModuleKeys,
-        logger: runtime.logger,
-        closePostgresInvocation: closeMaintenancePostgresInvocation,
-      });
-      scheduleCleanups.push(() => schedule.close());
-    }
-    const sessionExpiry = startSessionExpirySchedule({
-      logger: runtime.logger,
-      cleanup: (signal) => cleanupExpiredSessionStorage(db, { signal }),
-    });
-    scheduleCleanups.push(sessionExpiry.close);
+        env,
+        entryPath: options.entryPath,
+        logger,
+        cleanup: (signal) => cleanupExpiredSessionStorage(db, { signal }),
+      }),
+    );
     if (env.employmentSweepEnabled && enabledModuleKeys.includes(userDocumentModule.key)) {
       const userDocuments = createUserDocumentWriteResources({
         redis: runtime.config.redis,

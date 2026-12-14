@@ -95,13 +95,6 @@ export function createUserFacts(db: Pick<SqlSession, "query" | "select" | "selec
         .from(users)
         .where(inArray(users.id, [...userIds]));
     },
-    async getSessionManagementUserSummariesBySubjectIdentifiers(subjectIdentifiers: readonly string[]) {
-      if (subjectIdentifiers.length === 0) return [];
-      return await db
-        .select(sessionUserColumns)
-        .from(users)
-        .where(inArray(users.subjectIdentifier, [...subjectIdentifiers]));
-    },
     async unlinkWecom(userId: number) {
       return firstRow(
         await db
