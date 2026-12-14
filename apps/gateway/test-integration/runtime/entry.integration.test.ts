@@ -27,6 +27,7 @@ test("the Gateway process reports invalid configuration without logging credenti
               source: process.env,
               temporaryDirectory,
               overrides: {
+                IAM_GATEWAY_ENV: "test",
                 IAM_GATEWAY_DATABASE_URL: `mysql://gateway:${privateMarker}@postgres/iam`,
                 IAM_GATEWAY_APISIX_ADMIN_URL: "http://apisix:9180/apisix/admin",
                 IAM_GATEWAY_APISIX_ADMIN_KEY: "synthetic-admin-key",

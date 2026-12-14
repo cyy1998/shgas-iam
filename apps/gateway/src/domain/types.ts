@@ -56,7 +56,28 @@ export interface PlannedChange {
   remote?: ManifestObject;
 }
 
-export type IgnoredReason = "dynamic" | "out_of_scope" | "unmanaged";
+export interface RemoteInvalidItem {
+  readonly kind: ResourceKind;
+  readonly id: string;
+  readonly labels?: Readonly<{ env?: string; app?: string }>;
+}
+
+export interface RemoteInventory {
+  readonly resources: Record<ResourceKind, ManifestObject[]>;
+  readonly invalidItems: readonly RemoteInvalidItem[];
+}
+
+export type IgnoredReason = "dynamic" | "out_of_scope" | "unmanaged" | "unreadable";
+
+export type TrafficConflictReason = "route_overlap" | "sni_overlap";
+
+export interface TrafficConflict {
+  kind: "routes" | "ssls";
+  id: string;
+  conflictingId: string;
+  owner: Exclude<IgnoredReason, "unreadable">;
+  reason: TrafficConflictReason;
+}
 
 export interface IgnoredChange extends PlannedChange {
   reason: IgnoredReason;
@@ -68,4 +89,6 @@ export interface ChangePlan {
   deletes: PlannedChange[];
   ignored: IgnoredChange[];
   conflicts: IgnoredChange[];
+  invalidScopeItems: RemoteInvalidItem[];
+  trafficConflicts: TrafficConflict[];
 }

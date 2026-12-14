@@ -8,8 +8,8 @@ import {
   type GatewayRemoteWriter,
 } from "../application/gateway.port";
 import { createGatewayService } from "../application/gateway.service";
+import type { serializePlan } from "../domain/output";
 import { getDefinition, getResourceId } from "../domain/resources";
-import type { ChangePlan } from "../domain/types";
 import { createResourceState, repoObject } from "./test-helpers";
 
 const secret = "密钥🔑";
@@ -27,8 +27,12 @@ consumers: [{ key: reader }]`,
 };
 const applyInput = { ...input, dryRun: false, prune: false };
 
+test("service construction rejects an invalid environment", () => {
+  expect(() => createGatewayService({ gatewayEnv: "test:iam", credentials })).toThrow();
+});
+
 test("validation authenticates the scoped client and compares the entire UTF-8 secret", async () => {
-  const service = createGatewayService({ credentials });
+  const service = createGatewayService({ gatewayEnv: "test", credentials });
   expect(await service.validate(input, secret)).toMatchObject({
     valid: true,
     resources: { services: 1, consumers: 1, upstreams: 1 },
@@ -58,12 +62,12 @@ function memoryRemote() {
       state[kind] = state[kind].filter((resource) => getResourceId(getDefinition(kind), resource) !== id);
     },
   };
-  return { remote: { read: async () => structuredClone(state) }, writer, state };
+  return { remote: { read: async () => ({ resources: structuredClone(state), invalidItems: [] }) }, writer, state };
 }
 
 test("diff and dry-run plan without writing, then publication converges on the same plan", async () => {
   const { remote, writer, state } = memoryRemote();
-  const service = createGatewayService({ credentials, remote, writer });
+  const service = createGatewayService({ gatewayEnv: "test", credentials, remote, writer });
   const before = structuredClone(state);
   const plan = {
     creates: [
@@ -74,7 +78,8 @@ test("diff and dry-run plan without writing, then publication converges on the s
     deletes: [],
     ignored: [],
     conflicts: [],
-  } satisfies ChangePlan;
+    trafficConflicts: [],
+  } satisfies ReturnType<typeof serializePlan>;
   expect(await service.diff(input, secret)).toEqual({ outcome: "preview", plan });
   expect(await service.apply({ ...applyInput, dryRun: true }, secret)).toMatchObject({ outcome: "preview", plan });
   expect(state).toEqual(before);
@@ -90,6 +95,7 @@ test.each([
   const { remote, writer, state } = memoryRemote();
   const before = structuredClone(state);
   const service = createGatewayService({
+    gatewayEnv: "test",
     credentials,
     remote,
     writer: {
@@ -105,9 +111,11 @@ test.each([
     data: { outcome, writeAttempted: true },
   });
   expect(state).toEqual(before);
-  const retry = service.apply({ ...applyInput, dryRun: true }, secret);
-  if (effect === "unknown") expect(await captureRejection(retry)).toMatchObject({ code: "GATEWAY_BLOCKED" });
-  else expect(await retry).toMatchObject({ outcome: "preview" });
+  const retry = await service.apply({ ...applyInput, dryRun: true }, secret);
+  expect(retry).toMatchObject({ outcome: "preview" });
+  if (effect === "unknown")
+    expect(retry).toMatchObject({ blocked: true, blockReason: "apply_unknown", recoveryToken: expect.any(String) });
+  else expect(retry).not.toHaveProperty("blocked");
 });
 
 test.each([
@@ -121,7 +129,7 @@ test.each([
       throw error;
     },
   };
-  const service = createGatewayService({ credentials, remote, writer });
+  const service = createGatewayService({ gatewayEnv: "test", credentials, remote, writer });
   const message =
     code === "GATEWAY_REMOTE_INVALID"
       ? "APISIX returned an invalid or incomplete resource list"
@@ -129,6 +137,6 @@ test.each([
   expect(await captureRejection(service.diff(input, secret))).toMatchObject({ code, message });
   expect(await captureRejection(service.apply(applyInput, secret))).toMatchObject({
     code,
-    message: "APISIX resource reading failed",
+    message,
   });
 });

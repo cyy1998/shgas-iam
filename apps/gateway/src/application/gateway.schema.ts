@@ -14,6 +14,7 @@ export const gatewayApplyInputSchema = gatewayInputSchema
   .extend({
     dryRun: z.boolean().default(false),
     prune: z.boolean().default(false),
+    recoveryToken: z.string().min(1).max(256).optional(),
   })
   .strict();
 

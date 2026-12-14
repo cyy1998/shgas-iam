@@ -16,7 +16,7 @@ HTTP `200` 且 `data.valid=true`、`data.resources.services=1` 表示通过。
 
 ## 准备应用配置
 
-`scope` 格式为 `<env>:<app>`（小写字母或数字开头，可用小写字母、数字与连字符），`app` 必须匹配认证 Client 编码；域名、路径与插件范围由部署方统筹。
+`scope` 格式为 `<env>:<app>`（小写字母或数字开头，可用小写字母、数字与连字符）。`app` 必须匹配认证 Client 编码。认证通过后，三个端点都会检查 `env` 是否等于实例的 `IAM_GATEWAY_ENV`。不一致时返回 `400 GATEWAY_SCOPE_ENV_MISMATCH`。域名、路径与插件范围由部署方统筹。
 
 将完整 YAML 作为 `yaml` 字符串提交，`${NAME}` 占位符由 `variables` 映射注入（缺失则校验失败；私钥等秘密须走变量或外部秘密引用）：
 
@@ -151,9 +151,18 @@ routes:
 | `/diff`     | 同上                                                  | `data.outcome=preview`，核对创建、更新、删除候选、忽略项和冲突。        |
 | `/apply`    | 上述字段 + 可选布尔 `dryRun`、`prune`（默认 `false`） | 试运行返回 `preview`；正式发布重读远端后返回 `applied` 或 `no_change`。 |
 
+正式 `/apply` 从读取到完成写入或补偿期间，同一实例的新正式发布和试运行均返回 `409 GATEWAY_BUSY`。多个试运行可以并发。`/diff` 随时可用，写入期间可能读到中间状态。
+
 仅正式 `/apply` 且 `prune: true` 才会删除本 scope 下已从 YAML 移除的 `repo-manifest` 资源（保留动态注册、其他 scope 与未受管资源）；待删 Consumer 存在独立子凭据或无法确认列表为空时，正式发布在写入前拒绝。APISIX 回读的 SSL 私钥已加密，重复提交同一证书仍可能触发更新。
 
+APISIX 列表结构、分页或资源键异常时，请求返回 `502 GATEWAY_REMOTE_INVALID`。单条记录内容不可读或标识与键不符时，若键命中声明、符合本 scope 的命名规则或标签指向本 scope，请求也会失败。其他坏记录只在 `data.plan.ignored` 中标为 `unreadable`。
+
 声明的标识已被动态注册、其他 scope 或未受管资源占用时，`/diff` 和试运行会在 `data.plan.conflicts` 列出对应 `{kind, id, reason}`。即使配置内容相同，也需要先处理所有权冲突。
+
+不同标识的外部路由或证书仍可能占用相同流量。预览的 `data.plan.trafficConflicts` 按 `kind`、`id`、`conflictingId` 列出冲突双方，`owner` 表示远端归属。检查范围如下。
+
+- `route_overlap` 检查精确 URI 和末尾 `*` 前缀。Host 支持 `*.` 通配和 `host`、`http_host` 等值条件，省略端口匹配任意端口。方法和 Host 未指定时不限。双方都有其他 `vars` 条件时，仅在条件集合一致时报告冲突。
+- `sni_overlap` 检查去掉首尾空白且忽略大小写后完全相同的 SNI。
 
 ## 判断结果与恢复
 
@@ -162,7 +171,12 @@ routes:
 | `400` 输入/YAML 校验失败、`401` 认证失败                                                        | 按顶层 `code` 与 `data.issues` 修正请求、YAML 或凭据后重验。                                                                                    |
 | `409 GATEWAY_BUSY`                                                                              | 等待原发布结束后再发起。                                                                                                                        |
 | `409 GATEWAY_OWNERSHIP_CONFLICT`                                                                | 此次发布在写入前拒绝，`data.writeAttempted=false`。按 `data.conflicts` 调整声明或与资源所有方协调，再重新预览。                                 |
+| `409 GATEWAY_TRAFFIC_CONFLICT`                                                                  | 写入前拒绝。按 `data.trafficConflicts` 协调路由或证书归属，再重新预览。                                                                         |
 | `502 GATEWAY_APPLY_ROLLED_BACK`                                                                 | 本次发布失败且已确认补偿，查明原因后重新预览。                                                                                                  |
 | `503 GATEWAY_ROLLBACK_FAILED`、`GATEWAY_APPLY_UNKNOWN`、`GATEWAY_BLOCKED`，或正式发布超时、断连 | **立即停止重发**，向运维提供 `scope` 与已知结果按[失败与恢复](../releases/apisix-gateway-release.md#失败与恢复)核对现场（原请求可能仍在运行）。 |
+
+阻断只影响当前 scope 的正式发布。`GATEWAY_APPLY_UNKNOWN` 和 `GATEWAY_ROLLBACK_FAILED` 返回 `data.recoveryToken`。遗漏响应时，用同一 scope 调用 `/diff` 或试运行，读取 `data.blocked=true`、`data.blockReason` 和 `data.recoveryToken`。未阻断时省略这些字段。
+
+现场核验后，在正式 `/apply` 请求体加入 `recoveryToken` 字符串（1 至 256 个字符），仍须提供 `apikey`。缺少令牌或令牌错误时，`503 GATEWAY_BLOCKED` 仅返回 `data.scope` 和 `data.reason`。未阻断或试运行时携带令牌会返回 `400 GATEWAY_INPUT_INVALID`。成功恢复返回 `data.recovered=true`。请勿记录令牌或自动重试。
 
 `writeAttempted` 仅表示尝试过写入；业务路由实际生效由运维完成[数据面检查](../releases/apisix-gateway-release.md#数据面检查)。

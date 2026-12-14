@@ -1,5 +1,5 @@
 import type { ClientStatus } from "@iam/contracts-core";
-import type { ManifestObject, ResourceKind } from "../domain/types";
+import type { ManifestObject, RemoteInventory, ResourceKind } from "../domain/types";
 
 export interface GatewayClientCredential {
   clientSecret: string;
@@ -12,7 +12,7 @@ export interface GatewayCredentialReader {
 }
 
 export interface GatewayRemoteReader {
-  read(signal?: AbortSignal): Promise<Record<ResourceKind, ManifestObject[]>>;
+  read(signal?: AbortSignal): Promise<RemoteInventory>;
 }
 
 export interface GatewayRemoteWriter {

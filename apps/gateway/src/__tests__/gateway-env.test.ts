@@ -1,11 +1,27 @@
 import { expect, test } from "bun:test";
+import { parseManifestScope } from "../domain/manifest";
 import { parseGatewayEnv } from "../platform/env";
 
 const source = {
+  IAM_GATEWAY_ENV: "test",
   IAM_GATEWAY_DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/test",
   IAM_GATEWAY_APISIX_ADMIN_URL: "http://127.0.0.1:9180/apisix/admin",
   IAM_GATEWAY_APISIX_ADMIN_KEY: "test-admin-key",
 };
+
+test.each(["test", "  staging-2 ", "0", "qa-"])("startup accepts scope environment %j", (env) => {
+  const parsed = parseGatewayEnv({ ...source, IAM_GATEWAY_ENV: env });
+  expect(parsed.env).toBe(env.trim());
+  expect(parseManifestScope(`${parsed.env}:app`).env).toBe(parsed.env);
+});
+
+test.each([undefined, "", "  ", "DEV", "-test", "pre_prod", "dev:app", "pre.prod"])(
+  "startup rejects environment %j",
+  (env) => {
+    expect(() => parseGatewayEnv({ ...source, IAM_GATEWAY_ENV: env })).toThrow("IAM_GATEWAY_ENV");
+    if (env !== undefined) expect(() => parseManifestScope(`${env.trim()}:app`)).toThrow();
+  },
+);
 
 test("startup defaults to a database pool of four connections", () => {
   expect(parseGatewayEnv(source).dbPoolMax).toBe(4);

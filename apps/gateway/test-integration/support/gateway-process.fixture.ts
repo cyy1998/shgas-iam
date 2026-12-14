@@ -14,7 +14,7 @@ import { bounded } from "./apisix.fixture";
 
 const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
 type GatewayBody = { scope: string; yaml: string; variables?: Record<string, string> };
-export type GatewayApplyBody = GatewayBody & { dryRun?: boolean; prune?: boolean };
+export type GatewayApplyBody = GatewayBody & { dryRun?: boolean; prune?: boolean; recoveryToken?: string };
 
 export async function createGatewayProcessFixture(input: {
   databaseUrl: string;
@@ -37,6 +37,7 @@ export async function createGatewayProcessFixture(input: {
       source: process.env,
       temporaryDirectory,
       overrides: {
+        IAM_GATEWAY_ENV: "test",
         IAM_GATEWAY_DATABASE_URL: input.databaseUrl,
         IAM_GATEWAY_APISIX_ADMIN_URL: input.adminUrl,
         IAM_GATEWAY_APISIX_ADMIN_KEY: input.adminKey,

@@ -208,6 +208,7 @@ services:
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30004/health")).status !== 200) process.exit(1)']
     ports: ["127.0.0.1:0:30004"]
     environment:
+      IAM_GATEWAY_ENV: e2e
       IAM_GATEWAY_DATABASE_URL: *database-url
       IAM_GATEWAY_APISIX_ADMIN_URL: http://apisix:9180/apisix/admin
       IAM_GATEWAY_APISIX_ADMIN_KEY: dev-local-admin-key-change-me

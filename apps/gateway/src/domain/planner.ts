@@ -1,15 +1,20 @@
+import { belongsToScopeIdentity } from "./manifest";
 import { normalizeForCompare, stableStringify } from "./normalize";
 import { classifyRemoteOwnership } from "./ownership-policy";
-import { getResourceId, resourceDefinitions } from "./resources";
-import type { ChangePlan, LoadedManifest, ManifestObject, PlannedChange, ResourceKind } from "./types";
+import { getResourceId, resourceDefinitions, writeOrder } from "./resources";
+import { resolveScopeCapabilities } from "./scope-policy";
+import { findTrafficConflicts } from "./traffic-conflicts";
+import type { ChangePlan, LoadedManifest, ManifestObject, PlannedChange, RemoteInventory, ResourceKind } from "./types";
 
-export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKind, ManifestObject[]>): ChangePlan {
+export function planChanges(manifest: LoadedManifest, remote: RemoteInventory): ChangePlan {
   const plan: ChangePlan = {
     creates: [],
     updates: [],
     deletes: [],
     ignored: [],
     conflicts: [],
+    invalidScopeItems: [],
+    trafficConflicts: [],
   };
 
   for (const definition of resourceDefinitions) {
@@ -22,8 +27,24 @@ export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKin
       }
     }
 
+    const canOwnByLabel =
+      definition.kind !== "plugin_metadata" || resolveScopeCapabilities(manifest.scope).canManagePluginMetadata;
+    for (const item of remote.invalidItems) {
+      const { kind, id, labels } = item;
+      if (kind !== definition.kind) continue;
+      if (
+        desired.has(id) ||
+        belongsToScopeIdentity(kind, id, manifest.scope) ||
+        (canOwnByLabel && labels?.env === manifest.scope.env && labels.app === manifest.scope.app)
+      ) {
+        plan.invalidScopeItems.push(item);
+      } else {
+        plan.ignored.push({ kind, id, reason: "unreadable" });
+      }
+    }
+
     const remoteById = new Map<string, ManifestObject>();
-    for (const resource of remote[definition.kind] ?? []) {
+    for (const resource of remote.resources[definition.kind]) {
       const id = getResourceId(definition, resource);
       if (id) {
         remoteById.set(id, resource);
@@ -64,6 +85,8 @@ export function planChanges(manifest: LoadedManifest, remote: Record<ResourceKin
     }
   }
 
+  plan.ignored = sortChanges(plan.ignored, writeOrder);
+  plan.trafficConflicts = findTrafficConflicts(manifest, plan.ignored);
   return plan;
 }
 

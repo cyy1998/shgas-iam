@@ -59,7 +59,10 @@ function fixture(options: { requestTimeoutMs?: number; operationTimeoutMs?: numb
     fetch,
     ...options,
   });
+  let tokenNumber = 0;
   const service = createGatewayService({
+    generateRecoveryToken: () => `token-${++tokenNumber}`,
+    gatewayEnv: "test",
     credentials: { readByClientCode: async () => credential },
     remote: client,
     writer: client,
@@ -81,8 +84,8 @@ function fixture(options: { requestTimeoutMs?: number; operationTimeoutMs?: numb
     setChildCredentials(value: unknown) {
       childCredentials = value;
     },
-    request(extra = {}) {
-      return app.request("/apply", {
+    request(extra = {}, endpoint = "/apply") {
+      return app.request(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json", apikey: "client-secret" },
         body: JSON.stringify({ scope: "test:tender", yaml, ...extra }),
@@ -155,6 +158,56 @@ test.each([
   expect(f.state).toEqual(before);
 });
 
+test("traffic conflicts preview only identities and stop all writes before pruning", async () => {
+  const f = fixture();
+  f.state.routes.push(
+    {
+      id: "other.route.test",
+      uri: "/api/private",
+      host: "internal.example",
+      labels: { ...labels, app: "other" },
+      plugins: { secret: "private-secret" },
+    },
+    { id: "tender.stale.test", uri: "/stale", labels },
+  );
+  const trafficConflicts = [
+    {
+      kind: "routes",
+      id: "tender.api.test",
+      conflictingId: "other.route.test",
+      owner: "out_of_scope",
+      reason: "route_overlap",
+    },
+  ];
+  const preview = await (await f.request({ dryRun: true })).json();
+  expect(preview.data.plan.trafficConflicts).toEqual(trafficConflicts);
+  const response = await f.request({ prune: true });
+  const body = await response.json();
+  expect(response.status).toBe(409);
+  expect(body.code).toBe("GATEWAY_TRAFFIC_CONFLICT");
+  expect(body.data).toEqual({ writeAttempted: false, trafficConflicts });
+  expect(JSON.stringify([preview, body])).not.toMatch(/internal.example|private|admin-secret|client-secret/);
+  expect(f.writes).toEqual([]);
+  f.state.services.push({ id: "tender.test" });
+  expect((await (await f.request()).json()).code).toBe("GATEWAY_OWNERSHIP_CONFLICT");
+});
+
+test("formal apply skips unrelated invalid records but refuses bad records within the scope", async () => {
+  const f = fixture();
+  f.state.consumers.push({ username: "other_user_test", id: "private-id" });
+  const first = await f.request();
+  expect(first.status).toBe(200);
+  expect((await first.json()).data.plan.ignored).toEqual([
+    { kind: "consumers", id: "other_user_test", reason: "unreadable" },
+  ]);
+  f.state.consumers.push({ username: "tender_user_test", id: "private-id" });
+  f.writes.length = 0;
+  const rejected = await f.request({ yaml: "service: {}", prune: true });
+  expect(rejected.status).toBe(502);
+  expect((await rejected.json()).code).toBe("GATEWAY_REMOTE_INVALID");
+  expect(f.writes).toEqual([]);
+});
+
 test("a rejected create restores every attempted target, preserves non-targets and allows the next apply", async () => {
   const f = fixture();
   f.state.routes.push({ id: "manual", uri: "/untouched", plugins: { "key-auth": { key: "remote-secret" } } });
@@ -211,7 +264,7 @@ test.each(["update", "delete"])("a rejected %s restores the previous configurati
 });
 
 test.each(["network", "body", "json", "server-error"])(
-  "an applied write with %s failure is compensated but remains unknown and blocks this instance",
+  "an applied write with %s failure is compensated but remains unknown and blocks this scope",
   async (mode) => {
     const f = fixture();
     let lost = false;
@@ -272,6 +325,140 @@ test.each(["rejected", "network"])("a %s compensation continues other inverses o
   const blocked = await f.request();
   expect((await blocked.json()).code).toBe("GATEWAY_BLOCKED");
 });
+
+async function blockTender(f: ReturnType<typeof fixture>) {
+  f.intercept(async (write, forward) => (write.method === "PUT" ? new Response(null, { status: 500 }) : forward()));
+  const failed = await f.request();
+  expect(failed.status).toBe(503);
+  expect(await failed.json()).toMatchObject({ code: "GATEWAY_APPLY_UNKNOWN", data: { recoveryToken: "token-1" } });
+  f.intercept(async (_, forward) => forward());
+}
+
+test("only authenticated previews of the blocked scope reveal its recovery token", async () => {
+  const f = fixture();
+  await blockTender(f);
+  const count = f.methods.length;
+  for (const recoveryToken of [undefined, "token-2", "wrong"]) {
+    const rejected = await f.request({ recoveryToken });
+    expect(rejected.status).toBe(503);
+    expect(await rejected.json()).toEqual({
+      code: "GATEWAY_BLOCKED",
+      message: "Publishing for this scope is blocked until inspected and recovered",
+      data: { scope: "test:tender", reason: "apply_unknown" },
+    });
+  }
+  const invalidDryRun = await f.request({ recoveryToken: "token-1", dryRun: true });
+  expect(invalidDryRun.status).toBe(400);
+  expect((await invalidDryRun.json()).code).toBe("GATEWAY_INPUT_INVALID");
+  expect(f.methods).toHaveLength(count);
+  const other = { scope: "test:other", yaml: "service: {}" };
+  const preview = await (await f.request(other, "/diff")).json();
+  expect(preview.data).not.toHaveProperty("blocked");
+  expect(preview.data).not.toHaveProperty("recoveryToken");
+  const published = await f.request(other);
+  expect(published.status).toBe(200);
+  expect((await published.json()).data).not.toHaveProperty("recovered");
+  expect(f.state.services).toMatchObject([{ id: "other.test" }]);
+  for (const response of [await f.request({}, "/diff"), await f.request({ dryRun: true, prune: true })]) {
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({
+      outcome: "preview",
+      blocked: true,
+      blockReason: "apply_unknown",
+      recoveryToken: "token-1",
+    });
+  }
+  f.setCredential({ clientSecret: "changed", status: ClientStatus.Enable, isDelete: false });
+  const denied = await f.request({}, "/diff");
+  expect(denied.status).toBe(401);
+  expect(await denied.text()).not.toContain("token-1");
+});
+
+test.each(["token", "", "x".repeat(257), null, 1])(
+  "an unblocked scope rejects recoveryToken %j without reading APISIX",
+  async (recoveryToken) => {
+    const f = fixture();
+    const response = await f.request({ recoveryToken });
+    expect(response.status).toBe(400);
+    expect((await response.json()).code).toBe("GATEWAY_INPUT_INVALID");
+    expect(f.methods).toEqual([]);
+  },
+);
+
+test("a failed preflight or confirmed rollback preserves the original block and token", async () => {
+  const f = fixture();
+  await blockTender(f);
+  const recover = async () => (await f.request({ recoveryToken: "token-1", prune: true })).json();
+  const expectBlocked = async () => {
+    const preview = await (await f.request({}, "/diff")).json();
+    expect(preview.data).toMatchObject({ blocked: true, blockReason: "apply_unknown", recoveryToken: "token-1" });
+  };
+  f.state.routes.push({ id: "manual", uri: "/api/*" });
+  expect((await recover()).code).toBe("GATEWAY_TRAFFIC_CONFLICT");
+  await expectBlocked();
+  f.state.routes.length = 0;
+  f.state.ssls.push({ id: "tender.tls.test", labels, cert: "incomplete" });
+  expect((await recover()).code).toBe("GATEWAY_SNAPSHOT_INVALID");
+  await expectBlocked();
+  f.state.ssls.length = 0;
+  f.state.consumers.push({ username: "tender_user_test", id: "other" });
+  expect((await recover()).code).toBe("GATEWAY_REMOTE_INVALID");
+  f.state.consumers.length = 0;
+  await expectBlocked();
+  f.intercept(async (write, forward) => (write.method === "PUT" ? new Response(null, { status: 400 }) : forward()));
+  const failure = await recover();
+  expect(failure.code).toBe("GATEWAY_APPLY_ROLLED_BACK");
+  expect(failure.data).not.toHaveProperty("recoveryToken");
+  await expectBlocked();
+});
+
+test.each([
+  ["apply_unknown", "GATEWAY_APPLY_UNKNOWN", 500],
+  ["rollback_failed", "GATEWAY_ROLLBACK_FAILED", 400],
+] as const)("a new %s rotates the blocked scope's token", async (reason, code, status) => {
+  const f = fixture();
+  await blockTender(f);
+  f.intercept(async () => new Response(null, { status }));
+  const failed = await f.request({ recoveryToken: "token-1" });
+  expect(failed.status).toBe(503);
+  expect(await failed.json()).toMatchObject({ code, data: { recoveryToken: "token-2" } });
+  const before = f.methods.length;
+  const stale = await f.request({ recoveryToken: "token-1" });
+  expect(stale.status).toBe(503);
+  expect((await stale.json()).data).toEqual({ scope: "test:tender", reason });
+  expect(f.methods).toHaveLength(before);
+  expect((await (await f.request({}, "/diff")).json()).data).toMatchObject({
+    blocked: true,
+    blockReason: reason,
+    recoveryToken: "token-2",
+  });
+  f.intercept(async (_, forward) => forward());
+  expect((await (await f.request({ recoveryToken: "token-2" })).json()).data.recovered).toBe(true);
+});
+
+test.each(["applied", "no_change"])(
+  "successful recovery with %s clears the block and consumes the token",
+  async (outcome) => {
+    const f = fixture();
+    const target = { yaml: "service: {}" };
+    if (outcome === "no_change") expect((await f.request(target)).status).toBe(200);
+    await blockTender(f);
+    const recovery = { ...target, recoveryToken: "token-1" };
+    const response = await f.request(recovery);
+    expect(response.status).toBe(200);
+    const result = (await response.json()).data;
+    expect(result).toMatchObject({ outcome, recovered: true });
+    expect(result).not.toHaveProperty("recoveryToken");
+    const preview = (await (await f.request(target, "/diff")).json()).data;
+    for (const field of ["blocked", "blockReason", "recoveryToken"]) expect(preview).not.toHaveProperty(field);
+    const replay = await f.request(recovery);
+    expect(replay.status).toBe(400);
+    expect((await replay.json()).code).toBe("GATEWAY_INPUT_INVALID");
+    const normal = await f.request(target);
+    expect(normal.status).toBe(200);
+    expect((await normal.json()).data).not.toHaveProperty("recovered");
+  },
+);
 
 test("an incomplete TLS pre-state rejects the entire write set without blocking", async () => {
   const f = fixture();
@@ -444,10 +631,13 @@ test.each(["publishing", "compensating"])(
     await started;
     try {
       const count = f.methods.length;
-      const busy = await f.request();
-      expect(busy.status).toBe(409);
-      expect((await busy.json()).code).toBe("GATEWAY_BUSY");
+      for (const options of [{}, { scope: "test:other" }, { scope: "test:other", dryRun: true }]) {
+        const busy = await f.request(options);
+        expect(busy.status).toBe(409);
+        expect((await busy.json()).code).toBe("GATEWAY_BUSY");
+      }
       expect(f.methods).toHaveLength(count);
+      expect((await f.request({}, "/diff")).status).toBe(200);
       if (phase === "publishing") {
         const independent = await fixture().request();
         expect(independent.status).toBe(200);
@@ -491,7 +681,7 @@ test("an authenticated operation finishes after credential disablement while the
   expect(f.methods).toHaveLength(count);
 });
 
-test("the total deadline also bounds compensation and leaves the instance blocked", async () => {
+test("the total deadline also bounds compensation and leaves the scope blocked", async () => {
   const f = fixture({ requestTimeoutMs: 1000, operationTimeoutMs: 20 });
   f.intercept(async (write, forward) => {
     if (write.method === "PUT" && write.kind === "routes") return new Response("denied", { status: 400 });

@@ -11,12 +11,15 @@ import {
 } from "./env-schema";
 import { gatewayLogLevelSchema } from "./log-level";
 
+const scopeSegmentPattern = /^[a-z0-9][a-z0-9-]*$/;
+const gatewayEnvRule = "must be a lowercase scope env segment";
 const apisixAdminUrlRule = "must not include credentials, a query or a fragment";
 const apisixRequestTimeoutRule = "must not exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";
 const shutdownTimeoutRule = "must exceed IAM_GATEWAY_OPERATION_TIMEOUT_MS";
 
 const RawEnvSchema = z
   .object({
+    IAM_GATEWAY_ENV: nonEmptyString().regex(scopeSegmentPattern, gatewayEnvRule),
     IAM_GATEWAY_DATABASE_URL: postgresUrlString(),
     IAM_GATEWAY_DB_POOL_MAX: intString({ default: 4, min: 1, max: 100 }),
     IAM_GATEWAY_APISIX_ADMIN_URL: httpUrlString().refine((value) => {
@@ -48,9 +51,10 @@ const RawEnvSchema = z
 export function parseGatewayEnv(source: NodeJS.ProcessEnv = process.env) {
   const raw = parseEnvSchema(RawEnvSchema, source, {
     label: "Gateway startup",
-    ruleDescriptions: [apisixAdminUrlRule, apisixRequestTimeoutRule, shutdownTimeoutRule],
+    ruleDescriptions: [gatewayEnvRule, apisixAdminUrlRule, apisixRequestTimeoutRule, shutdownTimeoutRule],
   });
   return {
+    env: raw.IAM_GATEWAY_ENV,
     databaseUrl: raw.IAM_GATEWAY_DATABASE_URL,
     dbPoolMax: raw.IAM_GATEWAY_DB_POOL_MAX,
     apisixAdminUrl: raw.IAM_GATEWAY_APISIX_ADMIN_URL,

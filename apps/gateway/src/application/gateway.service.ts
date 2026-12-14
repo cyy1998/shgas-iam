@@ -1,13 +1,20 @@
 import { ClientStatus } from "@iam/contracts-core";
 import { parseDocument } from "yaml";
-import { materializeManifest, parseManifestScope } from "../domain/manifest";
+import { formatScope, materializeManifest, parseManifestScope, scopeSegmentPattern } from "../domain/manifest";
 import { renderEnvKeysOnly, renderEnvValue } from "../domain/manifest-placeholders";
 import { serializePlan } from "../domain/output";
 import { planChanges } from "../domain/planner";
 import { countResources } from "../domain/resources";
-import { isRecord, type LoadedManifest, type ManifestScope, type ValidationIssue } from "../domain/types";
+import {
+  isRecord,
+  type LoadedManifest,
+  type ManifestScope,
+  type RemoteInventory,
+  type ValidationIssue,
+} from "../domain/types";
 import { validationIssueMessages } from "../domain/validation-issue";
 import { validateManifest, validateSensitiveValues } from "../domain/validators";
+import { constantTimeEqual, type TimingSafeEqual } from "./constant-time";
 import { GatewayError } from "./gateway.error";
 import {
   type GatewayClientCredential,
@@ -21,13 +28,18 @@ import { createGatewayExecution } from "./gateway-execution";
 import { publishGatewayPlan } from "./gateway-publication";
 
 export function createGatewayService(deps: {
+  gatewayEnv: string;
   credentials: GatewayCredentialReader;
   remote?: GatewayRemoteReader;
   writer?: GatewayRemoteWriter;
   operationTimeoutMs?: number;
-  timingSafeEqual?: (left: Uint8Array, right: Uint8Array) => boolean;
+  timingSafeEqual?: TimingSafeEqual;
+  generateRecoveryToken?: () => string;
 }) {
-  const execution = createGatewayExecution();
+  if (typeof deps.gatewayEnv !== "string" || !scopeSegmentPattern.test(deps.gatewayEnv))
+    throw new Error("Invalid gateway environment");
+  const execution = createGatewayExecution(deps);
+
   async function prepare(input: GatewayInput, secret: string) {
     let scope: ManifestScope;
     try {
@@ -48,6 +60,12 @@ export function createGatewayService(deps: {
       !constantTimeEqual(secret, credential.clientSecret, deps.timingSafeEqual)
     ) {
       throw new GatewayError("GATEWAY_UNAUTHORIZED", "Client authentication failed");
+    }
+    if (scope.env !== deps.gatewayEnv) {
+      throw new GatewayError(
+        "GATEWAY_SCOPE_ENV_MISMATCH",
+        "scope env does not match this gateway instance environment",
+      );
     }
     let sourceManifest: LoadedManifest;
     try {
@@ -93,21 +111,39 @@ export function createGatewayService(deps: {
     return manifest;
   }
 
-  async function preview(manifest: LoadedManifest) {
+  async function readPlan(manifest: LoadedManifest, signal: AbortSignal) {
     if (!deps.remote) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
+    let remote: RemoteInventory;
     try {
-      const remote = await deps.remote.read(controller.signal);
-      return { outcome: "preview", plan: serializePlan(planChanges(manifest, remote)) };
+      remote = await deps.remote.read(signal);
     } catch (error) {
       if (error instanceof GatewayRemoteReadError && error.reason === "invalid")
         throw new GatewayError("GATEWAY_REMOTE_INVALID", error.message);
       throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX resource reading failed");
+    }
+    const plan = planChanges(manifest, remote);
+    if (plan.invalidScopeItems.length > 0) {
+      throw new GatewayError("GATEWAY_REMOTE_INVALID", "APISIX returned an invalid resource affecting this scope");
+    }
+    return plan;
+  }
+
+  async function preview(manifest: LoadedManifest) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
+    try {
+      const plan = serializePlan(await readPlan(manifest, controller.signal));
+      const block = execution.getBlock(formatScope(manifest.scope));
+      return {
+        outcome: "preview",
+        plan,
+        ...(block && { blocked: true, blockReason: block.reason, recoveryToken: block.recoveryToken }),
+      };
     } finally {
       clearTimeout(timer);
     }
   }
+
   return {
     prepare,
     async diff(input: GatewayInput, secret: string) {
@@ -115,34 +151,32 @@ export function createGatewayService(deps: {
     },
     async apply(input: GatewayApplyInput, secret: string) {
       const manifest = await prepare(input, secret);
-      return execution.run(async () => {
-        if (input.dryRun) return { ...(await preview(manifest)), dryRun: true, prune: input.prune };
-        if (!deps.remote || !deps.writer) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
-        try {
-          let remote: Awaited<ReturnType<GatewayRemoteReader["read"]>>;
+      if (input.dryRun) {
+        if (input.recoveryToken !== undefined)
+          throw new GatewayError("GATEWAY_INPUT_INVALID", "recoveryToken is only allowed for formal apply");
+        execution.assertNoActiveWrite();
+        return { ...(await preview(manifest)), dryRun: true, prune: input.prune };
+      }
+      const { result, recovered } = await execution.runApply(
+        { scopeKey: formatScope(manifest.scope), recoveryToken: input.recoveryToken },
+        async ({ block }) => {
+          if (!deps.writer) throw new GatewayError("GATEWAY_REMOTE_UNAVAILABLE", "APISIX is unavailable");
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), deps.operationTimeoutMs ?? 60_000);
           try {
-            remote = await deps.remote.read(controller.signal);
-          } catch (error) {
-            throw new GatewayError(
-              error instanceof GatewayRemoteReadError && error.reason === "invalid"
-                ? "GATEWAY_REMOTE_INVALID"
-                : "GATEWAY_REMOTE_UNAVAILABLE",
-              "APISIX resource reading failed",
-            );
+            return await publishGatewayPlan({
+              writer: deps.writer,
+              plan: await readPlan(manifest, controller.signal),
+              prune: input.prune,
+              signal: controller.signal,
+              block,
+            });
+          } finally {
+            clearTimeout(timer);
           }
-          return await publishGatewayPlan({
-            writer: deps.writer,
-            plan: planChanges(manifest, remote),
-            prune: input.prune,
-            signal: controller.signal,
-            block: execution.block,
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-      });
+        },
+      );
+      return recovered ? { ...result, recovered: true } : result;
     },
     async validate(input: GatewayInput, secret: string) {
       const manifest = await prepare(input, secret);
@@ -170,23 +204,3 @@ function safeIssues(issues: ValidationIssue[]) {
 }
 
 export type GatewayService = ReturnType<typeof createGatewayService>;
-
-const utf8Encoder = new TextEncoder();
-
-function constantTimeEqual(
-  supplied: string,
-  expected: string,
-  compareBytes?: (left: Uint8Array, right: Uint8Array) => boolean,
-): boolean {
-  const left = utf8Encoder.encode(supplied);
-  const right = utf8Encoder.encode(expected);
-  if (compareBytes) {
-    return left.length === right.length && compareBytes(left, right);
-  }
-  const length = Math.max(left.length, right.length);
-  let difference = left.length ^ right.length;
-  for (let i = 0; i < length; i++) {
-    difference |= (left[i] ?? 0) ^ (right[i] ?? 0);
-  }
-  return difference === 0;
-}

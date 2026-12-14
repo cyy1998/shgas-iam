@@ -56,23 +56,68 @@ describe("apisix admin client", () => {
     });
   });
 
-  it("unwraps APISIX list responses and derives missing IDs from keys", async () => {
+  it("counts unreadable records across pages and keeps only scope labels", async () => {
+    const client = new ApisixAdminClient({
+      adminUrl: "http://apisix.invalid/apisix/admin",
+      pageSize: 10,
+      fetch: async (url) => {
+        const first = new URL(String(url)).searchParams.get("page") === "1";
+        const list = first
+          ? Array.from({ length: 10 }, (_, n) => ({
+              key: `/apisix/consumers/user${n}`,
+              value: n === 0 ? null : { username: `user${n}` },
+            }))
+          : [
+              {
+                key: "/apisix/consumers/legacy",
+                value: {
+                  username: "legacy",
+                  id: "private",
+                  labels: { env: "test", app: 1, extra: "private" },
+                  secret: "private",
+                },
+              },
+            ];
+        return Response.json({ total: 11, list });
+      },
+    });
+    const result = await client.list(getDefinition("consumers"));
+    expect(result.resources).toHaveLength(9);
+    expect(result.invalidItems).toEqual([
+      { kind: "consumers", id: "user0" },
+      { kind: "consumers", id: "legacy", labels: { env: "test" } },
+    ]);
+  });
+
+  it("unwraps APISIX list responses across custom etcd prefixes and rejects malformed keys", async () => {
     const client = new ApisixAdminClient({
       adminUrl: "http://127.0.0.1:9180/apisix/admin",
       adminKey: "secret-key",
       fetch: async () =>
         Response.json({
           total: 1,
-          list: [{ key: "/apisix/routes/route-a", value: { uri: "/a/*" } }],
+          list: [{ key: "/custom-apisix/routes/route-a", value: { uri: "/a/*" } }],
         }),
     });
 
-    const routes = await client.list(getDefinition("routes"));
-    expect(routes).toEqual([
+    const { resources, invalidItems } = await client.list(getDefinition("routes"));
+    expect(invalidItems).toEqual([]);
+    expect(resources).toEqual([
       {
         id: "route-a",
         uri: "/a/*",
       },
     ]);
+
+    for (const badKey of ["routes/route-a", "/apisix/routes/nested/id", "/apisix/routes/"]) {
+      const broken = new ApisixAdminClient({
+        adminUrl: "http://127.0.0.1:9180/apisix/admin",
+        fetch: async () => Response.json({ total: 1, list: [{ key: badKey, value: { uri: "/a/*" } }] }),
+      });
+      expect(await captureRejection(broken.list(getDefinition("routes")))).toMatchObject({
+        operation: "read",
+        reason: "invalid",
+      });
+    }
   });
 });

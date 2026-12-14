@@ -41,7 +41,7 @@ export function createGatewayApp(input: {
         if (!parsed.success)
           throw new GatewayError(
             "GATEWAY_INPUT_INVALID",
-            "Expected scope, yaml, optional string variables and boolean apply options",
+            "Expected scope and yaml with optional variables, boolean dryRun and prune, and a string recoveryToken",
           );
         return c.json(ok(await input.service.apply(parsed.data, secret)));
       }

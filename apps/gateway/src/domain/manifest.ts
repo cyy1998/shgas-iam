@@ -1,7 +1,19 @@
 import { createEmptyResourceMap } from "./resources";
+import { resolveScopeCapabilities } from "./scope-policy";
 import { isRecord, type LoadedManifest, type ManifestObject, type ManifestScope, type ResourceKind } from "./types";
 
-const scopeSegmentPattern = /^[a-z0-9][a-z0-9-]*$/;
+export const scopeSegmentPattern = /^[a-z0-9][a-z0-9-]*$/;
+
+export function belongsToScopeIdentity(kind: ResourceKind, id: string, scope: ManifestScope): boolean {
+  if (kind === "plugin_metadata") return resolveScopeCapabilities(scope).canManagePluginMetadata;
+  if (kind === "services") return id === `${scope.app}.${scope.env}`;
+  const separator = kind === "consumers" ? "_" : ".";
+  return (
+    id.length > scope.app.length + scope.env.length + 2 &&
+    id.startsWith(`${scope.app}${separator}`) &&
+    id.endsWith(`${separator}${scope.env}`)
+  );
+}
 
 /** Materialize caller-owned YAML without reading a server-side file. */
 export function materializeManifest(source: ManifestObject, env: string): LoadedManifest {

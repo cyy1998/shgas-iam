@@ -14,6 +14,7 @@ function createApp(
 ) {
   return createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode(code) {
           return code === "tender" ? { clientSecret: key, status: ClientStatus.Enable, isDelete: false } : null;
@@ -80,6 +81,7 @@ test("authenticated diff previews all resource kinds without writing or exposing
       deletes: [{ kind: "routes", id: "tender.removed.test" }],
       ignored: [{ kind: "routes", id: "manual", reason: "unmanaged" }],
       conflicts: [],
+      trafficConflicts: [],
     },
   });
   expect(paths).toEqual(["upstreams", "plugin_metadata", "plugin_configs", "services", "consumers", "ssls", "routes"]);
@@ -157,7 +159,7 @@ test.each(["complete", "unpaginated complete", "duplicate", "changed total", "mi
     if (mode === "complete" || mode === "unpaginated complete") {
       expect(response.status).toBe(200);
       expect(body.data.plan.ignored.map((item: { id: string }) => item.id)).toEqual(
-        Array.from({ length: 11 }, (_, index) => `u${index}`),
+        Array.from({ length: 11 }, (_, index) => `u${index}`).sort(),
       );
     } else {
       expect(response.status).toBe(502);
@@ -195,7 +197,7 @@ test.each(["http", "json", "body", "network"])(
 test.each([
   { requestTimeoutMs: 15, operationTimeoutMs: 100 },
   { requestTimeoutMs: 100, operationTimeoutMs: 15 },
-])("read budgets bound an unresponsive adapter and release apply ownership: %j", async (options) => {
+])("read budgets bound an unresponsive adapter and allow another preview: %j", async (options) => {
   let stalled = true;
   const app = createApp(
     async () => (stalled ? new Promise<Response>(() => {}) : Response.json({ list: [], total: 0 })),
@@ -214,8 +216,20 @@ test.each([
   ["invalid total", { list: [], total: -1 }],
   ["missing item", { list: [], total: 1 }],
   ["invalid item", { list: [null], total: 1 }],
-  ["invalid value", { list: [{ key: "/apisix/upstreams/u", value: "remote-secret" }], total: 1 }],
-  ["mismatched identity", { list: [{ key: "/apisix/upstreams/u", value: { id: "different" } }], total: 1 }],
+  ["unrooted key", { list: [{ key: "upstreams/u", value: {} }], total: 1 }],
+  ["nested id", { list: [{ key: "/apisix/upstreams/nested/u", value: {} }], total: 1 }],
+  ["wrong kind", { list: [{ key: "/apisix/routes/u", value: {} }], total: 1 }],
+  ["empty id", { list: [{ key: "/apisix/upstreams/", value: {} }], total: 1 }],
+  [
+    "duplicate unreadable id",
+    {
+      list: [
+        { key: "/apisix/upstreams/u", value: null },
+        { key: "/apisix/upstreams/u", value: {} },
+      ],
+      total: 2,
+    },
+  ],
 ])("diff rejects %s rather than planning against an empty remote", async (_name, envelope) => {
   const methods: string[] = [];
   const app = createApp(async (_url, init) => {
@@ -233,7 +247,50 @@ test.each([
   expect(methods).toEqual(["GET"]);
 });
 
-test("dry-run holds this instance's apply right until reading finishes and rereads on the next request", async () => {
+test("unrelated bad records are ignored without exposing their payload or labels", async () => {
+  const app = createApp(async (url) => {
+    const list = new URL(String(url)).pathname.endsWith("/upstreams")
+      ? [
+          { key: "/apisix/upstreams/z", value: "private-secret" },
+          {
+            key: "/apisix/upstreams/a",
+            value: { id: "private-id", labels: { env: "test", app: "private-app" }, nodes: { "private-host": 1 } },
+          },
+        ]
+      : [];
+    return Response.json({ total: list.length, list });
+  });
+  const response = await request(app, "/diff");
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.data.plan.ignored).toEqual([
+    { kind: "upstreams", id: "a", reason: "unreadable" },
+    { kind: "upstreams", id: "z", reason: "unreadable" },
+  ]);
+  expect(JSON.stringify(body)).not.toContain("private-");
+});
+
+test.each([
+  { id: "tender.api.test", value: null },
+  { id: "tender.old.test", value: { id: "private-id" } },
+  { id: "legacy", value: { id: "private-id", labels: { env: "test", app: "tender" } } },
+])("diff rejects a bad record affecting the scope at $id", async ({ id, value }) => {
+  const app = createApp(async (url) => {
+    const list = new URL(String(url)).pathname.endsWith("/upstreams")
+      ? [{ key: `/apisix/upstreams/${id}`, value }]
+      : [];
+    return Response.json({ total: list.length, list });
+  });
+  const response = await request(app, "/diff");
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({
+    code: "GATEWAY_REMOTE_INVALID",
+    message: "APISIX returned an invalid resource affecting this scope",
+    data: null,
+  });
+});
+
+test("concurrent dry-runs read independently and never write", async () => {
   let entered!: () => void;
   let release!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -259,10 +316,10 @@ test("dry-run holds this instance's apply right until reading finishes and rerea
       first.then((response) => ({ kind: "completed", status: response.status })),
     ]);
     expect(firstPhase).toEqual({ kind: "reading" });
-    const busy = await request(app, "/apply", { dryRun: true });
-    expect(busy.status).toBe(409);
-    expect((await busy.json()).code).toBe("GATEWAY_BUSY");
-    expect(reads).toBe(1);
+    const second = await request(app, "/apply", { dryRun: true });
+    expect(second.status).toBe(200);
+    expect((await second.json()).data).toMatchObject({ outcome: "preview", dryRun: true });
+    expect(reads).toBe(8);
   } finally {
     release();
     await Promise.allSettled([first]);
@@ -273,7 +330,7 @@ test("dry-run holds this instance's apply right until reading finishes and rerea
   const next = await request(app, "/apply", { dryRun: true, prune: true });
   expect(next.status).toBe(200);
   expect((await next.json()).data.prune).toBe(true);
-  expect(reads).toBe(14);
+  expect(reads).toBe(21);
   expect(new Set(methods)).toEqual(new Set(["GET"]));
 });
 
@@ -344,6 +401,7 @@ test("diff observes changes to nested plugin keys while ignoring only resource-r
     deletes: [],
     ignored: [],
     conflicts: [],
+    trafficConflicts: [],
   });
   expect(JSON.stringify(body)).not.toMatch(/previous-secret|new-secret|admin-secret|internal-test-secret/);
 });

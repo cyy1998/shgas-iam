@@ -22,12 +22,15 @@ test("a real TCP disconnect leaves the original publish running once and busy un
       const accessBeforeBusy = proxy.journal.length;
       const busy = await gateway.apply(body("second"));
       expect(busy).toMatchObject({ status: 409, body: { code: "GATEWAY_BUSY" } });
+      const busyPreview = await gateway.apply({ ...body("observation"), dryRun: true });
+      expect(busyPreview).toMatchObject({ status: 409, body: { code: "GATEWAY_BUSY" } });
       expect(proxy.journal.length).toBe(accessBeforeBusy);
+      expect((await gateway.diff(body("observation"))).status).toBe(200);
       gate.release();
       await gate.completed;
       const available = await observeAvailability(gateway);
       expect(available.status).toBe(200);
-      const actual = await remote.read();
+      const { resources: actual } = await remote.read();
       expect(actual.routes).toHaveLength(1);
       expect(actual.routes[0]).toMatchObject({ id: "tender.api.test", uri: "/first/*" });
       expect(proxy.journal.filter((entry) => entry.method === "PUT").map((entry) => entry.path)).toEqual([
@@ -49,12 +52,22 @@ test("the service deadline blocks a disconnected publish even when its original 
       await lateWrite.entered;
       await caller.disconnect();
       const blocked = await observeAvailability(gateway);
-      expect(blocked).toMatchObject({ status: 503, body: { code: "GATEWAY_BLOCKED" } });
-      const beforeLateWrite = await remote.read();
+      expect(blocked).toMatchObject({
+        status: 200,
+        body: {
+          data: {
+            dryRun: true,
+            blocked: true,
+            blockReason: "apply_unknown",
+            recoveryToken: expect.any(String),
+          },
+        },
+      });
+      const { resources: beforeLateWrite } = await remote.read();
       expect(beforeLateWrite.upstreams).toHaveLength(0);
       lateWrite.release();
       await lateWrite.completed;
-      const afterLateWrite = await remote.read();
+      const { resources: afterLateWrite } = await remote.read();
       expect(afterLateWrite.upstreams[0]).toMatchObject({ id: "tender.api.test", desc: "late" });
       const stillBlocked = await gateway.apply(body("must-not-retry"));
       expect(stillBlocked.body.code).toBe("GATEWAY_BLOCKED");
@@ -104,7 +117,7 @@ test("the Gateway publishes seven resource kinds and drains an in-flight apply b
     const exited = await gateway.waitForExit();
     expect(exited).toEqual({ code: 0, signal: null });
     await gateway.waitForEvent("gateway_stopped");
-    const actual = await remote.read();
+    const { resources: actual } = await remote.read();
     expect(actual.routes[0]).toMatchObject({ uri: "/drained/*" });
     const sessions = await database.sql<
       { count: number }[]
@@ -153,7 +166,7 @@ test("shutdown exits 1 when an incomplete HTTP request exceeds the drain deadlin
   });
 }, 10_000);
 
-test("an undeliverable unknown result remains blocked until manual repair and a fresh process", async () => {
+test("a fresh process starts without the old scope block after manual repair", async () => {
   await withGatewayLifecycleFixture(
     getDatabase(),
     async ({ proxy, remote, startGateway, connectCaller, body, observeAvailability }) => {
@@ -178,7 +191,17 @@ test("an undeliverable unknown result remains blocked until manual repair and a 
       failedRecovery.release();
       await failedRecovery.completed;
       const blocked = await observeAvailability(gateway);
-      expect(blocked).toMatchObject({ status: 503, body: { code: "GATEWAY_BLOCKED" } });
+      expect(blocked).toMatchObject({
+        status: 200,
+        body: {
+          data: {
+            dryRun: true,
+            blocked: true,
+            blockReason: "apply_unknown",
+            recoveryToken: expect.any(String),
+          },
+        },
+      });
       const accessBeforeBlocked = proxy.journal.length;
       const rejected = await gateway.apply(body("still-blocked"));
       expect(rejected.body.code).toBe("GATEWAY_BLOCKED");
@@ -188,13 +211,13 @@ test("an undeliverable unknown result remains blocked until manual repair and a 
       const previewCalls = proxy.journal.slice(accessBeforeBlocked);
       expect(previewCalls).not.toHaveLength(0);
       expect(previewCalls.every(({ method }) => method === "GET")).toBe(true);
-      const actual = await remote.read();
+      const { resources: actual } = await remote.read();
       expect(actual.upstreams).toHaveLength(1);
       expect(actual.upstreams[0]).toMatchObject({ id: "tender.api.test", desc: "unknown" });
       expect(proxy.journal.filter((entry) => entry.method === "PUT")).toHaveLength(1);
       // An operator first joins the failed attempt, inspects APISIX and repairs its remaining object.
       await remote.delete("upstreams", "tender.api.test");
-      const repaired = await remote.read();
+      const { resources: repaired } = await remote.read();
       expect(repaired.upstreams).toHaveLength(0);
       gateway.shutdown();
       const stopped = await gateway.waitForExit();
@@ -204,10 +227,63 @@ test("an undeliverable unknown result remains blocked until manual repair and a 
       expect(proxy.journal.filter((entry) => entry.method !== "GET")).toHaveLength(writesBeforeRestart);
       const published = await restarted.apply(body("recovered"));
       expect(published).toMatchObject({ status: 200, body: { data: { outcome: "applied", written: true } } });
-      const afterRestart = await remote.read();
+      const { resources: afterRestart } = await remote.read();
       expect(afterRestart.routes[0]).toMatchObject({ uri: "/recovered/*" });
     },
   );
+}, 180_000);
+
+test("another scope can publish while a blocked scope recovers in the same Gateway process", async () => {
+  await withGatewayLifecycleFixture(getDatabase(), async ({ proxy, remote, database, startGateway, body }) => {
+    await seedGatewayClient(database, {
+      clientCode: "other",
+      clientName: "Other",
+      clientSecret: "lifecycle-client-key",
+      status: ClientStatus.Enable,
+    });
+    const gateway = await startGateway();
+    const lost = proxy.interceptOnce({
+      method: "PUT",
+      path: "/apisix/admin/upstreams/tender.api.test",
+      action: "drop_after_forward",
+    });
+    const pending = gateway.apply(body("first"));
+    await lost.entered;
+    lost.release();
+    const failure = await pending;
+    expect(failure).toMatchObject({ status: 503, body: { code: "GATEWAY_APPLY_UNKNOWN" } });
+    const token = failure.body.data.recoveryToken;
+    expect(token).toBeString();
+    const other = { ...body("other"), scope: "test:other" };
+    const result = await gateway.apply(other);
+    expect(result).toMatchObject({ status: 200, body: { data: { outcome: "applied" } } });
+    expect(JSON.stringify(result.body)).not.toContain(token);
+    const before = proxy.journal.length;
+    for (const recoveryToken of [undefined, "invalid"]) {
+      const rejected = await gateway.apply({ ...body("retry"), recoveryToken });
+      expect(rejected.status).toBe(503);
+      expect(rejected.body.code).toBe("GATEWAY_BLOCKED");
+      expect(rejected.body.data).toEqual({ scope: "test:tender", reason: "apply_unknown" });
+    }
+    expect(proxy.journal).toHaveLength(before);
+    const target = body("repaired");
+    const preview = await gateway.diff(target);
+    const dryRun = await gateway.apply({ ...target, dryRun: true });
+    for (const response of [preview, dryRun]) {
+      expect(response).toMatchObject({
+        status: 200,
+        body: { data: { blocked: true, blockReason: "apply_unknown", recoveryToken: token } },
+      });
+    }
+    expect((await remote.read()).resources.upstreams.map(({ id }) => id)).toEqual(["other.api.test"]);
+    const recovered = await gateway.apply({ ...target, recoveryToken: preview.body.data.recoveryToken });
+    expect(recovered).toMatchObject({ status: 200, body: { data: { outcome: "applied", recovered: true } } });
+    expect((await gateway.diff(target)).body.data).not.toHaveProperty("blocked");
+    const replay = await gateway.apply({ ...target, recoveryToken: token });
+    expect(replay).toMatchObject({ status: 400, body: { code: "GATEWAY_INPUT_INVALID" } });
+    const routes = (await remote.read()).resources.routes;
+    expect(routes.map(({ uri }) => uri).sort()).toEqual(["/other/*", "/repaired/*"]);
+  });
 }, 180_000);
 
 test("a disconnected caller cannot release apply ownership while real compensation is running", async () => {
@@ -233,7 +309,7 @@ test("a disconnected caller cannot release apply ownership while real compensati
       await recovery.completed;
       const available = await observeAvailability(gateway);
       expect(available.status).toBe(200);
-      const actual = await remote.read();
+      const { resources: actual } = await remote.read();
       expect(actual.routes).toHaveLength(0);
       expect(actual.services).toHaveLength(0);
       expect(actual.upstreams.map((resource) => resource.id)).toEqual(["unrelated"]);

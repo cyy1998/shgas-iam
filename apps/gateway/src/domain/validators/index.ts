@@ -1,4 +1,5 @@
 import { resourceDefinitions } from "../resources";
+import { resolveScopeCapabilities } from "../scope-policy";
 import { isRecord, type LoadedManifest, type ManifestObject, type ResourceKind, type ValidationIssue } from "../types";
 
 type Validator = (manifest: LoadedManifest) => ValidationIssue[];
@@ -14,14 +15,17 @@ const validators: Validator[] = [
 ];
 
 function validatePluginMetadataOwnership(manifest: LoadedManifest): ValidationIssue[] {
-  if (manifest.scope.app !== "iam" && manifest.resources.plugin_metadata.length > 0) {
+  if (
+    !resolveScopeCapabilities(manifest.scope).canManagePluginMetadata &&
+    manifest.resources.plugin_metadata.length > 0
+  ) {
     return [{ code: "PLUGIN_METADATA_SCOPE_FORBIDDEN", file: manifest.manifest, path: "plugin_metadata" }];
   }
   return [];
 }
 
 function validateIamSsoCallbackOwnership(manifest: LoadedManifest): ValidationIssue[] {
-  if (manifest.scope.app === "iam") return [];
+  if (resolveScopeCapabilities(manifest.scope).canPublishCrossClientSsoCallbacks) return [];
 
   const issues: ValidationIssue[] = [];
   for (const kind of ["routes", "plugin_configs", "services", "consumers"] as const) {
@@ -272,7 +276,7 @@ function validateTrustedProxy(manifest: LoadedManifest): ValidationIssue[] {
 }
 
 function validateIamLoggingPolicy(manifest: LoadedManifest): ValidationIssue[] {
-  if (manifest.scope.app !== "iam") {
+  if (!resolveScopeCapabilities(manifest.scope).enforcesIamLoggingPolicy) {
     return [];
   }
 

@@ -119,6 +119,7 @@ services:
     ports:
       - "${IAM_GATEWAY_PUBLISHED_HOST:-127.0.0.1}:${IAM_GATEWAY_PUBLISHED_PORT:-30004}:30004"
     environment:
+      IAM_GATEWAY_ENV: ${IAM_GATEWAY_ENV:-dev}
       IAM_GATEWAY_DATABASE_URL: ${IAM_GATEWAY_DATABASE_URL:?set IAM_GATEWAY_DATABASE_URL to a dedicated IAM read-only credential}
       IAM_GATEWAY_APISIX_ADMIN_URL: ${IAM_GATEWAY_APISIX_ADMIN_URL:-http://apisix:9180/apisix/admin}
       IAM_GATEWAY_APISIX_ADMIN_KEY: ${IAM_GATEWAY_APISIX_ADMIN_KEY:-dev-local-admin-key-change-me}
