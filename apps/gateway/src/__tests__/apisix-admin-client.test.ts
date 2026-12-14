@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { captureRejection } from "@iam/test-support/assertions";
 import { ApisixAdminClient, type FetchLike } from "../adapters/apisix/apisix-admin-client";
 import { getDefinition } from "../domain/resources";
 
@@ -32,7 +33,7 @@ describe("apisix admin client", () => {
       fetch: async () => new Response("denied", { status: 403 }),
     });
 
-    await expect(client.delete("routes", "route-a")).rejects.toMatchObject({
+    expect(await captureRejection(client.delete("routes", "route-a"))).toMatchObject({
       operation: "write",
       effect: "rejected",
       message: "APISIX rejected a configuration write",
@@ -47,8 +48,8 @@ describe("apisix admin client", () => {
         throw cause;
       },
     });
-    await expect(client.read()).rejects.toMatchObject({ operation: "read", reason: "unavailable", cause });
-    await expect(client.upsert("routes", "route-a", {})).rejects.toMatchObject({
+    expect(await captureRejection(client.read())).toMatchObject({ operation: "read", reason: "unavailable", cause });
+    expect(await captureRejection(client.upsert("routes", "route-a", {}))).toMatchObject({
       operation: "write",
       effect: "unknown",
       cause,

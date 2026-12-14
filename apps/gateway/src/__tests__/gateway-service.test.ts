@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { ClientStatus } from "@iam/contracts-core";
+import { captureRejection } from "@iam/test-support/assertions";
 import {
   type GatewayCredentialReader,
   GatewayRemoteReadError,
@@ -34,12 +35,12 @@ test("validation authenticates the scoped client and compares the entire UTF-8 s
     issues: [],
   });
   for (const wrong of ["", "密钥", "密钥🔒", `${secret}\0`]) {
-    await expect(service.validate(input, wrong)).rejects.toMatchObject({ code: "GATEWAY_UNAUTHORIZED" });
+    expect(await captureRejection(service.validate(input, wrong))).toMatchObject({ code: "GATEWAY_UNAUTHORIZED" });
   }
-  await expect(service.validate({ ...input, scope: "test:other" }, secret)).rejects.toMatchObject({
+  expect(await captureRejection(service.validate({ ...input, scope: "test:other" }, secret))).toMatchObject({
     code: "GATEWAY_UNAUTHORIZED",
   });
-  await expect(service.validate({ ...input, yaml: "{}" }, secret)).rejects.toMatchObject({
+  expect(await captureRejection(service.validate({ ...input, yaml: "{}" }, secret))).toMatchObject({
     code: "GATEWAY_VALIDATION_FAILED",
     data: { valid: false, issues: [{ code: "SERVICE_REQUIRED", path: "service" }] },
   });
@@ -99,13 +100,13 @@ test.each([
       },
     },
   });
-  await expect(service.apply(applyInput, secret)).rejects.toMatchObject({
+  expect(await captureRejection(service.apply(applyInput, secret))).toMatchObject({
     code,
     data: { outcome, writeAttempted: true },
   });
   expect(state).toEqual(before);
   const retry = service.apply({ ...applyInput, dryRun: true }, secret);
-  if (effect === "unknown") await expect(retry).rejects.toMatchObject({ code: "GATEWAY_BLOCKED" });
+  if (effect === "unknown") expect(await captureRejection(retry)).toMatchObject({ code: "GATEWAY_BLOCKED" });
   else expect(await retry).toMatchObject({ outcome: "preview" });
 });
 
@@ -125,8 +126,8 @@ test.each([
     code === "GATEWAY_REMOTE_INVALID"
       ? "APISIX returned an invalid or incomplete resource list"
       : "APISIX resource reading failed";
-  await expect(service.diff(input, secret)).rejects.toMatchObject({ code, message });
-  await expect(service.apply(applyInput, secret)).rejects.toMatchObject({
+  expect(await captureRejection(service.diff(input, secret))).toMatchObject({ code, message });
+  expect(await captureRejection(service.apply(applyInput, secret))).toMatchObject({
     code,
     message: "APISIX resource reading failed",
   });
