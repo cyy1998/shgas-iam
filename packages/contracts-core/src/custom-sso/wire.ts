@@ -2,6 +2,8 @@ import { z } from "zod";
 import { PublishedCustomAttributesSchema } from "../custom-attributes";
 import { OrganizationLevel } from "../enums/organization.level";
 import { OrganizationPathNodeSchema, OrganizationReferenceSchema } from "../organization-reference";
+import type { SubjectClaimName } from "../subject-claim";
+import { SubjectClaim } from "../subject-claim";
 import type {
   ClientAuthorization,
   ClientSubjectProjection,
@@ -11,8 +13,6 @@ import type {
   ResolveClientSubjectInput,
 } from "../subject-projection";
 import { EmploymentResponsibilitySnapshotSchema, parseSubjectClaimSelection } from "../subject-projection";
-import type { SubjectClaimName } from "./client";
-import { SubjectClaim } from "./client";
 
 const CUSTOM_SSO_SUBJECT_WIRE_VERSION = 5;
 

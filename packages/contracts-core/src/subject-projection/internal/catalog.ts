@@ -1,4 +1,4 @@
-import { SubjectClaim } from "../../custom-sso/client";
+import { SubjectClaim } from "../../subject-claim";
 import { InvalidSubjectClaimSelectionError } from "../subject-claim-selection.error";
 import type { SubjectClaimSelection } from "./contract";
 import type { OptionalSubjectClaim } from "./types";

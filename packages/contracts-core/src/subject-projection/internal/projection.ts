@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { CustomAttributeValues } from "../../custom-attributes";
-import { SubjectClaim } from "../../custom-sso/client";
 import { OrganizationReferenceSchema } from "../../organization-reference";
+import { SubjectClaim } from "../../subject-claim";
 import { SubjectProjectionNotReadyError } from "../errors";
 import { assertSubjectClaimSelection } from "./catalog";
 import type {
