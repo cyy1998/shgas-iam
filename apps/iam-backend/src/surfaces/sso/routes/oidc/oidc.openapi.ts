@@ -184,7 +184,7 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
             responses: {
               [OK]: {
                 description:
-                  "按已签发 Access Token 的 scope 披露。Client 当前 allowedScopes 在新授权和刷新时生效。仅有 openid 时返回 sub。iam:custom_attributes 需要 profile。",
+                  "按已签发 Access Token 的 scope 披露。Client 当前 allowedScopes 在新授权和刷新时生效。仅有 openid 时返回 sub。profile 仅提供 name 和 preferred_username。iam:custom_attributes scope 控制同名用户属性。iam:employments 独立提供任职及其组织、岗位和责任目标组织的 customAttributes。",
               },
               [UNAUTHORIZED]: protocolError,
             },

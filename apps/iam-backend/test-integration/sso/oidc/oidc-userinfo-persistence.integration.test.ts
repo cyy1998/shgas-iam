@@ -160,7 +160,7 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
       { entityType: "position", code: "grade", valueType: "number", displayName: "职级" },
     ]);
     await publishUserDocument(pg.db, user.id);
-    const issued = await f.issue("openid profile iam:employments iam:authorization");
+    const issued = await f.issue("openid profile iam:custom_attributes iam:employments iam:authorization");
     const otherIssued = await f.issue("openid iam:authorization", otherClientCode);
     const first = await f.me(issued.access_token);
     expect(first.status).toBe(200);
@@ -191,7 +191,12 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
     });
     const responsibilityTarget = firstPayload["iam:employments"][0].responsibilities[0].targetOrganization;
     expect(responsibilityTarget.code).toBe("org");
-    expect(responsibilityTarget).not.toHaveProperty("customAttributes");
+    expect(responsibilityTarget.customAttributes).toEqual({ cost_center: "CC01" });
+    const employmentsOnly = await f.issue("openid iam:employments");
+    expect(await (await f.me(employmentsOnly.access_token)).json()).toEqual({
+      sub: f.subjectIdentifier,
+      "iam:employments": firstPayload["iam:employments"],
+    });
     const serializedFacts = await cache.read(f.subjectIdentifier);
     const publishedFacts = DocumentFactsCacheRecordSchema.parse(JSON.parse(serializedFacts ?? "null"));
     expect(publishedFacts).toMatchObject({
@@ -306,14 +311,13 @@ test("UserInfo HTTP uses real published Facts cache, canonical PostgreSQL fallba
       sub: f.subjectIdentifier,
       preferred_username: "published",
       name: "较新发布资料",
-      "iam:custom_attributes": { worksite: "office" },
     });
 
     await f.scopes([OidcScope.OpenId]);
     const retained = await f.me(issued.access_token);
     expect(retained.status).toBe(200);
     expect(await retained.json()).toMatchObject(updated);
-    const narrowedToken = await f.issue("openid profile iam:employments iam:authorization");
+    const narrowedToken = await f.issue("openid profile iam:custom_attributes iam:employments iam:authorization");
     const trimmed = await f.me(narrowedToken.access_token);
     expect(trimmed.status).toBe(200);
     expect(await trimmed.json()).toEqual({ sub: f.subjectIdentifier });

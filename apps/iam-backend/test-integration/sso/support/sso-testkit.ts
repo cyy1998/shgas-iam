@@ -445,6 +445,7 @@ export async function oidcFixture(
           OidcScope.OpenId,
           OidcScope.Profile,
           OidcScope.Phone,
+          OidcScope.IamCustomAttributes,
           OidcScope.IamEmployments,
           OidcScope.IamAuthorization,
         ],

@@ -3,6 +3,7 @@ export const SubjectClaim = {
   ProfileUsername: "profile:username",
   ProfileName: "profile:name",
   ProfilePhone: "profile:phone",
+  ProfileCustomAttributes: "profile:custom_attributes",
   ProfileEmployments: "profile:employments",
   IamAuthorization: "iam:authorization",
 } as const;

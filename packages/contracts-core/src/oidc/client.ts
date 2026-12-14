@@ -7,6 +7,7 @@ export enum OidcScope {
   OpenId = "openid",
   Profile = "profile",
   Phone = "phone",
+  IamCustomAttributes = "iam:custom_attributes",
   IamEmployments = "iam:employments",
   IamAuthorization = "iam:authorization",
 }
@@ -21,6 +22,7 @@ export const OIDC_SUPPORTED_SCOPES = [
   OidcScope.OpenId,
   OidcScope.Profile,
   OidcScope.Phone,
+  OidcScope.IamCustomAttributes,
   OidcScope.IamEmployments,
   OidcScope.IamAuthorization,
 ] as const;

@@ -7,7 +7,7 @@ import {
   resolveCustomSsoSubjectProjection,
 } from "@iam/contracts-core/custom-sso-wire";
 import type { ClientSubjectProjection, EmploymentResponsibilitySnapshot } from "@iam/contracts-core/subject-projection";
-import { SubjectProjectionNotReadyError } from "@iam/contracts-core/subject-projection";
+import { SUBJECT_CLAIM_CATALOG, SubjectProjectionNotReadyError } from "@iam/contracts-core/subject-projection";
 
 const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
 
@@ -87,8 +87,8 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
         subjectIdentifier,
         clientCode: "client-a",
         selection: {
-          catalogVersion: 3,
-          optionalClaims: ["profile:employments", "iam:authorization"],
+          catalogVersion: SUBJECT_CLAIM_CATALOG.version,
+          optionalClaims: ["profile:custom_attributes", "profile:employments", "iam:authorization"],
         },
       },
     );
@@ -242,7 +242,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
           subjectIdentifier,
           clientCode: "client-a",
           selection: {
-            catalogVersion: 3,
+            catalogVersion: SUBJECT_CLAIM_CATALOG.version,
             optionalClaims: ["profile:employments"],
           },
         },
@@ -265,7 +265,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
         {
           subjectIdentifier,
           clientCode: "client-a",
-          selection: { catalogVersion: 3, optionalClaims: [] },
+          selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: [] },
         },
       ),
     );
@@ -295,7 +295,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
         {
           subjectIdentifier,
           clientCode: "client-a",
-          selection: { catalogVersion: 3, optionalClaims: ["profile:username"] },
+          selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: ["profile:username"] },
         },
       ),
     );
@@ -331,7 +331,7 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
         {
           subjectIdentifier,
           clientCode: "client-a",
-          selection: { catalogVersion: 3, optionalClaims: [] },
+          selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: [] },
         },
       ),
     );
@@ -435,6 +435,17 @@ describe("Custom SSO V5 subject wire mapping contract", () => {
   });
 
   test("builds the fixed Admin preview through the production mapper", async () => {
+    expect(buildCustomSsoPlaceholderPreview([SubjectClaim.SubjectIdentifier])).toEqual({
+      version: 5,
+      subjectIdentifier,
+    });
+    expect(
+      buildCustomSsoPlaceholderPreview([SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileCustomAttributes]),
+    ).toEqual({
+      version: 5,
+      subjectIdentifier,
+      profile: { customAttributes: { office_location: "二楼" } },
+    });
     const scalarPreview = buildCustomSsoPlaceholderPreview([
       SubjectClaim.SubjectIdentifier,
       SubjectClaim.ProfileUsername,
@@ -558,7 +569,7 @@ async function resolveWire(projection: ClientSubjectProjection) {
     {
       subjectIdentifier,
       clientCode: "client-a",
-      selection: { catalogVersion: 3, optionalClaims: [] },
+      selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: [] },
     },
   );
 }

@@ -36,7 +36,7 @@ export function createRootSessionService(deps: RootSessionServiceDeps) {
           const subjectIdentifier = root.observation.userSession.subjectIdentifier;
           const selection = parseSubjectClaimSelection({
             catalogVersion: SUBJECT_CLAIM_CATALOG.version,
-            claims: [...config.subjectClaims],
+            claims: config.subjectClaims,
           });
           return await resolveCustomSsoSubjectProjection(
             { resolve: (input) => deps.projection.resolve(input, operation) },

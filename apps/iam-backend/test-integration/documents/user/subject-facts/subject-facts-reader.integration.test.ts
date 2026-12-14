@@ -4,7 +4,10 @@ import { organization, publication } from "@backend/documents/core/user/__tests_
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
 import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@backend/platform/db/schema/public";
 import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
-import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
+import {
+  createPermittedClientSubjectProjectionService,
+  SUBJECT_CLAIM_CATALOG,
+} from "@iam/contracts-core/subject-projection";
 import { resetUserDocuments, seedProcessedUserRebuilds, seedUserPublications } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness } from "../support/redis-test-harness";
@@ -91,10 +94,13 @@ describe("Subject Facts PostgreSQL reader", () => {
         const input = {
           subjectIdentifier,
           clientCode,
-          selection: { catalogVersion: 3, optionalClaims: ["profile:employments", "iam:authorization"] },
+          selection: {
+            catalogVersion: SUBJECT_CLAIM_CATALOG.version,
+            optionalClaims: ["profile:employments", "iam:authorization"],
+          },
         } as const;
-        const included = await project({ ...input, includeCustomAttributes: true });
-        const hidden = await project({ ...input, includeCustomAttributes: false });
+        const included = await project(input);
+        expect(included).not.toHaveProperty("customAttributes");
         expect(included.authorization?.roles).toEqual(["global:reader", `role-${index + 1}`, ...secondaryRoles]);
         expect(
           included.employments?.[0]?.responsibilities.map(({ targetOrganization }) => [
@@ -105,7 +111,6 @@ describe("Subject Facts PostgreSQL reader", () => {
           ["TARGET-A", { floor: 0 }],
           ["TARGET-Z", { floor: 2 }],
         ]);
-        expect(hidden.employments?.[0]?.responsibilities[0]?.targetOrganization).not.toHaveProperty("customAttributes");
       }
     } finally {
       await redis.close();
@@ -142,7 +147,10 @@ describe("Subject Facts PostgreSQL reader", () => {
     const input = {
       subjectIdentifier: SUBJECT_IDENTIFIER,
       clientCode: "console",
-      selection: { catalogVersion: 3, optionalClaims: ["profile:name", "iam:authorization"] },
+      selection: {
+        catalogVersion: SUBJECT_CLAIM_CATALOG.version,
+        optionalClaims: ["profile:name", "iam:authorization"],
+      },
     } as const;
     const fromDatabase = await project(input);
     const fromCache = await project(input);

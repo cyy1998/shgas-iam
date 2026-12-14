@@ -17,7 +17,7 @@ import { ClientSsoProtocol, ClientStatus, isClientSsoRefreshTokenEnabled, Subjec
 import type { CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import { resolveCustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import type { PermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
-import { parseSubjectClaimSelection } from "@iam/contracts-core/subject-projection";
+import { parseSubjectClaimSelection, SUBJECT_CLAIM_CATALOG } from "@iam/contracts-core/subject-projection";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
@@ -160,15 +160,14 @@ export function createCustomSsoOperationsCore(
       async function project(
         clientCode: string,
         access: Awaited<ReturnType<typeof permitted>>,
-        delivery: { claims: readonly SubjectClaimName[]; includeCustomAttributes: boolean },
+        claims: readonly SubjectClaimName[],
       ) {
         return await resolveCustomSsoSubjectProjection(
           { resolve: (input) => options.projection.resolve(input, operation) },
           {
             subjectIdentifier: access.observation.userSession.subjectIdentifier,
             clientCode,
-            selection: parseSubjectClaimSelection({ catalogVersion: 3, claims: [...delivery.claims] }),
-            includeCustomAttributes: delivery.includeCustomAttributes,
+            selection: parseSubjectClaimSelection({ catalogVersion: SUBJECT_CLAIM_CATALOG.version, claims }),
           },
         );
       }
@@ -308,10 +307,7 @@ export function createCustomSsoOperationsCore(
             ) {
               throw new BadRequestError("Code 原实例已失效");
             }
-            const subject = await project(input.clientCode, access, {
-              claims: config.subjectClaims,
-              includeCustomAttributes: true,
-            });
+            const subject = await project(input.clientCode, access, config.subjectClaims);
             const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
             let accessLifetime: OnlineRefreshIssuanceLifetime;
             let refreshLifetime: OnlineRefreshIssuanceLifetime | undefined;
@@ -470,19 +466,17 @@ export function createCustomSsoOperationsCore(
         },
         async resolveUserInfo(bearer: string, clientCode: string) {
           const { access, config } = await authenticateToken(bearer, clientCode);
-          return await project(clientCode, access, { claims: config.subjectClaims, includeCustomAttributes: true });
+          return await project(clientCode, access, config.subjectClaims);
         },
         async authorizeLocalSession(bearer: string, clientCode: string) {
           const { access, config } = await authenticateToken(bearer, clientCode);
-          const subject = await project(clientCode, access, {
-            claims: config.subjectClaims.filter(
-              (claim) =>
-                claim === SubjectClaim.SubjectIdentifier ||
-                claim === SubjectClaim.ProfileUsername ||
-                claim === SubjectClaim.ProfileName,
-            ),
-            includeCustomAttributes: false,
-          });
+          const claims = config.subjectClaims.filter(
+            (claim) =>
+              claim === SubjectClaim.SubjectIdentifier ||
+              claim === SubjectClaim.ProfileUsername ||
+              claim === SubjectClaim.ProfileName,
+          );
+          const subject = await project(clientCode, access, claims);
           return Buffer.from(
             JSON.stringify({ version: 1, subjectIdentifier: subject.subjectIdentifier, ...subject.profile }),
             "utf8",

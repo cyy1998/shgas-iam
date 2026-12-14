@@ -859,42 +859,30 @@ test("silent authorization distinguishes session loss from storage failure and c
   }
 });
 
-test("application UserInfo reads Facts for attributes while sub-only Gateway authorization skips Facts", async () => {
+test("identity-only exchange, UserInfo and Gateway authorization skip Subject Facts", async () => {
   const f = await businessFixture(redisHarness());
   try {
-    const code = await f.authorize();
-    const response = await f.exchange(code);
+    const client = f.getClient();
+    if (client.ssoConfig?.protocol !== ClientSsoProtocol.CustomSso) throw new Error("Expected Custom SSO Client");
+    f.setClient({
+      ...client,
+      ssoConfig: { ...client.ssoConfig, subjectClaims: [SubjectClaim.SubjectIdentifier] },
+    });
+    const response = await f.exchange(await f.authorize());
     expect(response.status).toBe(200);
     const { data } = await response.json();
-    const initial = f.getClient();
-    const minimal = {
-      protocol: ClientSsoProtocol.CustomSso,
-      callbackEndpoints: ["https://app.example/callback"],
-      validRedirectUrls: ["https://app.example/callback"],
-      subjectClaims: [SubjectClaim.SubjectIdentifier],
-    } as const;
-    f.setClient({
-      ...initial,
-      ssoConfig: {
-        ...minimal,
-        callbackEndpoints: [...minimal.callbackEndpoints],
-        validRedirectUrls: [...minimal.validRedirectUrls],
-        subjectClaims: [...minimal.subjectClaims],
-      },
-    });
-    const reads = f.state.factsReads;
+    expect(data.subject).toEqual({ version: 5, subjectIdentifier: f.subjectIdentifier });
     const minimalResponse = await f.use(data.sid);
     expect((await minimalResponse.json()).data).toEqual({
       version: 5,
       subjectIdentifier: f.subjectIdentifier,
     });
-    expect(f.state.factsReads).toBe(reads + 1);
     const authz = await f.use(data.sid, "app", true);
     expect(JSON.parse(Buffer.from(authz.headers.get("X-User-Info")!, "base64").toString())).toEqual({
       version: 1,
       subjectIdentifier: f.subjectIdentifier,
     });
-    expect(f.state.factsReads).toBe(reads + 1);
+    expect(f.state.factsReads).toBe(0);
   } finally {
     await f.close();
   }

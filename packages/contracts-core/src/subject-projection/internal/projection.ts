@@ -46,48 +46,40 @@ async function resolveProjection(
   } = {
     subjectIdentifier: input.subjectIdentifier,
   };
-  if (!input.includeCustomAttributes && input.selection.optionalClaims.length === 0) return projection;
+  const { optionalClaims } = input.selection;
+  if (optionalClaims.length === 0) return projection;
 
   const facts = await options.subjectFacts.read(input.subjectIdentifier);
   if (facts === null || facts.subjectIdentifier !== input.subjectIdentifier) throw new SubjectProjectionNotReadyError();
 
-  if (input.selection.optionalClaims.includes(SubjectClaim.ProfileUsername))
-    projection.username = facts.profile.username;
-  if (input.selection.optionalClaims.includes(SubjectClaim.ProfileName)) projection.name = facts.profile.name;
-  if (input.selection.optionalClaims.includes(SubjectClaim.ProfilePhone)) projection.phone = facts.profile.phone;
-  if (input.includeCustomAttributes && facts.profile.customAttributes !== undefined) {
+  if (optionalClaims.includes(SubjectClaim.ProfileUsername)) projection.username = facts.profile.username;
+  if (optionalClaims.includes(SubjectClaim.ProfileName)) projection.name = facts.profile.name;
+  if (optionalClaims.includes(SubjectClaim.ProfilePhone)) projection.phone = facts.profile.phone;
+  if (optionalClaims.includes(SubjectClaim.ProfileCustomAttributes) && facts.profile.customAttributes !== undefined) {
     projection.customAttributes = facts.profile.customAttributes;
   }
-  if (input.selection.optionalClaims.includes(SubjectClaim.ProfileEmployments)) {
-    projection.employments = facts.employments
-      .map((employment) => toEmploymentProfile(employment, input.includeCustomAttributes))
-      .sort(compareEmploymentProfiles);
+  if (optionalClaims.includes(SubjectClaim.ProfileEmployments)) {
+    projection.employments = facts.employments.map(toEmploymentProfile).sort(compareEmploymentProfiles);
   }
-  if (input.selection.optionalClaims.includes(SubjectClaim.IamAuthorization)) {
+  if (optionalClaims.includes(SubjectClaim.IamAuthorization)) {
     projection.authorization = toClientAuthorization(facts, input.clientCode);
   }
 
   return projection;
 }
 
-function toEmploymentProfile(employment: SubjectFactsEmployment, includeCustomAttributes = false): EmploymentProfile {
+function toEmploymentProfile(employment: SubjectFactsEmployment): EmploymentProfile {
   const profile = toEmploymentBase(employment);
   return {
     ...profile,
-    organization: withCustomAttributes(
-      profile.organization,
-      includeCustomAttributes ? employment.organization.customAttributes : undefined,
-    ),
-    position: withCustomAttributes(
-      profile.position,
-      includeCustomAttributes ? employment.position.customAttributes : undefined,
-    ),
+    organization: withCustomAttributes(profile.organization, employment.organization.customAttributes),
+    position: withCustomAttributes(profile.position, employment.position.customAttributes),
     responsibilities: z.array(EmploymentResponsibilitySnapshotSchema).parse(
       employment.responsibilities.map((responsibility) => ({
         type: responsibility.type,
         targetOrganization: withCustomAttributes(
           OrganizationReferenceSchema.parse(responsibility.targetOrganization),
-          includeCustomAttributes ? responsibility.targetOrganization.customAttributes : undefined,
+          responsibility.targetOrganization.customAttributes,
         ),
       })),
     ),

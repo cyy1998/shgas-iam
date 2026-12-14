@@ -17,7 +17,7 @@ import type {
 } from "./types";
 
 export interface SubjectClaimSelection {
-  readonly catalogVersion: 3;
+  readonly catalogVersion: 4;
   readonly optionalClaims: readonly OptionalSubjectClaim[];
 }
 
@@ -72,8 +72,6 @@ export interface ResolveClientSubjectInput {
   readonly subjectIdentifier: string;
   readonly clientCode: string;
   readonly selection: SubjectClaimSelection;
-  /** Application profile delivery includes these attributes independently of the selected claims. */
-  readonly includeCustomAttributes?: boolean;
 }
 
 export interface ClientSubjectProjectionService {

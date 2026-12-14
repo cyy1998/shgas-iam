@@ -317,7 +317,12 @@ test("Custom SSO delivers published custom attributes and nested Roles through W
       ...client,
       ssoConfig: {
         ...client.ssoConfig,
-        subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileEmployments, SubjectClaim.IamAuthorization],
+        subjectClaims: [
+          SubjectClaim.SubjectIdentifier,
+          SubjectClaim.ProfileCustomAttributes,
+          SubjectClaim.ProfileEmployments,
+          SubjectClaim.IamAuthorization,
+        ],
       },
     });
     const response = await f.exchange(await f.authorize());
@@ -384,34 +389,35 @@ test("Custom SSO delivers published custom attributes and nested Roles through W
     const restored = await f.use(data.sid);
     expect(restored.status).toBe(200);
     expect((await restored.json()).data).toEqual(expected);
-    f.setClient({
-      ...client,
-      ssoConfig: {
-        ...client.ssoConfig,
-        subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileEmployments],
-      },
-    });
-    const trimmed = await f.use(data.sid);
-    expect(trimmed.status).toBe(200);
-    expect((await trimmed.json()).data).toEqual({
-      version: 5,
-      subjectIdentifier: f.subjectIdentifier,
-      profile: expected.profile,
-    });
-    f.setClient({
-      ...client,
-      ssoConfig: { ...client.ssoConfig, subjectClaims: [SubjectClaim.SubjectIdentifier] },
-    });
-    const attributesOnly = await f.use(data.sid);
-    expect(attributesOnly.status).toBe(200);
-    expect((await attributesOnly.json()).data).toEqual({
-      version: 5,
-      subjectIdentifier: f.subjectIdentifier,
-      profile: { customAttributes: { remote: false } },
-    });
-    const root = await f.use(f.root, "iam");
-    expect(root.status).toBe(200);
-    expect((await root.json()).data).toEqual({ version: 5, subjectIdentifier: f.subjectIdentifier });
+    const identity = { version: 5, subjectIdentifier: f.subjectIdentifier };
+    for (const [subjectClaims, subject] of [
+      [
+        [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileEmployments],
+        {
+          ...identity,
+          profile: { employments: expected.profile.employments },
+        },
+      ],
+      [
+        [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileCustomAttributes],
+        {
+          ...identity,
+          profile: { customAttributes: { remote: false } },
+        },
+      ],
+      [[SubjectClaim.SubjectIdentifier], identity],
+    ] as const) {
+      f.setClient({
+        ...client,
+        ssoConfig: { ...client.ssoConfig, subjectClaims: [...subjectClaims] },
+      });
+      const info = await f.use(data.sid);
+      expect(info.status).toBe(200);
+      expect((await info.json()).data).toEqual(subject);
+      const root = await f.use(f.root, "iam");
+      expect(root.status).toBe(200);
+      expect((await root.json()).data).toEqual(subject);
+    }
     const currentToken = await f.codes.inspectToken(data.sid);
     expect(currentToken?.record).toEqual(originalToken.record);
   } catch (failure) {
