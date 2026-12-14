@@ -10,6 +10,7 @@ test("Gateway HTTP observes current PostgreSQL credentials, lifecycle and dataso
   const database = getDatabase();
   const composition = createGatewayComposition(
     parseGatewayEnv({
+      IAM_GATEWAY_ENV: "test",
       IAM_GATEWAY_DATABASE_URL: database.databaseUrl,
       IAM_GATEWAY_APISIX_ADMIN_URL: "http://127.0.0.1:1/apisix/admin",
       IAM_GATEWAY_APISIX_ADMIN_KEY: "synthetic-admin-key",
@@ -48,6 +49,9 @@ test("Gateway HTTP observes current PostgreSQL credentials, lifecycle and dataso
     const accepted = await request("test:tender", "old-secret");
     expect(accepted.status).toBe(200);
     expect((await accepted.json()).data).toMatchObject({ valid: true, resources: { services: 1 } });
+    const mismatch = await request("prod:tender", "old-secret");
+    expect(mismatch.status).toBe(400);
+    expect((await mismatch.json()).code).toBe("GATEWAY_SCOPE_ENV_MISMATCH");
     const oversized = await composition.app.request("/validate", {
       method: "POST",
       headers: { "content-type": "application/json", apikey: "old-secret" },
@@ -58,6 +62,7 @@ test("Gateway HTTP observes current PostgreSQL credentials, lifecycle and dataso
     for (const [scope, secret] of [
       ["test:tender", undefined],
       ["test:tender", "wrong"],
+      ["prod:tender", "wrong"],
       ["test:other", "old-secret"],
       ["test:missing", "old-secret"],
     ]) {

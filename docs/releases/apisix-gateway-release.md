@@ -12,6 +12,7 @@ Gateway API 使用 `IAM_GATEWAY_IMAGE`，由 `apps/gateway/Dockerfile` 构建。
 
 | 配置项                                                         | 运维要求                                                                                                                                      |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IAM_GATEWAY_ENV`                                              | 必填。与发布 scope 的环境段一致，例如生产环境用 `prod`。                                                                                      |
 | `IAM_GATEWAY_DATABASE_URL`                                     | 专用只读账号，仅授库 `CONNECT`、schema `USAGE` 与 `public.client` 列级 `SELECT (client_code, client_secret, status, is_delete)`               |
 | `IAM_GATEWAY_APISIX_ADMIN_URL`、`IAM_GATEWAY_APISIX_ADMIN_KEY` | 从 Gateway 可达的 Admin API 地址（不含凭据/query/fragment）与 Admin Key（生产由 `APISIX_ADMIN_KEY` 注入）                                     |
 | 执行 / 单次请求 / 关闭超时                                     | 单次请求不超过执行预算，关闭超时须大于执行预算且受 Compose 停止宽限约束。变量及默认值见 [Gateway env](../../apps/gateway/src/platform/env.ts) |

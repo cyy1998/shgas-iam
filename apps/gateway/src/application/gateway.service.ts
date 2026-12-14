@@ -1,6 +1,6 @@
 import { ClientStatus } from "@iam/contracts-core";
 import { parseDocument } from "yaml";
-import { materializeManifest, parseManifestScope } from "../domain/manifest";
+import { materializeManifest, parseManifestScope, scopeSegmentPattern } from "../domain/manifest";
 import { renderEnvKeysOnly, renderEnvValue } from "../domain/manifest-placeholders";
 import { serializePlan } from "../domain/output";
 import { planChanges } from "../domain/planner";
@@ -21,12 +21,15 @@ import { createGatewayExecution } from "./gateway-execution";
 import { publishGatewayPlan } from "./gateway-publication";
 
 export function createGatewayService(deps: {
+  gatewayEnv: string;
   credentials: GatewayCredentialReader;
   remote?: GatewayRemoteReader;
   writer?: GatewayRemoteWriter;
   operationTimeoutMs?: number;
   timingSafeEqual?: (left: Uint8Array, right: Uint8Array) => boolean;
 }) {
+  if (typeof deps.gatewayEnv !== "string" || !scopeSegmentPattern.test(deps.gatewayEnv))
+    throw new Error("Invalid gateway environment");
   const execution = createGatewayExecution();
   async function prepare(input: GatewayInput, secret: string) {
     let scope: ManifestScope;
@@ -48,6 +51,12 @@ export function createGatewayService(deps: {
       !constantTimeEqual(secret, credential.clientSecret, deps.timingSafeEqual)
     ) {
       throw new GatewayError("GATEWAY_UNAUTHORIZED", "Client authentication failed");
+    }
+    if (scope.env !== deps.gatewayEnv) {
+      throw new GatewayError(
+        "GATEWAY_SCOPE_ENV_MISMATCH",
+        "scope env does not match this gateway instance environment",
+      );
     }
     let sourceManifest: LoadedManifest;
     try {

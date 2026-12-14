@@ -27,8 +27,12 @@ consumers: [{ key: reader }]`,
 };
 const applyInput = { ...input, dryRun: false, prune: false };
 
+test("service construction rejects an invalid environment", () => {
+  expect(() => createGatewayService({ gatewayEnv: "test:iam", credentials })).toThrow();
+});
+
 test("validation authenticates the scoped client and compares the entire UTF-8 secret", async () => {
-  const service = createGatewayService({ credentials });
+  const service = createGatewayService({ gatewayEnv: "test", credentials });
   expect(await service.validate(input, secret)).toMatchObject({
     valid: true,
     resources: { services: 1, consumers: 1, upstreams: 1 },
@@ -63,7 +67,7 @@ function memoryRemote() {
 
 test("diff and dry-run plan without writing, then publication converges on the same plan", async () => {
   const { remote, writer, state } = memoryRemote();
-  const service = createGatewayService({ credentials, remote, writer });
+  const service = createGatewayService({ gatewayEnv: "test", credentials, remote, writer });
   const before = structuredClone(state);
   const plan = {
     creates: [
@@ -90,6 +94,7 @@ test.each([
   const { remote, writer, state } = memoryRemote();
   const before = structuredClone(state);
   const service = createGatewayService({
+    gatewayEnv: "test",
     credentials,
     remote,
     writer: {
@@ -121,7 +126,7 @@ test.each([
       throw error;
     },
   };
-  const service = createGatewayService({ credentials, remote, writer });
+  const service = createGatewayService({ gatewayEnv: "test", credentials, remote, writer });
   const message =
     code === "GATEWAY_REMOTE_INVALID"
       ? "APISIX returned an invalid or incomplete resource list"

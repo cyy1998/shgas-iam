@@ -57,6 +57,7 @@ async function createTenderPublisher(fixture: ApisixFixture) {
   const remote = new ApisixAdminClient(fixture);
   const app = createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: createClientCredentialReader(database.sql),
       remote,
       writer: remote,
@@ -274,6 +275,7 @@ test("real APISIX restores seven writable pre-states after prune failure and pre
       },
     });
     const service = createGatewayService({
+      gatewayEnv: "test",
       credentials: createClientCredentialReader(database.sql),
       remote,
       writer: remote,
@@ -328,6 +330,7 @@ test("real APISIX removes newly created targets after a rejected route write", a
     });
     const app = createGatewayApp({
       service: createGatewayService({
+        gatewayEnv: "test",
         credentials: {
           readByClientCode: async () => ({
             clientSecret: "client-secret",

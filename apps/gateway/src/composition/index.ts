@@ -26,6 +26,7 @@ export function createGatewayComposition(env: GatewayEnv) {
     requestTimeoutMs: env.apisixRequestTimeoutMs,
   });
   const service = createGatewayService({
+    gatewayEnv: env.env,
     credentials: createClientCredentialReader(sql),
     operationTimeoutMs: env.operationTimeoutMs,
     remote,

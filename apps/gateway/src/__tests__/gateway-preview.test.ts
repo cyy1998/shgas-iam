@@ -14,6 +14,7 @@ function createApp(
 ) {
   return createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode(code) {
           return code === "tender" ? { clientSecret: key, status: ClientStatus.Enable, isDelete: false } : null;

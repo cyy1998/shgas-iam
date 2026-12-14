@@ -60,6 +60,7 @@ function fixture(options: { requestTimeoutMs?: number; operationTimeoutMs?: numb
     ...options,
   });
   const service = createGatewayService({
+    gatewayEnv: "test",
     credentials: { readByClientCode: async () => credential },
     remote: client,
     writer: client,

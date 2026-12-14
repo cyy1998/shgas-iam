@@ -18,6 +18,7 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
     const database = getDatabase();
     const composition = createGatewayComposition(
       parseGatewayEnv({
+        IAM_GATEWAY_ENV: "test",
         IAM_GATEWAY_DATABASE_URL: database.databaseUrl,
         IAM_GATEWAY_APISIX_ADMIN_URL: fixture.adminUrl,
         IAM_GATEWAY_APISIX_ADMIN_KEY: fixture.adminKey,
@@ -70,6 +71,9 @@ test("authenticated HTTP preview reads seven real APISIX resource kinds and leav
           headers: { "content-type": "application/json", apikey: "integration-client-key" },
           body: JSON.stringify({ scope: "test:tender", yaml: "service: {}", ...options }),
         });
+      const mismatch = await request("/apply", { scope: "prod:tender" });
+      expect(mismatch.status).toBe(400);
+      expect((await mismatch.json()).code).toBe("GATEWAY_SCOPE_ENV_MISMATCH");
       const diff = await request("/diff");
       const diffBody = await diff.json();
       expect(diff.status).toBe(200);
@@ -135,6 +139,7 @@ test("ownership conflicts preserve existing APISIX resources intact", async () =
     });
     const app = createGatewayApp({
       service: createGatewayService({
+        gatewayEnv: "test",
         credentials: {
           async readByClientCode() {
             return { clientSecret: "test-key", status: ClientStatus.Enable, isDelete: false };
@@ -208,6 +213,7 @@ test("HTTP diff includes every real APISIX upstream across list pages", async ()
       await client.upsert("upstreams", `fixture-${index}`, { nodes: { "127.0.0.1:30000": 1 }, type: "roundrobin" });
     const app = createGatewayApp({
       service: createGatewayService({
+        gatewayEnv: "test",
         credentials: {
           async readByClientCode() {
             return { clientSecret: "test-key", status: ClientStatus.Enable, isDelete: false };

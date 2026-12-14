@@ -4,7 +4,7 @@
 
 ## 启动
 
-按 [.env.example](.env.example) 准备 `apps/gateway/.env`（专用只读 PG 连接与 APISIX Admin 凭据），运行 `pnpm --filter @iam/gateway-apisix dev`（或 `start`）。
+按 [.env.example](.env.example) 准备 `apps/gateway/.env`，设置目标环境 `IAM_GATEWAY_ENV`、专用只读 PG 连接与 APISIX Admin 凭据，运行 `pnpm --filter @iam/gateway-apisix dev`（或 `start`）。
 
 ## 故障恢复
 

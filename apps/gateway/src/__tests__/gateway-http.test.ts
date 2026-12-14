@@ -11,6 +11,7 @@ const yaml =
 
 test("a matching enabled Client can validate YAML without contacting APISIX", async () => {
   const service = createGatewayService({
+    gatewayEnv: "test",
     credentials: {
       async readByClientCode(code) {
         return code === "tender"
@@ -40,6 +41,7 @@ test("a matching enabled Client can validate YAML without contacting APISIX", as
 test("variables are request-local and cannot fall back to server environment", async () => {
   const app = createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode() {
           return { clientSecret: "key", status: ClientStatus.Enable, isDelete: false };
@@ -83,6 +85,7 @@ test.each([
 test("HTTP input size is bounded even when Content-Length is absent", async () => {
   const app = createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode() {
           throw new Error("must not read");
@@ -117,6 +120,7 @@ test("shutdown rejects new work and drains an already authenticated request", as
   const app = createGatewayApp({
     lifecycle,
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode() {
           started();
@@ -166,6 +170,7 @@ test("authentication failures are uniform and datasource errors do not escape", 
   let unavailable = false;
   const app = createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode(code) {
           if (unavailable) throw new Error("postgresql://do-not-disclose");
@@ -188,6 +193,7 @@ test("authentication failures are uniform and datasource errors do not escape", 
   for (const [scope, secret] of [
     ["test:tender", undefined],
     ["test:tender", "sso-secret"],
+    ["prod:tender", "wrong"],
     ["test:other", "key"],
   ]) {
     const response = await request(scope!, secret);
@@ -204,15 +210,33 @@ test("authentication failures are uniform and datasource errors do not escape", 
   const deleted = await request("test:tender", "key");
   expect(deleted.status).toBe(401);
   unavailable = true;
-  const failure = await request("test:tender", "key");
+  const failure = await request("prod:tender", "key");
   const text = await failure.text();
   expect(failure.status).toBe(503);
   expect(text).not.toContain("do-not-disclose");
 });
 
+test.each(["/validate", "/diff", "/apply"])(
+  "%s checks environment after authentication and before YAML",
+  async (endpoint) => {
+    const response = await createValidationApp().request(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", apikey: "key" },
+      body: JSON.stringify({ scope: "prod:tender", yaml: "service: [" }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      code: "GATEWAY_SCOPE_ENV_MISMATCH",
+      message: "scope env does not match this gateway instance environment",
+      data: null,
+    });
+  },
+);
+
 test("invalid JSON, scope, YAML and references are safe and cannot select server paths or targets", async () => {
   const app = createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode() {
           return { clientSecret: "key", status: ClientStatus.Enable, isDelete: false };
@@ -257,6 +281,7 @@ test("invalid JSON, scope, YAML and references are safe and cannot select server
 test("all seven resource kinds accept external secret variables and return only counts", async () => {
   const app = createGatewayApp({
     service: createGatewayService({
+      gatewayEnv: "test",
       credentials: {
         async readByClientCode() {
           return { clientSecret: "key", status: ClientStatus.Enable, isDelete: false };
@@ -289,9 +314,10 @@ test("all seven resource kinds accept external secret variables and return only 
   expect(text).not.toContain("synthetic-");
 });
 
-function createValidationApp() {
+function createValidationApp(gatewayEnv = "test") {
   return createGatewayApp({
     service: createGatewayService({
+      gatewayEnv,
       credentials: {
         async readByClientCode() {
           return { clientSecret: "key", status: ClientStatus.Enable, isDelete: false };
@@ -436,16 +462,8 @@ test("validation codes cannot be influenced by caller values or disclose dynamic
 });
 
 test("caller-supplied YAML validates across application scopes without deployment files", async () => {
-  const app = createGatewayApp({
-    service: createGatewayService({
-      credentials: {
-        async readByClientCode() {
-          return { clientSecret: "key", status: ClientStatus.Enable, isDelete: false };
-        },
-      },
-    }),
-  });
-  for (const stage of ["test", "preview"])
+  for (const stage of ["test", "preview"]) {
+    const app = createValidationApp(stage);
     for (const client of ["iam", "catalog", "files"]) {
       const source = stringify(createManifestSource({ includePluginMetadata: client === "iam" }));
       const variables = createManifestVariables();
@@ -470,9 +488,9 @@ test("caller-supplied YAML validates across application scopes without deploymen
         ssls: 0,
       });
     }
-
+  }
   const invalid = { ...createManifestSource(), upstreams: [] };
-  const response = await app.request("/validate", {
+  const response = await createValidationApp().request("/validate", {
     method: "POST",
     headers: { "content-type": "application/json", apikey: "key" },
     body: JSON.stringify({ scope: "test:catalog", yaml: stringify(invalid), variables: createManifestVariables() }),

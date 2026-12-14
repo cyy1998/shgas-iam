@@ -16,7 +16,7 @@ HTTP `200` 且 `data.valid=true`、`data.resources.services=1` 表示通过。
 
 ## 准备应用配置
 
-`scope` 格式为 `<env>:<app>`（小写字母或数字开头，可用小写字母、数字与连字符），`app` 必须匹配认证 Client 编码；域名、路径与插件范围由部署方统筹。
+`scope` 格式为 `<env>:<app>`（小写字母或数字开头，可用小写字母、数字与连字符）。`app` 必须匹配认证 Client 编码。认证通过后，三个端点都会检查 `env` 是否等于实例的 `IAM_GATEWAY_ENV`。不一致时返回 `400 GATEWAY_SCOPE_ENV_MISMATCH`。域名、路径与插件范围由部署方统筹。
 
 将完整 YAML 作为 `yaml` 字符串提交，`${NAME}` 占位符由 `variables` 映射注入（缺失则校验失败；私钥等秘密须走变量或外部秘密引用）：
 
