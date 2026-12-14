@@ -48,6 +48,7 @@ nginx_config:
 
 plugins:
   - iam-sso-callback
+  - iam-internal-auth
   - forward-auth
   - request-id
   - proxy-rewrite

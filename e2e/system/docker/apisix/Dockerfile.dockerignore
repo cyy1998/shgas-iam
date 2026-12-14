@@ -1,3 +1,4 @@
 **
 !e2e/system/docker/apisix/apisix.yaml
 !docker/gateway/plugins/apisix/plugins/iam-sso-callback.lua
+!docker/gateway/plugins/apisix/plugins/iam-internal-auth.lua

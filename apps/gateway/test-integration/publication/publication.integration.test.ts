@@ -9,7 +9,7 @@ import { normalizeForCompare } from "../../src/domain/normalize";
 import { getResourceId, resourceDefinitions } from "../../src/domain/resources";
 import type { ManifestObject, ResourceKind } from "../../src/domain/types";
 import { createGatewayApp } from "../../src/http/app";
-import { withApisixFixture } from "../support/apisix.fixture";
+import { type ApisixFixture, withApisixFixture } from "../support/apisix.fixture";
 import { seedGatewayClient, useGatewayTestDatabase } from "../support/database.fixture";
 import { certificate, privateKey } from "../support/tls.fixture";
 
@@ -46,23 +46,34 @@ function comparable(state: Record<ResourceKind, ManifestObject[]>) {
 
 const getDatabase = useGatewayTestDatabase();
 
+async function createTenderPublisher(fixture: ApisixFixture) {
+  const database = getDatabase();
+  await seedGatewayClient(database, {
+    clientCode: "tender",
+    clientName: "Tender",
+    clientSecret: "publication-test-api-key",
+    status: ClientStatus.Enable,
+  });
+  const remote = new ApisixAdminClient(fixture);
+  const app = createGatewayApp({
+    service: createGatewayService({
+      credentials: createClientCredentialReader(database.sql),
+      remote,
+      writer: remote,
+    }),
+  });
+  const apply = (manifest: ManifestObject, variables: Record<string, string> = {}) =>
+    app.request("/apply", {
+      method: "POST",
+      headers: { "content-type": "application/json", apikey: "publication-test-api-key" },
+      body: JSON.stringify({ scope: "test:tender", variables, yaml: stringify(manifest) }),
+    });
+  return { remote, apply };
+}
+
 test("real APISIX validates Custom SSO plugin modes on terminal routes", async () => {
   await withApisixFixture(async (fixture) => {
-    const database = getDatabase();
-    await seedGatewayClient(database, {
-      clientCode: "tender",
-      clientName: "Tender",
-      clientSecret: "publication-test-api-key",
-      status: ClientStatus.Enable,
-    });
-    const remote = new ApisixAdminClient(fixture);
-    const app = createGatewayApp({
-      service: createGatewayService({
-        credentials: createClientCredentialReader(database.sql),
-        remote,
-        writer: remote,
-      }),
-    });
+    const { remote, apply } = await createTenderPublisher(fixture);
     const callback = {
       client_code: "tender",
       client_secret: "${TENDER_SSO_SECRET}",
@@ -100,15 +111,7 @@ test("real APISIX validates Custom SSO plugin modes on terminal routes", async (
       plugins: { "iam-sso-callback": plugin },
     });
     const publish = (routes: ManifestObject[]) =>
-      app.request("/apply", {
-        method: "POST",
-        headers: { "content-type": "application/json", apikey: "publication-test-api-key" },
-        body: JSON.stringify({
-          scope: "test:tender",
-          variables: { TENDER_SSO_SECRET: "callback-test-secret" },
-          yaml: stringify({ service: {}, routes }),
-        }),
-      });
+      apply({ service: {}, routes }, { TENDER_SSO_SECRET: "callback-test-secret" });
 
     const routes = [
       route("legacy-callback", "GET", callback),
@@ -163,21 +166,70 @@ test("real APISIX validates Custom SSO plugin modes on terminal routes", async (
   });
 }, 180_000);
 
-test("iam-sso-callback Lua runtime verifies schema, multi-tab PKCE, opt-in refresh cookies and CSRF", async () => {
-  const repoRoot = resolve(import.meta.dir, "../../../..");
-  const script = resolve(import.meta.dir, "iam-sso-callback.resty.sh");
-  const process = Bun.spawn(["bash", script], {
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
+test("real APISIX validates internal auth routes and rolls back rejected changes", async () => {
+  await withApisixFixture(async (fixture) => {
+    const { remote, apply } = await createTenderPublisher(fixture);
+    const publish = (plugin: ManifestObject, desc: string) =>
+      apply({
+        service: {},
+        upstreams: [{ key: "api", type: "roundrobin", nodes: { "127.0.0.1:30000": 1 }, desc }],
+        routes: [
+          {
+            key: "internal",
+            uri: "/internal/*",
+            upstream: "api",
+            plugins: { "iam-internal-auth": plugin },
+          },
+        ],
+      });
+
+    const authz_endpoint = "https://iam.example.test/internal/authz";
+    const plugin = { authz_endpoint, allowed_clients: ["采购 🚚/+&=", "🚚".repeat(64)], timeout_ms: 500 };
+    expect((await publish(plugin, "initial")).status).toBe(200);
+    const before = await remote.read();
+    expect(before.routes.find(({ id }) => id === "tender.internal.test")).toMatchObject({
+      plugins: { "iam-internal-auth": plugin },
+    });
+    for (const invalid of [
+      {},
+      { authz_endpoint: "http:///internal/authz" },
+      { authz_endpoint: "https://user@iam.example.test/internal/authz" },
+      { authz_endpoint: `${authz_endpoint}#fragment` },
+      { authz_endpoint, allowed_clients: [] },
+      { authz_endpoint, allowed_clients: ["duplicate", "duplicate"] },
+      { authz_endpoint, allowed_clients: ["界".repeat(65)] },
+      { authz_endpoint, strip_apikey: "false" },
+      { authz_endpoint, timeout_ms: 15001 },
+      { authz_endpoint, unexpected: true },
+    ]) {
+      const rejected = await publish(invalid, "changed");
+      expect(rejected.status, JSON.stringify(invalid)).toBe(502);
+      expect(await rejected.json()).toMatchObject({
+        code: "GATEWAY_APPLY_ROLLED_BACK",
+        data: { outcome: "rolled_back" },
+      });
+      expect(comparable(await remote.read())).toEqual(comparable(before));
+    }
   });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(process.stdout).text(),
-    new Response(process.stderr).text(),
-    process.exited,
-  ]);
-  expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
-}, 60_000);
+}, 180_000);
+
+for (const plugin of ["iam-sso-callback", "iam-internal-auth"]) {
+  test(`${plugin} verifies schema and request handling in OpenResty`, async () => {
+    const repoRoot = resolve(import.meta.dir, "../../../..");
+    const script = resolve(import.meta.dir, `${plugin}.resty.sh`);
+    const process = Bun.spawn(["bash", script], {
+      cwd: repoRoot,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(process.stdout).text(),
+      new Response(process.stderr).text(),
+      process.exited,
+    ]);
+    expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
+  }, 60_000);
+}
 
 test("real APISIX restores seven writable pre-states after prune failure and preserves unrelated resources", async () => {
   await withApisixFixture(async (fixture) => {
