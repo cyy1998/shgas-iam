@@ -21,6 +21,6 @@ export {
   SessionStorageError,
   targetSchema as CapturedSessionSchema,
 } from "./kernel/model";
-export type { SessionRedis } from "./kernel/storage";
+export type { SessionRedis, SessionStorage } from "./kernel/storage";
 export type { SessionOrigin } from "./state/model";
 export { normalizeSessionOrigin } from "./state/model";

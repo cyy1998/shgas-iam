@@ -7,12 +7,19 @@ import { isAuthenticationTooOld, needsContinuationReauthentication } from "@back
 import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import { z } from "zod";
-import { CustomSsoAdmissionUnavailableError, InvalidRedirectUriError } from "../authorization.error";
+import {
+  CustomSsoAdmissionUnavailableError,
+  CustomSsoStateUnavailableError,
+  InvalidRedirectUriError,
+} from "../authorization.error";
 import type { createSsoRedirectUrlValidator } from "../redirect-url.validator";
-import { createCustomSsoAuthorizationContext, type LoginContinuationInput } from "./continuation";
-import type { AcceptedAuthorization } from "./state";
-import { randomHandle } from "./state";
-import { type CustomSsoStateRedis, CustomSsoStateUnavailableError } from "./state-redis";
+import {
+  type AcceptedAuthorization,
+  createCustomSsoAuthorizationContext,
+  type LoginContinuationInput,
+  randomHandle,
+} from "./continuation";
+import type { CustomSsoProtocolStores } from "./ports";
 
 interface AuthorizationInput {
   clientCode: string;
@@ -27,11 +34,9 @@ interface AuthorizationInput {
   browserBinding?: string;
 }
 
-export interface CustomSsoAuthorizationOptions {
+export interface CustomSsoAuthorizationCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
-  redis: CustomSsoStateRedis;
-  namespace: string;
   codeTtlSeconds: number;
   continuationTtlSeconds: number;
   redirectUrls: ReturnType<typeof createSsoRedirectUrlValidator>;
@@ -89,10 +94,13 @@ function mapSessionStorageError(error: unknown): never {
   throw error;
 }
 
-export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOptions) {
+export function createCustomSsoAuthorizationCore(
+  options: CustomSsoAuthorizationCoreOptions,
+  state: CustomSsoProtocolStores["codes"],
+) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
   const continuationTtl = z.number().int().positive().parse(options.continuationTtlSeconds);
-  const { state, forOperation } = createCustomSsoAuthorizationContext(options);
+  const { forOperation } = createCustomSsoAuthorizationContext(options, state);
   return {
     forOperation(operation: SubjectAccessOperation) {
       const { client, continuation, root, inspectLoginContinuation } = forOperation(operation);
@@ -262,4 +270,4 @@ export function createCustomSsoAuthorization(options: CustomSsoAuthorizationOpti
   };
 }
 
-export type CustomSsoAuthorization = ReturnType<typeof createCustomSsoAuthorization>;
+export type CustomSsoAuthorization = ReturnType<typeof createCustomSsoAuthorizationCore>;

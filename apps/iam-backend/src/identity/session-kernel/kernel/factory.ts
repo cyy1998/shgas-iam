@@ -19,7 +19,7 @@ import {
   targetSchema,
   userSessionSchema,
 } from "./model";
-import type { SessionRedis } from "./storage";
+import type { SessionRedis, SessionStorage } from "./storage";
 import { createSessionStorage } from "./storage";
 
 declare const observationBrand: unique symbol;
@@ -43,12 +43,17 @@ export interface RevocationObservation {
 
 export interface SessionKernelOptions<Operation extends object> {
   redis: SessionRedis;
+  storage?: SessionStorage;
   /** The new generation always appends its own fixed namespace segment. */
   namespace?: string;
   readSessionTtls: () => Promise<{ userSessionTtlSeconds: number; clientSessionTtlSeconds: number }>;
   /** Lifecycle assertion only. The outer owner separately acquires Subject Access Permission. */
   assertOperationActive: (operation: Operation) => void;
 }
+
+type InjectedStorageOptions<Operation extends object> = Omit<SessionKernelOptions<Operation>, "redis"> & {
+  storage: SessionStorage;
+};
 
 type ObservationState = {
   operation: object;
@@ -98,13 +103,15 @@ function failure(status: string): { status: "missing" | "terminated" | "expired"
   }
 }
 
-/** Transitional new-generation entry; a composition selects this factory or the legacy one. */
-export function createSessionKernel<Operation extends object>(options: SessionKernelOptions<Operation>) {
+export function createSessionKernel<Operation extends object>(
+  options: SessionKernelOptions<Operation> | InjectedStorageOptions<Operation>,
+) {
   const namespace = z
     .string()
     .regex(/^[\w:-]+$/u)
     .parse(options.namespace ?? "iam:session");
-  const storage = createSessionStorage(options.redis, namespace);
+  const storage =
+    "redis" in options ? (options.storage ?? createSessionStorage(options.redis, namespace)) : options.storage;
   const observations = new WeakMap<object, ObservationState>();
   const scopes = new WeakMap<Operation, ReturnType<typeof createScope>>();
 
@@ -156,7 +163,9 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       return observation;
     }
 
-    async function resolveUser(request: object): Promise<SessionResolution<UserSessionObservation>> {
+    async function resolveUser(
+      request: { digest: string } | { id: string },
+    ): Promise<SessionResolution<UserSessionObservation>> {
       active();
       const result = await storage.execute({ action: "resolveUser", ...request });
       active();
@@ -279,7 +288,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         const { userSessionTtlSeconds } = await options.readSessionTtls();
         active();
         const bearer = `us_${randomBytes(32).toString("base64url")}`;
-        const record = {
+        const record: Omit<UserSession, "createdAt" | "authTime" | "expiresAt"> = {
           ...facts,
           version: 1,
           kind: "userSession",
@@ -322,7 +331,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
           throw new SessionObservationRequiredError();
         const target = openSchema.parse(input);
         const root = observed.userSession;
-        const record = {
+        const record: Omit<ClientSession, "createdAt" | "authorizedAt"> = {
           ...target,
           version: 1,
           kind: "clientSession",

@@ -7,26 +7,12 @@ import {
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
 import type { OidcStateRedis } from "./state";
-import { digest, digestSchema, statePrefix } from "./state";
+import { statePrefix } from "./state";
+import { type OidcTokenRecord, tokenRecordSchema } from "./token-record";
+import { digest, digestSchema } from "./wire";
 
-export const tokenRecordSchema = z
-  .object({
-    issuer: z.url(),
-    version: z.literal(1),
-    purpose: z.literal("oidc_access"),
-    id: z.uuid(),
-    digest: digestSchema,
-    clientId: z.string().min(1),
-    userSessionId: z.uuid(),
-    clientSessionId: z.uuid(),
-    userSessionInstance: z.uuid(),
-    clientSessionInstance: z.uuid(),
-    scope: z.string().min(1),
-    issuedAt: z.number().int().nonnegative(),
-    expiresAt: z.number().int().positive(),
-  })
-  .strict();
-export type OidcTokenRecord = z.infer<typeof tokenRecordSchema>;
+export type { OidcTokenRecord } from "./token-record";
+
 const removeResultSchema = z.enum(["removed", "missing", "replaced"]);
 const revokeByDigestResultSchema = z.enum(["removed", "missing", "mismatch", "corrupt"]);
 const REVOKE_BY_DIGEST_LUA = `

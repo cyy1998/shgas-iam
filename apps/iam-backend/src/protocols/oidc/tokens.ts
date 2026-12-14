@@ -34,27 +34,21 @@ import {
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
-import { createOidcClientAuthRateLimiter } from "./client-auth-rate-limit";
 import type { OidcExchangeEffect, OidcFamilyRevocationStatus } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
+import type { OidcProtocolStores } from "./ports";
 import { executeOidcRefreshToken } from "./refresh";
-import { createOidcRefreshTokenState } from "./refresh-token-state";
 import type { OidcSigningPort } from "./signing";
-import type { OidcCodeRecord, OidcStateRedis } from "./state";
-import { codeDigest, codeRecordSchema, createOidcState, digest, parseOidcCode, randomHandle } from "./state";
-import type { OidcTokenRecord } from "./token-state";
-import { createOidcTokenState } from "./token-state";
+import type { OidcTokenRecord } from "./token-record";
 import type { OidcTokenResponse } from "./wire";
+import { codeDigest, codeRecordSchema, digest, type OidcCodeRecord, parseOidcCode, randomHandle } from "./wire";
 
-export interface OidcTokenOptions {
+export interface OidcTokenCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
   credentials: ReturnType<typeof createClientSecretAuthenticator>;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   signing: OidcSigningPort;
-  redis: OidcStateRedis;
-  namespace: string;
-  clientAuthRateLimit?: { limit?: number; windowSeconds?: number };
   tokenTtlSeconds: number;
   refreshAccessTokenTtlSeconds?: number;
   refreshTokenTtlSeconds?: number;
@@ -106,7 +100,7 @@ function accept(snapshot: ClientSnapshotValue) {
 type OidcConfig = ReturnType<typeof accept>;
 type Deliver<T> = (response: OidcTokenResponse) => Promise<T> | T;
 
-export function createOidcTokens(options: OidcTokenOptions) {
+export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit<OidcProtocolStores, "logout">) {
   const ttlSeconds = z.number().int().positive();
   const ttl = ttlSeconds.parse(options.tokenTtlSeconds);
   const refreshAccessTtl = ttlSeconds.parse(options.refreshAccessTokenTtlSeconds ?? Math.min(900, ttl));
@@ -133,14 +127,7 @@ export function createOidcTokens(options: OidcTokenOptions) {
       clearTimeout(timer);
     }
   }
-  const codes = createOidcState(options.redis, options.namespace);
-  const clientAuthRateLimiter = createOidcClientAuthRateLimiter({
-    redis: options.redis,
-    namespace: options.namespace,
-    ...options.clientAuthRateLimit,
-  });
-  const tokens = createOidcTokenState(options.redis, options.namespace);
-  const refreshTokens = createOidcRefreshTokenState(options.redis, options.namespace, tokens.keyPrefix, graceWindowMs);
+  const { codes, tokens, refreshTokens, clientAuthRateLimiter } = stores;
   const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
     subjectFacts: options.subjectFacts,
     assertPermission: (operation, subject) => requireSubjectAccessOperation(operation).requirePermission(subject),
@@ -524,4 +511,4 @@ export function createOidcTokens(options: OidcTokenOptions) {
     },
   };
 }
-export type OidcTokens = ReturnType<typeof createOidcTokens>;
+export type OidcTokens = ReturnType<typeof createOidcTokensCore>;

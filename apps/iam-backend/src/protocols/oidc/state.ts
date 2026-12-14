@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
-import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import {
   CAS_DEL_WITH_TIME_LUA,
   GET_WITH_TIME_LUA,
@@ -11,47 +9,25 @@ import {
 } from "@backend/platform/runtime/redis/atomic-state-scripts";
 import { z } from "zod";
 import { OidcStateUnavailableError } from "./errors";
-import { OidcResponseModeSchema, OidcReturnHandleSchema } from "./wire";
+import {
+  codeDigest,
+  codeRecordSchema,
+  continuationSchema,
+  digest,
+  digestSchema,
+  type OidcCodeRecord,
+  type OidcContinuation,
+  OidcReturnHandleSchema,
+  parseOidcCode,
+  randomHandle,
+} from "./wire";
+
+export { codeDigest, digest, parseOidcCode } from "./wire";
 
 export interface OidcStateRedis {
   eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown>;
 }
-export const randomHandle = () => randomBytes(32).toString("base64url");
-export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-export const digestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
-const completionDigestSchema = z.string().regex(/^(?:[a-f0-9]{64}|qr:[a-f0-9]{64}:(?:[a-f0-9]{64})?)$/u);
-export const acceptedAuthorizationSchema = z
-  .object({
-    issuer: z.url(),
-    clientId: z.string().min(1),
-    redirectUri: z.url(),
-    scope: z.string().min(1),
-    state: z.string().min(1).optional(),
-    responseMode: OidcResponseModeSchema,
-    codeChallenge: z.string().regex(PKCE_VALUE_PATTERN).optional(),
-    codeChallengeMethod: z.literal("S256").optional(),
-    nonce: z.string().optional(),
-    prompt: z.string(),
-    maxAge: z.number().int().nonnegative().optional(),
-  })
-  .strict()
-  .refine(
-    ({ codeChallenge, codeChallengeMethod }) => (codeChallenge === undefined) === (codeChallengeMethod === undefined),
-    "PKCE challenge and method must be provided together",
-  );
-export type AcceptedAuthorization = z.infer<typeof acceptedAuthorizationSchema>;
-export const codeRecordSchema = acceptedAuthorizationSchema.safeExtend({
-  version: z.literal(1),
-  protocol: z.literal("oidc"),
-  codeId: OidcReturnHandleSchema,
-  userSessionId: z.uuid(),
-  clientSessionId: z.uuid(),
-  userSessionInstance: z.uuid(),
-  clientSessionInstance: z.uuid(),
-  issuedAt: z.number().int().nonnegative(),
-  expiresAt: z.number().int().positive(),
-});
-export type OidcCodeRecord = z.infer<typeof codeRecordSchema>;
+
 const codeTombstoneSchema = z
   .object({
     version: z.literal(1),
@@ -67,46 +43,11 @@ const takeCodeResultSchema = z.tuple([
   z.number().int().nonnegative(),
 ]);
 
-export const continuationSchema = z
-  .object({
-    version: z.literal(1),
-    authorization: acceptedAuthorizationSchema,
-    browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-    completionDigest: completionDigestSchema.nullable(),
-    reauthFrom: z
-      .object({
-        userSessionId: z.uuid(),
-        instance: z.uuid(),
-        authTime: z.number().int().nonnegative(),
-      })
-      .strict()
-      .optional(),
-    expiresAt: z.number().int().positive(),
-  })
-  .strict();
-export type OidcContinuation = z.infer<typeof continuationSchema>;
-
 export function statePrefix(namespace: string) {
   return `${z
     .string()
     .regex(/^[\w:-]+$/u)
     .parse(namespace)}:oidc:v1:`;
-}
-export function parseOidcCode(code: string) {
-  if (code.length > 200) return null;
-  const [codeId, userSessionId, clientSessionId, extra] = code.split(".");
-  if (
-    extra !== undefined ||
-    !OidcReturnHandleSchema.safeParse(codeId).success ||
-    !z.uuid().safeParse(userSessionId).success ||
-    !z.uuid().safeParse(clientSessionId).success
-  ) {
-    return null;
-  }
-  return { codeId: codeId!, userSessionId: userSessionId!, clientSessionId: clientSessionId! };
-}
-export function codeDigest(clientId: string, code: NonNullable<ReturnType<typeof parseOidcCode>>) {
-  return digest(JSON.stringify([clientId, code.userSessionId, code.clientSessionId, code.codeId]));
 }
 
 /** The protocol alone owns these records. Every Code key includes the original Client and both session IDs. */

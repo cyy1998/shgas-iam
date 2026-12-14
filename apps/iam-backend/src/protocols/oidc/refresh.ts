@@ -9,9 +9,9 @@ import type { ClientSessionObservation, RevocationObservation } from "@backend/i
 import { type ClientSsoConfig, type ClientSsoProtocol, isClientSsoRefreshTokenEnabled } from "@iam/contracts-core";
 import type { OidcExchangeEffect, OidcFamilyRevocationStatus } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
-import type { createOidcRefreshTokenState } from "./refresh-token-state";
-import type { OidcTokenRecord } from "./token-state";
-import { tokenRecordSchema } from "./token-state";
+import type { OidcProtocolStores } from "./ports";
+import type { OidcTokenRecord } from "./token-record";
+import { tokenRecordSchema } from "./token-record";
 import type { OidcTokenResponse } from "./wire";
 
 export interface OidcRefreshRequest {
@@ -50,7 +50,7 @@ export async function executeOidcRefreshToken<T>(deps: {
   input: OidcRefreshRequest;
   config: Extract<ClientSsoConfig, { protocol: ClientSsoProtocol.Oidc }>;
   sessions: OnlineRefreshSessionPort;
-  refreshTokens: ReturnType<typeof createOidcRefreshTokenState>;
+  refreshTokens: OidcProtocolStores["refreshTokens"];
   defaults: { accessTtlSeconds: number; refreshTtlSeconds: number; graceWindowMs: number };
   bounded: <V>(effect: () => Promise<V>, fallback: V) => Promise<V>;
   permitted: (target: {

@@ -5,16 +5,13 @@ import { requireSubjectAccessOperation } from "@backend/identity/subject-access"
 import { ClientCodeSchema, ClientSsoProtocol } from "@iam/contracts-core";
 import { z } from "zod";
 import { OidcProtocolError } from "./errors";
-import { createOidcLogoutState } from "./logout-state";
+import type { OidcProtocolStores } from "./ports";
 import type { OidcHintVerificationPort } from "./signing";
-import type { OidcStateRedis } from "./state";
-import { digest, randomHandle } from "./state";
+import { digest, randomHandle } from "./wire";
 
-export interface OidcLogoutOptions {
+export interface OidcLogoutCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
-  redis: OidcStateRedis;
-  namespace: string;
   verification: OidcHintVerificationPort;
   confirmationTtlSeconds: number;
 }
@@ -60,9 +57,8 @@ function logoutRedirect(redirectUri: string | null, state: string | null) {
   return target.href;
 }
 
-export function createOidcLogout(options: OidcLogoutOptions) {
+export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: OidcProtocolStores["logout"]) {
   const ttl = z.number().int().positive().parse(options.confirmationTtlSeconds);
-  const store = createOidcLogoutState(options.redis, options.namespace);
   return {
     forOperation(operation: SubjectAccessOperation, issuer: string) {
       requireSubjectAccessOperation(operation);
@@ -180,4 +176,4 @@ export function createOidcLogout(options: OidcLogoutOptions) {
     discovery: (issuer: string) => ({ end_session_endpoint: `${issuer}/session/end` }),
   };
 }
-export type OidcLogout = ReturnType<typeof createOidcLogout>;
+export type OidcLogout = ReturnType<typeof createOidcLogoutCore>;

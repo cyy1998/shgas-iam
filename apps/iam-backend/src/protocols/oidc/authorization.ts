@@ -16,20 +16,16 @@ import {
 import { z } from "zod";
 import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
 import { OidcProtocolError } from "./errors";
+import type { OidcProtocolStores } from "./ports";
 import type { OidcHintVerificationPort } from "./signing";
-import type { AcceptedAuthorization, OidcStateRedis } from "./state";
-import { digest, randomHandle } from "./state";
+import type { OidcAuthorizationResponse } from "./wire";
+import { type AcceptedAuthorization, digest, OidcResponseModeSchema, randomHandle } from "./wire";
 
 export type { OidcBrowserInput } from "./continuation";
 
-import type { OidcAuthorizationResponse } from "./wire";
-import { OidcResponseModeSchema } from "./wire";
-
-export interface OidcAuthorizationOptions {
+export interface OidcAuthorizationCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
-  redis: OidcStateRedis;
-  namespace: string;
   codeTtlSeconds: number;
   continuationTtlSeconds: number;
   hintVerification?: OidcHintVerificationPort;
@@ -72,10 +68,10 @@ function hasFirstLoginProof(
   );
 }
 
-export function createOidcAuthorization(options: OidcAuthorizationOptions) {
+export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOptions, state: OidcProtocolStores["codes"]) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
   const continuationTtl = z.number().int().positive().parse(options.continuationTtlSeconds);
-  const { state, forOperation } = createOidcAuthorizationContext(options);
+  const { forOperation } = createOidcAuthorizationContext(options, state);
   return {
     forOperation(operation: SubjectAccessOperation, issuer: string) {
       const { client, root, continuation, inspectLoginContinuation, prepareWechatQrCompletion } = forOperation(
@@ -456,4 +452,4 @@ export function createOidcAuthorization(options: OidcAuthorizationOptions) {
     },
   };
 }
-export type OidcAuthorization = ReturnType<typeof createOidcAuthorization>;
+export type OidcAuthorization = ReturnType<typeof createOidcAuthorizationCore>;

@@ -9,14 +9,10 @@ import {
 } from "@backend/identity/subject-access";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "../errors";
+import { createOidcTokens, type OidcTokenClientAuthentication, type OidcTokenOptions } from "../sso";
 import { digest, statePrefix } from "../state";
 import { issuer, oidcClients } from "../testing/authorization";
-import {
-  createOidcTokens,
-  type OidcTokenClientAuthentication,
-  type OidcTokenInput,
-  type OidcTokenOptions,
-} from "../tokens";
+import type { OidcTokenInput } from "../tokens";
 
 const refreshToken = `or_${"q".repeat(43)}`;
 
