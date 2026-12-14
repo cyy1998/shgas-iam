@@ -103,6 +103,22 @@ export async function publishGateway(
     },
   });
 
+  for (const key of ["internal", "internal-restricted"]) {
+    source.routes.push({
+      key: `e2e-${key}`,
+      uri: `/e2e/${key}`,
+      vars: [["http_host", "==", `\${IAM_SSO_INTERNAL_HOST}`]],
+      upstream: "e2e-stubs",
+      plugin_config: "api",
+      plugins: {
+        "iam-internal-auth": {
+          authz_endpoint: `http://\${DEV_IAM_INTEGRATION_API_UPSTREAM_HOST}:\${DEV_IAM_INTEGRATION_API_UPSTREAM_PORT}/internal/authz`,
+          ...(key === "internal-restricted" && { allowed_clients: ["iam"] }),
+        },
+      },
+    });
+  }
+
   if (input.wecomMobile) {
     const { authority, cert, privateKey } = input.wecomMobile;
     Object.assign(source, {

@@ -81,6 +81,7 @@ apisix:
 
 plugins:
   - iam-sso-callback
+  - iam-internal-auth
   - request-id
   - opentelemetry
   - key-auth

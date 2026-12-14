@@ -38,9 +38,29 @@ routes:
 | `consumers` 的本地 key                                             | `<app>_<key>_<env>` |
 | `plugin_metadata` 的 key                                           | 插件名（集群共享）  |
 
-普通路由用本地 key 引用 `upstream`/`plugin_config` 并自动关联本应用 `service`。`terminal: true` 可直接返回重定向。业务路由接入 IAM 鉴权时，`forward-auth.uri` 对用户会话指向 `/api/iam/sso/authz`，对 M2M 应用密钥指向 `/api/iam/internal/authz`，经网关读 Custom SSO 主体使用 `/api/iam/sso/user-info`。
+普通路由用本地 key 引用 `upstream`/`plugin_config` 并自动关联本应用 `service`。`terminal: true` 可直接返回重定向。校验用户会话时，将 `forward-auth.uri` 指向 `/api/iam/sso/authz`。经网关读 Custom SSO 主体使用 `/api/iam/sso/user-info`。
 
 只有 `<env>:iam` 可以声明集群共享的 `plugin_metadata`。其他应用 scope 声明此资源时，三个端点均返回 `400 GATEWAY_VALIDATION_FAILED`，`data.issues` 包含 `PLUGIN_METADATA_SCOPE_FORBIDDEN`。
+
+## 向上游传递调用方身份
+
+在业务服务的 `routes` 中添加受保护的路由。将 `authz_endpoint` 替换为 APISIX 可直连的可信 Integration API 地址，插件会向该地址发送调用方的 `apikey`。保留 IAM 自身的 `/api/iam/internal/*` 路由，让 IAM 直接校验密钥。
+
+```yaml
+- key: internal
+  uri: /api/tender/internal/*
+  upstream: api
+  plugins:
+    iam-internal-auth:
+      authz_endpoint: https://integration-api.example.net/internal/authz
+      allowed_clients: [purchase, inventory]
+```
+
+插件先清除请求自带的 `X-Client-Info`，再用 `GET /internal/authz` 校验密钥。认证成功后，插件默认删除 `apikey`，将 IAM 返回的 [`X-Client-Info`](internal-api.md#调用方身份) 写入上游请求。仅在上游必须接收原始密钥时设置 `strip_apikey: false`。
+
+- 省略 `allowed_clients` 时允许所有通过认证的应用。配置时填写不重复的 Client Code，至少一个，每个 1 至 64 个 Unicode 字符。插件区分大小写并完整匹配。
+- `timeout_ms` 默认 3000，范围 500 至 15000。HTTPS 默认校验证书，生产环境保留 `ssl_verify: true`。
+- 缺少、重复或无效的密钥返回 `401`，白名单拒绝返回 `403`。IAM 返回 `200` 但身份头缺失或无效，或返回非 `200` 且非 `4xx`/`5xx` 响应时返回 `502`，鉴权请求失败时返回 `503`。IAM 的 `4xx`/`5xx` 响应保留状态码、响应体及可用的 `Content-Type` 和 `Retry-After`。
 
 ## 发布 Custom SSO 回调
 

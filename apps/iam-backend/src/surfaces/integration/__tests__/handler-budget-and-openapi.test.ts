@@ -108,6 +108,9 @@ test("OpenAPI covers the standalone probes, M2M contracts and root-only personal
     "/delegations/choices/clients": { get: personal },
     "/delegations/choices/organizations": { get: personal },
   });
+  expect(doc.paths["/internal/authz"].get.responses["200"].headers).toMatchObject({
+    "X-Client-Info": { schema: { type: "string" } },
+  });
   expect(doc.paths["/delegations"].post.requestBody.content["application/json"].schema.properties).not.toHaveProperty(
     "delegatorUsername",
   );
