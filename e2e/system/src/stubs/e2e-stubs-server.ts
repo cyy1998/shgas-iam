@@ -49,6 +49,13 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
         return Response.json({ userInfo: request.headers.get("x-user-info") });
       }
 
+      if (url.pathname === "/e2e/internal" || url.pathname === "/e2e/internal-restricted") {
+        return Response.json({
+          clientInfo: request.headers.get("x-client-info"),
+          hasApiKey: request.headers.has("apikey"),
+        });
+      }
+
       if (url.pathname === "/test-sms") {
         return sms.handle(request);
       }

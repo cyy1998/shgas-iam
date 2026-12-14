@@ -4,6 +4,18 @@
 
 完整请求/响应字段、分页参数、`select`/`sort` 枚举、查询预算与错误码以受控非生产环境的 Integration API OpenAPI 为准；本页聚焦调用语义、Filter DSL 避坑与委托 fail-closed 处理。
 
+## 调用方身份
+
+`GET /api/iam/internal/authz` 对应 Integration API 的 `GET /internal/authz`。认证成功时，响应体仍为 `{"code":200,"message":"success","data":true}`。将响应头 `X-Client-Info` 按标准 Base64 解码，再按 UTF-8 解析 JSON。身份只包含以下字段。
+
+```json
+{ "version": 1, "clientCode": "purchase", "clientName": "采购服务" }
+```
+
+鉴权响应设置 `Cache-Control: no-store`。缺少密钥、密钥无效或应用已禁用、已删除时返回 `401`，不返回身份头。
+
+业务上游仅信任经 [`iam-internal-auth` 路由](gateway.md#向上游传递调用方身份)转发的身份头。Base64 不提供签名，须限制上游直连和绕过该插件的其他入口。校验 `version` 后用 `clientCode` 判断应用权限，`clientName` 仅用于展示。
+
 ## 目录搜索与精确详情
 
 | 能力     | 端点                                                               | 说明                                                  |

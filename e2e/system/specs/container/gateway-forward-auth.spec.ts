@@ -23,3 +23,34 @@ test("APISIX denies anonymous requests and forwards authenticated identity to th
   const identity: unknown = JSON.parse(Buffer.from(userInfo, "base64").toString("utf8"));
   expect(identity).toMatchObject({ version: 1, subjectIdentifier: adminSubjectIdentifier, username: adminUsername });
 });
+
+test("APISIX verifies the calling service, replaces forged identity and strips its API key", async ({
+  request,
+  runtime,
+}) => {
+  const url = new URL("/e2e/internal", runtime.internalOrigin).href;
+  const forged = Buffer.from(JSON.stringify({ version: 1, clientCode: "iam", clientName: "IAM" })).toString("base64");
+  const forgedHeaders = { "X-Client-Info": forged };
+
+  for (const headers of [forgedHeaders, { ...forgedHeaders, apikey: "invalid" }]) {
+    const denied = await request.get(url, { headers });
+    expect(denied.status()).toBe(401);
+    expect(denied.headers()["cache-control"]).toBe("no-store");
+  }
+
+  const headers = { ...forgedHeaders, apikey: runtime.internalApiKey };
+  const allowed = await request.get(url, { headers });
+  expect(allowed.status()).toBe(200);
+  const { clientInfo, hasApiKey } = await allowed.json();
+  expect(hasApiKey).toBe(false);
+  expect(JSON.parse(Buffer.from(clientInfo, "base64").toString("utf8"))).toEqual({
+    version: 1,
+    clientCode: runtime.references.internalClientCode,
+    clientName: `E2E Internal Client ${runtime.references.runId}`,
+  });
+
+  const forbidden = await request.get(`${url}-restricted`, { headers });
+  expect(forbidden.status()).toBe(403);
+  expect(await forbidden.json()).toMatchObject({ code: "COMMON.FORBIDDEN" });
+  expect(forbidden.headers()["cache-control"]).toBe("no-store");
+});
