@@ -97,7 +97,7 @@ export function createSeedClients(
         clientType: OidcClientType.Public,
         redirectUris: [scenario.oidcRedirectUri],
         postLogoutRedirectUris: [scenario.oidcPostLogoutRedirectUri],
-        allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.IamEmployments],
+        allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.IamCustomAttributes, OidcScope.IamEmployments],
       },
     }),
     withClientDefaults({
@@ -136,7 +136,12 @@ export function createSeedClients(
         protocol: ClientSsoProtocol.CustomSso,
         callbackEndpoints: [`${scenario.canonicalOrigin}/e2e/business/callback?registered=1`],
         validRedirectUrls: entryOrigins.map((origin) => `${origin}/e2e/business/*`),
-        subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileUsername, SubjectClaim.ProfileEmployments],
+        subjectClaims: [
+          SubjectClaim.SubjectIdentifier,
+          SubjectClaim.ProfileUsername,
+          SubjectClaim.ProfileCustomAttributes,
+          SubjectClaim.ProfileEmployments,
+        ],
       },
       ssoSecret: "e2e-business-secret-local-only",
     }),

@@ -133,9 +133,47 @@ test("directory attributes follow Admin writes and Worker publication across Int
     return UserDocumentSchema.parse((await successfulJson(response)).data);
   }
 
-  async function readOidc(accessToken: string) {
+  async function authorizeOidc(scope: string): Promise<string> {
+    const pkce = createPkceS256Pair();
+    const state = randomUUID();
+    const authorize = new URL("/oidc/auth", origin);
+    authorize.search = new URLSearchParams({
+      client_id: oidcClient,
+      redirect_uri: oidcRedirectUri,
+      response_type: "code",
+      scope,
+      code_challenge: pkce.challenge,
+      code_challenge_method: "S256",
+      nonce: state,
+      state,
+    }).toString();
+    await page.goto(authorize.href);
+    const { code } = receiveOidcAuthorizationCallback(page.url(), { redirectUri: oidcRedirectUri, state });
+    const tokenResponse = await request.post("/oidc/token", {
+      form: {
+        client_id: oidcClient,
+        grant_type: "authorization_code",
+        code,
+        code_verifier: pkce.verifier,
+        redirect_uri: oidcRedirectUri,
+      },
+    });
+    const tokens = await successfulJson(tokenResponse);
+    expect(tokens).toMatchObject({ scope, access_token: expect.any(String), id_token: expect.any(String) });
+    const idToken = JSON.parse(Buffer.from(tokens.id_token.split(".")[1], "base64url").toString("utf8"));
+    expect(idToken).toMatchObject({ sub: subjectIdentifier });
+    expect(idToken).not.toHaveProperty("iam:custom_attributes");
+    expect(idToken).not.toHaveProperty("iam:employments");
+    return tokens.access_token;
+  }
+
+  async function oidcClaims(accessToken: string) {
     const response = await request.get("/oidc/me", { headers: { Authorization: `Bearer ${accessToken}` } });
-    const claims = await successfulJson(response);
+    return await successfulJson(response);
+  }
+
+  async function readOidc(accessToken: string) {
+    const claims = await oidcClaims(accessToken);
     expect(claims).toMatchObject({ sub: subjectIdentifier, preferred_username: adminUsername });
     return selectAttributes({
       customAttributes: claims["iam:custom_attributes"],
@@ -202,41 +240,29 @@ test("directory attributes follow Admin writes and Worker publication across Int
       .toStrictEqual(expectedAttributes);
   });
 
-  const pkce = createPkceS256Pair();
-  const state = randomUUID();
-  const authorize = new URL("/oidc/auth", origin);
-  authorize.search = new URLSearchParams({
-    client_id: oidcClient,
-    redirect_uri: oidcRedirectUri,
-    response_type: "code",
-    scope: "openid profile iam:employments",
-    code_challenge: pkce.challenge,
-    code_challenge_method: "S256",
-    nonce: state,
-    state,
-  }).toString();
-  await page.goto(authorize.href);
-  const { code } = receiveOidcAuthorizationCallback(page.url(), { redirectUri: oidcRedirectUri, state });
-  const tokenResponse = await request.post("/oidc/token", {
-    form: {
-      client_id: oidcClient,
-      grant_type: "authorization_code",
-      code,
-      code_verifier: pkce.verifier,
-      redirect_uri: oidcRedirectUri,
-    },
+  await test.step("Request profile, user attributes and employment attributes separately", async () => {
+    expect(await oidcClaims(await authorizeOidc("openid profile"))).toStrictEqual({
+      sub: subjectIdentifier,
+      preferred_username: adminUsername,
+      name: previous.name,
+    });
+    expect(await oidcClaims(await authorizeOidc("openid iam:custom_attributes"))).toStrictEqual({
+      sub: subjectIdentifier,
+      "iam:custom_attributes": expectedAttributes.user,
+    });
+    const employmentClaims = await oidcClaims(await authorizeOidc("openid iam:employments"));
+    expect(employmentClaims).toStrictEqual({ sub: subjectIdentifier, "iam:employments": expect.any(Array) });
+    expect(selectAttributes({ employments: employmentClaims["iam:employments"] })).toStrictEqual({
+      ...expectedAttributes,
+      user: undefined,
+    });
   });
-  const tokens = await successfulJson(tokenResponse);
-  expect(tokens).toMatchObject({ access_token: expect.any(String), id_token: expect.any(String) });
-  const idToken = JSON.parse(Buffer.from(tokens.id_token.split(".")[1], "base64url").toString("utf8"));
-  expect(idToken).toMatchObject({ sub: subjectIdentifier });
-  expect(idToken).not.toHaveProperty("iam:custom_attributes");
-  expect(idToken).not.toHaveProperty("iam:employments");
 
+  const accessToken = await authorizeOidc("openid profile iam:custom_attributes iam:employments");
   const before =
     await test.step("Deliver published values through OIDC UserInfo and both Custom SSO endpoints", async () => {
       await expect
-        .poll(() => readOidc(tokens.access_token), { timeout: publicationTimeoutMs })
+        .poll(() => readOidc(accessToken), { timeout: publicationTimeoutMs })
         .toStrictEqual(expectedAttributes);
       const exchange = await exchangeBusinessCode();
       expect(exchange.subject).toMatchObject({ version: 5, subjectIdentifier, profile: { username: adminUsername } });
@@ -259,7 +285,7 @@ test("directory attributes follow Admin writes and Worker publication across Int
         { timeout: publicationTimeoutMs },
       )
       .toStrictEqual(omitted);
-    await expect.poll(() => readOidc(tokens.access_token), { timeout: publicationTimeoutMs }).toStrictEqual(omitted);
+    await expect.poll(() => readOidc(accessToken), { timeout: publicationTimeoutMs }).toStrictEqual(omitted);
     const userInfo = await readCustomSso(before.sid);
     expect(userInfo).toMatchObject({ version: 5, subjectIdentifier, profile: { username: adminUsername } });
     expect(selectAttributes(userInfo.profile)).toStrictEqual(omitted);
@@ -279,7 +305,7 @@ test("directory attributes follow Admin writes and Worker publication across Int
     await expect
       .poll(async () => selectAttributes(await readInternal()), { timeout: publicationTimeoutMs })
       .toStrictEqual(restored);
-    await expect.poll(() => readOidc(tokens.access_token), { timeout: publicationTimeoutMs }).toStrictEqual(restored);
+    await expect.poll(() => readOidc(accessToken), { timeout: publicationTimeoutMs }).toStrictEqual(restored);
     await expect
       .poll(async () => selectAttributes((await readCustomSso(before.sid)).profile), { timeout: publicationTimeoutMs })
       .toStrictEqual(restored);
