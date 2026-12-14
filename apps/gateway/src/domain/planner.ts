@@ -2,6 +2,7 @@ import { belongsToScopeIdentity } from "./manifest";
 import { normalizeForCompare, stableStringify } from "./normalize";
 import { classifyRemoteOwnership } from "./ownership-policy";
 import { getResourceId, resourceDefinitions, writeOrder } from "./resources";
+import { resolveScopeCapabilities } from "./scope-policy";
 import { findTrafficConflicts } from "./traffic-conflicts";
 import type { ChangePlan, LoadedManifest, ManifestObject, PlannedChange, RemoteInventory, ResourceKind } from "./types";
 
@@ -26,13 +27,15 @@ export function planChanges(manifest: LoadedManifest, remote: RemoteInventory): 
       }
     }
 
+    const canOwnByLabel =
+      definition.kind !== "plugin_metadata" || resolveScopeCapabilities(manifest.scope).canManagePluginMetadata;
     for (const item of remote.invalidItems) {
       const { kind, id, labels } = item;
       if (kind !== definition.kind) continue;
       if (
         desired.has(id) ||
         belongsToScopeIdentity(kind, id, manifest.scope) ||
-        (labels?.env === manifest.scope.env && labels.app === manifest.scope.app)
+        (canOwnByLabel && labels?.env === manifest.scope.env && labels.app === manifest.scope.app)
       ) {
         plan.invalidScopeItems.push(item);
       } else {

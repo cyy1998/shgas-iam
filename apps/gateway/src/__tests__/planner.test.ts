@@ -96,4 +96,15 @@ describe("apisix sync planning", () => {
     expect(plan.conflicts).toEqual([]);
     expect(plan.ignored).toMatchObject([{ kind: "plugin_metadata", id: "opentelemetry", reason: "out_of_scope" }]);
   });
+
+  it("ignores unreadable legacy plugin_metadata labeled for a non-iam scope", () => {
+    const manifest = createLoadedManifest({}, { env: "test", app: "business" });
+    const plan = planChanges(manifest, {
+      resources: createResourceState({}),
+      invalidItems: [{ kind: "plugin_metadata", id: "opentelemetry", labels: { env: "test", app: "business" } }],
+    });
+
+    expect(plan.invalidScopeItems).toEqual([]);
+    expect(plan.ignored).toEqual([{ kind: "plugin_metadata", id: "opentelemetry", reason: "unreadable" }]);
+  });
 });

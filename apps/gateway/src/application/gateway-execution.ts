@@ -52,16 +52,18 @@ export function createGatewayExecution({
         );
       }
       activeWrite = scopeKey;
+      let blockedInRun = false;
       try {
         const result = await operation({
           block(reason) {
+            blockedInRun = true;
             const state = { scope: scopeKey, reason, recoveryToken: generateRecoveryToken() };
             blockedByScope.set(scopeKey, state);
             return state;
           },
         });
-        if (existing) blockedByScope.delete(scopeKey);
-        return { result, recovered: Boolean(existing) };
+        if (existing && !blockedInRun) blockedByScope.delete(scopeKey);
+        return { result, recovered: Boolean(existing) && !blockedInRun };
       } finally {
         activeWrite = null;
       }

@@ -89,14 +89,14 @@ describe("apisix admin client", () => {
     ]);
   });
 
-  it("unwraps APISIX list responses and derives missing IDs from keys", async () => {
+  it("unwraps APISIX list responses across custom etcd prefixes and rejects malformed keys", async () => {
     const client = new ApisixAdminClient({
       adminUrl: "http://127.0.0.1:9180/apisix/admin",
       adminKey: "secret-key",
       fetch: async () =>
         Response.json({
           total: 1,
-          list: [{ key: "/apisix/routes/route-a", value: { uri: "/a/*" } }],
+          list: [{ key: "/custom-apisix/routes/route-a", value: { uri: "/a/*" } }],
         }),
     });
 
@@ -108,5 +108,16 @@ describe("apisix admin client", () => {
         uri: "/a/*",
       },
     ]);
+
+    for (const badKey of ["routes/route-a", "/apisix/routes/nested/id", "/apisix/routes/"]) {
+      const broken = new ApisixAdminClient({
+        adminUrl: "http://127.0.0.1:9180/apisix/admin",
+        fetch: async () => Response.json({ total: 1, list: [{ key: badKey, value: { uri: "/a/*" } }] }),
+      });
+      expect(await captureRejection(broken.list(getDefinition("routes")))).toMatchObject({
+        operation: "read",
+        reason: "invalid",
+      });
+    }
   });
 });

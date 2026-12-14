@@ -216,8 +216,8 @@ test.each([
   ["invalid total", { list: [], total: -1 }],
   ["missing item", { list: [], total: 1 }],
   ["invalid item", { list: [null], total: 1 }],
-  ["wrong root", { list: [{ key: "/unexpected/upstreams/u", value: {} }], total: 1 }],
-  ["extra path", { list: [{ key: "/apisix/nested/upstreams/u", value: {} }], total: 1 }],
+  ["unrooted key", { list: [{ key: "upstreams/u", value: {} }], total: 1 }],
+  ["nested id", { list: [{ key: "/apisix/upstreams/nested/u", value: {} }], total: 1 }],
   ["wrong kind", { list: [{ key: "/apisix/routes/u", value: {} }], total: 1 }],
   ["empty id", { list: [{ key: "/apisix/upstreams/", value: {} }], total: 1 }],
   [

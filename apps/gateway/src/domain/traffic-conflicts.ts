@@ -53,8 +53,10 @@ function snis(resource: ManifestObject) {
 }
 
 function routeRule(resource: ManifestObject) {
-  const uris = strings(resource.uris);
-  if (!uris.length && typeof resource.uri === "string") uris.push(resource.uri);
+  const uris = strings(resource.uris)
+    .map((uri) => uri.trim())
+    .filter(Boolean);
+  if (!uris.length && typeof resource.uri === "string" && resource.uri.trim()) uris.push(resource.uri.trim());
   const hosts = strings(resource.hosts);
   if (typeof resource.host === "string") hosts.push(resource.host);
   const extraVars: string[] = [];
@@ -71,17 +73,18 @@ function routeRule(resource: ManifestObject) {
       extraVars.push(stableStringify(tuple));
     }
   }
+  const normalizedHosts = hosts.map(parseHost).filter((host) => host.name.length > 0);
   const methods = strings(resource.methods).map((method) => method.toUpperCase());
   return {
     uris,
-    hosts: hosts.length ? hosts.map(parseHost) : null,
+    hosts: normalizedHosts.length ? normalizedHosts : null,
     methods: methods.length ? methods : null,
     extraVars: extraVars.length ? stableStringify(extraVars.sort()) : null,
   };
 }
 
 function parseHost(host: string) {
-  const value = host.toLowerCase();
+  const value = host.trim().toLowerCase();
   const port = /:(\d+)$/.exec(value);
   return { name: port ? value.slice(0, port.index) : value, port: port?.[1] };
 }

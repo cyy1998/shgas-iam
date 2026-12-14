@@ -20,9 +20,10 @@ test.each([
   [{ uri: "/orders/*" }, { uri: "/orders/v1/*" }],
   [{ uri: "*" }, exact],
   [
-    { ...exact, host: "API.Example" },
-    { ...exact, hosts: ["else", "*.example"] },
+    { ...exact, host: " API.Example " },
+    { ...exact, hosts: [" ", "else", "*.example"] },
   ],
+  [{ uri: " /orders " }, exact],
   [
     { ...exact, host: "*.example:443" },
     { ...exact, vars: [["http_host", "==", "api.example:443"]] },

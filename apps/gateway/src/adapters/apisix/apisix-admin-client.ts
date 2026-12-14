@@ -49,7 +49,6 @@ export class ApisixAdminClient implements GatewayRemoteReader, GatewayRemoteWrit
   }
 
   async list(definition: ResourceDefinition, signal?: AbortSignal) {
-    const prefix = `/apisix/${definition.endpoint}/`;
     const identityField = definition.idFields[0];
     if (!identityField) throw new GatewayRemoteReadError("invalid");
     const resources: ManifestObject[] = [];
@@ -78,10 +77,12 @@ export class ApisixAdminClient implements GatewayRemoteReader, GatewayRemoteWrit
         throw new GatewayRemoteReadError("invalid");
       }
       for (const item of items) {
-        if (!isRecord(item) || typeof item.key !== "string" || !item.key.startsWith(prefix))
+        if (!isRecord(item) || typeof item.key !== "string" || !item.key.startsWith("/"))
           throw new GatewayRemoteReadError("invalid");
-        const id = item.key.slice(prefix.length);
-        if (!id || id.includes("/") || identities.has(id)) throw new GatewayRemoteReadError("invalid");
+        const segments = item.key.split("/");
+        const id = segments.at(-1);
+        if (segments.length < 3 || segments.at(-2) !== definition.endpoint || !id || identities.has(id))
+          throw new GatewayRemoteReadError("invalid");
         identities.add(id);
         const { value } = item;
         if (!isRecord(value) || !hasMatchingIdentity(definition, value, id)) {
