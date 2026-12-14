@@ -116,6 +116,7 @@ Admin API 回读成功不替代数据面检查；任一入口未通过前暂缓�
 ## 失败与恢复
 
 - **写入前拒绝**（400/401/409 `GATEWAY_BUSY`、`GATEWAY_SNAPSHOT_INVALID`、Consumer 存在子凭据）：修正原因或等待在途结束后从试运行重启。
+- **流量冲突**（`409 GATEWAY_TRAFFIC_CONFLICT`）会在写入前拒绝。根据 `data.trafficConflicts` 中的标识核对已存在的路由或证书，协调 URI、Host、方法或 SNI 后重新试运行。
 - **所有权冲突**（`409 GATEWAY_OWNERSHIP_CONFLICT`）：`data.writeAttempted=false`。按 `data.conflicts` 检查占用相同标识的动态注册、其他 scope 或未受管资源。协调资源归属或调整 manifest 后重新试运行。
 - **已确认补偿**（`502 GATEWAY_APPLY_ROLLED_BACK`）：触及配置已恢复（补偿期间已处理业务请求不受影响），查明原因后重新预览。
 - **结果未知、补偿失败或实例阻断**（超时/断连/进程退出/`GATEWAY_APPLY_UNKNOWN`/`GATEWAY_ROLLBACK_FAILED`/`GATEWAY_BLOCKED`）：**立即停止重发**，依次执行：

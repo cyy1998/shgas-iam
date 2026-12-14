@@ -178,6 +178,7 @@ routes:
       deletes: [{ kind: "upstreams", id: "iam.stale.test" }],
       ignored: [],
       conflicts,
+      trafficConflicts: [],
     });
     const response = await request("/apply", { prune: true });
     const body = await response.json();

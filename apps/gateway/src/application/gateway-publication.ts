@@ -1,4 +1,4 @@
-import { serializeOwnershipEntries, serializePlan } from "../domain/output";
+import { serializeOwnershipEntries, serializePlan, serializeTrafficConflicts } from "../domain/output";
 import { sortChanges } from "../domain/planner";
 import { deleteOrder, writeOrder } from "../domain/resources";
 import type { ChangePlan, ManifestObject, PlannedChange } from "../domain/types";
@@ -21,6 +21,14 @@ export async function publishGatewayPlan(input: {
       "GATEWAY_OWNERSHIP_CONFLICT",
       "Manifest resources conflict with existing APISIX resource ownership",
       { writeAttempted: false, conflicts: serializeOwnershipEntries(plan.conflicts) },
+    );
+  }
+
+  if (plan.trafficConflicts.length > 0) {
+    throw new GatewayError(
+      "GATEWAY_TRAFFIC_CONFLICT",
+      "Manifest routes or TLS certificates conflict with existing APISIX traffic rules",
+      { writeAttempted: false, trafficConflicts: serializeTrafficConflicts(plan.trafficConflicts) },
     );
   }
 

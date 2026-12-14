@@ -2,6 +2,7 @@ import { belongsToScopeIdentity } from "./manifest";
 import { normalizeForCompare, stableStringify } from "./normalize";
 import { classifyRemoteOwnership } from "./ownership-policy";
 import { getResourceId, resourceDefinitions, writeOrder } from "./resources";
+import { findTrafficConflicts } from "./traffic-conflicts";
 import type { ChangePlan, LoadedManifest, ManifestObject, PlannedChange, RemoteInventory, ResourceKind } from "./types";
 
 export function planChanges(manifest: LoadedManifest, remote: RemoteInventory): ChangePlan {
@@ -12,6 +13,7 @@ export function planChanges(manifest: LoadedManifest, remote: RemoteInventory): 
     ignored: [],
     conflicts: [],
     invalidScopeItems: [],
+    trafficConflicts: [],
   };
 
   for (const definition of resourceDefinitions) {
@@ -81,6 +83,7 @@ export function planChanges(manifest: LoadedManifest, remote: RemoteInventory): 
   }
 
   plan.ignored = sortChanges(plan.ignored, writeOrder);
+  plan.trafficConflicts = findTrafficConflicts(manifest, plan.ignored);
   return plan;
 }
 

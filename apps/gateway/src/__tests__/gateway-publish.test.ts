@@ -156,6 +156,40 @@ test.each([
   expect(f.state).toEqual(before);
 });
 
+test("traffic conflicts preview only identities and stop all writes before pruning", async () => {
+  const f = fixture();
+  f.state.routes.push(
+    {
+      id: "other.route.test",
+      uri: "/api/private",
+      host: "internal.example",
+      labels: { ...labels, app: "other" },
+      plugins: { secret: "private-secret" },
+    },
+    { id: "tender.stale.test", uri: "/stale", labels },
+  );
+  const trafficConflicts = [
+    {
+      kind: "routes",
+      id: "tender.api.test",
+      conflictingId: "other.route.test",
+      owner: "out_of_scope",
+      reason: "route_overlap",
+    },
+  ];
+  const preview = await (await f.request({ dryRun: true })).json();
+  expect(preview.data.plan.trafficConflicts).toEqual(trafficConflicts);
+  const response = await f.request({ prune: true });
+  const body = await response.json();
+  expect(response.status).toBe(409);
+  expect(body.code).toBe("GATEWAY_TRAFFIC_CONFLICT");
+  expect(body.data).toEqual({ writeAttempted: false, trafficConflicts });
+  expect(JSON.stringify([preview, body])).not.toMatch(/internal.example|private|admin-secret|client-secret/);
+  expect(f.writes).toEqual([]);
+  f.state.services.push({ id: "tender.test" });
+  expect((await (await f.request()).json()).code).toBe("GATEWAY_OWNERSHIP_CONFLICT");
+});
+
 test("formal apply skips unrelated invalid records but refuses bad records within the scope", async () => {
   const f = fixture();
   f.state.consumers.push({ username: "other_user_test", id: "private-id" });

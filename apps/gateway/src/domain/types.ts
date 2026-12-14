@@ -69,6 +69,16 @@ export interface RemoteInventory {
 
 export type IgnoredReason = "dynamic" | "out_of_scope" | "unmanaged" | "unreadable";
 
+export type TrafficConflictReason = "route_overlap" | "sni_overlap";
+
+export interface TrafficConflict {
+  kind: "routes" | "ssls";
+  id: string;
+  conflictingId: string;
+  owner: Exclude<IgnoredReason, "unreadable">;
+  reason: TrafficConflictReason;
+}
+
 export interface IgnoredChange extends PlannedChange {
   reason: IgnoredReason;
 }
@@ -80,4 +90,5 @@ export interface ChangePlan {
   ignored: IgnoredChange[];
   conflicts: IgnoredChange[];
   invalidScopeItems: RemoteInvalidItem[];
+  trafficConflicts: TrafficConflict[];
 }

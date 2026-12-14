@@ -78,6 +78,7 @@ test("diff and dry-run plan without writing, then publication converges on the s
     deletes: [],
     ignored: [],
     conflicts: [],
+    trafficConflicts: [],
   } satisfies ReturnType<typeof serializePlan>;
   expect(await service.diff(input, secret)).toEqual({ outcome: "preview", plan });
   expect(await service.apply({ ...applyInput, dryRun: true }, secret)).toMatchObject({ outcome: "preview", plan });

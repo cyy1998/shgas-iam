@@ -10,6 +10,7 @@ describe("apisix sync JSON output", () => {
       updates: [],
       deletes: [],
       ignored: [{ kind: "routes", id: "route-a", reason: "dynamic", remote: repoObject({ id: "route-a" }) }],
+      trafficConflicts: [],
       conflicts: [{ kind: "services", id: "service-a", reason: "unmanaged", remote: { id: "service-a" } }],
     });
 
@@ -18,6 +19,7 @@ describe("apisix sync JSON output", () => {
       updates: [],
       deletes: [],
       ignored: [{ kind: "routes", id: "route-a", reason: "dynamic" }],
+      trafficConflicts: [],
       conflicts: [{ kind: "services", id: "service-a", reason: "unmanaged" }],
     });
   });

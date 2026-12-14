@@ -157,6 +157,11 @@ APISIX 列表结构、分页或资源键异常时，请求返回 `502 GATEWAY_RE
 
 声明的标识已被动态注册、其他 scope 或未受管资源占用时，`/diff` 和试运行会在 `data.plan.conflicts` 列出对应 `{kind, id, reason}`。即使配置内容相同，也需要先处理所有权冲突。
 
+不同标识的外部路由或证书仍可能占用相同流量。预览的 `data.plan.trafficConflicts` 按 `kind`、`id`、`conflictingId` 列出冲突双方，`owner` 表示远端归属。检查范围如下。
+
+- `route_overlap` 检查精确 URI 和末尾 `*` 前缀。Host 支持 `*.` 通配和 `host`、`http_host` 等值条件，省略端口匹配任意端口。方法和 Host 未指定时不限。双方都有其他 `vars` 条件时，仅在条件集合一致时报告冲突。
+- `sni_overlap` 检查去掉首尾空白且忽略大小写后完全相同的 SNI。
+
 ## 判断结果与恢复
 
 | 响应                                                                                            | 接入方动作                                                                                                                                      |
@@ -164,6 +169,7 @@ APISIX 列表结构、分页或资源键异常时，请求返回 `502 GATEWAY_RE
 | `400` 输入/YAML 校验失败、`401` 认证失败                                                        | 按顶层 `code` 与 `data.issues` 修正请求、YAML 或凭据后重验。                                                                                    |
 | `409 GATEWAY_BUSY`                                                                              | 等待原发布结束后再发起。                                                                                                                        |
 | `409 GATEWAY_OWNERSHIP_CONFLICT`                                                                | 此次发布在写入前拒绝，`data.writeAttempted=false`。按 `data.conflicts` 调整声明或与资源所有方协调，再重新预览。                                 |
+| `409 GATEWAY_TRAFFIC_CONFLICT`                                                                  | 写入前拒绝。按 `data.trafficConflicts` 协调路由或证书归属，再重新预览。                                                                         |
 | `502 GATEWAY_APPLY_ROLLED_BACK`                                                                 | 本次发布失败且已确认补偿，查明原因后重新预览。                                                                                                  |
 | `503 GATEWAY_ROLLBACK_FAILED`、`GATEWAY_APPLY_UNKNOWN`、`GATEWAY_BLOCKED`，或正式发布超时、断连 | **立即停止重发**，向运维提供 `scope` 与已知结果按[失败与恢复](../releases/apisix-gateway-release.md#失败与恢复)核对现场（原请求可能仍在运行）。 |
 

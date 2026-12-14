@@ -81,6 +81,7 @@ test("authenticated diff previews all resource kinds without writing or exposing
       deletes: [{ kind: "routes", id: "tender.removed.test" }],
       ignored: [{ kind: "routes", id: "manual", reason: "unmanaged" }],
       conflicts: [],
+      trafficConflicts: [],
     },
   });
   expect(paths).toEqual(["upstreams", "plugin_metadata", "plugin_configs", "services", "consumers", "ssls", "routes"]);
@@ -400,6 +401,7 @@ test("diff observes changes to nested plugin keys while ignoring only resource-r
     deletes: [],
     ignored: [],
     conflicts: [],
+    trafficConflicts: [],
   });
   expect(JSON.stringify(body)).not.toMatch(/previous-secret|new-secret|admin-secret|internal-test-secret/);
 });

@@ -72,6 +72,59 @@ async function createTenderPublisher(fixture: ApisixFixture) {
   return { remote, apply };
 }
 
+test("traffic conflicts preserve the existing APISIX route and certificate", async () => {
+  await withApisixFixture(async (fixture) => {
+    const { remote, apply } = await createTenderPublisher(fixture);
+    const labels = { managed_by: "shgas-iam", source: "repo-manifest", env: "test", app: "other" };
+    await remote.upsert("routes", "other.orders.test", {
+      uri: "/orders/*",
+      host: "orders.example.test",
+      labels,
+      upstream: { type: "roundrobin", nodes: { "127.0.0.1:30000": 1 } },
+    });
+    await remote.upsert("ssls", "other.tls.test", {
+      cert: certificate,
+      key: privateKey,
+      snis: ["orders.gateway.invalid"],
+      labels,
+    });
+    const before = await remote.read();
+    const response = await apply(
+      {
+        service: {},
+        upstreams: [{ key: "api", nodes: { "127.0.0.1:30001": 1 } }],
+        routes: [{ key: "read", uri: "/orders/1", host: "orders.example.test", upstream: "api" }],
+        ssls: source("orders").ssls,
+      },
+      { TLS_CERT: certificate, TLS_PRIVATE_KEY: privateKey },
+    );
+    const body = await response.json();
+    expect(response.status).toBe(409);
+    expect(body.code).toBe("GATEWAY_TRAFFIC_CONFLICT");
+    expect(body.data).toEqual({
+      writeAttempted: false,
+      trafficConflicts: [
+        {
+          kind: "routes",
+          id: "tender.read.test",
+          conflictingId: "other.orders.test",
+          owner: "out_of_scope",
+          reason: "route_overlap",
+        },
+        {
+          kind: "ssls",
+          id: "tender.tls.test",
+          conflictingId: "other.tls.test",
+          owner: "out_of_scope",
+          reason: "sni_overlap",
+        },
+      ],
+    });
+    expect(JSON.stringify(body)).not.toMatch(/BEGIN|publication-test-api-key|orders\.(example|gateway)|127\.0\.0\.1/);
+    expect(await remote.read()).toEqual(before);
+  });
+}, 180_000);
+
 test("real APISIX validates Custom SSO plugin modes on terminal routes", async () => {
   await withApisixFixture(async (fixture) => {
     const { remote, apply } = await createTenderPublisher(fixture);
