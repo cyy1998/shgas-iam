@@ -30,7 +30,7 @@ test("APISIX verifies the calling service, replaces forged identity and strips i
 }) => {
   const url = new URL("/e2e/internal", runtime.internalOrigin).href;
   const forged = Buffer.from(JSON.stringify({ version: 1, clientCode: "iam", clientName: "IAM" })).toString("base64");
-  const forgedHeaders = { "X-Client-Info": forged };
+  const forgedHeaders = { "X-Client-Info": forged, X_Client_Info: forged };
 
   for (const headers of [forgedHeaders, { ...forgedHeaders, apikey: "invalid" }]) {
     const denied = await request.get(url, { headers });
@@ -41,8 +41,9 @@ test("APISIX verifies the calling service, replaces forged identity and strips i
   const headers = { ...forgedHeaders, apikey: runtime.internalApiKey };
   const allowed = await request.get(url, { headers });
   expect(allowed.status()).toBe(200);
-  const { clientInfo, hasApiKey } = await allowed.json();
+  const { clientInfo, hasUnderscoreClientInfo, hasApiKey } = await allowed.json();
   expect(hasApiKey).toBe(false);
+  expect(hasUnderscoreClientInfo).toBe(false);
   expect(JSON.parse(Buffer.from(clientInfo, "base64").toString("utf8"))).toEqual({
     version: 1,
     clientCode: runtime.references.internalClientCode,

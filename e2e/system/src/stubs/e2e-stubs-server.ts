@@ -52,6 +52,10 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
       if (url.pathname === "/e2e/internal" || url.pathname === "/e2e/internal-restricted") {
         return Response.json({
           clientInfo: request.headers.get("x-client-info"),
+          hasUnderscoreClientInfo:
+            request.headers.has("x_client_info") ||
+            request.headers.has("x-client_info") ||
+            request.headers.has("x_client-info"),
           hasApiKey: request.headers.has("apikey"),
         });
       }

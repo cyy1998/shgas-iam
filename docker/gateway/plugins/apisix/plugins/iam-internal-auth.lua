@@ -52,17 +52,29 @@ function _M.check_schema(conf)
   return true
 end
 
+local client_info_headers = {"x-client-info", "x_client_info", "x-client_info", "x_client-info"}
+
+local function clean_header(value)
+  if type(value) == "string" and value ~= "" and not value:find("[%c]") then
+    return value
+  end
+  return nil
+end
+
 local function reject(status, body, content_type)
   core.response.set_header("Cache-Control", "no-store", "Pragma", "no-cache",
     "Content-Type", content_type or "application/json")
-  return status, body
+  return core.response.exit(status, body)
 end
 
 local function single_header(headers, name)
+  if type(headers) ~= "table" then
+    return nil
+  end
   local value
   for key, entry in pairs(headers) do
     if key:lower() == name then
-      if value or type(entry) ~= "string" then
+      if value or type(entry) ~= "string" or entry == "" then
         return nil
       end
       value = entry
@@ -105,6 +117,9 @@ local function authorize(conf, ctx, apikey)
   end
   httpc:set_timeout(conf.timeout_ms or 3000)
   local ip = ngx.var.remote_addr
+  local request_id = clean_header(ngx.var.http_x_request_id)
+    or clean_header(ctx.var.apisix_request_id)
+    or clean_header(ctx.var.request_id)
   return httpc:request_uri(conf.authz_endpoint, {
     method = "GET",
     ssl_verify = conf.ssl_verify ~= false,
@@ -115,8 +130,8 @@ local function authorize(conf, ctx, apikey)
       ["X-Forwarded-For"] = ip,
       ["X-Forwarded-Uri"] = ctx.var.request_uri or ngx.var.request_uri,
       ["X-Forwarded-Method"] = ngx.req.get_method(),
-      ["X-Request-Id"] = ctx.var.request_id,
-      traceparent = ngx.var.http_traceparent,
+      ["X-Request-Id"] = request_id,
+      traceparent = clean_header(ngx.var.http_traceparent),
     },
   })
 end
@@ -129,10 +144,11 @@ local function log_failure(premature, message)
 end
 
 function _M.access(conf, ctx)
-  core.request.set_header(ctx, "X-Client-Info", nil)
-  local apikey = core.request.header(ctx, "apikey")
-  -- APISIX 3.16 header() returns only the first value of repeated headers.
-  if type(apikey) ~= "string" or apikey == "" or type(core.request.headers(ctx).apikey) == "table" then
+  for _, name in ipairs(client_info_headers) do
+    core.request.set_header(ctx, name, nil)
+  end
+  local apikey = clean_header(ngx.req.get_headers(0).apikey)
+  if not apikey then
     return reject(401, {code = "AUTH.UNAUTHORIZED", message = "非法访问"})
   end
 
@@ -142,6 +158,10 @@ function _M.access(conf, ctx)
     return reject(503, {code = "COMMON.SERVICE_UNAVAILABLE", message = "内部鉴权服务暂不可用"})
   end
   if res.status ~= 200 then
+    if type(res.status) ~= "number" or res.status < 400 or res.status >= 600 then
+      ngx.timer.at(0, log_failure, "iam-internal-auth unexpected authz status")
+      return reject(502, {code = "COMMON.BAD_GATEWAY", message = "内部鉴权响应异常"})
+    end
     local retry_after = single_header(res.headers, "retry-after")
     if retry_after then
       core.response.set_header("Retry-After", retry_after)
@@ -162,7 +182,10 @@ function _M.access(conf, ctx)
   if conf.strip_apikey ~= false then
     core.request.set_header(ctx, "apikey", nil)
   end
-  core.request.set_header(ctx, "X-Client-Info", raw)
+  ngx.req.set_header("X-Client-Info", raw)
+  if ctx and ctx.var then
+    ctx.var.http_x_client_info = nil
+  end
 end
 
 return _M
