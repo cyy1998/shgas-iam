@@ -1,26 +1,21 @@
-export type {
-  ClientSessionObservation,
-  ClientSessionTarget,
-  RevocationObservation,
-  SessionKernel,
-  SessionKernelOptions,
-  UserSessionObservation,
-} from "./kernel/factory";
-export { createSessionKernel } from "./kernel/factory";
-export type {
-  CapturedSession,
-  ClientSession,
-  RevocationResult,
-  SessionRecord,
-  SessionResolution,
-  UserSession,
-  UserSessionAuthentication,
-} from "./kernel/model";
 export {
+  assertSessionObservation,
+  type CapturedSession,
+  CapturedSessionSchema,
+  type ClientSession,
+  type ClientSessionObservation,
+  type ClientSessionTarget,
+  normalizeSessionOrigin,
+  type RevocationResult,
+  type SessionKernel,
+  type SessionKernelOptions,
   SessionObservationRequiredError,
+  type SessionOrigin,
+  type SessionRecord,
+  type SessionResolution,
   SessionStorageError,
-  targetSchema as CapturedSessionSchema,
-} from "./kernel/model";
-export type { SessionRedis, SessionStorage } from "./kernel/storage";
-export type { SessionOrigin } from "./state/model";
-export { normalizeSessionOrigin } from "./state/model";
+  type UserSession,
+  type UserSessionAuthentication,
+  type UserSessionObservation,
+} from "./core";
+export { createSessionKernel } from "./kernel/factory";

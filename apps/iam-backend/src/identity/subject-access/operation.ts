@@ -1,36 +1,21 @@
+import {
+  assertSessionObservation,
+  type ClientSessionObservation,
+  type UserSessionObservation,
+} from "@backend/identity/session-kernel/core";
 import { z } from "zod";
 import { SubjectAccessDisabledError } from "./errors";
-import type { SubjectAccessRecord, SubjectAccessStore } from "./internal/store-core";
-import { encodeSubjectAccessContext, parseSubjectAccessContext } from "./subject-context";
 
 const permissionBrand = Symbol("SubjectAccessPermission");
 const operations = new WeakMap<object, () => void>();
 const SubjectIdentifierSchema = z.uuid();
 
-export type SubjectAccessReadPort = Pick<SubjectAccessStore, "read">;
-
-interface SubjectAccessRevocationTarget {
-  kind: "userSession" | "clientSession";
-  id: string;
-  instance: string;
-  userSessionId: string;
-  subjectIdentifier: string;
-  clientId?: string;
+export type SubjectAccessRecord =
+  | { kind: "absent" }
+  | { kind: "present"; userId: number; enabled: boolean; accessVersion: number };
+export interface SubjectAccessReadPort {
+  read(subjectIdentifier: string): Promise<SubjectAccessRecord>;
 }
-
-interface SubjectAccessRevocationResult {
-  target: SubjectAccessRevocationTarget;
-  status: "terminated" | "already_terminated" | "missing" | "expired" | "excluded" | "replaced" | "failed" | "unknown";
-}
-
-/** Only confirmed terminations count. Unfinished targets retain their original instance identity. */
-export interface SubjectAccessRevocationSummary {
-  userSessionsTerminated: number;
-  clientSessionsTerminated: number;
-  results: SubjectAccessRevocationResult[];
-  unfinished: SubjectAccessRevocationTarget[];
-}
-
 export interface SubjectAccessPermission {
   readonly [permissionBrand]: true;
 }
@@ -47,12 +32,6 @@ export class SubjectAccessOperationDeniedError extends SubjectAccessDisabledErro
     super();
     this.name = "SubjectAccessOperationDeniedError";
   }
-}
-
-export interface SubjectAccessSessionTarget {
-  readonly subjectIdentifier: string;
-  readonly subjectContext: unknown;
-  readonly principalSessionId: string;
 }
 
 export function createSubjectAccessOperations({ store }: { store: SubjectAccessReadPort }) {
@@ -73,13 +52,12 @@ export function createSubjectAccessOperations({ store }: { store: SubjectAccessR
 
     async function readEnabled(subjectIdentifier: string) {
       assertOpen();
+      if (subject !== undefined) assertIdentity(subjectIdentifier);
       if (!pending) {
         if (!SubjectIdentifierSchema.safeParse(subjectIdentifier).success)
           throw new SubjectAccessOperationDeniedError("identity_mismatch");
         subject = subjectIdentifier;
         pending = store.read(subjectIdentifier);
-      } else {
-        assertIdentity(subjectIdentifier);
       }
 
       const record = await pending;
@@ -93,18 +71,14 @@ export function createSubjectAccessOperations({ store }: { store: SubjectAccessR
         const record = await readEnabled(subjectIdentifier);
         assertOpen();
         granted = true;
-        return encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion: record.accessVersion });
+        return { userId: record.userId, accessVersion: record.accessVersion };
       },
-      async acquireForSession({ subjectIdentifier, subjectContext }: SubjectAccessSessionTarget) {
+      async acquireForSession(observation: UserSessionObservation | ClientSessionObservation) {
         assertOpen();
-        const expected = parseSubjectAccessContext(subjectContext);
-        if (expected.subjectIdentifier !== subjectIdentifier)
-          throw new SubjectAccessOperationDeniedError("identity_mismatch");
-
-        const record = await readEnabled(subjectIdentifier);
-        assertOpen();
-        if (record.accessVersion !== expected.accessVersion)
-          throw new SubjectAccessOperationDeniedError("session_generation_stale");
+        assertSessionObservation(operation, observation);
+        const { subjectIdentifier } = observation.userSession;
+        if (subject !== undefined) assertIdentity(subjectIdentifier);
+        subject = subjectIdentifier;
         granted = true;
         return permission;
       },

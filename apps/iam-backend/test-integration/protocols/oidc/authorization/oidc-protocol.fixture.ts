@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { createSubjectAccessOperations, requireSubjectAccessOperation } from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
+import { createDrizzlePostgresTestHarness, seedUser } from "@backend/platform/db/testing";
 import { createOidcAuthorization } from "@backend/protocols/oidc/sso";
-import { createOidcRedisTestScope } from "@backend/protocols/oidc/testing";
+import { createOidcPostgresTestScope } from "@backend/protocols/oidc/testing";
 import { authorizationParameters, issuer, oidcClients } from "@backend/protocols/oidc/testing/authorization";
 import type { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 
@@ -11,28 +9,25 @@ export async function createOidcProtocolFixture({
   url,
   registerStopExecutor,
 }: ReturnType<typeof createExclusiveRedisTestHarness>) {
-  const scope = await createSessionRedisTestScope(url, { user: 120, client: 60 }, registerStopExecutor);
-  const state = await createOidcRedisTestScope(url, registerStopExecutor);
-  const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
-  const accessVersion = 1;
-  const operations = createSubjectAccessOperations({
-    store: {
-      async read() {
-        return { kind: "present", enabled: true, accessVersion };
-      },
-    },
+  const pg = await createDrizzlePostgresTestHarness();
+  registerStopExecutor(pg.close);
+  const { db } = pg;
+  const state = await createOidcPostgresTestScope(db, url, registerStopExecutor);
+  const { kernel, operations } = createSubjectAccessSessionStack({
+    db,
+    readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
   });
   const root = await operations.run(async (operation) => {
-    const subjectIdentifier = randomUUID();
-    const subjectContext = await operation.acquireForLogin(subjectIdentifier);
+    const { subjectIdentifier } = await seedUser(db);
+    const account = await operation.acquireForLogin(subjectIdentifier);
     return await kernel.forOperation(operation).createUserSession({
-      subjectIdentifier,
-      subjectContext,
+      ...account,
       amr: ["pwd"],
     });
   });
   const oidc = createOidcAuthorization({
     kernel,
+    db,
     redis: state.redis,
     namespace: state.namespace,
     codeTtlSeconds: 30,
@@ -54,6 +49,7 @@ export async function createOidcProtocolFixture({
   return {
     state,
     kernel,
+    db,
     operations,
     root,
     authorize,

@@ -1,6 +1,10 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import { type SessionKernel, SessionStorageError, type UserSessionObservation } from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
+import {
+  type SessionKernel,
+  SessionStorageError,
+  type UserSessionObservation,
+} from "@backend/identity/session-kernel/core";
+import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
@@ -173,7 +177,6 @@ export function createCustomSsoAuthorizationCore(
         const opened = await sessions
           .openClientSession(observation, { clientId: accepted.clientCode, protocol: "custom_sso" })
           .catch(mapSessionStorageError);
-        if (opened.status === "corrupt") throw new CustomSsoStateUnavailableError("corrupt");
         if (opened.status !== "created" && opened.status !== "reused") return sessionLost(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl).catch(mapSessionStorageError);
         if (lifetime.remainingSeconds <= 0) return sessionLost(accepted);

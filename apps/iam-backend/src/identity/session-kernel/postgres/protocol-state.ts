@@ -6,8 +6,8 @@ import { revokeFamily } from "./revocation";
 import type { ClientBinding, Protocol } from "./sessions";
 import { deadline, inTransaction, type SessionDb } from "./shared";
 
-type CodeKey = { protocol: Protocol; clientCode: string; codeDigest: Buffer; expectedIssuer?: string };
-type CodeRow = typeof codes.$inferSelect;
+export type CodeKey = { protocol: Protocol; clientCode: string; codeDigest: Buffer; expectedIssuer?: string };
+export type CodeRow = typeof codes.$inferSelect;
 type StoredPayload = { payload: Record<string, unknown>; ttlSeconds: number };
 
 export async function saveAuthorizationCode(
@@ -17,10 +17,11 @@ export async function saveAuthorizationCode(
       codeDigest: Buffer;
       protocol: Protocol;
       issuer?: string;
+      expiresAt?: Date;
     },
 ) {
   const { ttlSeconds, ...code } = input;
-  await db.insert(codes).values({ ...code, expiresAt: deadline(ttlSeconds) });
+  await db.insert(codes).values({ ...code, expiresAt: code.expiresAt ?? deadline(ttlSeconds) });
 }
 
 function liveCode(input: CodeKey) {
@@ -47,7 +48,7 @@ function supportsSavepoints(tx: SqlSession): tx is DbTransaction {
 
 export async function exchangeAuthorizationCode<T>(
   db: SessionDb,
-  input: CodeKey,
+  input: CodeKey & { consumeOnIssuerMismatch?: boolean },
   issueFn: (
     tx: SqlSession,
     code: CodeRow,
@@ -61,7 +62,13 @@ export async function exchangeAuthorizationCode<T>(
     const [code] = await tx
       .update(codes)
       .set({ consumedAt: sql`now()` })
-      .where(and(liveCode(input), isNull(codes.consumedAt)))
+      // OIDC consumes a first wrong-issuer presentation. Replay still requires the original issuer.
+      .where(
+        and(
+          liveCode(input.consumeOnIssuerMismatch ? { ...input, expectedIssuer: undefined } : input),
+          isNull(codes.consumedAt),
+        ),
+      )
       .returning();
     if (!code) {
       const [used] = await tx
@@ -69,10 +76,14 @@ export async function exchangeAuthorizationCode<T>(
         .from(codes)
         .where(and(liveCode(input), isNotNull(codes.consumedAt)));
       if (!used) return { kind: "missing" } as const;
-      if (used.issuedRefreshFamilyId) await revokeFamily(tx, used.issuedRefreshFamilyId);
-      if (used.issuedTokenDigest) await revokeAccessTokenByDigest(tx, used.issuedTokenDigest, input.expectedIssuer);
-      return { kind: "replayed", ...used } as const;
+      const familyRevoked = used.issuedRefreshFamilyId ? await revokeFamily(tx, used.issuedRefreshFamilyId) : false;
+      const tokenRevoked = used.issuedTokenDigest
+        ? await revokeAccessTokenByDigest(tx, used.issuedTokenDigest, input.expectedIssuer)
+        : false;
+      return { kind: "replayed", ...used, familyRevoked, tokenRevoked } as const;
     }
+    if (input.expectedIssuer !== undefined && code.issuer !== input.expectedIssuer)
+      return { kind: "issuer_mismatch" } as const;
     if (!supportsSavepoints(tx)) throw new Error("Code exchange requires a PostgreSQL transaction");
     // The driver owns this savepoint so a SQL error does not poison the outer transaction.
     try {

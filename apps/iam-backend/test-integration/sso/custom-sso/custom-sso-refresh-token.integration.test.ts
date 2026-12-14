@@ -1,15 +1,12 @@
 import { expect, test } from "bun:test";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessStore,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
-import { clients, users } from "@backend/platform/db/schema/public";
+import { revokeClientSession as revokeClient, digest as tokenHash } from "@backend/identity/session-kernel/postgres";
+import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access";
+import { clients, refreshTokenFamilies, users } from "@backend/platform/db/schema/public";
 import { seedClient, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
@@ -54,7 +51,6 @@ async function fixture({
     const scope = await redisHarness().openScope("custom-sso-refresh", ["snapshots", "access", "facts"]);
     resources.registerCleanup(scope.close);
     const snapshots = createClientSnapshotRuntime({ db, redis: scope.clients.snapshots });
-    const store = createSubjectAccessStore({ db, redis: scope.clients.access });
     const subjectFacts = createSubjectFactsReader({ db, cache: createSubjectFactsRedisCache(scope.clients.facts) });
     const credentials = createClientSecretAuthenticator(snapshots.credential);
     const subjectIdentifier = randomUUID();
@@ -77,7 +73,7 @@ async function fixture({
     const f = await businessFixture(redisHarness(), {
       clients: snapshots.client,
       credentials,
-      store,
+      db,
       subjectFacts,
       subjectIdentifier,
     });
@@ -87,8 +83,7 @@ async function fixture({
       clientSessionTtlSeconds === undefined
         ? f.kernel
         : createSessionKernel<SubjectAccessOperation>({
-            namespace: f.scope.namespace,
-            redis: f.scope.redis,
+            db,
             assertOperationActive: requireSubjectAccessOperation,
             readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds }),
           });
@@ -97,6 +92,7 @@ async function fixture({
         ? f.customAccess
         : createCustomSsoOperations({
             kernel,
+            db,
             clients: snapshots.client,
             credentials,
             projection: {
@@ -179,29 +175,24 @@ async function fixture({
     }
     async function revokeClientSession(code: string) {
       const target = await f.target(code);
-      const result = await f.operations.run(async (operation) => {
-        const sessions = f.kernel.forOperation(operation);
-        const observed = await sessions.observeClientSessionForRevocation({
-          clientSessionId: target.id,
-          userSessionId: target.userSessionId,
-          clientId: client,
-        });
-        if (observed.status !== "resolved") throw new Error("ClientSession disappeared");
-        return await sessions.revokeObservedClientSession(observed.value);
-      });
-      expect(result.status).toBe("terminated");
+      expect(await revokeClient(db, target.id)).toMatchObject({ clientSessionsTerminated: 1 });
     }
     async function setUserAccess(updates: { status?: UserStatus; accessVersion?: number }) {
       await db.update(users).set(updates).where(eq(users.id, user.id));
-      await store.invalidate(subjectIdentifier);
     }
     function expireGrace(refreshToken: string) {
-      const digest = createHash("sha256").update(refreshToken).digest("hex");
-      return expireRedisKey(f.scope.redis, `${f.codes.namespace}:custom-sso:v1:rgrace:${digest}`, 5_000);
+      return db
+        .update(refreshTokenFamilies)
+        .set({ graceUntil: new Date(Date.now() - 1000) })
+        .where(eq(refreshTokenFamilies.previousTokenDigest, tokenHash(refreshToken)));
     }
     function expireRateLimit() {
       const identity = hashFixedWindowKeyParts(client, peer);
-      return expireRedisKey(f.scope.redis, `${f.codes.namespace}:custom-sso:client-auth-failures:${identity}`, 60_000);
+      return expireRedisKey(
+        f.codes.rawRedis,
+        `${f.codes.namespace}:custom-sso:client-auth-failures:${identity}`,
+        60_000,
+      );
     }
     return {
       ...f,
@@ -270,9 +261,9 @@ test("rotation preserves the callback contract, renews the ClientSession up to t
     expect(next.refreshToken).not.toBe(initial.refreshToken);
     expect(next.ttl).toBe(7);
     const after = await f.scope.inspect(target);
+    if (before.expiresAt === undefined) throw new Error("Missing client lease");
     expect(after.expiresAt).toBeGreaterThan(before.expiresAt);
     expect(after.expiresAt).toBe(root.value.userSession.expiresAt);
-    expect(after.relatedExpiresAt).toBe(after.expiresAt);
     expect((await f.use(next.sid)).status).toBe(200);
     const authorized = await f.use(next.sid, "authz");
     expect(authorized.status).toBe(200);
@@ -544,7 +535,7 @@ test("exchange delivery failure compensates both issued credentials", async () =
     expect(failure).toMatchObject({
       failure: deliveryFailure,
       consumption: "consumed",
-      effect: { kind: "token_compensated" },
+      effect: { kind: "token_compensated", status: "removed" },
     });
     if (!issued?.refreshToken) throw new Error("Missing prepared exchange credentials");
     expect((await f.use(issued.sid)).status).toBe(401);
@@ -555,14 +546,9 @@ test("exchange delivery failure compensates both issued credentials", async () =
 });
 
 test.each([
-  { graceWindowMs: 5_000, revokeUnavailable: false, effect: { kind: "refresh_delivery_retriable" } },
-  { graceWindowMs: 0, revokeUnavailable: false, effect: { kind: "family_compensated", status: "revoked" } },
-  {
-    graceWindowMs: 0,
-    revokeUnavailable: true,
-    effect: { kind: "client_session_revoked", revocation: { status: "terminated" } },
-  },
-])("failed rotation delivery follows $effect.kind", async ({ graceWindowMs, revokeUnavailable, effect }) => {
+  { graceWindowMs: 5_000, effect: { kind: "refresh_delivery_retriable" } },
+  { graceWindowMs: 0, effect: { kind: "family_compensated", status: "revoked" } },
+])("failed rotation delivery follows $effect.kind", async ({ graceWindowMs, effect }) => {
   const f = await fixture({ graceWindowMs });
   try {
     const initial = await f.issue();
@@ -577,7 +563,6 @@ test.each([
             { clientCode: client, clientSecret: secret, clientIp: peer, refreshToken: initial.refreshToken },
             (result) => {
               issued = result;
-              if (revokeUnavailable) f.codes.failNext();
               throw deliveryFailure;
             },
           ),
@@ -598,29 +583,6 @@ test.each([
       const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
       expect(root.status).toBe("resolved");
     }
-  } finally {
-    await f.close();
-  }
-});
-
-test("read-only inspect failure reports not_attempted while mutating rotation failure reports unknown", async () => {
-  const f = await fixture();
-  try {
-    const initial = await f.issue();
-    f.codes.failAction("refreshInspect");
-    const inspectFailed = await f.refresh(initial.refreshToken);
-    expect(inspectFailed.status).toBe(503);
-    expect(inspectFailed.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
-    expect(inspectFailed.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-
-    f.codes.failAction("refreshRotate");
-    const rotateFailed = await f.refresh(initial.refreshToken);
-    expect(rotateFailed.status).toBe(503);
-    expect(rotateFailed.headers.get("X-IAM-Refresh-Outcome")).toBe("unknown");
-    expect(rotateFailed.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-
-    const retried = await f.refresh(initial.refreshToken);
-    expect(retried.status).toBe(200);
   } finally {
     await f.close();
   }

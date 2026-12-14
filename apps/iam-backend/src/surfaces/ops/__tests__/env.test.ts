@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import {
-  parseAuditActionMaintenanceCommandEnv,
+  parseDocumentRedisEnv,
   parseEmploymentCommandEnv,
   parseInitializationCommandEnv,
-  parseOfflineMaintenanceEnv,
   parseOrganizationDocumentBackfillCommandEnv,
   parseOrganizationDocumentVerifyCommandEnv,
+  parsePostgresMaintenanceEnv,
   parseUserDocumentCommandEnv,
   parseUserDocumentPostgresReadinessCommandEnv,
 } from "../env";
@@ -28,7 +28,7 @@ test("initialization configures bcrypt cost independently of document maintenanc
 test("audit maintenance validates only its PostgreSQL URL and never changes global database configuration", () => {
   const previous = process.env.DATABASE_URL;
   expect(
-    parseAuditActionMaintenanceCommandEnv({
+    parsePostgresMaintenanceEnv({
       IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam?options=-csearch_path%3Daudit",
       IAM_OPS_REDIS_URL: "invalid-unused",
       IAM_OPS_LOG_FORMAT: "invalid-unused",
@@ -36,14 +36,14 @@ test("audit maintenance validates only its PostgreSQL URL and never changes glob
   ).toEqual({ databaseUrl: "postgresql://iam:password@localhost/iam?options=-csearch_path%3Daudit" });
   for (const databaseUrl of [undefined, "", "not-a-url", "https://localhost/iam"])
     expect(() =>
-      parseAuditActionMaintenanceCommandEnv({
+      parsePostgresMaintenanceEnv({
         IAM_OPS_DATABASE_URL: databaseUrl,
         DATABASE_URL: "postgresql://unused/iam",
       }),
     ).toThrow();
-  expect(
-    parseAuditActionMaintenanceCommandEnv({ IAM_OPS_DATABASE_URL: "postgres://iam:password@localhost/iam" }),
-  ).toEqual({ databaseUrl: "postgres://iam:password@localhost/iam" });
+  expect(parsePostgresMaintenanceEnv({ IAM_OPS_DATABASE_URL: "postgres://iam:password@localhost/iam" })).toEqual({
+    databaseUrl: "postgres://iam:password@localhost/iam",
+  });
   expect(process.env.DATABASE_URL).toBe(previous);
 });
 
@@ -147,14 +147,14 @@ test.each(["unconsumed-private-prefix", ""])(
 
 test("Redis maintenance requires its own URL and preserves encoded authentication", () => {
   expect(
-    parseOfflineMaintenanceEnv({ IAM_OPS_REDIS_URL: "redis://ops%3Areader:%20secret%40%2F%20@LOCALHOST:6390/12" }),
+    parseDocumentRedisEnv({ IAM_OPS_REDIS_URL: "redis://ops%3Areader:%20secret%40%2F%20@LOCALHOST:6390/12" }),
   ).toMatchObject({ host: "LOCALHOST", port: 6390, db: 12, username: "ops:reader", password: " secret@/ " });
-  expect(parseOfflineMaintenanceEnv({ IAM_OPS_REDIS_URL: "redis://127.0.0.1" })).toMatchObject({
+  expect(parseDocumentRedisEnv({ IAM_OPS_REDIS_URL: "redis://127.0.0.1" })).toMatchObject({
     host: "127.0.0.1",
     port: 6379,
     db: 0,
   });
-  expect(() => parseOfflineMaintenanceEnv({ IAM_WORKER_REDIS_URL: "redis://127.0.0.1:6379/0" })).toThrow(
+  expect(() => parseDocumentRedisEnv({ IAM_WORKER_REDIS_URL: "redis://127.0.0.1:6379/0" })).toThrow(
     "Invalid Ops configuration",
   );
 });
@@ -168,7 +168,7 @@ test("maintenance URLs are validated without rendering supplied credentials", ()
       output.push(String(value));
       return true;
     };
-    expect(() => parseOfflineMaintenanceEnv({ IAM_OPS_REDIS_URL: secretUrl })).toThrow("Invalid Ops configuration");
+    expect(() => parseDocumentRedisEnv({ IAM_OPS_REDIS_URL: secretUrl })).toThrow("Invalid Ops configuration");
   } finally {
     process.stderr.write = write;
   }

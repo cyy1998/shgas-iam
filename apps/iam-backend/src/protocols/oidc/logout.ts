@@ -1,7 +1,7 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { RevocationResult, SessionKernel } from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
+import type { RevocationResult, SessionKernel } from "@backend/identity/session-kernel/core";
+import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
+import { requireSubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { ClientCodeSchema, ClientSsoProtocol } from "@iam/contracts-core";
 import { z } from "zod";
 import { OidcProtocolError } from "./errors";
@@ -75,10 +75,7 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
       }
       async function root(token?: string) {
         if (!token) return null;
-        const result = await sessions.resolveUserSession(token);
-        if (result.status === "corrupt")
-          throw new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
-        return result.status === "resolved" ? result.value : null;
+        return sessions.findLogoutTarget(token, "root");
       }
       return {
         async begin(parameters: URLSearchParams, browser: OidcLogoutBrowser): Promise<OidcLogoutBeginResult> {
@@ -123,7 +120,7 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
               effect: { choice: "confirm", revocation: null },
             };
           }
-          if (hint && hint.subjectIdentifier !== observed.userSession.subjectIdentifier)
+          if (hint && hint.subjectIdentifier !== observed.subjectIdentifier)
             invalid("id_token_hint does not match the current session");
 
           const binding = randomHandle();
@@ -150,9 +147,10 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
           const subjectMismatch =
             saved.value.hint !== null &&
             observed !== null &&
-            saved.value.hint.subjectIdentifier !== observed.userSession.subjectIdentifier;
+            saved.value.hint.subjectIdentifier !== observed.subjectIdentifier;
           if (confirmed && !subjectMismatch && saved.value.clientId) await client(saved.value.clientId);
-          if (!(await store.consume(handle, saved.raw))) invalid("Logout request has already been used");
+          if (!(await store.consume(handle, binding, parameters.get("xsrf") ?? "")))
+            invalid("Logout request has already been used");
           if (subjectMismatch) invalid("id_token_hint does not match the current session");
           if (!confirmed) {
             return {
@@ -161,7 +159,7 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
               effect: { choice: "cancel", revocation: null } satisfies OidcLogoutEffect,
             };
           }
-          const revocation = observed ? await sessions.revokeObservedUserSession(observed) : null;
+          const revocation = observed ? await observed.revoke() : null;
           if (revocation && !["terminated", "already_terminated", "missing", "expired"].includes(revocation.status)) {
             throw new OidcLogoutFailure(revocation);
           }

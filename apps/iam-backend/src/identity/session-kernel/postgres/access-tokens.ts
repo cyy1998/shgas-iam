@@ -11,6 +11,7 @@ import {
   type ClientBinding,
   clientDeadline,
   clientRecord,
+  liveBinding,
   type Protocol,
   rootRecord,
   sessionFields,
@@ -18,16 +19,20 @@ import {
 } from "./sessions";
 import { digest, type SessionDb } from "./shared";
 
-export type AccessGrant = { bearer: string; tokenId?: string; ttlSeconds: number } & (
-  | { protocol: "oidc"; issuer: string; scope: string }
-  | { protocol: "custom_sso"; issuer?: never; scope?: string }
-);
+export type AccessGrant = {
+  bearer: string;
+  tokenId?: string;
+  ttlSeconds: number;
+  lifetime?: { issuedAt: number; expiresAt: number };
+} & ({ protocol: "oidc"; issuer: string; scope: string } | { protocol: "custom_sso"; issuer?: never; scope?: string });
 
 export async function saveAccessToken(
   db: SessionDb,
   input: ClientBinding & AccessGrant & { refreshFamilyId?: string },
 ) {
-  const expiresAt = clientDeadline(input.clientSessionId, input.ttlSeconds);
+  const expiresAt = input.lifetime
+    ? sql`least(${new Date(input.lifetime.expiresAt).toISOString()}::timestamptz,(select ${cs.expiresAt} from ${cs} where ${cs.id}=${input.clientSessionId}))`
+    : clientDeadline(input.clientSessionId, input.ttlSeconds);
   const [token] = await db
     .insert(at)
     .values({
@@ -38,6 +43,7 @@ export async function saveAccessToken(
       clientCode: input.clientCode,
       protocol: input.protocol,
       issuer: input.issuer,
+      issuedAt: input.lifetime ? new Date(input.lifetime.issuedAt) : undefined,
       scope: input.scope,
       refreshFamilyId: input.refreshFamilyId,
       expiresAt:
@@ -66,7 +72,7 @@ export async function revokeAccessTokenByDigest(db: SessionDb, tokenDigest: Buff
   return rows.length === 1;
 }
 
-export async function verifyAccessToken(
+async function readAccessToken(
   db: SessionDb,
   input: {
     bearer: string;
@@ -74,6 +80,7 @@ export async function verifyAccessToken(
     expectedClientCode?: string;
     expectedIssuer?: string;
   },
+  logout = false,
 ) {
   const [row] = await db
     .select({
@@ -113,7 +120,7 @@ export async function verifyAccessToken(
         input.expectedIssuer === undefined ? undefined : eq(at.issuer, input.expectedIssuer),
         isNull(at.revokedAt),
         gt(at.expiresAt, sql`now()`),
-        validClient,
+        logout ? liveBinding : validClient,
         or(
           isNull(at.refreshFamilyId),
           and(eq(rf.status, "active"), isNull(rf.revokedAt), gt(rf.expiresAt, sql`now()`)),
@@ -126,4 +133,19 @@ export async function verifyAccessToken(
     clientSession: clientRecord(row.clientSession, row.subjectIdentifier),
     userSession: rootRecord(row.userSession, row.subjectIdentifier),
   };
+}
+
+export function verifyAccessToken(db: SessionDb, input: Parameters<typeof readAccessToken>[1]) {
+  return readAccessToken(db, input);
+}
+
+export async function findCustomSsoLogoutTarget(db: SessionDb, bearer: string) {
+  const session = await readAccessToken(db, { bearer, protocol: "custom_sso" }, true);
+  return session
+    ? {
+        id: session.userSession.userSessionId,
+        subjectIdentifier: session.userSession.subjectIdentifier,
+        clientCode: session.clientSession.clientCode,
+      }
+    : null;
 }

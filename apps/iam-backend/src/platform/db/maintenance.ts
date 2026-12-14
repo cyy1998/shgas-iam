@@ -5,7 +5,7 @@ import { createDrizzle } from "./index";
 export function createMaintenancePostgresResources(options: {
   databaseUrl: string;
   deadlineMs: number;
-  scope?: "user" | "organization";
+  scope?: "user" | "organization" | "session";
   invocationId?: string;
 }) {
   // PostgreSQL truncates application_name to 63 bytes. Both the longest 45-byte name
@@ -43,10 +43,10 @@ export async function closeMaintenancePostgresInvocation(options: {
   });
 }
 
-function invocationApplicationName(scope: "user" | "organization" | undefined, invocationId: string) {
+function invocationApplicationName(scope: "user" | "organization" | "session" | undefined, invocationId: string) {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(invocationId))
     throw new Error("A PostgreSQL maintenance invocation requires a UUID");
-  return `iam-${scope === "user" ? "user" : "org"}-${invocationId}`;
+  return `iam-${scope === "session" ? "session" : scope === "user" ? "user" : "org"}-${invocationId}`;
 }
 
 async function closeInvocation(options: {

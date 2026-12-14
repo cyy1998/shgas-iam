@@ -1,14 +1,10 @@
 import { expect, mock, test } from "bun:test";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
+import { unusedDb, unusedKernel } from "../../__tests__/memory";
 import {
   CustomSsoClientAuthError,
   CustomSsoRefreshFailure,
@@ -32,7 +28,9 @@ function fixture({
   validSecret?: boolean;
   authError?: Error;
 } = {}) {
-  const evalState = mock(async (): Promise<unknown> => JSON.stringify({ kind: "missing" }));
+  const readState = mock(() => {
+    throw new Error("Refresh storage unavailable");
+  });
   const recordFailure = mock(async () => 1);
   const redis = {
     async eval(script: string, _keyCount: number, ...args: (string | number)[]) {
@@ -40,15 +38,10 @@ function fixture({
       if (typeof key === "string" && key.startsWith("protocol:custom-sso:client-auth-failures:")) {
         return script.includes("INCR") ? await recordFailure() : 0;
       }
-      return await evalState();
+      throw new Error("Unexpected rate limiter key");
     },
   };
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    namespace: "session",
-    assertOperationActive: requireSubjectAccessOperation,
-    readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
-  });
+  const kernel = unusedKernel();
   const acquire = mock<ClientSnapshotReader["acquire"]>(async () => ({
     kind: "present",
     value: {
@@ -70,6 +63,7 @@ function fixture({
   const custom = createCustomSsoOperations({
     redis,
     namespace: "protocol",
+    db: new Proxy(unusedDb, { get: readState }),
     kernel,
     credentials: {
       authenticate: async () => {
@@ -102,7 +96,7 @@ function fixture({
     }
     throw new Error("Refresh unexpectedly succeeded");
   }
-  return { rejectRefresh, evalState, acquire, recordFailure };
+  return { rejectRefresh, readState, acquire, recordFailure };
 }
 
 test("invalid credentials prevent client and refresh-state lookups", async () => {
@@ -110,7 +104,7 @@ test("invalid credentials prevent client and refresh-state lookups", async () =>
   expect(await f.rejectRefresh("", true)).toBeInstanceOf(CustomSsoClientAuthError);
   expect(f.recordFailure).toHaveBeenCalledTimes(1);
   expect(f.acquire).not.toHaveBeenCalled();
-  expect(f.evalState).not.toHaveBeenCalled();
+  expect(f.readState).not.toHaveBeenCalled();
 });
 
 test("post-authentication invalid client is classified without recording an authentication failure", async () => {
@@ -124,7 +118,7 @@ test("post-authentication invalid client is classified without recording an auth
     failureCode: AuthErrorCode.InvalidSsoClient,
   });
   expect(f.recordFailure).not.toHaveBeenCalled();
-  expect(f.evalState).not.toHaveBeenCalled();
+  expect(f.readState).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -136,35 +130,24 @@ test.each([
   const failure = await f.rejectRefresh("", true);
   expect(failure).toBeInstanceOf(CustomSsoRefreshFailure);
   expect(failure).toMatchObject({ outcome: "not_attempted", effect: { kind: "none" }, failure: expect.any(errorType) });
-  expect(f.evalState).not.toHaveBeenCalled();
+  expect(f.readState).not.toHaveBeenCalled();
 });
 
 test("rejects an access credential without consulting refresh state", async () => {
   const f = fixture();
   const failure = await f.rejectRefresh(`cs_${"r".repeat(43)}`);
   expect(failure).toMatchObject({ outcome: "missing", failure: expect.any(AuthzUnauthorizedError) });
-  expect(f.evalState).not.toHaveBeenCalled();
+  expect(f.readState).not.toHaveBeenCalled();
 });
 
-test.each([
-  { stateOutcome: "unknown" as const, expectedRefreshOutcome: "not_attempted" as const },
-  { stateOutcome: "corrupt" as const, expectedRefreshOutcome: "corrupt" as const },
-])(
-  "maps read-only inspect $stateOutcome to $expectedRefreshOutcome",
-  async ({ stateOutcome, expectedRefreshOutcome }) => {
-    const f = fixture();
-    if (stateOutcome === "unknown") f.evalState.mockRejectedValueOnce(new Error("Redis unavailable"));
-    else f.evalState.mockResolvedValueOnce("invalid Redis reply");
-    const failure = await f.rejectRefresh();
-    expect(failure).toMatchObject({
-      outcome: expectedRefreshOutcome,
-      effect: { kind: "none" },
-      failure: expect.any(CustomSsoStateUnavailableError),
-      failureCode: `state_${stateOutcome}`,
-    });
-  },
-);
-
+test("a failed refresh inspection is unavailable without consuming the token", async () => {
+  const f = fixture();
+  expect(await f.rejectRefresh()).toMatchObject({
+    outcome: "not_attempted",
+    effect: { kind: "none" },
+    failure: expect.any(CustomSsoStateUnavailableError),
+  });
+});
 test("credential lookup storage failure wraps as not_attempted CustomSsoRefreshFailure", async () => {
   const authError = new Error("Credential DB unavailable");
   const f = fixture({ authError });
@@ -177,5 +160,5 @@ test("credential lookup storage failure wraps as not_attempted CustomSsoRefreshF
     failureCode: "unavailable",
   });
   expect(f.acquire).not.toHaveBeenCalled();
-  expect(f.evalState).not.toHaveBeenCalled();
+  expect(f.readState).not.toHaveBeenCalled();
 });

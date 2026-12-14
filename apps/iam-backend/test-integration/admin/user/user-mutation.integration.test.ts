@@ -98,17 +98,14 @@ function createCommand({
   const warn = mock(() => undefined);
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["user-job"] }));
   const revokeUserSessions = mock(async () => {
-    return { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] };
+    return { userSessionsTerminated: 0, clientSessionsTerminated: 0, excluded: 1, failed: 0, unknown: 0 };
   });
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
   const random = { uuid: randomUUID, password: mock(async () => "Random123!") };
-  const invalidateSubjectAccess = mock(async (_subjectIdentifier: string) => undefined);
   const source = createTestSourceCommandDependencies({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
   const { employment } = createAdminApiCommands({
     source,
     userReader: repositories.user,
-    sessionRevocation: { revokeUserSessions },
-    invalidateSubjectAccess,
   });
   const queries = createAdminUserQueries({
     userRepository: repositories.user,
@@ -119,7 +116,6 @@ function createCommand({
   return {
     employment: employment.createEmployment,
     endEmployment: employment.endEmployment,
-    invalidateSubjectAccess,
     enqueueRebuildJobs,
     revokeUserSessions,
     warn,
@@ -141,8 +137,7 @@ function createCommand({
           userRepository: repositories.user,
           passwordHasher: { hashPassword: async (password) => `hash:${password}` },
           random,
-          sessionRevocation: { revokeUserSessions },
-          invalidateSubjectAccess,
+          revokeOtherSessions: revokeUserSessions,
         },
         (tx, recordUserDocumentChanges) => {
           const participants = bindAdminUserParticipants(tx, recordUserDocumentChanges);
@@ -451,7 +446,8 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       expect(after.delegations).toEqual(before.delegations);
       expect(after.audits).toMatchObject([{ action: "admin.user.delete", details: { changed: true } }]);
       expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
-      expect(revokeUserSessions).toHaveBeenCalledTimes(1);
+      expect(revokeUserSessions).not.toHaveBeenCalled();
+      expect(after.users[0]?.accessVersion).toBe(2);
     });
 
     test("ending the delegation through the Internal command releases the deletion gate", async () => {
@@ -540,19 +536,17 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       }
     });
 
-    test(`${operation} bestEffort session failure preserves committed success`, async () => {
+    test(`${operation} commits an access version bump with the audit`, async () => {
       const user = await seedUser();
       const { service, revokeUserSessions, warn } = createCommand();
-      revokeUserSessions.mockImplementation(async () => {
-        throw new Error("session unavailable");
-      });
       const result = await mutate(service);
       const after = await facts();
       expect(result).toEqual({ changed: true, result: null });
       expect(after.audits).toMatchObject([{ action, details: { changed: true } }]);
       expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
-      expect(revokeUserSessions).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalled();
+      expect(revokeUserSessions).not.toHaveBeenCalled();
+      expect(after.users[0]?.accessVersion).toBe(2);
+      expect(warn).not.toHaveBeenCalled();
     });
 
     test(`${operation} waits for an independent profile transaction and keeps its committed fields`, async () => {
@@ -1447,12 +1441,9 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     });
   }
 
-  test("reset is a credential change and bestEffort session failure preserves safe success", async () => {
+  test("each reset advances the access version without logging the password", async () => {
     await seedUser();
     const { service, revokeUserSessions, warn } = createCommand();
-    revokeUserSessions.mockImplementation(async () => {
-      throw new Error("session unavailable");
-    });
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await service.resetPasswordByUsername("user");
       expect(result).toEqual({ changed: true, result: "Random123!", sessions: null });
@@ -1465,8 +1456,9 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     ]);
     expect(after.dirty).toEqual([]);
     expect(JSON.stringify(after.audits)).not.toContain("Random123!");
-    expect(revokeUserSessions).toHaveBeenCalledTimes(2);
-    expect(warn).toHaveBeenCalled();
+    expect(revokeUserSessions).not.toHaveBeenCalled();
+    expect(after.users[0]?.accessVersion).toBe(3);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   for (const secondOperation of ["other-field", "same-value"] as const) {
@@ -1518,7 +1510,7 @@ for (const profileState of [
   test(`permitted Admin reads retained PostgreSQL profile ${JSON.stringify(profileState)}`, async () => {
     const user = await seedUser(profileState.status, profileState.isDelete);
     const command = createCommand();
-    const read = mock(async () => ({ kind: "present" as const, enabled: true, accessVersion: 1 }));
+    const read = mock(async () => ({ kind: "present" as const, userId: user.id, enabled: true, accessVersion: 1 }));
     const operations = createSubjectAccessOperations({ store: { read } });
     const detail = await operations.run(async (operation) => {
       await operation.acquireForLogin(user.subjectIdentifier);

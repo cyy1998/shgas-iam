@@ -1,4 +1,4 @@
-import { IamRootClientUnauthorizedError } from "@backend/identity/subject-access";
+import { IamRootClientUnauthorizedError } from "@backend/identity/subject-access/core";
 
 export class CustomSsoClientDeliveryUnauthorizedError extends IamRootClientUnauthorizedError {
   constructor() {

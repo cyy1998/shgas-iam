@@ -49,18 +49,8 @@ function fixture() {
       verifyPasswordReset: async () => {},
     },
     hashUserPassword: passwordHelper.hashUserPassword,
-    invalidateSubjectAccess: async () => {
-      events.push("invalidate");
-    },
-    revokeForPasswordReset: async () => {
-      events.push("revoke");
-      return {
-        status: "completed",
-        batch: { userSessionsTerminated: 1, clientSessionsTerminated: 0, results: [], unfinished: [] },
-      };
-    },
     uow: createImmediateUnitOfWork({ userRepository: { resetPasswordForBoundMobile }, auditLogWriter }),
-    logger: { warn: mock(), error: mock() },
+    logger: { warn: mock() },
   });
   const acquireSubjectBudget = mock(async () => 0);
   const compareAndSetPassword = mock(async () => ({ id: user.id }));
@@ -93,7 +83,7 @@ function fixture() {
   };
 }
 
-test("recovery verifies the bound phone, commits the reset audit and invalidates access before revocation", async () => {
+test("recovery verifies the bound phone, commits password reset with its audit", async () => {
   const { recovery, events, smsChallenge, resetPasswordForBoundMobile, release } = fixture();
   expect(await recovery.maskedMobile(user.username, {})).toBe("138****0000");
   await recovery.sendSms({ usage: "password_reset", username: user.username });
@@ -105,7 +95,7 @@ test("recovery verifies the bound phone, commits the reset audit and invalidates
   });
   expect(resetPasswordForBoundMobile).toHaveBeenCalledWith(1, user.mobile, "hashed:newPass123");
   expect(release).toHaveBeenCalledTimes(1);
-  expect(events).toEqual(["audit", "audit", "invalidate", "revoke", "audit"]);
+  expect(events).toEqual(["audit", "audit"]);
 });
 
 test("failed recovery spends an attempt and throttled requests stop before delivery or reset", async () => {

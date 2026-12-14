@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { runCommand, spawnOwnedProcessTree, startProcess } from "@iam/test-support/process-smoke-harness";
 
-import { createHangingRedisServer } from "../support/hanging-redis-server";
+import { createHangingServer } from "../support/hanging-server";
 
 const opsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 test("formal Ops help discovers every maintenance group without resource configuration", async () => {
@@ -22,35 +22,21 @@ test("formal Ops help discovers every maintenance group without resource configu
   expect(result.output).toContain("iam-ops <group> <operation>");
 }, 20_000);
 
-test("SIGTERM closes a CLI invocation blocked on Redis without an unhandled rejection", async () => {
-  const redis = await createHangingRedisServer();
+test("SIGTERM closes a CLI invocation blocked on PostgreSQL without an unhandled rejection", async () => {
+  const server = await createHangingServer();
   try {
     const processUnderTest = startProcess(
       spawnOwnedProcessTree({
         executable: process.execPath,
-        args: [
-          "--no-env-file",
-          "run",
-          "src/entry/ops.ts",
-          "session",
-          "inventory",
-          "--layout",
-          "unified",
-          "--owner",
-          "kernel",
-          "--kernel-namespace",
-          "signal-smoke",
-          "--writers-stopped",
-          "--drained",
-        ],
+        args: ["--no-env-file", "run", "src/entry/ops.ts", "session", "inventory", "--writers-stopped", "--drained"],
         cwd: opsRoot,
-        env: { ...process.env, IAM_OPS_REDIS_URL: `redis://127.0.0.1:${redis.port}/15` },
+        env: { ...process.env, IAM_OPS_DATABASE_URL: `postgres://127.0.0.1:${server.port}/db` },
       }),
       { timeoutMs: 10_000 },
     );
     try {
       await Promise.race([
-        redis.waitForConnection(AbortSignal.timeout(5000)),
+        server.waitForConnection(AbortSignal.timeout(5000)),
         processUnderTest.completed.then(() => {
           throw new Error(processUnderTest.output());
         }),
@@ -66,6 +52,6 @@ test("SIGTERM closes a CLI invocation blocked on Redis without an unhandled reje
       await processUnderTest.stop();
     }
   } finally {
-    await redis.close();
+    await server.close();
   }
 }, 15_000);

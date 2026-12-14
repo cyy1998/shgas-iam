@@ -1,10 +1,11 @@
+import { createCodeExchange } from "@backend/identity/refresh-token-family";
 import { createOidcAuthorizationCore, type OidcAuthorizationCoreOptions } from "./authorization";
 import { createOidcClientAuthRateLimiter } from "./client-auth-rate-limit";
+import { OidcStateUnavailableError } from "./errors";
 import { createOidcLogoutCore, type OidcLogoutCoreOptions } from "./logout";
 import { createOidcLogoutState } from "./logout-state";
 import { createOidcRefreshTokenState } from "./refresh-token-state";
-import { createOidcState, type OidcStateRedis } from "./state";
-import { createOidcTokenState } from "./token-state";
+import { createOidcState } from "./state";
 import { createOidcTokensCore, type OidcTokenCoreOptions } from "./tokens";
 
 export type {
@@ -35,7 +36,8 @@ export {
 } from "./wire";
 
 interface OidcStorageOptions {
-  redis: OidcStateRedis;
+  db: import("@backend/identity/session-kernel/postgres").SessionDb;
+  redis: { eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown> };
   namespace: string;
 }
 
@@ -45,25 +47,18 @@ export interface OidcTokenOptions extends OidcTokenCoreOptions, OidcStorageOptio
   clientAuthRateLimit?: { limit?: number; windowSeconds?: number };
 }
 
-export function createOidcAuthorization({ redis, namespace, ...options }: OidcAuthorizationOptions) {
-  return createOidcAuthorizationCore(options, createOidcState(redis, namespace));
+export function createOidcAuthorization({ db, ...options }: OidcAuthorizationOptions) {
+  return createOidcAuthorizationCore(options, createOidcState(db));
 }
 
-export function createOidcTokens({ redis, namespace, clientAuthRateLimit, ...options }: OidcTokenOptions) {
-  const tokens = createOidcTokenState(redis, namespace);
+export function createOidcTokens({ db, redis, namespace, clientAuthRateLimit, ...options }: OidcTokenOptions) {
   return createOidcTokensCore(options, {
-    codes: createOidcState(redis, namespace),
-    tokens,
-    refreshTokens: createOidcRefreshTokenState(
-      redis,
-      namespace,
-      tokens.keyPrefix,
-      options.refreshTokenGraceWindowMs ?? 5_000,
-    ),
+    exchange: createCodeExchange(db, () => new OidcStateUnavailableError()),
+    refreshTokens: createOidcRefreshTokenState(db),
     clientAuthRateLimiter: createOidcClientAuthRateLimiter({ redis, namespace, ...clientAuthRateLimit }),
   });
 }
 
-export function createOidcLogout({ redis, namespace, ...options }: OidcLogoutCoreOptions & OidcStorageOptions) {
-  return createOidcLogoutCore(options, createOidcLogoutState(redis, namespace));
+export function createOidcLogout({ db, ...options }: OidcLogoutCoreOptions & OidcStorageOptions) {
+  return createOidcLogoutCore(options, createOidcLogoutState(db));
 }

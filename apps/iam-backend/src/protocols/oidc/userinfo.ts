@@ -1,5 +1,5 @@
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { requireSubjectAccessOperation } from "@backend/identity/subject-access";
+import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
+import { requireSubjectAccessOperation } from "@backend/identity/subject-access/core";
 import {
   matchesRegisteredOidcOrigin,
   OIDC_SUPPORTED_SCOPES,

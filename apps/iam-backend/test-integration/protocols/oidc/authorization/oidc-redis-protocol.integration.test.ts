@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot";
+import { accessTokens } from "@backend/platform/db/schema/public";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
 import type { OidcAuthorizationResult, OidcTokenOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
 import {
@@ -10,13 +11,12 @@ import {
   OidcProtocolError,
   OidcStateUnavailableError,
 } from "@backend/protocols/oidc/sso";
-import { digest, statePrefix } from "@backend/protocols/oidc/state";
 import { signingKeys } from "@backend/protocols/oidc/testing";
 import { codeVerifier, issuer, oidcClients, redirectUri } from "@backend/protocols/oidc/testing/authorization";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
-import { waitForCondition } from "@iam/test-support/external-test-resources";
+import { eq } from "drizzle-orm";
 import { createOidcProtocolFixture } from "./oidc-protocol.fixture";
 
 const clientId = "rp";
@@ -41,6 +41,7 @@ function tokenOwner(
   > = {},
 ) {
   return createOidcTokens({
+    db: f.db,
     kernel: f.kernel,
     redis: f.state.adapter,
     namespace: f.state.namespace,
@@ -205,7 +206,7 @@ test.each([OidcTokenEndpointAuthMethod.ClientSecretBasic, OidcTokenEndpointAuthM
 
     const delivered = await tokens.exchange({ code }, async (value) => {
       expect(await tokens.failures()).toBe("1");
-      expect(await f.state.readToken(value.access_token)).not.toBeNull();
+      expect(await f.state.readToken(value.access_token)).toBeNull();
       return value;
     });
     expect(delivered.token_type).toBe("Bearer");
@@ -286,7 +287,7 @@ test.each([false, true])(
     const failure = await captureRejection(
       tokens.exchange({ code }, async (value) => {
         prepared = value;
-        expect(await f.state.readToken(value.access_token)).not.toBeNull();
+        expect(await f.state.readToken(value.access_token)).toBeNull();
         expect(await tokens.failures()).toBe("1");
         return value;
       }),
@@ -432,16 +433,17 @@ test("Token expiry is clipped to its ClientSession and enforced by Redis", async
   const code = issuedCode(await f.authorize(clientId));
   const tokens = tokenFixture();
   const received = await tokens.exchange(code);
-  const { token, observation } = await tokens.resolve(received.access_token);
+  const { observation } = await tokens.resolve(received.access_token);
+  const token = await f.state.readToken(received.access_token);
+  if (!token) throw new Error("missing access token");
   expect(token.expiresAt).toBe(observation.clientSession.expiresAt);
   expect(received.expires_in).toBe(Math.floor((token.expiresAt - token.issuedAt) / 1000));
   expect(received.expires_in).toBeGreaterThan(0);
 
-  const key = `${statePrefix(f.state.namespace)}token:${digest(received.access_token)}`;
-  const redis = f.state.redis;
-  expect(await redis.pexpiretime(key)).toBe(token.expiresAt);
-  expect(await redis.pexpire(key, 5)).toBe(1);
-  await waitForCondition(async () => (await redis.pttl(key)) === -2, { description: "OIDC Token expiry" });
+  await f.db
+    .update(accessTokens)
+    .set({ issuedAt: new Date(Date.now() - 5000), expiresAt: new Date(Date.now() - 1000) })
+    .where(eq(accessTokens.tokenId, token.id));
   const rejection = await captureRejection(tokens.resolve(received.access_token));
   expect(rejection).toBeInstanceOf(OidcProtocolError);
   expect(rejection).toMatchObject({ errorCode: "invalid_grant" });
@@ -449,6 +451,7 @@ test("Token expiry is clipped to its ClientSession and enforced by Redis", async
 
 test("logout during Client Maintenance consumes confirmation and terminates the current root", async () => {
   const logout = createOidcLogout({
+    db: f.db,
     kernel: f.kernel,
     clients: oidcClients(ClientStatus.Maintenance),
     redis: f.state.redis,

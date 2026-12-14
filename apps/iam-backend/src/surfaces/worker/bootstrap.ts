@@ -4,6 +4,7 @@ import {
   ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
   USER_DOCUMENT_WORKER_MODULE_KEY,
 } from "@backend/documents/jobs/options";
+import { cleanupExpiredSessionStorage } from "@backend/identity/session-kernel/postgres";
 import { createDatabasePool, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
 import { EnvConfigurationError } from "@backend/platform/runtime/env-schema";
@@ -20,6 +21,7 @@ import {
 } from "@backend/surfaces/worker/modules/registry";
 import { startDocumentRepairSchedule } from "./maintenance/document-repair-schedule";
 import { startEmploymentSchedule } from "./maintenance/employment-schedule";
+import { startSessionExpirySchedule } from "./maintenance/session-expiry-schedule";
 import type { WorkerLogger, WorkerRuntime } from "./runtime.types";
 
 interface CreateWorkerCompositionOptions {
@@ -128,6 +130,11 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       });
       scheduleCleanups.push(() => schedule.close());
     }
+    const sessionExpiry = startSessionExpirySchedule({
+      logger: runtime.logger,
+      cleanup: (signal) => cleanupExpiredSessionStorage(db, { signal }),
+    });
+    scheduleCleanups.push(sessionExpiry.close);
     if (env.employmentSweepEnabled && enabledModuleKeys.includes(userDocumentModule.key)) {
       const userDocuments = createUserDocumentWriteResources({
         redis: runtime.config.redis,

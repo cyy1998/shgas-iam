@@ -1,4 +1,4 @@
-import type { RevocationResult } from "@backend/identity/session-kernel";
+import type { RevocationResult } from "@backend/identity/session-kernel/core";
 import type { OidcAuthorizationResponse } from "./wire";
 
 export type OidcProtocolErrorReason = "client_auth_rate_limited";

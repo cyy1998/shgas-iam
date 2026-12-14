@@ -240,10 +240,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     const snapshots = createClientSnapshotRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
     const sessionStack = createSubjectAccessSessionStack({
       db: primary.db,
-      redis,
-      logger,
-      ttlSeconds: env.subjectAccessCacheTtlSeconds,
-      sessionKernel: { ...env.sessionKernel, readSessionTtls: () => systemConfig.readSection("session") },
+      readSessionTtls: () => systemConfig.readSection("session"),
     });
     const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client, env.http.retryAfterSeconds);
     const delegation = createDelegationService({
@@ -262,7 +259,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       uuid: randomUUID,
       recordAuditLog: auditLogWriter.recordAuditLog,
       recordUserDocumentChanges: userDocuments.recordChanges,
-      invalidateSubjectAccess: sessionStack.store.invalidate,
+
       readDefaultPositionCode: async () => (await readPurveyorConfig()).defaultPositionCode,
       sendWelcomeSms: createPurveyorWelcomeSms(env, readPurveyorConfig, options.smsFetch),
     });

@@ -1,17 +1,13 @@
 import {
-  matchesRefreshFamilySession,
   type OnlineRefreshIssuanceLifetime,
   type OnlineRefreshSessionPort,
-  renewOnlineRefreshSession,
   resolveOnlineRefreshLifetimes,
-} from "@backend/identity/refresh-token-family";
-import type { ClientSessionObservation, RevocationObservation } from "@backend/identity/session-kernel";
+} from "@backend/identity/refresh-token-family/online-session";
+import type { ClientSessionObservation } from "@backend/identity/session-kernel/core";
 import { type ClientSsoConfig, type ClientSsoProtocol, isClientSsoRefreshTokenEnabled } from "@iam/contracts-core";
-import type { OidcExchangeEffect, OidcFamilyRevocationStatus } from "./errors";
-import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
+import type { OidcExchangeEffect } from "./errors";
+import { OidcExchangeFailure, OidcProtocolError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
-import type { OidcTokenRecord } from "./token-record";
-import { tokenRecordSchema } from "./token-record";
 import type { OidcTokenResponse } from "./wire";
 
 export interface OidcRefreshRequest {
@@ -24,7 +20,6 @@ export interface OidcRefreshRequest {
 }
 
 export interface OidcPreparedTokens {
-  record: OidcTokenRecord;
   response: OidcTokenResponse;
 }
 
@@ -65,11 +60,6 @@ export async function executeOidcRefreshToken<T>(deps: {
     nonce: undefined,
     authentication: { authTime: number; amr: readonly string[] },
   ) => Promise<OidcPreparedTokens>;
-  compensate: (
-    prepared: OidcPreparedTokens,
-    observation: RevocationObservation | ClientSessionObservation,
-    removeFamily?: () => Promise<OidcFamilyRevocationStatus>,
-  ) => Promise<OidcExchangeEffect>;
   deliver: (response: OidcTokenResponse) => Promise<T> | T;
 }): Promise<T> {
   const {
@@ -82,7 +72,7 @@ export async function executeOidcRefreshToken<T>(deps: {
     bounded,
     permitted,
     prepareTokens,
-    compensate,
+
     deliver,
   } = deps;
   if (!isClientSsoRefreshTokenEnabled(config)) {
@@ -110,24 +100,24 @@ export async function executeOidcRefreshToken<T>(deps: {
   }
 
   const scope = refreshScope(family.metadata.scope, config.allowedScopes, input.scope);
-  const initialObserved = await permitted(family);
-  if (!matchesRefreshFamilySession(family, initialObserved)) throw invalidGrant();
-  const renewed = await renewOnlineRefreshSession(sessions, initialObserved, inspected.kind);
-  if (renewed.kind === "corrupt") throw new OidcStateUnavailableError("corrupt");
-  if (renewed.kind !== "ready") throw invalidGrant();
-  const observed = renewed.observation;
-
-  const lifetimes = await resolveOnlineRefreshLifetimes(sessions, observed, {
-    accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? defaults.accessTtlSeconds,
-    refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? defaults.refreshTtlSeconds,
-  });
+  const observed = await permitted({ ...family, clientId });
+  const clientTtlSeconds = await sessions.getClientTtlSeconds();
+  const lifetimes = await resolveOnlineRefreshLifetimes(
+    sessions,
+    observed,
+    {
+      accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? defaults.accessTtlSeconds,
+      refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? defaults.refreshTtlSeconds,
+    },
+    clientTtlSeconds,
+  );
   if (!lifetimes) throw invalidGrant();
 
   const prepared = await prepareTokens(observed, scope, lifetimes.access, undefined, {
     authTime: family.metadata.authTime,
     amr: family.metadata.amr,
   });
-  const { record } = prepared;
+
   const newRefreshToken = refreshTokens.generateBearer();
   const response = { ...prepared.response, refresh_token: newRefreshToken };
   const canonicalScope = [...new Set(scope.split(" ").filter(Boolean))].sort().join(" ");
@@ -135,23 +125,14 @@ export async function executeOidcRefreshToken<T>(deps: {
   try {
     result = await refreshTokens.rotateOrClaimGrace({
       familyId: family.familyId,
-      clientId,
-      userSessionInstance: record.userSessionInstance,
-      clientSessionInstance: record.clientSessionInstance,
+      clientCode: clientId,
+      clientTtlSeconds,
+      refreshTtlSeconds: lifetimes.refresh.remainingSeconds,
+      graceWindowMs: defaults.graceWindowMs,
       oldRefreshToken: refreshToken,
       newRefreshToken,
-      newAccessTokenDigest: record.digest,
-      newAccessTokenValue: JSON.stringify(tokenRecordSchema.parse(record)),
-      newAccessExpiresAt: lifetimes.access.expiresAt,
-      newRefreshExpiresAt: lifetimes.refresh.expiresAt,
-      maxGraceExpiresAt: Math.floor(lifetimes.access.expiresAt / 1000) * 1000,
+      access: { protocol: "oidc", issuer, scope, bearer: response.access_token, ttlSeconds: response.expires_in },
       graceFingerprint: `${issuer}|${canonicalScope}`,
-      nextMetadata: {
-        issuer,
-        scope: family.metadata.scope,
-        authTime: String(family.metadata.authTime),
-        amr: JSON.stringify(family.metadata.amr),
-      },
       gracePayload: response,
     });
   } catch (failure) {
@@ -167,10 +148,17 @@ export async function executeOidcRefreshToken<T>(deps: {
   try {
     return await deliver(result.kind === "grace_hit" ? result.payload : response);
   } catch (failure) {
-    const effect =
+    const effect: OidcExchangeEffect =
       defaults.graceWindowMs > 0
         ? { kind: "refresh_delivery_retriable" as const }
-        : await compensate(prepared, observed, async () => (await refreshTokens.revokeFamily(family.familyId)).kind);
+        : {
+            kind: "refresh_family_compensated",
+            status: "removed",
+            familyStatus: await bounded(
+              async () => (await refreshTokens.revokeFamily(family.familyId)).kind,
+              "unknown",
+            ),
+          };
     throw new OidcExchangeFailure(failure, "consumed", effect);
   }
 }

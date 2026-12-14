@@ -62,8 +62,6 @@ export interface ListLoginRestrictionsAtomicResult {
 
 /**
  * Storage boundary for state transitions that must be indivisible to callers.
- * Implementations own their consistency mechanism; callers do not observe Redis
- * commands, scripts, or key ordering.
  */
 export interface LoginRestrictionAtomicStorePort {
   recordFailure: (input: {
@@ -105,7 +103,7 @@ function requireFiniteNumber(value: unknown, operation: string) {
   return parsed;
 }
 
-function toRestriction(state: LoginRestrictionAtomicState | null): TemporaryLoginRestriction | null {
+export function toRestriction(state: LoginRestrictionAtomicState | null): TemporaryLoginRestriction | null {
   if (state === null) return null;
 
   const userId = requireFiniteNumber(state.userId, "state");

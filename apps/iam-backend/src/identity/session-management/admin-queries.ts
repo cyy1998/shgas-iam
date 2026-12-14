@@ -1,11 +1,8 @@
 import { type User, UserNotFoundError } from "@backend/directory/domain/user";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
-import type { SessionKernel } from "@backend/identity/session-kernel";
-import {
-  type createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access/operation";
+import { listSessions } from "@backend/identity/session-kernel/postgres";
+import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access/operation";
+import type { DbClient } from "@backend/platform/db";
 import { createPageResult } from "@backend/platform/runtime/pagination";
 import { UserStatus } from "@iam/contracts-core";
 import {
@@ -93,9 +90,7 @@ export function createAdminAccountQueries(deps: AdminAccountQueryDeps) {
 
 export type AdminAccountQueries = ReturnType<typeof createAdminAccountQueries>;
 
-type SessionInventoryInput = Parameters<
-  ReturnType<SessionKernel<SubjectAccessOperation>["forOperation"]>["listSessions"]
->[0];
+type SessionInventoryInput = Parameters<typeof listSessions>[1];
 type AdminSessionUserSummary = Pick<User, "id" | "username" | "name" | "subjectIdentifier" | "status" | "isDelete">;
 type AdminLoginRestrictionState = Awaited<ReturnType<LoginRestriction["listRestrictions"]>>["items"][number];
 
@@ -109,45 +104,40 @@ export interface AdminSessionInventoryItem {
   origin?: { ip?: string; userAgent?: string };
 }
 
-export function createAdminSessionInventory(
-  kernel: SessionKernel<SubjectAccessOperation>,
-  operations: Pick<ReturnType<typeof createSubjectAccessOperations>, "run">,
-) {
+export function createAdminSessionInventory(db: DbClient) {
   return async function listPrincipalSessions(
     input: Omit<SessionInventoryInput, "kind"> & { kind?: SessionInventoryInput["kind"] },
   ): Promise<{ total: number; items: AdminSessionInventoryItem[] }> {
-    return await operations.run(async (operation) => {
-      const page = await kernel.forOperation(operation).listSessions({
-        kind: input.kind ?? "userSession",
-        subjectIdentifier: input.subjectIdentifier,
-        userSessionId: input.userSessionId,
-        offset: input.offset,
-        limit: input.limit,
-      });
-      return {
-        total: page.total,
-        items: page.records.map((record) => ({
-          principalSessionId: record.userSessionId,
-          principal: { subjectId: record.subjectIdentifier },
-          authTime: record.kind === "userSession" ? record.authTime : record.authorizedAt,
-          amr: record.kind === "userSession" ? record.amr : [],
-          expiresAt: record.expiresAt,
-          ...(record.kind === "userSession" && record.origin ? { origin: record.origin } : {}),
-          record: {
-            kind: record.kind,
-            identity: {
-              kind: record.kind,
-              id: record.kind === "userSession" ? record.userSessionId : record.clientSessionId,
-              instance: record.instance,
-              userSessionId: record.userSessionId,
-              subjectIdentifier: record.subjectIdentifier,
-              ...(record.kind === "clientSession" ? { clientId: record.clientId } : {}),
-            },
-            ...(record.kind === "clientSession" ? { clientId: record.clientId, protocol: record.protocol } : {}),
-          },
-        })),
-      };
+    const page = await listSessions(db, {
+      kind: input.kind ?? "userSession",
+      subjectIdentifier: input.subjectIdentifier,
+      userSessionId: input.userSessionId,
+      offset: input.offset,
+      limit: input.limit,
     });
+    return {
+      total: page.total,
+      items: page.records.map((record) => ({
+        principalSessionId: record.userSessionId,
+        principal: { subjectId: record.subjectIdentifier },
+        authTime: record.kind === "userSession" ? record.authTime.getTime() : record.authorizedAt.getTime(),
+        amr: record.kind === "userSession" ? record.amr : [],
+        expiresAt: record.expiresAt.getTime(),
+        ...(record.kind === "userSession" && record.origin ? { origin: record.origin } : {}),
+        record: {
+          kind: record.kind,
+          identity: {
+            kind: record.kind,
+            id: record.kind === "userSession" ? record.userSessionId : record.clientSessionId,
+            instance: record.kind === "userSession" ? record.userSessionId : record.clientSessionId,
+            userSessionId: record.userSessionId,
+            subjectIdentifier: record.subjectIdentifier,
+            ...(record.kind === "clientSession" ? { clientId: record.clientCode } : {}),
+          },
+          ...(record.kind === "clientSession" ? { clientId: record.clientCode, protocol: record.protocol } : {}),
+        },
+      })),
+    };
   };
 }
 

@@ -36,7 +36,14 @@ const noChildren: Record<string, SQL> = {
   user_session: sql`AND NOT EXISTS (SELECT 1 FROM ${clientSessions} WHERE user_session_id = ${userSessions.id})`,
 };
 
-export async function cleanupExpiredSessionStorage(db: SessionDb, { batchSize = 5000, maxBatchesPerTable = 20 } = {}) {
+export async function cleanupExpiredSessionStorage(
+  db: SessionDb,
+  {
+    batchSize = 5000,
+    maxBatchesPerTable = 20,
+    signal,
+  }: { batchSize?: number; maxBatchesPerTable?: number; signal?: AbortSignal } = {},
+) {
   if (![batchSize, maxBatchesPerTable].every((n) => Number.isSafeInteger(n) && n > 0))
     throw new RangeError("Invalid cleanup limit");
   const deleted: Record<string, number> = {};
@@ -46,6 +53,7 @@ export async function cleanupExpiredSessionStorage(db: SessionDb, { batchSize = 
     const expired = sql`FROM ${table} WHERE ${column} < now() ${noChildren[name]}`;
     deleted[name] = 0;
     for (let i = 0; i < maxBatchesPerTable; i++) {
+      if (signal?.aborted) return { deleted, hasMore: true };
       const rows = await db.execute<Record<string, never>>(sql`DELETE FROM ${table} WHERE ctid IN
         (SELECT ctid ${expired} LIMIT ${batchSize} FOR UPDATE SKIP LOCKED)`);
       deleted[name] += rows.count;
@@ -57,6 +65,15 @@ export async function cleanupExpiredSessionStorage(db: SessionDb, { batchSize = 
     }
   }
   return { deleted, hasMore };
+}
+
+export async function inventorySessionsAndTokens(db: SessionDb) {
+  const counts = Object.keys(sessionStorage).map(
+    (name) => sql`(SELECT count(*)::int FROM ${sql.identifier(name)}) AS ${sql.identifier(name)}`,
+  );
+  const [row] = await db.execute<Record<string, number>>(sql`SELECT ${sql.join(counts, sql`, `)}`);
+  if (!row) throw new Error("Missing inventory");
+  return row;
 }
 
 // Releasing a temporary login restriction is a separate, audited administrative action.

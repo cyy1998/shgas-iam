@@ -1,4 +1,5 @@
 import { UserNotFoundError } from "@backend/directory/domain/user";
+import type { UserSession } from "@backend/identity/session-kernel";
 import type { AdminAccountQueries } from "@backend/identity/session-management/admin";
 import type { createSubjectAccessOperations, SubjectAccessOperation } from "@backend/identity/subject-access";
 import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
@@ -19,11 +20,7 @@ export interface CreateAdminRootAuthenticationHandlersDeps {
   resolveRoot: (
     token: string,
     operation: SubjectAccessOperation,
-  ) => Promise<{
-    userSessionId: string;
-    subjectIdentifier: string;
-    subjectContext: unknown;
-  } | null>;
+  ) => Promise<Pick<UserSession, "userSessionId" | "subjectIdentifier"> | null>;
 }
 
 export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthenticationHandlersDeps) {
@@ -51,11 +48,7 @@ export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthe
             if (sessionCookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
             throw new AuthzUnauthorizedError("未登录");
           }
-          await operation.acquireForSession({
-            subjectIdentifier: principal.subjectIdentifier,
-            subjectContext: principal.subjectContext,
-            principalSessionId: principal.userSessionId,
-          });
+
           const user = await deps.userService
             .getUserDetailForPermittedAdmin(operation, principal.subjectIdentifier)
             .catch((error: unknown) => {

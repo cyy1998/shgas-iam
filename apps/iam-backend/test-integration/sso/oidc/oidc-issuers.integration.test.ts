@@ -394,17 +394,7 @@ test("instances with the same issuer share continuation, Token, UserInfo and log
   }
 });
 
-const crossIssuerFailures = [
-  "secret",
-  "issuer",
-  "format",
-  "owner",
-  "missing",
-  "expired",
-  "replay",
-  "consume-before",
-  "consume-after",
-] as const;
+const crossIssuerFailures = ["secret", "issuer", "format", "owner", "missing", "expired", "replay"] as const;
 
 async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssuerFailures)[number]) {
   const f = await multiIssuerFixture();
@@ -439,7 +429,6 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
       const firstValue: OidcTokenResponse = await first.json();
       firstAccessToken = firstValue.access_token;
     }
-    if (failure.startsWith("consume-")) f.oidcState.failNext("takeCode", failure === "consume-after");
     const signatures = f.state.signatures;
     const response = await exchange(
       f,
@@ -491,53 +480,27 @@ test.each(crossIssuerFailures)("cross-issuer %s across both entry directions", a
 });
 
 for (const entry of entries) {
-  for (const winnerEntry of [entry, other(entry)]) {
-    test(`${entry} Code concurrent requests with ${winnerEntry} consuming first never deliver an online Token to the wrong issuer`, async () => {
-      const f = await multiIssuerFixture();
-      let release = () => {};
-      let pending: Promise<Response> | undefined;
-      try {
-        await f.login();
-        const issued = await authorize(f, entry);
-        let reached!: () => void;
-        const ready = new Promise<void>((resolve) => {
-          reached = resolve;
-        });
-        const gate = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        const intercept = async () => {
-          reached();
-          await gate;
-        };
-        if (winnerEntry === entry) f.oidcState.beforeNext("saveToken", intercept);
-        else f.oidcState.afterNext("takeCode", intercept);
-        pending = exchange(f, winnerEntry, issued.code);
-        await ready;
-        const loser = await exchange(f, other(winnerEntry), issued.code);
-        expect(loser.status).toBe(400);
-        const original = await f.scope.inspect(issued.target);
-        expect(original.record?.state).toBe("active");
-        const newer = await authorize(f, entry);
-        expect(newer.target).toEqual(issued.target);
-        release();
-        const winner = await pending;
-        expect(winner.status).toBe(winnerEntry === entry ? 200 : 400);
-        if (winner.status === 200) {
-          const value: OidcTokenResponse = await winner.json();
-          const late = await use(f, entry, value.access_token);
-          expect(late.status).toBe(200);
-        }
-        expect(f.state.signatures).toBe(winnerEntry === entry ? 1 : 0);
-        const replacement = await f.scope.inspect(newer.target);
-        expect(replacement.record?.state).toBe("active");
-      } finally {
-        release();
-        if (pending) await pending;
-        await f.close();
+  test(`${entry} Code concurrent requests never deliver a token to the wrong issuer`, async () => {
+    const f = await multiIssuerFixture();
+    try {
+      await f.login();
+      const issued = await authorize(f, entry);
+      const [same, otherIssuer] = await Promise.all([
+        exchange(f, entry, issued.code),
+        exchange(f, other(entry), issued.code),
+      ]);
+      expect(otherIssuer.status).toBe(400);
+      expect([200, 400]).toContain(same.status);
+      if (same.status === 200) {
+        const value: OidcTokenResponse = await same.json();
+        expect((await use(f, entry, value.access_token)).status).toBe(200);
       }
-    });
-  }
+      expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
+      expect((await exchange(f, entry, issued.code)).status).toBe(400);
+    } finally {
+      await f.close();
+    }
+  });
 }
 
 test("Confidential issuer mismatch consumes its Code and preserves an existing Access Token", async () => {

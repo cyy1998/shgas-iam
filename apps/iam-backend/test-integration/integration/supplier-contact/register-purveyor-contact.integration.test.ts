@@ -349,7 +349,6 @@ function createUseCase({ delayLockedMobileMiss = false } = {}) {
       uow: createSourceUnitOfWork(harness.db, {
         warn: mock(() => undefined),
       }),
-      invalidateSubjectAccess: async () => {},
     },
     (db) => {
       const facts = bindPurveyorFacts(db);

@@ -20,7 +20,7 @@ describe("user-document commands", () => {
     expect(() => parseUserDocumentRepairArgs(argv)).toThrow();
   });
 
-  test("aborting User Document repair disconnects its offline Redis client", async () => {
+  test("aborting User Document repair disconnects its Redis cache client", async () => {
     const controller = new AbortController();
     const composition = createUserDocumentCommandComposition({
       env: parseUserDocumentCommandEnv({

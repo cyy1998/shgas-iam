@@ -181,7 +181,7 @@ test("OIDC prompt=none delivers denial to the RP without a page and keeps Subjec
     expect(untrustedCallback.headers.get("location")).toBeNull();
     await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
     await publishUserDocument(f.db, 1, "2");
-    f.state.permission = "disabled";
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
     const disabled = await f.authorize(silent);
     expect(redirect(disabled).searchParams.get("error")).toBe("login_required");
     const grants = await f.oidcState.snapshot();

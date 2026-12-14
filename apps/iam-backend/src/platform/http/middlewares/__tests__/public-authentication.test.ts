@@ -20,7 +20,7 @@ function fixture(accessError?: Error) {
     store: {
       async read() {
         if (accessError) throw accessError;
-        return { kind: "present", enabled: true, accessVersion: 1 };
+        return { kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 };
       },
     },
   });

@@ -2,18 +2,13 @@ import { describe, expect, mock, test } from "bun:test";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { createAdminUserCommands } from "@backend/directory/user/admin";
 import { bindAdminUserParticipants } from "@backend/directory/user/internal/admin-user-participants";
-import type { createAdminLifecycleRevocation } from "@backend/identity/session-management/admin";
 import type { DbClient } from "@backend/platform/db";
-import { auditLogs, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createAdminApiRepositories, createAdminSourceCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { asc, eq } from "drizzle-orm";
 import { createTestAdminPolicy, hrFixtureUsernamePrefix, seedHrActor } from "../support/admin-harness";
-
-type AdminSessionRevocationPort = ReturnType<typeof createAdminLifecycleRevocation>;
 
 const getHarness = useDrizzlePostgresTestHarness();
 
@@ -21,21 +16,7 @@ describe("User administration PostgreSQL authorization", () => {
   test("commits an HR-managed profile and password before revoking Sessions", async () => {
     const seed = await seedUserAdministrationGraph(getHarness().db);
     const authorization = await scopedAuthorization(seed.inScopeOrganizationId);
-    const revocationObservations: Array<{
-      password: string | null;
-      auditActions: string[];
-    }> = [];
-    const sessionRevocation = mock(async () => {
-      const [persistedUser, persistedAudits] = await Promise.all([
-        getHarness().db.select({ password: users.password }).from(users).where(eq(users.username, "managed")),
-        getHarness().db.select({ action: auditLogs.action }).from(auditLogs).orderBy(asc(auditLogs.id)),
-      ]);
-      revocationObservations.push({
-        password: persistedUser[0]?.password ?? null,
-        auditActions: persistedAudits.map((row) => row.action),
-      });
-      return revokeSummary();
-    });
+    const sessionRevocation = mock(async () => revokeSummary());
     const fixture = createService(sessionRevocation);
 
     const profileUpdated = await fixture.service.updateUser(
@@ -68,33 +49,13 @@ describe("User administration PostgreSQL authorization", () => {
       password: "hashed:Rand1234",
     });
     expect(persistedAudits.map((row) => row.action)).toEqual(["admin.user.update", "admin.user.reset_password"]);
-    expect(revocationObservations).toEqual([
-      {
-        password: "hashed:Rand1234",
-        auditActions: ["admin.user.update", "admin.user.reset_password"],
-      },
-    ]);
-    expect(sessionRevocation).toHaveBeenCalledTimes(1);
+    expect(sessionRevocation).not.toHaveBeenCalled();
   });
 
   test("commits a self-target HR User status change when every Open Employment is in scope", async () => {
     const seed = await seedUserAdministrationGraph(getHarness().db);
     const authorization = await scopedAuthorization(seed.inScopeOrganizationId);
-    const revocationObservations: Array<{
-      status: UserStatus | null;
-      auditActions: string[];
-    }> = [];
-    const sessionRevocation = mock(async () => {
-      const [persistedUser, persistedAudits] = await Promise.all([
-        getHarness().db.select({ status: users.status }).from(users).where(eq(users.username, "status-history")),
-        getHarness().db.select({ action: auditLogs.action }).from(auditLogs).orderBy(asc(auditLogs.id)),
-      ]);
-      revocationObservations.push({
-        status: persistedUser[0]?.status ?? null,
-        auditActions: persistedAudits.map((row) => row.action),
-      });
-      return revokeSummary();
-    });
+    const sessionRevocation = mock(async () => revokeSummary());
     const fixture = createService(sessionRevocation);
 
     const updated = await fixture.service.updateUserStatus(
@@ -118,12 +79,7 @@ describe("User administration PostgreSQL authorization", () => {
     expect(updated).toEqual({ changed: true, result: null });
     expect(persistedUser).toEqual({ status: UserStatus.Disable });
     expect(persistedAudits.map((row) => row.action)).toEqual(["admin.user.status_update"]);
-    expect(revocationObservations).toEqual([
-      {
-        status: UserStatus.Disable,
-        auditActions: ["admin.user.status_update"],
-      },
-    ]);
+    expect(sessionRevocation).not.toHaveBeenCalled();
   });
 
   test("restoring Pause does not let HR enable a User with an outside Open Employment", async () => {
@@ -168,7 +124,6 @@ describe("User administration PostgreSQL authorization", () => {
 
     expect(persistedUsers).toEqual(usernames.map((username) => ({ username, status: UserStatus.Enable })));
     expect(persistedAudits).toEqual([]);
-    expect(fixture.invalidateSubjectAccess).not.toHaveBeenCalled();
     expect(sessionRevocation).not.toHaveBeenCalled();
   });
 
@@ -223,7 +178,7 @@ describe("User administration PostgreSQL authorization", () => {
   });
 });
 
-function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUserSessions"]) {
+function createService(revokeUserSessions: () => Promise<ReturnType<typeof revokeSummary>>) {
   const repositories = createAdminApiRepositories(getHarness().db);
   const source = createAdminSourceCommandDependencies({
     db: getHarness().db,
@@ -235,7 +190,6 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
     password: mock(async () => "Rand1234"),
     uuid: mock(() => "10000000-0000-4000-8000-000000000001"),
   };
-  const invalidateSubjectAccess = mock(async () => {});
   const service = createAdminUserCommands(
     {
       ...source,
@@ -244,18 +198,17 @@ function createService(revokeUserSessions: AdminSessionRevocationPort["revokeUse
         hashPassword: mock(async (password: string) => `hashed:${password}`),
       },
       random,
-      invalidateSubjectAccess,
-      sessionRevocation: { revokeUserSessions },
+      revokeOtherSessions: revokeUserSessions,
     },
     (tx, recordUserDocumentChanges) => ({
       ...bindAdminUserParticipants(tx, recordUserDocumentChanges),
     }),
   );
-  return { random, service, invalidateSubjectAccess };
+  return { random, service };
 }
 
 function revokeSummary() {
-  return { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] };
+  return { userSessionsTerminated: 0, clientSessionsTerminated: 0, excluded: 1, failed: 0, unknown: 0 };
 }
 
 async function scopedAuthorization(inScopeOrganizationId: number): Promise<AdminUserAuthorization> {

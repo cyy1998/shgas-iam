@@ -13,6 +13,7 @@ const enabled = and(eq(u.isDelete, false), eq(u.status, UserStatus.Enable));
 const liveRoot = and(isNull(us.revokedAt), gt(us.expiresAt, sql`now()`));
 const liveClient = and(isNull(cs.revokedAt), gt(cs.expiresAt, sql`now()`));
 const validRoot = and(liveRoot, enabled, eq(u.accessVersion, us.accessVersion));
+export const liveBinding = and(liveRoot, liveClient, eq(cs.userId, us.userId));
 export const validClient = and(validRoot, liveClient, eq(cs.userId, us.userId));
 
 const rootFields = {
@@ -59,6 +60,7 @@ export function createUserSession(
   db: SessionDb,
   input: {
     userId: number;
+    accessVersion?: number;
     amr: readonly string[];
     origin?: SessionOrigin;
     ttlSeconds: number;
@@ -70,7 +72,7 @@ export function createUserSession(
       .from(u)
       .where(and(eq(u.id, input.userId), enabled))
       .for("share");
-    if (!user) return null;
+    if (!user || (input.accessVersion !== undefined && input.accessVersion !== user.accessVersion)) return null;
     const bearer = `us_${randomBytes(32).toString("base64url")}`;
     const origin = normalizeSessionOrigin(input.origin);
     const [row] = await tx
@@ -114,6 +116,19 @@ async function resolveUserSession(db: SessionDb, where: SQL) {
 
 export function resolveUserSessionByBearer(db: SessionDb, bearer: string) {
   return resolveUserSession(db, eq(us.tokenDigest, digest(bearer)));
+}
+
+export async function findRootForLogout(db: SessionDb, bearer: string) {
+  const [row] = await db
+    .select({ id: us.id, subjectIdentifier: u.subjectIdentifier })
+    .from(us)
+    .innerJoin(u, eq(us.userId, u.id))
+    .where(and(liveRoot, eq(us.tokenDigest, digest(bearer))));
+  return row ? { ...row, clientCode: undefined } : null;
+}
+export async function hasClientBinding(db: SessionDb, input: ClientBinding) {
+  const [row] = await db.select({ id: cs.id }).from(cs).where(clientMatch(input));
+  return Boolean(row);
 }
 
 export function resolveUserSessionById(db: SessionDb, userSessionId: string) {

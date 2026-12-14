@@ -1,10 +1,10 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
+import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel/core";
 import {
   requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
   type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+} from "@backend/identity/subject-access/core";
 import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";

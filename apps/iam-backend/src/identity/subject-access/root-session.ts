@@ -1,5 +1,9 @@
 import { acquireIamRootClient, type ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { type SessionKernel, SessionStorageError, type UserSessionObservation } from "@backend/identity/session-kernel";
+import {
+  type SessionKernel,
+  SessionStorageError,
+  type UserSessionObservation,
+} from "@backend/identity/session-kernel/core";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "./errors";
 import { type SubjectAccessOperation, SubjectAccessOperationDeniedError } from "./operation";
@@ -15,14 +19,9 @@ export type OptionalRootSessionOutcome =
   | { readonly status: "unauthorized"; readonly error: AuthzUnauthorizedError }
   | { readonly status: "denied"; readonly error: SubjectAccessOperationDeniedError };
 
-function acquireRootPermission(operation: SubjectAccessOperation, { userSession }: UserSessionObservation) {
-  return operation.acquireForSession({
-    principalSessionId: userSession.userSessionId,
-    subjectIdentifier: userSession.subjectIdentifier,
-    subjectContext: userSession.subjectContext,
-  });
+function denied(status: "user_disabled" | "version_stale") {
+  return new SubjectAccessOperationDeniedError(status === "version_stale" ? "session_generation_stale" : status);
 }
-
 export async function resolveOptionalPermittedRootSession(
   sessions: Pick<ScopedSessions, "resolveUserSession">,
   operation: SubjectAccessOperation,
@@ -37,10 +36,11 @@ export async function resolveOptionalPermittedRootSession(
     if (error instanceof AuthzUnauthorizedError) return { status: "unauthorized", error };
     throw error;
   }
-  if (result.status === "corrupt") return { status: "corrupt" };
+  if (result.status === "user_disabled" || result.status === "version_stale")
+    return { status: "denied", error: denied(result.status) };
   if (result.status !== "resolved") return { status: "absent" };
   try {
-    await acquireRootPermission(operation, result.value);
+    await operation.acquireForSession(result.value);
   } catch (error) {
     if (error instanceof SubjectAccessOperationDeniedError) return { status: "denied", error };
     if (error instanceof SubjectAccessDisabledError) return { status: "disabled", error };
@@ -58,7 +58,7 @@ async function readRootSessionForService(sessions: Pick<ScopedSessions, "resolve
     if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
     throw error;
   }
-  if (result.status === "corrupt") throw new SubjectAccessUnavailableError();
+  if (result.status === "user_disabled" || result.status === "version_stale") throw denied(result.status);
   return result.status === "resolved" ? result.value : null;
 }
 
@@ -81,7 +81,7 @@ export function createIamRootSessionService({
       async function resolvePermittedRoot(token: string) {
         const observation = await readRoot(token);
         if (!observation) throw new AuthzUnauthorizedError("未登录");
-        await acquireRootPermission(operation, observation);
+        await operation.acquireForSession(observation);
         return { observation };
       }
 
@@ -120,12 +120,15 @@ export function createIamRootSessionService({
         },
         async logout(token?: string, onMissingRoot?: (token: string) => Promise<unknown>) {
           if (!token) return true;
-          const root = await readRoot(token);
+          const root = await sessions.findLogoutTarget(token, "root").catch((cause: unknown) => {
+            if (cause instanceof SessionStorageError) throw new SubjectAccessUnavailableError(cause);
+            throw cause;
+          });
           if (!root) {
             await onMissingRoot?.(token);
             return true;
           }
-          const result = await sessions.revokeObservedUserSession(root);
+          const result = await root.revoke();
           if (result.status === "failed" || result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },

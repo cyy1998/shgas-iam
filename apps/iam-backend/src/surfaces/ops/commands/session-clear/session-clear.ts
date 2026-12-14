@@ -1,9 +1,10 @@
-import { createSessionClearMaintenance } from "@backend/identity/session-management/offline";
+import { createSessionMaintenance } from "@backend/identity/session-management/maintenance";
+import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import type { CommandContext } from "@backend/surfaces/ops/command-context";
-import { runOfflineRedisCommand } from "@backend/surfaces/ops/offline-redis-command";
+import { parsePostgresMaintenanceEnv } from "@backend/surfaces/ops/env";
 import { parseSessionClearArgs } from "./arguments";
 
-async function main(args: string[], context: CommandContext) {
+export async function run(args: string[], context: CommandContext = process) {
   let input: ReturnType<typeof parseSessionClearArgs>;
   try {
     input = parseSessionClearArgs(args);
@@ -12,54 +13,34 @@ async function main(args: string[], context: CommandContext) {
     context.exitCode = 2;
     return;
   }
+  const { mode, deadlineMs } = input;
   const report = {
     version: 1,
-    mode: input.mode,
-    layout: input.layout,
+    mode,
     status: "failed",
     reason: "operation-failed",
-    preservation: "requires_independent_baseline_comparison",
-    owners: [] as Array<{
-      owner: string;
-      status: string;
-      matching?: number;
-      removed?: number;
-      unknown?: number;
-    }>,
+    tables: {} as Record<string, number>,
   };
   try {
-    await runOfflineRedisCommand({
+    const { databaseUrl } = parsePostgresMaintenanceEnv(context.env, context.stderr);
+    const resources = createSessionMaintenance(databaseUrl, deadlineMs);
+    report.tables = await runMaintenanceCommandWithLifecycle({
       signals: context,
-      deadlineMs: input.deadlineMs,
-      environment: context.env,
-      stderr: context.stderr,
-      run: async (redis, signal) => {
-        for (const owner of createSessionClearMaintenance(redis, input, signal)) {
-          signal.throwIfAborted();
-          try {
-            const result = await owner.run();
-            signal.throwIfAborted();
-            const status =
-              result.unknown === 0 && (input.mode !== "verify" || result.matching === 0) ? "completed" : "failed";
-            report.owners.push({ owner: owner.name, status, ...result });
-          } catch {
-            report.owners.push({ owner: owner.name, status: "failed" });
-          }
-        }
-        if (report.owners.length && report.owners.every((owner) => owner.status === "completed")) {
-          report.status = "completed";
-          report.reason = "scope-complete";
-        }
+      deadlineMs,
+      shutdown: resources.close,
+      run: async (signal) => {
+        signal.throwIfAborted();
+        return resources.run(mode);
       },
     });
+    if (mode === "verify" && Object.values(report.tables).some((count) => count > 0)) report.reason = "sessions-remain";
+    else {
+      report.status = "completed";
+      report.reason = "scope-complete";
+    }
   } catch {
     report.status = "failed";
-    report.reason = "operation-failed";
   }
   context.stdout.write(`${JSON.stringify(report)}\n`);
   context.exitCode = report.status === "completed" ? 0 : 1;
-}
-
-export async function run(args: string[], context: CommandContext = process) {
-  await main(args, context);
 }

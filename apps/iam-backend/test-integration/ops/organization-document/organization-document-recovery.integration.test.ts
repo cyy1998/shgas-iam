@@ -15,9 +15,9 @@ import { createOrganizationDocumentWorkerModule } from "@backend/documents/jobs/
 import { redisUrlString } from "@backend/platform/runtime/redis/config";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
-import { createHangingRedisServer } from "../support/hanging-redis-server";
+import { createHangingServer } from "../support/hanging-server";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
-import { overrideOpsRedisTestUrl } from "../support/redis-test-url";
+
 import { runOpsCommand } from "../support/run-ops-command";
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
@@ -262,9 +262,9 @@ test("ordinary BullMQ rebuild retries exhaust while the legal old document stays
 
 test("repair closes a connected Redis peer that never answers readiness and leaves pending work for another invocation", async () => {
   await module.processor.backfillAllOrganizations();
-  const server = await createHangingRedisServer();
+  const server = await createHangingServer();
   stopExecutors.push(server.close);
-  const result = await command("repair", [], 1, { IAM_OPS_REDIS_URL: overrideOpsRedisTestUrl({ port: server.port }) });
+  const result = await command("repair", [], 1, { IAM_OPS_REDIS_URL: `redis://127.0.0.1:${server.port}/15` });
   const states = await harness.sql`SELECT status FROM organization_document_outbox`;
   expect(result.output).toContain('"status":"failed"');
   expect(result.output).toContain("Organization document command shutting down");
@@ -272,10 +272,10 @@ test("repair closes a connected Redis peer that never answers readiness and leav
 });
 
 test("backfill aborts on its deadline, force-closes unready Redis, and reports no completed dispatch", async () => {
-  const server = await createHangingRedisServer();
+  const server = await createHangingServer();
   stopExecutors.push(server.close);
   const result = await command("backfill", ["--deadline-ms", "100"], 1, {
-    IAM_OPS_REDIS_URL: overrideOpsRedisTestUrl({ port: server.port }),
+    IAM_OPS_REDIS_URL: `redis://127.0.0.1:${server.port}/15`,
   });
   expect(result.output).toContain('"signal":"deadline"');
   expect(result.output).not.toContain("Organization document backfill registered;");
@@ -285,13 +285,13 @@ test("backfill aborts on its deadline, force-closes unready Redis, and reports n
 
 test("repair handles interruption through the real CLI signal listener and closes stalled Redis", async () => {
   await module.processor.backfillAllOrganizations();
-  const server = await createHangingRedisServer();
+  const server = await createHangingServer();
   stopExecutors.push(server.close);
   const result = await command(
     "repair",
     [],
     143,
-    { IAM_OPS_REDIS_URL: overrideOpsRedisTestUrl({ port: server.port }) },
+    { IAM_OPS_REDIS_URL: `redis://127.0.0.1:${server.port}/15` },
     server.waitForConnection,
   );
   await until(async () => (server.connectionCount === 0 ? true : undefined), 5000);

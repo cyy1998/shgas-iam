@@ -5,7 +5,7 @@ import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessOperations,
-  createSubjectAccessStore,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
@@ -206,10 +206,9 @@ async function setup(
             subjectClaims: [SubjectClaim.SubjectIdentifier],
           },
   });
-  const store = createSubjectAccessStore({ db: pg.db, redis });
+  const store = createSubjectAccessReader(pg.db);
   const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    ...env.sessionKernel,
+    db: pg.db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive: requireSubjectAccessOperation,
   });
@@ -219,6 +218,7 @@ async function setup(
   const clients = createClientSnapshotRuntime({ db: pg.db, redis }).client;
   const protocolOptions = {
     kernel,
+    db: pg.db,
     clients,
     redis,
     codeTtlSeconds: 60,

@@ -8,7 +8,7 @@ import {
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessOperations,
-  createSubjectAccessStore,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
@@ -177,10 +177,9 @@ export function useFullStackAdminHarness() {
     const { app, close } = await createAdminApiComposition({ env });
     redisHarness.registerStopExecutor(close);
 
-    const store = createSubjectAccessStore({ db: pg.db, redis });
+    const store = createSubjectAccessReader(pg.db);
     const kernel = createSessionKernel<SubjectAccessOperation>({
-      redis,
-      ...env.sessionKernel,
+      db: pg.db,
       readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
       assertOperationActive: requireSubjectAccessOperation,
     });
@@ -190,10 +189,9 @@ export function useFullStackAdminHarness() {
     async function signIn(user: Awaited<ReturnType<typeof seedUser>>) {
       const subjectIdentifier = user.subjectIdentifier;
       const { bearer } = await operations.run(async (operation) => {
-        const subjectContext = await operation.acquireForLogin(subjectIdentifier);
+        const account = await operation.acquireForLogin(subjectIdentifier);
         return await kernel.forOperation(operation).createUserSession({
-          subjectIdentifier,
-          subjectContext,
+          ...account,
           amr: ["pwd"],
         });
       });

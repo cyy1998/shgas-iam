@@ -8,24 +8,24 @@ import {
   createClientSnapshots,
 } from "@backend/identity/client-snapshot";
 import type { SessionKernel } from "@backend/identity/session-kernel";
-import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
-import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
+import { createSessionPostgresTestScope } from "@backend/identity/session-kernel/testing";
 import {
-  createSubjectAccessRuntime,
-  createSubjectAccessStore,
+  createSubjectAccessOperations,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
-  SubjectAccessDisabledError,
   type SubjectAccessOperation,
-  type SubjectAccessReadPort,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
+import type { Database } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
+import { users } from "@backend/platform/db/schema/public";
+import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
-import { createCustomSsoRedisTestScope } from "@backend/protocols/custom-sso/testing";
+import { createCustomSsoPostgresTestScope } from "@backend/protocols/custom-sso/testing";
 import type { OidcAuthorizationOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
 import { createOidcSigningKeys } from "@backend/protocols/oidc/sso";
-import { createOidcRedisTestScope, signingKeys } from "@backend/protocols/oidc/testing";
+import { createOidcPostgresTestScope, signingKeys } from "@backend/protocols/oidc/testing";
 import {
   type CustomSsoCompositionOptions,
   createCustomSsoComposition,
@@ -36,12 +36,20 @@ import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope, SubjectClai
 import type { SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { createTestResourceCleanupStack, waitForCondition } from "@iam/test-support/external-test-resources";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
 import type Redis from "ioredis";
 import postgres from "postgres";
-
-export const useSsoRedis = useExclusiveRedisTestHarness;
+export function useSsoRedis() {
+  const redis = useExclusiveRedisTestHarness();
+  const pg = useDrizzlePostgresTestHarness();
+  return () => ({ ...redis(), db: pg().db });
+}
+async function ensureSubject(db: Database, subjectIdentifier: string) {
+  if (!(await db.$count(users, eq(users.subjectIdentifier, subjectIdentifier))))
+    await seedUser(db, { subjectIdentifier });
+}
 type RedisHarness = ReturnType<ReturnType<typeof useSsoRedis>>;
 
 function protocolFixtureResources(redis: RedisHarness) {
@@ -87,10 +95,9 @@ export function createTestUserSession(
   subjectIdentifier: string,
 ) {
   return operations.run(async (operation) => {
-    const subjectContext = await operation.acquireForLogin(subjectIdentifier);
+    const account = await operation.acquireForLogin(subjectIdentifier);
     const { bearer } = await kernel.forOperation(operation).createUserSession({
-      subjectIdentifier,
-      subjectContext,
+      ...account,
       amr: ["pwd"],
     });
     return bearer;
@@ -115,34 +122,10 @@ export async function createWarmSubjectFixture(
     const subjectIdentifier = randomUUID();
     const now = new Date();
     const cache = createSubjectFactsRedisCache(redis);
-    const observations = { barrierHits: 0, barrierMisses: 0, factsHits: 0, factsSourceReads: 0, factsSql: 0 };
+    const observations = { factsHits: 0, factsSourceReads: 0, factsSql: 0 };
     const sql = postgres({ host: "127.0.0.1", port: 1, connect_timeout: 1 });
     resources.registerCleanup(() => sql.end());
-    const db = drizzle({ client: sql, relations });
-    const store = createSubjectAccessStore({
-      db,
-      redis: {
-        async get(key) {
-          const cached = await redis.get(key);
-          if (cached === null) observations.barrierMisses++;
-          else observations.barrierHits++;
-          return cached;
-        },
-        set: (key, value, mode, seconds) => redis.set(key, value, mode, seconds),
-        del: (key) => redis.del(key),
-      },
-    });
-    await redis.set(
-      `iam:subject-access:v1:${subjectIdentifier}`,
-      JSON.stringify({
-        kind: "present",
-        subjectIdentifier,
-        enabled: true,
-        accessVersion: 1,
-      }),
-      "EX",
-      15,
-    );
+    const db = apiRedis.db;
     const subjectFacts = createSubjectFactsReader({
       cache,
       db: drizzle({
@@ -171,7 +154,7 @@ export async function createWarmSubjectFixture(
       facts: { profile, employments: [] },
     });
     apiRedis.registerStopExecutor(resources.close);
-    return { subject: { subjectIdentifier, store, subjectFacts }, observations };
+    return { subject: { subjectIdentifier, db, subjectFacts }, observations };
   } catch (error) {
     return await resources.cleanupAfterFailure(error);
   }
@@ -183,7 +166,7 @@ export interface CustomSsoFixtureOptions {
   failureEffectTimeoutMs?: number;
   continuationTtlSeconds?: number;
   subjectIdentifier?: string;
-  store?: SubjectAccessReadPort;
+  db?: Database;
   subjectFacts?: { read: (subject: string) => Promise<SubjectFactsSnapshot | null> };
   businessClientCode?: string;
   clients?: CustomSsoCompositionOptions["authorization"]["clients"];
@@ -201,7 +184,7 @@ export async function customSsoFixture(
     failureEffectTimeoutMs,
     continuationTtlSeconds = 60,
     subjectIdentifier = randomUUID(),
-    store,
+    db = apiRedis.db,
     subjectFacts,
     businessClientCode = "app",
     clients,
@@ -215,10 +198,10 @@ export async function customSsoFixture(
   const { resources, close, trackRedis, assertOpen } = protocolFixtureResources(apiRedis);
   try {
     const [scope, codes] = await Promise.all([
-      createSessionRedisTestScope(url, { user: 120, client: 60 }, trackRedis),
-      createCustomSsoRedisTestScope(url, trackRedis),
+      createSessionPostgresTestScope(db, { user: 120, client: 60 }),
+      createCustomSsoPostgresTestScope(db, url, trackRedis),
     ]);
-    scope.close = close;
+
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const state = {
       generation: 1,
@@ -255,17 +238,16 @@ export async function customSsoFixture(
       },
     };
     const loggerOptions = { logger, loginEndpoint: "/portal/login", retryAfterSeconds: 3 };
-    const { operations } = createSubjectAccessRuntime(
-      kernel,
-      store ?? {
-        async read() {
+    await ensureSubject(db, subjectIdentifier);
+    const reader = createSubjectAccessReader(db);
+    const operations = createSubjectAccessOperations({
+      store: {
+        read(subject) {
           state.permissionReads++;
-          if (state.permission === "disabled") throw new SubjectAccessDisabledError();
-          if (state.permission === "unknown") throw new SubjectAccessUnavailableError();
-          return { kind: "present", enabled: true, accessVersion: state.generation };
+          return reader.read(subject);
         },
       },
-    );
+    });
     const composition = createCustomSsoComposition({
       ...loggerOptions,
       trustProxy,
@@ -279,6 +261,7 @@ export async function customSsoFixture(
       listEnabledSsoRedirectTargets,
       authorization: {
         kernel,
+        db: codes.db,
         clients: clients ?? {
           async acquire(code) {
             state.clientReads++;
@@ -376,7 +359,7 @@ export interface OidcFixtureOptions {
   listen?: boolean;
   tokenTtlSeconds?: number;
   subjectIdentifier?: string;
-  store?: SubjectAccessReadPort;
+  db?: Database;
   subjectFacts?: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   secureCookies?: boolean;
   clientAuthWindowSeconds?: number;
@@ -395,7 +378,7 @@ export async function oidcFixture(
     listen = false,
     tokenTtlSeconds = 45,
     subjectIdentifier = randomUUID(),
-    store,
+    db = apiRedis.db,
     subjectFacts,
     secureCookies = true,
     clientAuthWindowSeconds,
@@ -409,9 +392,9 @@ export async function oidcFixture(
   const { resources, close, trackRedis, assertOpen } = protocolFixtureResources(apiRedis);
   try {
     const [scope, oidcState, customState] = await Promise.all([
-      createSessionRedisTestScope(url, { user: 120, client: 60 }, trackRedis),
-      createOidcRedisTestScope(url, trackRedis),
-      joint ? createCustomSsoRedisTestScope(url, trackRedis) : undefined,
+      createSessionPostgresTestScope(db, { user: 120, client: 60 }),
+      createOidcPostgresTestScope(db, url, trackRedis),
+      joint ? createCustomSsoPostgresTestScope(db, url, trackRedis) : undefined,
     ]);
     const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const credentialId = randomUUID();
@@ -492,17 +475,16 @@ export async function oidcFixture(
         protocolReports.push(report);
       },
     };
-    const { operations } = createSubjectAccessRuntime(
-      kernel,
-      store ?? {
-        async read() {
+    await ensureSubject(db, subjectIdentifier);
+    const reader = createSubjectAccessReader(db);
+    const operations = createSubjectAccessOperations({
+      store: {
+        read(subject) {
           state.reads++;
-          if (state.permission === "disabled") throw new SubjectAccessDisabledError();
-          if (state.permission === "unknown") throw new SubjectAccessUnavailableError();
-          return { kind: "present", enabled: true, accessVersion: state.generation };
+          return reader.read(subject);
         },
       },
-    );
+    });
     const clients = {
       async acquire(code: string) {
         state.acquisitions++;
@@ -528,6 +510,7 @@ export async function oidcFixture(
         trustProxy,
         authorization: {
           kernel,
+          db: customState.db,
           clients,
           admission: {
             evaluate() {
@@ -556,6 +539,7 @@ export async function oidcFixture(
       trustProxy,
       authorization: {
         kernel,
+        db: oidcState.db,
         clients,
         admission: authorization.admission ?? {
           evaluate() {
@@ -812,13 +796,20 @@ export async function businessFixture(
       });
     async function target(code: string, client = f.businessClientCode) {
       return await f.operations.run(async (operation) => {
-        const result = await f.kernel.forOperation(operation).observeClientSessionForRevocation({
+        const result = await f.kernel.forOperation(operation).resolveClientSessionForUse({
           userSessionId: code.split(".")[1]!,
           clientSessionId: code.split(".")[2]!,
           clientId: client,
         });
         if (result.status !== "resolved") throw new Error("Test target missing");
-        return result.value.target;
+        return {
+          kind: "clientSession" as const,
+          id: result.value.clientSession.clientSessionId,
+          instance: result.value.clientSession.instance,
+          clientId: client,
+          subjectIdentifier: f.subjectIdentifier,
+          userSessionId: result.value.userSession.userSessionId,
+        };
       });
     }
     return {

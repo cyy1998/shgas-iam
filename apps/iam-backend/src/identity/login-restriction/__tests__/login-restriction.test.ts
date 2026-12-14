@@ -7,7 +7,6 @@ import {
   createLoginRestriction,
   LoginRestrictionUnavailableError,
 } from "@backend/identity/login-restriction/login-restriction";
-import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 
 const state = {
   remainingMilliseconds: 1_001,
@@ -18,15 +17,18 @@ const state = {
 
 test("uses the configured lockout policy and reports the correct number of attempts left", async () => {
   const failureThreshold = 3;
-  const store = createRedisLoginRestrictionStore({
-    redis: {
-      async eval(_script, keyCount, ...args) {
-        const [, window, duration, threshold] = args.slice(keyCount);
-        expect([window, duration, threshold]).toEqual(["45", "90000", "3"]);
-        return [1, 0, null, null, -2];
-      },
+  const unexpected = () => {
+    throw new Error("unexpected call");
+  };
+  const store: LoginRestrictionAtomicStorePort = {
+    clearLoginState: unexpected,
+    getRestriction: unexpected,
+    listRestrictions: unexpected,
+    async recordFailure({ config }) {
+      expect(config).toEqual({ failureThreshold, failureWindowSeconds: 45, restrictionDurationSeconds: 90 });
+      return { failureCount: 1, newlyRestricted: false, restriction: null };
     },
-  });
+  };
   const restriction = createLoginRestriction({
     store,
     readConfig: async () => ({ failureThreshold, failureWindowSeconds: 45, restrictionDurationSeconds: 90 }),
@@ -116,7 +118,7 @@ const operations: ReadonlyArray<{ name: string; run: (subject: LoginRestriction)
 ];
 
 test.each(operations)("$name exposes dependency failure as unavailable with the original cause", async ({ run }) => {
-  const cause = new Error("Redis unavailable");
+  const cause = new Error("PostgreSQL unavailable");
   const fail = async () => {
     throw cause;
   };

@@ -20,7 +20,7 @@ const active = gt(restrictions.restrictedUntil, sql`now()`);
 
 async function lockUser(tx: SqlSession, userId: number) {
   const [row] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
-  if (!row) throw new Error("Login restriction account not found");
+  return row;
 }
 
 async function readRestriction(db: SessionDb, userId: number) {
@@ -32,7 +32,7 @@ async function readRestriction(db: SessionDb, userId: number) {
 }
 
 export async function clearLoginStateInTx(tx: SqlSession, userId: number): Promise<ClearLoginStateAtomicResult> {
-  await lockUser(tx, userId);
+  if (!(await lockUser(tx, userId))) return { changed: false, restriction: null };
   await tx.delete(failures).where(eq(failures.userId, userId));
   const [row] = await tx.delete(restrictions).where(eq(restrictions.userId, userId)).returning(state);
   const restriction = row && row.remainingMilliseconds > 0 ? row : null;
@@ -46,7 +46,7 @@ export function createPostgresLoginRestrictionStore(db: SessionDb): LoginRestric
     recordFailure: ({ userId, triggerMethod, config }) =>
       inTransaction(db, async (tx) => {
         const { failureThreshold, failureWindowSeconds, restrictionDurationSeconds } = config;
-        await lockUser(tx, userId);
+        if (!(await lockUser(tx, userId))) throw new Error("Login restriction account not found");
         await tx.insert(failures).values({ userId, expiresAt: deadline(failureWindowSeconds) });
         const failureCount = await tx.$count(
           failures,

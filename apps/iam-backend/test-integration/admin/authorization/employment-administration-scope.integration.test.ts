@@ -510,12 +510,6 @@ function createSubject() {
       enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
     }),
     userReader: repositories.user,
-    invalidateSubjectAccess: async () => {},
-    sessionRevocation: {
-      revokeUserSessions: async () => {
-        throw new Error("unexpected session revocation");
-      },
-    },
   });
   return { ...employment, service };
 }

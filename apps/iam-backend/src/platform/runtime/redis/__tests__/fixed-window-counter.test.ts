@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { captureRejection } from "@iam/test-support/assertions";
-import { parseRedisValueWithTime } from "../atomic-state-scripts";
 import { createFixedWindowCounter, parseFixedWindowCounterConfig } from "../fixed-window-counter";
 
 test("defaults and validates fixed-window configuration", () => {
@@ -43,10 +42,4 @@ test("uses Redis to check the threshold and sends one atomic increment with the 
     { script: expect.stringContaining("if count == 1 then redis.call('EXPIRE'"), keys: 1, args: [key, "45"] },
     { script: expect.stringContaining("'DEL'"), keys: 1, args: [key] },
   ]);
-});
-
-test("parses a Redis state response without conflating missing and malformed values", () => {
-  expect(parseRedisValueWithTime(null)).toBeNull();
-  expect(parseRedisValueWithTime(["payload", 1700000000000])).toEqual(["payload", 1700000000000]);
-  expect(() => parseRedisValueWithTime(["payload", "1700000000000"])).toThrow();
 });

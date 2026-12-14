@@ -103,10 +103,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     const systemConfig = createSystemConfigReader({ db, redis, logger });
     const { kernel, operations } = createSubjectAccessSessionStack({
       db,
-      redis,
-      logger,
-      ttlSeconds: env.subjectAccessCacheTtlSeconds,
-      sessionKernel: { ...env.sessionKernel, readSessionTtls: () => systemConfig.readSection("session") },
+      readSessionTtls: () => systemConfig.readSection("session"),
     });
     const subjectFacts = createSubjectFactsReader({
       db,
@@ -118,7 +115,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     const admission = createApplicationAdmissionEvaluator(db);
     const audit = createAuditLogWriter({ sourceApp: "sso-api", auditRepository: createAuditRepository(db) });
 
-    const shared = { kernel, clients: snapshots.client, admission, redis };
+    const shared = { kernel, clients: snapshots.client, admission, redis, db };
     const transport = {
       operations,
       subjectFacts,
@@ -334,6 +331,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   const customSso = createCustomSsoAuthorization({ ...options.authorization, redirectUrls });
   const customAccess = createCustomSsoOperations({
     ...options.access,
+    db: options.authorization.db,
     redis,
     namespace,
     kernel,

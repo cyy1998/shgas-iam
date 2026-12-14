@@ -2,7 +2,7 @@ import { once } from "node:events";
 import type { Socket } from "node:net";
 import { createServer } from "node:net";
 
-export async function createHangingRedisServer() {
+export async function createHangingServer() {
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -15,7 +15,7 @@ export async function createHangingRedisServer() {
   });
   const address = server.address();
   if (address === null || typeof address === "string")
-    throw new Error("Hanging Redis test server did not allocate a TCP port");
+    throw new Error("Hanging test server did not allocate a TCP port");
   let closed = false;
   return {
     port: address.port,
@@ -38,7 +38,7 @@ export async function createHangingRedisServer() {
         ),
       );
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-      if (sockets.size !== 0) throw new Error("Hanging Redis test server left accepted sockets open");
+      if (sockets.size !== 0) throw new Error("Hanging test server left accepted sockets open");
     },
   };
 }

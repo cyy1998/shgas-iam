@@ -1,50 +1,30 @@
 import { expect, test } from "bun:test";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
+import { createCodeExchange } from "@backend/identity/refresh-token-family";
+import { authorizationCodes } from "@backend/platform/db/schema/public";
+import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { createOidcAuthorizationCore } from "@backend/protocols/oidc/authorization";
+import { createOidcLogoutCore } from "@backend/protocols/oidc/logout";
+import { createOidcLogoutState } from "@backend/protocols/oidc/logout-state";
+import type { OidcProtocolStores } from "@backend/protocols/oidc/ports";
+import { createOidcRefreshTokenState } from "@backend/protocols/oidc/refresh-token-state";
+import { createOidcSigningKeys } from "@backend/protocols/oidc/signing";
+import { createOidcState } from "@backend/protocols/oidc/state";
+import {
+  authorizationParameters,
+  codeVerifier,
+  issuer,
+  oidcClients,
+  redirectUri,
+} from "@backend/protocols/oidc/testing/authorization";
+import { signingKeys } from "@backend/protocols/oidc/testing/signing";
+import { createOidcTokensCore } from "@backend/protocols/oidc/tokens";
+import { createOidcUserInfo } from "@backend/protocols/oidc/userinfo";
 import { ClientSsoProtocol, OidcScope } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { clientAuthRateLimiter, login, memoryCodes, memoryTokens, unexpected } from "../../__tests__/memory";
-import { createOidcAuthorizationCore } from "../authorization";
-import { createOidcLogoutCore } from "../logout";
-import type { OidcProtocolStores } from "../ports";
-import { createOidcSigningKeys } from "../signing";
-import { authorizationParameters, codeVerifier, issuer, oidcClients, redirectUri } from "../testing/authorization";
-import { signingKeys } from "../testing/signing";
-import {
-  type OidcRefreshMetadata,
-  type OidcTokenRecord,
-  refreshMetadataSchema,
-  tokenRecordSchema,
-} from "../token-record";
-import { createOidcTokensCore } from "../tokens";
-import { createOidcUserInfo } from "../userinfo";
-import { digest, type OidcCodeRecord, type OidcLogoutRecord, type OidcTokenResponse, randomHandle } from "../wire";
+import { clientAuthRateLimiter, login, unexpected } from "../../login";
 
-function memoryLogout(): OidcProtocolStores["logout"] {
-  const pending = new Map<string, OidcLogoutRecord>();
-  return {
-    async save(input, binding, ttl) {
-      const handle = randomHandle();
-      const xsrf = randomHandle();
-      pending.set(handle, {
-        ...input,
-        version: 1,
-        browserDigest: digest(binding),
-        csrfDigest: digest(xsrf),
-        expiresAt: Date.now() + ttl * 1000,
-      });
-      return { handle, xsrf };
-    },
-    async read(handle, binding, xsrf) {
-      const value = pending.get(handle);
-      if (!value || value.browserDigest !== digest(binding) || value.csrfDigest !== digest(xsrf)) return null;
-      return { value, raw: JSON.stringify(value) };
-    },
-    async consume(handle, raw) {
-      return JSON.stringify(pending.get(handle)) === raw && pending.delete(handle);
-    },
-  };
-}
-
+const pg = useDrizzlePostgresTestHarness();
 const clients: ClientSnapshotReader = {
   async acquire(clientId) {
     const snapshot = await oidcClients().acquire(clientId);
@@ -58,16 +38,13 @@ const clients: ClientSnapshotReader = {
 };
 
 test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirms logout once", async () => {
-  const { kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login();
+  const { db, kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
   const stores: OidcProtocolStores = {
-    codes: { ...memoryCodes<OidcCodeRecord>((code) => code.clientId, issuer), updateCompletion: unexpected },
-    ...memoryTokens<OidcTokenRecord, OidcTokenResponse & { refresh_token: string }, OidcRefreshMetadata>(
-      "or_",
-      tokenRecordSchema.parse,
-      refreshMetadataSchema.parse,
-    ),
+    codes: createOidcState(db),
+    exchange: createCodeExchange(db, () => new Error("Exchange unavailable")),
+    refreshTokens: createOidcRefreshTokenState(db),
     clientAuthRateLimiter,
-    logout: memoryLogout(),
+    logout: createOidcLogoutState(db),
   };
   const signing = createOidcSigningKeys({ currentJwkJson: signingKeys() });
   const authorization = createOidcAuthorizationCore(
@@ -106,6 +83,11 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirm
     );
     if (result.kind !== "response" || !("code" in result.response.parameters)) throw new Error("Expected code");
     expect(result.response.parameters.state).toBe("original-state");
+    const [secret] = result.response.parameters.code.split(".");
+    if (!secret) throw new Error("Missing code secret");
+    const rows = await db.select().from(authorizationCodes);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(rows)).not.toContain(secret);
     return result.response.parameters.code;
   }
   const client = { clientId: "rp", authentication: "none" as const };

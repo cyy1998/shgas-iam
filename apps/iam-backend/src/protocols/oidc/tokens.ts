@@ -1,23 +1,19 @@
-import { randomUUID } from "node:crypto";
 import type {
   ClientSnapshotReader,
   ClientSnapshotValue,
   createClientSecretAuthenticator,
 } from "@backend/identity/client-snapshot";
 import {
-  matchesRefreshFamilySession,
   type OnlineRefreshIssuanceLifetime,
   resolveOnlineRefreshLifetimes,
-} from "@backend/identity/refresh-token-family";
+} from "@backend/identity/refresh-token-family/online-session";
 import type {
   ClientSessionObservation,
   ClientSessionTarget,
-  RevocationObservation,
-  RevocationResult,
   SessionKernel,
-} from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import { requireSubjectAccessOperation, SubjectAccessDisabledError } from "@backend/identity/subject-access";
+} from "@backend/identity/session-kernel/core";
+import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
+import { requireSubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import {
   ClientCodeSchema,
@@ -38,14 +34,13 @@ import {
   SUBJECT_CLAIM_CATALOG,
 } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
-import type { OidcExchangeEffect, OidcFamilyRevocationStatus } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import { executeOidcRefreshToken } from "./refresh";
 import type { OidcSigningPort } from "./signing";
-import type { OidcTokenRecord } from "./token-record";
+
 import type { OidcTokenResponse } from "./wire";
-import { codeDigest, codeRecordSchema, digest, type OidcCodeRecord, parseOidcCode, randomHandle } from "./wire";
+import { codeDigest, codeRecordSchema, parseOidcCode, randomHandle } from "./wire";
 
 export interface OidcTokenCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -104,7 +99,10 @@ function accept(snapshot: ClientSnapshotValue) {
 type OidcConfig = ReturnType<typeof accept>;
 type Deliver<T> = (response: OidcTokenResponse) => Promise<T> | T;
 
-export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit<OidcProtocolStores, "logout">) {
+export function createOidcTokensCore(
+  options: OidcTokenCoreOptions,
+  stores: Omit<OidcProtocolStores, "logout" | "codes">,
+) {
   const ttlSeconds = z.number().int().positive();
   const ttl = ttlSeconds.parse(options.tokenTtlSeconds);
   const refreshAccessTtl = ttlSeconds.parse(options.refreshAccessTokenTtlSeconds ?? Math.min(900, ttl));
@@ -131,7 +129,7 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
       clearTimeout(timer);
     }
   }
-  const { codes, tokens, refreshTokens, clientAuthRateLimiter } = stores;
+  const { exchange, refreshTokens, clientAuthRateLimiter } = stores;
   const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
     subjectFacts: options.subjectFacts,
     assertPermission: (operation, subject) => requireSubjectAccessOperation(operation).requirePermission(subject),
@@ -147,21 +145,10 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
     forOperation(operation: SubjectAccessOperation, issuer: string) {
       requireSubjectAccessOperation(operation);
       const sessions = options.kernel.forOperation(operation);
-      async function permitted({ userSessionId, clientSessionId, clientId }: ClientSessionTarget) {
-        const resolved = await sessions.resolveClientSessionForUse({ userSessionId, clientSessionId, clientId });
-        if (resolved.status === "corrupt") throw new OidcStateUnavailableError("corrupt");
+      async function permitted({ userSessionId, clientSessionId, clientId }: ClientSessionTarget, scope = sessions) {
+        const resolved = await scope.resolveClientSessionForUse({ userSessionId, clientSessionId, clientId });
         if (resolved.status !== "resolved") throw invalidGrant();
-        const root = resolved.value.userSession;
-        try {
-          await operation.acquireForSession({
-            principalSessionId: root.userSessionId,
-            subjectIdentifier: root.subjectIdentifier,
-            subjectContext: root.subjectContext,
-          });
-        } catch (error) {
-          if (error instanceof SubjectAccessDisabledError) throw invalidGrant();
-          throw error;
-        }
+        await operation.acquireForSession(resolved.value);
         return resolved.value;
       }
       async function prepareTokens(
@@ -200,21 +187,6 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
           ...(subject.phone ? { phone_number: subject.phone } : {}),
         });
         const bearer = `oa_${randomHandle()}`;
-        const record: OidcTokenRecord = {
-          issuer,
-          version: 1,
-          purpose: "oidc_access",
-          id: randomUUID(),
-          digest: digest(bearer),
-          clientId: observed.clientSession.clientId,
-          userSessionId: observed.userSession.userSessionId,
-          clientSessionId: observed.clientSession.clientSessionId,
-          userSessionInstance: observed.userSession.instance,
-          clientSessionInstance: observed.clientSession.instance,
-          scope,
-          issuedAt: lifetime.issuedAt,
-          expiresAt: lifetime.expiresAt,
-        };
         const response: OidcTokenResponse = {
           access_token: bearer,
           token_type: "Bearer",
@@ -222,39 +194,7 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
           id_token: idToken,
           scope,
         };
-        return { record, response };
-      }
-
-      async function compensate(
-        prepared: Awaited<ReturnType<typeof prepareTokens>>,
-        observation: RevocationObservation | ClientSessionObservation,
-        removeFamily?: () => Promise<OidcFamilyRevocationStatus>,
-      ): Promise<OidcExchangeEffect> {
-        const [status, familyStatus] = await Promise.all([
-          bounded(() => tokens.remove(prepared.response.access_token, prepared.record), "unknown"),
-          removeFamily && bounded(removeFamily, "unknown"),
-        ]);
-        if (status === "unknown" || familyStatus === "unknown") {
-          const target =
-            "target" in observation
-              ? observation.target
-              : {
-                  kind: "clientSession" as const,
-                  id: observation.clientSession.clientSessionId,
-                  instance: observation.clientSession.instance,
-                  userSessionId: observation.clientSession.userSessionId,
-                  subjectIdentifier: observation.clientSession.subjectIdentifier,
-                  clientId: observation.clientSession.clientId,
-                };
-          const revocation = await bounded<RevocationResult>(() => sessions.revokeObservedClientSession(observation), {
-            target,
-            status: "unknown",
-          });
-          return { kind: "client_session_revoked", revocation };
-        }
-        return familyStatus === undefined
-          ? { kind: "token_compensated", status }
-          : { kind: "refresh_family_compensated", status, familyStatus };
+        return { response };
       }
 
       async function exchangeCode<T>(input: OidcTokenInput, config: OidcConfig, deliver: Deliver<T>) {
@@ -269,139 +209,119 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
           clientSessionId: identity.clientSessionId,
           clientId: input.clientId,
         };
-        const root = await sessions.observeUserSessionForRevocation(target.userSessionId);
-        const located = await sessions.observeClientSessionForRevocation(target);
-        if (root.status === "corrupt" || located.status === "corrupt") throw new OidcStateUnavailableError("corrupt");
-        if (
-          root.status !== "resolved" ||
-          located.status !== "resolved" ||
-          root.value.target.subjectIdentifier !== located.value.target.subjectIdentifier
-        ) {
-          throw invalidGrant();
-        }
-        let taken: Awaited<ReturnType<typeof codes.takeCode>>;
+        if (!(await sessions.hasClientBinding(target))) throw invalidGrant();
+        let consumed = false;
+        let rollbackEffect: OidcExchangeFailure["effect"] = { kind: "none" };
         try {
-          taken = await codes.takeCode(input.clientId, identity);
-        } catch (failure) {
-          throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });
-        }
-        if (taken.kind === "missing") {
-          throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
-        }
-        if (taken.kind === "replayed") {
-          if (taken.issuer !== undefined && taken.issuer !== issuer) {
+          const taken = await exchange(
+            {
+              protocol: "oidc",
+              clientCode: input.clientId,
+              expectedIssuer: issuer,
+              codeDigest: Buffer.from(codeDigest(input.clientId, identity), "hex"),
+            },
+            async (tx, payload) => {
+              consumed = true;
+              const parsed = codeRecordSchema.safeParse({ ...payload, codeId: identity.codeId });
+              if (!parsed.success)
+                throw new OidcExchangeFailure(new OidcStateUnavailableError("corrupt"), "corrupt", { kind: "none" });
+              const code = parsed.data;
+              if (
+                codeDigest(code.clientId, code) !== codeDigest(input.clientId, identity) ||
+                code.clientId !== input.clientId ||
+                code.userSessionInstance !== target.userSessionId ||
+                code.clientSessionInstance !== target.clientSessionId ||
+                code.issuedAt > Date.now() ||
+                code.expiresAt <= Date.now() ||
+                code.expiresAt <= code.issuedAt
+              ) {
+                throw invalidGrant();
+              }
+              if (code.issuer !== issuer) throw invalidGrant();
+              if (code.codeChallenge !== undefined) {
+                if (!input.codeVerifier) throw new OidcProtocolError("invalid_request", "code_verifier is required");
+                if (!verifyPkceS256(input.codeVerifier, code.codeChallenge)) throw invalidGrant();
+              } else if (input.codeVerifier !== undefined || isClientSsoPkceRequired(config)) {
+                throw invalidGrant();
+              }
+              if (input.redirectUri !== code.redirectUri) throw invalidGrant();
+              const observed = await permitted(target, options.kernel.forOperation(operation, tx));
+              if (
+                code.expiresAt > observed.userSession.expiresAt ||
+                code.expiresAt > observed.clientSession.expiresAt
+              ) {
+                throw invalidGrant();
+              }
+              const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
+              let lifetime: OnlineRefreshIssuanceLifetime;
+              let refreshLifetime: OnlineRefreshIssuanceLifetime | undefined;
+              if (refreshEnabled) {
+                const lifetimes = await resolveOnlineRefreshLifetimes(sessions, observed, {
+                  accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl,
+                  refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? refreshTtl,
+                });
+                if (!lifetimes) throw invalidGrant();
+                lifetime = lifetimes.access;
+                refreshLifetime = lifetimes.refresh;
+              } else {
+                lifetime = await sessions.getIssuanceLifetime(observed, ttl);
+                if (lifetime.remainingSeconds <= 0) throw invalidGrant();
+              }
+
+              const { response } = await prepareTokens(observed, code.scope, lifetime, code.nonce);
+              const refresh = refreshLifetime
+                ? {
+                    refreshToken: refreshTokens.generateBearer(),
+                    ttlSeconds: refreshLifetime.remainingSeconds,
+                    metadata: {
+                      issuer,
+                      scope: code.scope,
+                      authTime: observed.userSession.authTime,
+                      amr: observed.userSession.amr,
+                    },
+                  }
+                : undefined;
+              if (refresh) response.refresh_token = refresh.refreshToken;
+              return {
+                access: {
+                  protocol: "oidc" as const,
+                  issuer,
+                  scope: code.scope,
+                  bearer: response.access_token,
+                  lifetime,
+                  ttlSeconds: lifetime.remainingSeconds,
+                },
+                refresh,
+                deliver: async () => {
+                  rollbackEffect = refresh
+                    ? { kind: "refresh_family_compensated", status: "removed", familyStatus: "removed" }
+                    : { kind: "token_compensated", status: "removed" };
+                  return await deliver(response);
+                },
+              };
+            },
+            invalidGrant,
+          );
+          if (taken.kind === "issuer_mismatch")
+            throw new OidcExchangeFailure(invalidGrant(), "consumed", { kind: "none" });
+          if (taken.kind === "issued") return taken.value;
+          if (taken.kind === "missing" || !taken.issuedTokenDigest)
             throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
-          }
-          const familyId = taken.issuer === issuer ? taken.refreshFamilyId : undefined;
-          const [tokenOutcome, familyStatus] = await Promise.all([
-            bounded(() => tokens.revokeByDigest(taken.tokenDigest, issuer), "unknown"),
-            familyId === undefined
-              ? undefined
-              : bounded(async () => (await refreshTokens.revokeFamily(familyId)).kind, "unknown"),
-          ]);
-          if (tokenOutcome === "mismatch") {
-            throw new OidcExchangeFailure(invalidGrant(), "missing", { kind: "none" });
-          }
+          const status = taken.tokenRevoked ? "removed" : "missing";
           throw new OidcExchangeFailure(
             invalidGrant(),
             "missing",
-            familyStatus === undefined
-              ? { kind: "replay_token_revoked", status: tokenOutcome }
-              : { kind: "code_replay_family_revoked", status: tokenOutcome, familyStatus },
+            taken.issuedRefreshFamilyId
+              ? {
+                  kind: "code_replay_family_revoked",
+                  status,
+                  familyStatus: taken.familyRevoked ? "revoked" : "family_revoked",
+                }
+              : { kind: "replay_token_revoked", status },
           );
-        }
-
-        let code: OidcCodeRecord;
-        try {
-          code = codeRecordSchema.parse(JSON.parse(taken.raw));
-        } catch {
-          throw new OidcExchangeFailure(new OidcStateUnavailableError("corrupt"), "corrupt", { kind: "none" });
-        }
-        let prepared: Awaited<ReturnType<typeof prepareTokens>> | undefined;
-        let removeFamily: (() => Promise<OidcFamilyRevocationStatus>) | undefined;
-        try {
-          if (
-            codeDigest(code.clientId, code) !== codeDigest(input.clientId, identity) ||
-            code.clientId !== input.clientId ||
-            code.userSessionInstance !== root.value.target.instance ||
-            code.clientSessionInstance !== located.value.target.instance ||
-            code.issuedAt > taken.now ||
-            code.expiresAt <= taken.now ||
-            code.expiresAt <= code.issuedAt
-          ) {
-            throw invalidGrant();
-          }
-          if (code.issuer !== issuer) throw invalidGrant();
-          if (code.codeChallenge !== undefined) {
-            if (!input.codeVerifier) throw new OidcProtocolError("invalid_request", "code_verifier is required");
-            if (!verifyPkceS256(input.codeVerifier, code.codeChallenge)) throw invalidGrant();
-          } else if (input.codeVerifier !== undefined || isClientSsoPkceRequired(config)) {
-            throw invalidGrant();
-          }
-          if (input.redirectUri !== code.redirectUri) throw invalidGrant();
-          const observed = await permitted(target);
-          if (
-            !matchesRefreshFamilySession(code, observed) ||
-            code.expiresAt > observed.userSession.expiresAt ||
-            code.expiresAt > observed.clientSession.expiresAt
-          ) {
-            throw invalidGrant();
-          }
-          const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
-          let lifetime: OnlineRefreshIssuanceLifetime;
-          let refreshLifetime: OnlineRefreshIssuanceLifetime | undefined;
-          if (refreshEnabled) {
-            const lifetimes = await resolveOnlineRefreshLifetimes(sessions, observed, {
-              accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl,
-              refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? refreshTtl,
-            });
-            if (!lifetimes) throw invalidGrant();
-            lifetime = lifetimes.access;
-            refreshLifetime = lifetimes.refresh;
-          } else {
-            lifetime = await sessions.getIssuanceLifetime(observed, ttl);
-            if (lifetime.remainingSeconds <= 0) throw invalidGrant();
-          }
-
-          prepared = await prepareTokens(observed, code.scope, lifetime, code.nonce);
-          const { record, response } = prepared;
-          await tokens.save(response.access_token, record);
-          let familyId: string | undefined;
-          if (refreshLifetime) {
-            const id = randomUUID();
-            const bearer = refreshTokens.generateBearer();
-            removeFamily = async () => {
-              const result = await refreshTokens.compensateIssuedFamily(id, bearer);
-              return result.kind === "mismatch" ? "unknown" : result.kind;
-            };
-            const issued = await refreshTokens.issueFamily({
-              familyId: id,
-              clientId: record.clientId,
-              userSessionId: record.userSessionId,
-              clientSessionId: record.clientSessionId,
-              userSessionInstance: record.userSessionInstance,
-              clientSessionInstance: record.clientSessionInstance,
-              refreshToken: bearer,
-              metadata: {
-                issuer,
-                scope: record.scope,
-                authTime: String(observed.userSession.authTime),
-                amr: JSON.stringify(observed.userSession.amr),
-              },
-              currentAccessDigest: record.digest,
-              currentAccessExpiresAt: lifetime.expiresAt,
-              expiresAt: refreshLifetime.expiresAt,
-              replayRetentionExpiresAt: observed.userSession.expiresAt,
-            });
-            if (issued.kind === "expired") throw invalidGrant();
-            familyId = id;
-            response.refresh_token = bearer;
-          }
-          await codes.saveCodeTombstone(code, record.digest, familyId);
-          return await deliver(response);
         } catch (failure) {
-          const effect = prepared ? await compensate(prepared, located.value, removeFamily) : { kind: "none" as const };
-          throw new OidcExchangeFailure(failure, "consumed", effect);
+          if (failure instanceof OidcExchangeFailure) throw failure;
+          throw new OidcExchangeFailure(failure, consumed ? "consumed" : "unknown", rollbackEffect);
         }
       }
 
@@ -416,7 +336,7 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
           bounded,
           permitted,
           prepareTokens,
-          compensate,
+
           deliver,
         });
       }
@@ -498,18 +418,24 @@ export function createOidcTokensCore(options: OidcTokenCoreOptions, stores: Omit
           throw new OidcProtocolError("unsupported_grant_type", "Grant type is not supported");
         },
         async resolveAccessToken(bearer: string) {
-          const record = await tokens.read(bearer);
-          if (!record || record.issuer !== issuer) throw invalidGrant();
-          const snapshot = await options.clients.acquire(record.clientId);
-          if (snapshot.kind !== "present" || snapshot.value.clientCode !== record.clientId) throw invalidGrant();
+          const verified = await sessions.verifyAccessToken({ bearer, protocol: "oidc", expectedIssuer: issuer });
+          if (!verified?.token.scope) throw invalidGrant();
+          const { observation } = verified;
+          const { clientId } = observation.clientSession;
+          const snapshot = await options.clients.acquire(clientId);
+          if (snapshot.kind !== "present" || snapshot.value.clientCode !== clientId) throw invalidGrant();
           const config = accept(snapshot.value);
-          const observation = await permitted({
-            userSessionId: record.userSessionId,
-            clientSessionId: record.clientSessionId,
-            clientId: record.clientId,
-          });
-          if (!matchesRefreshFamilySession(record, observation)) throw invalidGrant();
-          return { token: Object.freeze({ ...record }), observation, config };
+          await operation.acquireForSession(observation);
+          return {
+            token: {
+              clientId,
+              scope: verified.token.scope,
+              issuedAt: verified.token.issuedAt.getTime(),
+              expiresAt: verified.token.expiresAt.getTime(),
+            },
+            observation,
+            config,
+          };
         },
       };
     },

@@ -1,86 +1,46 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
-import { createSessionRedisTestScope } from "@backend/identity/session-kernel/testing";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessSessionRevocation,
-  requireSubjectAccessOperation,
-} from "@backend/identity/subject-access";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { expect, test } from "bun:test";
+import { createAdminSessionCommands } from "@backend/identity/session-management/admin";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
+import { createSourceUnitOfWork } from "@backend/platform/db";
+import { auditLogs } from "@backend/platform/db/schema/public";
+import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 
-let harness: ReturnType<typeof createExclusiveRedisTestHarness>;
-beforeAll(() => {
-  harness = createExclusiveRedisTestHarness();
-});
-afterEach(async () => {
-  await harness?.reset(true);
-});
-afterAll(async () => {
-  await harness?.close();
-});
-
-async function fixture() {
-  const scope = await createSessionRedisTestScope(harness.url, {}, harness.registerStopExecutor);
-  const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
-  const subject = randomUUID();
-  let operations: ReturnType<typeof createSubjectAccessOperations>;
-  const revocation = createSubjectAccessSessionRevocation(kernel, {
-    run: (callback) => operations.run(callback),
+const pg = useDrizzlePostgresTestHarness();
+test("captured targets retain their original owner, exclude the actor and revoke a duplicate exactly once", async () => {
+  const { db } = pg();
+  const user = await seedUser(db);
+  const { kernel, operations } = createSubjectAccessSessionStack({
+    db,
+    readSessionTtls: async () => ({ userSessionTtlSeconds: 300, clientSessionTtlSeconds: 120 }),
   });
-  operations = createSubjectAccessOperations({
-    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
-  });
-  async function create() {
-    return await operations.run(async (operation) => {
-      const subjectContext = await operation.acquireForLogin(subject);
-      const root = await kernel.forOperation(operation).createUserSession({
-        subjectIdentifier: subject,
-        subjectContext,
+  const issue = () =>
+    operations.run(async (op) => {
+      const sessions = kernel.forOperation(op);
+      const root = await sessions.createUserSession({
+        ...(await op.acquireForLogin(user.subjectIdentifier)),
         amr: ["pwd"],
       });
-      const child = await kernel
-        .forOperation(operation)
-        .openClientSession(root.observation, { clientId: "iam", protocol: "oidc" });
-      if (child.status !== "created" && child.status !== "reused") throw new Error("Child fixture failed");
-      return { bearer: root.bearer, root: root.observation.userSession, child: child.value.clientSession };
+      const id = root.observation.userSession.userSessionId;
+      return {
+        kind: "userSession" as const,
+        id,
+        instance: id,
+        subjectIdentifier: user.subjectIdentifier,
+        userSessionId: id,
+      };
     });
-  }
-  async function status(bearer: string) {
-    return await operations.run(
-      async (operation) => (await kernel.forOperation(operation).resolveUserSession(bearer)).status,
-    );
-  }
-  return {
-    scope,
-    kernel,
-    subject,
-    operations,
-    revocation,
-    create,
-    status,
-  };
-}
-
-test("unified self revocation preserves the current root but terminates its children and other roots", async () => {
-  const f = await fixture();
-  const current = await f.create();
-  const other = await f.create();
-  const result = await f.revocation.revokeUserSessions({ subjectId: f.subject }, "admin_revoke", {
-    exceptPrincipalSessionId: current.root.userSessionId,
+  const [actor, target, later] = await Promise.all([issue(), issue(), issue()]);
+  const commands = createAdminSessionCommands({ uow: createSourceUnitOfWork(db, { warn() {} }) });
+  const context = { actorType: "admin" as const, actorUserId: user.id, principalSessionId: actor.id };
+  const targets = [actor, target, target, { ...later, instance: target.id }];
+  const result = await commands.revokeSessions({ target: { type: "captured", targets } }, context, context);
+  expect(result.result.batch?.results.map((r) => r.status)).toEqual(["excluded", "terminated", "replaced"]);
+  expect(result.result.sessions).toMatchObject({ excluded: 1, userSessionsTerminated: 1 });
+  expect(await db.$count(auditLogs)).toBe(1);
+  await operations.run(async (op) => {
+    const sessions = kernel.forOperation(op);
+    for (const session of [actor, later])
+      expect((await sessions.resolveUserSessionById(session.id)).status).toBe("resolved");
+    expect((await sessions.resolveUserSessionById(target.id)).status).toBe("terminated");
   });
-  expect(result).toMatchObject({ userSessionsTerminated: 1, clientSessionsTerminated: 2, unfinished: [] });
-  expect(result.results.filter((item) => item.status === "excluded")).toHaveLength(1);
-  const currentStatus = await f.status(current.bearer);
-  const otherStatus = await f.status(other.bearer);
-  expect([currentStatus, otherStatus]).toEqual(["resolved", "terminated"]);
-  const child = await f.operations.run(
-    async (operation) =>
-      await f.kernel.forOperation(operation).resolveClientSessionForUse({
-        userSessionId: current.root.userSessionId,
-        clientSessionId: current.child.clientSessionId,
-        clientId: "iam",
-      }),
-  );
-  expect(child.status).toBe("terminated");
 });

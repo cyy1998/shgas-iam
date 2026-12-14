@@ -41,7 +41,7 @@ function fixture({ trustProxy = true, cookieSecure = true }: { trustProxy?: bool
     }),
   );
   const operations = createSubjectAccessOperations({
-    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
+    store: { read: async () => ({ kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 }) },
   });
   const custom = {
     forOperation: () => ({

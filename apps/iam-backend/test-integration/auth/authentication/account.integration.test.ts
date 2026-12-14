@@ -6,11 +6,12 @@ import { createHumanVerification } from "@backend/identity/authentication/human-
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
-import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
+import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
 import { createSessionKernel } from "@backend/identity/session-kernel";
+import { listSessions } from "@backend/identity/session-kernel/postgres";
 import {
   createSubjectAccessOperations,
-  createSubjectAccessStore,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
@@ -51,38 +52,8 @@ const internalSecret = "internal-fixture";
 const getRedis = useAuthRedis();
 const keys = sm2.generateKeyPairHex();
 
-async function authWithSessionFault(
-  options: Parameters<typeof createAuthApiApp>[0],
-  fault: { action: "revoke" | "create" | "capture"; after: boolean; armed: boolean; confirmedFailure?: boolean },
-) {
-  const composition = await createAuthApiComposition(options);
-  const { redis } = composition.runtime;
-  const evalRedis = redis.eval;
-  const prefix = `${composition.env.sessionKernel.namespace}:unified:v1:`;
-  spyOn(redis, "eval").mockImplementation(async (script, keyCount, ...args) => {
-    const run = (): Promise<unknown> => Reflect.apply(evalRedis, redis, [script, keyCount, ...args]);
-    if (fault.armed && keyCount === 0 && args[0] === prefix && JSON.parse(String(args[1])).action === fault.action) {
-      fault.armed = false;
-      if (fault.confirmedFailure) return JSON.stringify({ status: "failed", observedAt: Date.now() });
-      if (fault.after) await run();
-      throw new Error("Injected Redis transport failure");
-    }
-    return await run();
-  });
-  return {
-    app: createApp(appConfig, {
-      env: composition.env,
-      logger: composition.logger,
-      routes: composition.routes,
-      middlewares: {},
-    }),
-    close: composition.close,
-  };
-}
-
 async function fixture(
   overrides: NodeJS.ProcessEnv = {},
-  fault?: Parameters<typeof authWithSessionFault>[1],
   fixtureLogger = logger,
   config?: {
     humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
@@ -121,7 +92,7 @@ async function fixture(
       ),
     },
   };
-  const auth = fault ? await authWithSessionFault(options, fault) : await createAuthApiApp(options);
+  const auth = await createAuthApiApp(options);
   getRedis().registerStopExecutor(auth.close);
   const redis = createOwnedRedisClient(env.redis);
   getRedis().registerClient(redis);
@@ -145,12 +116,11 @@ async function fixture(
     seedSsoClient("iam"),
   ]);
   const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    ...env.sessionKernel,
+    db: pg.db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const store = createSubjectAccessStore({ db: pg.db, redis });
+  const store = createSubjectAccessReader(pg.db);
   const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({
     store,
   });
@@ -159,10 +129,7 @@ async function fixture(
     (await sessions.createPrincipalSession(subject, { amr: ["pwd"] })).token;
   const resolveRoot = (token: string) =>
     operations.run((operation) => kernel.forOperation(operation).resolveUserSession(token));
-  const listRoots = () =>
-    operations.run((operation) =>
-      kernel.forOperation(operation).listSessions({ kind: "userSession", offset: 0, limit: 10 }),
-    );
+  const listRoots = () => listSessions(pg.db, { kind: "userSession", offset: 0, limit: 10 });
 
   function post(path: string, body: object, headers: Record<string, string> = {}, peerIp?: string) {
     return auth.app.request(
@@ -202,7 +169,7 @@ async function fixture(
   async function issueLocalSession(root: string) {
     await seedSsoClient("app");
     const snapshots = createClientSnapshotRuntime({ db: pg.db, redis });
-    const shared = { redis, namespace: env.sessionKernel.namespace, kernel, clients: snapshots.client };
+    const shared = { db: pg.db, redis, namespace: env.sessionKernel.namespace, kernel, clients: snapshots.client };
     const authorization = createCustomSsoAuthorization({
       ...shared,
       codeTtlSeconds: 60,
@@ -466,7 +433,7 @@ test("binding issuance rejects invalid or occupied phones before SMS delivery an
 });
 
 test("PostgreSQL allows only one user to bind the same phone with two valid challenges", async () => {
-  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 1 } });
+  const f = await fixture({}, logger, { smsChallenge: { cooldownSeconds: 1 } });
   const phoneNumber = "17721462866";
   const other = await f.createOtherAccount();
   const headersA = { Client: "iam", Authorization: await f.issueRoot() };
@@ -493,7 +460,7 @@ test.each([
   { dailyLimit: 2, code: AuthErrorCode.SmsHourlyLimit, wait: 3_600 },
   { dailyLimit: 1, code: AuthErrorCode.SmsDailyLimit, wait: 86_400 },
 ])("binding reports $code and Retry-After once the phone quota is reached", async ({ dailyLimit, code, wait }) => {
-  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 1, hourlyLimit: 1, dailyLimit } });
+  const f = await fixture({}, logger, { smsChallenge: { cooldownSeconds: 1, hourlyLimit: 1, dailyLimit } });
   const headers = { Client: "iam", Authorization: await f.issueRoot() };
   const send = () => f.sendBindingCode(mobile, headers);
   expect((await send()).status).toBe(200);
@@ -625,34 +592,6 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
   );
 });
 
-test.each([
-  { action: "revoke", after: false, expectedRoot: "resolved" },
-  { action: "revoke", after: true, expectedRoot: "terminated" },
-  { action: "create", after: false, expectedRoot: "terminated" },
-] as const)("OA user switching preserves session state on $action failure (response lost: $after)", async (failure) => {
-  const fault = { ...failure, armed: false };
-  const f = await fixture({ NODE_ENV: "production" }, fault);
-  const oldRoot = await f.issueRoot();
-  const nextUser = "another-oa-user";
-  await seedAuthUser(f.pg.db, f.redis, {
-    username: nextUser,
-    name: "Another OA user",
-  });
-  expect((await f.listRoots()).total).toBe(1);
-  fault.armed = true;
-  const failed = await f.auth.app.request(oaPath(nextUser), { headers: { Cookie: `global_session=${oldRoot}` } });
-  if (failure.action === "revoke") expect(failed.status).toBe(503);
-  else expect(failed.status).toBeGreaterThanOrEqual(500);
-  expect(failed.headers.getSetCookie()).toEqual([]);
-  expect(fault.armed).toBe(false);
-  const previous = await f.resolveRoot(oldRoot);
-  expect(previous.status).toBe(failure.expectedRoot);
-  const after = await f.listRoots();
-  expect(after.total).toBe(failure.expectedRoot === "resolved" ? 1 : 0);
-  const audits = await f.pg.db.select().from(auditLogs);
-  expect(audits.filter((audit) => audit.action === "auth.login.oa")).toHaveLength(0);
-});
-
 test("the running login endpoint uses updated session TTL for new roots and keeps existing expirations", async () => {
   const f = await fixture();
   const configuration = createSystemConfigCacheInvalidation({ redis: f.redis });
@@ -685,7 +624,7 @@ test("the running login endpoint uses the updated failure threshold and restrict
   await f.passwordLogin("wrong-password");
   const blocked = await f.passwordLogin();
   expect(blocked.status).toBe(400);
-  const state = await createRedisLoginRestrictionStore({ redis: f.redis }).getRestriction(f.userId);
+  const state = await createPostgresLoginRestrictionStore(f.pg.db).getRestriction(f.userId);
   if (state === null) throw new Error("Expected a login restriction");
   expect(state.triggerMethod).toBe("password");
   expect(state.remainingMilliseconds).toBeWithin(115_000, 120_001);
@@ -787,7 +726,7 @@ test("the running Auth API applies Cap and image CAPTCHA switches and challenge 
 });
 
 test("canonical recovery and CAP endpoints use the configured security and public projection", async () => {
-  const f = await fixture({}, undefined, logger, { humanVerification: { capEnabled: true } });
+  const f = await fixture({}, logger, { humanVerification: { capEnabled: true } });
   const status = await f.auth.app.request("/auth/client/status?clientCode=iam");
   expect(await status.json()).toMatchObject({ data: { clientCode: "iam", clientName: "iam" } });
   const lookup = await f.auth.app.request(`/auth/recovery/users/${username}/masked-mobile`);
@@ -798,7 +737,7 @@ test("canonical recovery and CAP endpoints use the configured security and publi
 });
 
 test("masked-mobile lookup counts distinct usernames per IP and accepts a target-bound proof", async () => {
-  const f = await fixture({}, undefined, logger, { humanVerification: { capEnabled: true, lookupThreshold: 2 } });
+  const f = await fixture({}, logger, { humanVerification: { capEnabled: true, lookupThreshold: 2 } });
   const dottedUsername = "name.with.dot";
   await seedAuthUser(f.pg.db, f.redis, { username: dottedUsername, mobile: "13900001234" });
   const lookup = (name: string, headers: Record<string, string> = {}) =>
@@ -905,28 +844,6 @@ test("password and SMS credentials refresh an existing root, and switching accou
   });
 });
 
-test.each([
-  { after: false, previousStatus: "resolved" },
-  { after: true, previousStatus: "terminated" },
-] as const)(
-  "password account switching delivers the new session if old revocation is unknown ($after)",
-  async ({ after, previousStatus }) => {
-    const fault = { action: "revoke" as const, after, armed: false };
-    const f = await fixture({}, fault);
-    const other = await f.createOtherAccount();
-    const previous = await other.issueRoot();
-    fault.armed = true;
-    const root = await loginToken(await f.passwordLogin(password, f.accountHeaders(previous)));
-    expect(fault.armed).toBe(false);
-    expect(root).not.toBe(previous);
-    expect(await f.resolveRoot(root)).toMatchObject({
-      status: "resolved",
-      value: { userSession: { subjectIdentifier: f.subjectIdentifier } },
-    });
-    expect((await f.resolveRoot(previous)).status).toBe(previousStatus);
-  },
-);
-
 test("SMS login consumes a delivered code and keeps the same-phone cooldown", async () => {
   const f = await fixture();
   const sent = await f.sendLoginCode();
@@ -1023,14 +940,14 @@ test("the fifth failed attempt burns the delivered code independently of Tempora
     await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: wrongCode(code) }));
   }
 
-  const restriction = createRedisLoginRestrictionStore({ redis: f.redis });
+  const restriction = createPostgresLoginRestrictionStore(f.pg.db);
   const cleared = await restriction.clearLoginState(f.userId);
   expect(cleared).toMatchObject({ changed: true, restriction: { triggerMethod: "mobile" } });
   await invalidSmsLogin(await f.post("/auth/login/mobile", { phoneNumber: mobile, code }));
 });
 
 test("reissuing a code resets the challenge budget and preserves the account failure history", async () => {
-  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 1 } });
+  const f = await fixture({}, logger, { smsChallenge: { cooldownSeconds: 1 } });
   const send = () => f.sendLoginCode();
   const submit = (code: string) => f.post("/auth/login/mobile", { phoneNumber: mobile, code });
   const first = await send();
@@ -1045,7 +962,7 @@ test("reissuing a code resets the challenge budget and preserves the account fai
   await invalidSmsLogin(await submit(oldCode));
   await invalidSmsLogin(await submit(freshCode));
 
-  const restriction = createRedisLoginRestrictionStore({ redis: f.redis });
+  const restriction = createPostgresLoginRestrictionStore(f.pg.db);
   expect(await restriction.clearLoginState(f.userId)).toMatchObject({
     changed: true,
     restriction: { triggerMethod: "mobile" },
@@ -1054,7 +971,7 @@ test("reissuing a code resets the challenge budget and preserves the account fai
 });
 
 test("public SMS sends mask shared phone cooldown and quota", async () => {
-  const f = await fixture({}, undefined, logger, {
+  const f = await fixture({}, logger, {
     smsChallenge: { cooldownSeconds: 37, hourlyLimit: 1, dailyLimit: 2 },
   });
   const login = { usage: "login", phoneNumber: ` ${mobile} ` };
@@ -1081,7 +998,7 @@ test("public SMS sends mask shared phone cooldown and quota", async () => {
 });
 
 test("public SMS spends an image proof before delivering and auditing a login code", async () => {
-  const f = await fixture({}, undefined, logger, { humanVerification: { capEnabled: true } });
+  const f = await fixture({}, logger, { humanVerification: { capEnabled: true } });
   const request = { usage: "login", phoneNumber: mobile };
   const required = await f.post("/auth/sms/send", request);
   expect(required.status).toBe(400);
@@ -1115,7 +1032,7 @@ test("public SMS spends an image proof before delivering and auditing a login co
 test.each(["login", "password_reset"] as const)("public %s SMS hides a provider failure", async (usage) => {
   const fixtureLogger = pino({ enabled: false });
   const warn = spyOn(fixtureLogger, "warn");
-  const f = await fixture({}, undefined, fixtureLogger, {
+  const f = await fixture({}, fixtureLogger, {
     smsChallenge: { cooldownSeconds: 37 },
     smsProviderResultCode: "ERROR",
   });
@@ -1225,7 +1142,7 @@ test("reissuing a code preserves the recovery budget without restricting login",
 
 test("password reset requires a one-use human-verification proof for the recovery account", async () => {
   const secret = "test-password-reset-image-captcha-secret";
-  const f = await fixture({ IAM_AUTH_API_CAP_SECRET: secret }, undefined, logger, {
+  const f = await fixture({ IAM_AUTH_API_CAP_SECRET: secret }, logger, {
     humanVerification: { capEnabled: true },
   });
   const body = { username, code: "1234", newPassword: "weak" };
@@ -1280,8 +1197,8 @@ test("a recovery code resets the password once and revokes all captured roots an
   });
   const updated = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
   expect(updated?.accessVersion).toBe(2);
-  expect((await f.resolveRoot(root)).status).toBe("terminated");
-  expect((await f.resolveRoot(secondRoot)).status).toBe("terminated");
+  expect((await f.resolveRoot(root)).status).toBe("version_stale");
+  expect((await f.resolveRoot(secondRoot)).status).toBe("version_stale");
   const fromClient = await f.post(
     "/auth/account/password",
     { oldPassword: newPassword, newPassword: password },
@@ -1297,9 +1214,9 @@ test("a recovery code resets the password once and revokes all captured roots an
   );
   expect(audit).toContainEqual(
     expect.objectContaining({
-      action: "auth.password.reset.revoke_sessions",
+      action: "auth.password.reset",
       outcome: "success",
-      details: expect.objectContaining({ revoked: 3, failed: 0, unknown: 0, unfinished: 0 }),
+      details: expect.objectContaining({ sessionRevocation: "complete" }),
     }),
   );
 });
@@ -1334,7 +1251,7 @@ test("recovery send limits the observed source before touching the target phone 
 });
 
 test("recovery send accepts repeated requests uniformly for bound, unknown and unbound accounts", async () => {
-  const f = await fixture({}, undefined, logger, { smsChallenge: { cooldownSeconds: 37 } });
+  const f = await fixture({}, logger, { smsChallenge: { cooldownSeconds: 37 } });
   await f.createOtherAccount();
   expect((await f.post("/auth/sms/send", { usage: "resetPassword", username })).status).toBe(422);
   const send = (name: string) =>
@@ -1428,7 +1345,7 @@ async function rejectAuditInsert(
 test("a failed password audit rolls back the password and spends the challenge", async () => {
   const logs: Record<string, unknown>[] = [];
   const fixtureLogger = pino({ level: "warn" }, { write: (line) => logs.push(JSON.parse(line)) });
-  const f = await fixture({}, undefined, fixtureLogger);
+  const f = await fixture({}, fixtureLogger);
   const root = await f.issueRoot();
   const code = await issueRecoveryCode(f);
   const restoreAudit = await rejectAuditInsert(f, "auth.password.reset");
@@ -1452,118 +1369,6 @@ test("a failed password audit rolls back the password and spends the challenge",
   expect(resend.status).toBe(200);
   expect(resend.headers.get("Retry-After")).toBeNull();
   expect(f.sms).toHaveLength(1);
-});
-
-test.each([
-  { after: false, confirmedFailure: true, status: "resolved", failed: 1, unknown: 0 },
-  { after: true, confirmedFailure: false, status: "terminated", failed: 0, unknown: 1 },
-] as const)("retains the committed password with $failed failed and $unknown unknown revocations", async (expected) => {
-  const fault = { ...expected, action: "revoke" as const, armed: false };
-  const f = await fixture({}, fault);
-  const root = await f.issueRoot();
-  const otherRoot = await f.issueRoot();
-  const code = await issueRecoveryCode(f);
-  fault.armed = true;
-  const reset = await f.resetPassword(code);
-  expect(reset.status).toBe(200);
-  expect(await reset.json()).toMatchObject({
-    data: { passwordReset: true, sessionRevocation: "incomplete", revocationAudit: "recorded" },
-  });
-  const statuses = await Promise.all([f.resolveRoot(root), f.resolveRoot(otherRoot)]);
-  const expectedStatuses = [expected.status, "terminated"] as const;
-  expect(statuses.map(({ status }) => status).sort()).toEqual([...expectedStatuses].sort());
-  await loginToken(await f.passwordLogin(newPassword));
-  const audits = await f.pg.db
-    .select()
-    .from(auditLogs)
-    .where(eq(auditLogs.action, "auth.password.reset.revoke_sessions"));
-  expect(audits).toHaveLength(1);
-  expect(audits[0]?.outcome).toBe("failure");
-  expect(audits[0]?.details).toEqual({
-    reason: "password_reset",
-    targetName: "Fixture User",
-    revoked: 1,
-    failed: expected.failed,
-    unknown: expected.unknown,
-    unfinished: 1,
-    captureFailed: false,
-    batchUnconfirmed: false,
-  });
-});
-
-test.each([
-  {
-    action: "revoke",
-    after: false,
-    confirmedFailure: true,
-    audit: "failed",
-    revocation: "incomplete",
-    changed: false,
-    maybe: false,
-  },
-  {
-    action: "revoke",
-    after: true,
-    confirmedFailure: false,
-    audit: "failed_after_effect",
-    revocation: "incomplete",
-    changed: false,
-    maybe: true,
-  },
-  {
-    action: "revoke",
-    after: false,
-    confirmedFailure: false,
-    audit: "failed_after_effect",
-    revocation: "complete",
-    changed: true,
-    maybe: false,
-  },
-  {
-    action: "capture",
-    after: false,
-    confirmedFailure: false,
-    audit: "failed",
-    revocation: "incomplete",
-    changed: false,
-    maybe: false,
-  },
-] as const)("reports $audit when revocation is $revocation and audit storage fails", async (expected) => {
-  const logs: Record<string, unknown>[] = [];
-  const fixtureLogger = pino({ level: "warn" }, { write: (line) => logs.push(JSON.parse(line)) });
-  const fault = { ...expected, armed: false };
-  const f = await fixture({}, fault, fixtureLogger);
-  const original = await f.issueRoot();
-  const code = await issueRecoveryCode(f);
-  fault.armed = expected.action === "capture" || expected.confirmedFailure || expected.after;
-  const restoreAudit = await rejectAuditInsert(f, "auth.password.reset.revoke_sessions");
-  try {
-    const reset = await f.resetPassword(code);
-    expect(reset.status).toBe(200);
-    expect(await reset.json()).toMatchObject({
-      data: { passwordReset: true, sessionRevocation: expected.revocation, revocationAudit: expected.audit },
-    });
-    if (expected.action === "capture") expect((await f.resolveRoot(original)).status).toBe("resolved");
-    await loginToken(await f.passwordLogin(newPassword));
-    const event =
-      expected.audit === "failed"
-        ? "auth.password_reset.revocation_audit_failed"
-        : "auth.password_reset.revocation_audit_failed_after_effect";
-    const logged = logs.find((line) => line.event === event);
-    expect(logged).toMatchObject({
-      sourceApp: "auth-api",
-      targetUserId: f.userId,
-      changed: expected.changed,
-      effectMayHaveOccurred: expected.maybe,
-      captureFailed: expected.action === "capture",
-      batchUnconfirmed: false,
-    });
-    expect(logged).not.toHaveProperty("err");
-    const audits = await f.pg.db.select().from(auditLogs).where(eq(auditLogs.action, "auth.password.reset"));
-    expect(audits).toContainEqual(expect.objectContaining({ outcome: "success" }));
-  } finally {
-    await restoreAudit();
-  }
 });
 
 test("a PostgreSQL connection failure leaves Redis health available and readiness unavailable", async () => {

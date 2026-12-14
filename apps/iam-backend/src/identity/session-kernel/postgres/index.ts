@@ -1,6 +1,13 @@
-export { revokeAccessTokenByDigest, saveAccessToken, verifyAccessToken } from "./access-tokens";
-export { cleanupExpiredSessionStorage, clearAllSessionsAndTokens } from "./expiry-cleanup";
 export {
+  findCustomSsoLogoutTarget,
+  revokeAccessTokenByDigest,
+  saveAccessToken,
+  verifyAccessToken,
+} from "./access-tokens";
+export { cleanupExpiredSessionStorage, clearAllSessionsAndTokens, inventorySessionsAndTokens } from "./expiry-cleanup";
+export {
+  type CodeKey,
+  type CodeRow,
   consumeTransientState,
   exchangeAuthorizationCode,
   readAuthorizationCode,
@@ -17,6 +24,8 @@ export {
 } from "./revocation";
 export {
   createUserSession,
+  findRootForLogout,
+  hasClientBinding,
   listSessions,
   openClientSession,
   reauthenticateUserSession,
@@ -25,4 +34,4 @@ export {
   resolveUserSessionByBearer,
   resolveUserSessionById,
 } from "./sessions";
-export { digest } from "./shared";
+export { digest, type SessionDb } from "./shared";

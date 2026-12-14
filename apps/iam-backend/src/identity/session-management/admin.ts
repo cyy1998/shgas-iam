@@ -1,7 +1,6 @@
 export {
   type AdminSessionCommandDeps,
   type AdminSessionCommands,
-  createAdminLifecycleRevocation,
   createAdminRootResolver,
   createAdminSessionCommands,
 } from "./admin-commands";

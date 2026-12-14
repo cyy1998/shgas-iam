@@ -1,6 +1,6 @@
 import process from "node:process";
 import type { CommandContext } from "@backend/surfaces/ops/command-context";
-import { parseAuditActionMaintenanceCommandEnv } from "@backend/surfaces/ops/env";
+import { parsePostgresMaintenanceEnv } from "@backend/surfaces/ops/env";
 
 export function parseAuditActionMaintenanceArgs(args: readonly string[]): AuditActionMaintenanceMode | undefined {
   const [mode, ...flags] = args.filter((arg) => arg !== "--");
@@ -22,7 +22,7 @@ async function main(args: string[], runMaintenance: RunMaintenance, context: Com
     context.exitCode = 2;
     return;
   }
-  const { databaseUrl } = parseAuditActionMaintenanceCommandEnv(context.env, context.stderr);
+  const { databaseUrl } = parsePostgresMaintenanceEnv(context.env, context.stderr);
   const report = await runMaintenance(databaseUrl, mode);
   context.stdout.write(`${JSON.stringify(report)}\n`);
   if (report.status === "failed") context.exitCode = 1;

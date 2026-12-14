@@ -1,24 +1,21 @@
-export { createSubjectAccessSessionRevocation } from "./adapters/session-kernel.adapter";
-export { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "./errors";
-export type {
-  SubjectAccessOperation,
-  SubjectAccessPermission,
-  SubjectAccessReadPort,
-  SubjectAccessRevocationSummary,
-  SubjectAccessSessionTarget,
-} from "./operation";
 export {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-  SubjectAccessPermissionRequiredError,
-} from "./operation";
+  revokeClientSessionsByClientCode,
+  revokeUserSessionsExcept,
+} from "@backend/identity/session-kernel/postgres";
 export {
   createIamRootSessionService,
+  createSubjectAccessOperations,
+  IamRootClientUnauthorizedError,
   type OptionalRootSessionOutcome,
+  requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
-} from "./root-session";
-export { createSubjectAccessRuntime, createSubjectAccessSessionStack } from "./runtime";
-export { createSubjectAccessStore, type SubjectAccessStore } from "./store";
-export type { SubjectAccessContext } from "./subject-context";
-export { encodeSubjectAccessContext, parseSubjectAccessContext } from "./subject-context";
+  SubjectAccessDisabledError,
+  type SubjectAccessOperation,
+  SubjectAccessOperationDeniedError,
+  type SubjectAccessPermission,
+  SubjectAccessPermissionRequiredError,
+  type SubjectAccessReadPort,
+  type SubjectAccessRecord,
+  SubjectAccessUnavailableError,
+} from "./core";
+export { createSubjectAccessReader, createSubjectAccessSessionStack } from "./runtime";

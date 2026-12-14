@@ -1,24 +1,31 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
+import { createCodeExchange } from "@backend/identity/refresh-token-family";
+import { authorizationCodes } from "@backend/platform/db/schema/public";
+import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
+import { createCustomSsoAuthorizationCore } from "@backend/protocols/custom-sso/protocol/authorization";
+import {
+  type CustomSsoExchangeResult,
+  createCustomSsoOperationsCore,
+} from "@backend/protocols/custom-sso/protocol/operations";
+import type { CustomSsoProtocolStores } from "@backend/protocols/custom-sso/protocol/ports";
+import { createCustomSsoRefreshTokenState } from "@backend/protocols/custom-sso/protocol/refresh-token-state";
+import { createCustomSsoState } from "@backend/protocols/custom-sso/protocol/state";
+import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { captureRejection } from "@iam/test-support/assertions";
-import { clientAuthRateLimiter, login, memoryCodes, memoryTokens, unexpected } from "../../__tests__/memory";
-import { createCustomSsoAuthorizationCore } from "../protocol/authorization";
-import type { CustomSsoCodeRecord } from "../protocol/continuation";
-import { type CustomSsoExchangeResult, createCustomSsoOperationsCore } from "../protocol/operations";
-import type { CustomSsoProtocolStores, CustomSsoRefreshResult } from "../protocol/ports";
-import { type CustomSsoTokenRecord, tokenRecordSchema } from "../protocol/token-authentication";
-import { createSsoRedirectUrlValidator } from "../redirect-url.validator";
+import { clientAuthRateLimiter, login, unexpected } from "../../login";
 
+const pg = useDrizzlePostgresTestHarness();
 const client = { clientCode: "rp", clientSecret: "secret", clientIp: "192.0.2.1" };
 const redirectUri = "https://rp.example/orders/home";
 const codeVerifier = "custom-sso-verifier".repeat(3);
 
 async function fixture() {
-  const { kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login();
+  const { db, kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
   const clients: ClientSnapshotReader = {
     acquire: async (clientCode) => ({
       kind: "present",
@@ -39,21 +46,10 @@ async function fixture() {
       },
     }),
   };
-  const { tokens, refreshTokens } = memoryTokens<CustomSsoTokenRecord, CustomSsoRefreshResult, Record<string, string>>(
-    "cr_",
-    tokenRecordSchema.parse,
-    (metadata) => metadata,
-  );
   const stores: CustomSsoProtocolStores = {
-    codes: memoryCodes<CustomSsoCodeRecord>((code) => code.clientCode),
-    tokens: {
-      ...tokens,
-      async read(bearer) {
-        const record = await tokens.read(bearer);
-        return record && { record, remainingSeconds: 300 };
-      },
-    },
-    refreshTokens,
+    codes: createCustomSsoState(db),
+    exchange: createCodeExchange(db, () => new Error("Exchange unavailable")),
+    refreshTokens: createCustomSsoRefreshTokenState(db),
     clientAuthRateLimiter,
   };
   const authorization = createCustomSsoAuthorizationCore(
@@ -95,6 +91,12 @@ async function fixture() {
     }),
   );
   if (granted.kind !== "granted") throw new Error("Expected authorization code");
+  const [secret] = granted.code.split(".");
+  if (!secret) throw new Error("Missing code secret");
+  const rows = await db.select().from(authorizationCodes);
+  expect(rows.length).toBeGreaterThan(0);
+  expect(JSON.stringify(rows)).not.toContain(secret);
+
   const exchange = (verifier = codeVerifier, deliver?: (result: CustomSsoExchangeResult) => never) =>
     run((op) =>
       operations
@@ -145,7 +147,7 @@ test("reusing an exchanged code revokes its issued credentials", async () => {
   expect(await captureRejection(refresh(issued.refreshToken))).toMatchObject({ outcome: "missing" });
 });
 
-test("delivery failure compensates both tokens after a successful exchange", async () => {
+test("delivery failure rolls back both credentials within the exchange", async () => {
   const { exchange, refresh, userInfo } = await fixture();
   let issued: CustomSsoExchangeResult | undefined;
   const error = await captureRejection(

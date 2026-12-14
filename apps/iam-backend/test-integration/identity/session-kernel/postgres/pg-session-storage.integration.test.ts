@@ -533,6 +533,8 @@ for (const sqlError of [false, true]) {
       { consumedAt: expect.any(Date), issuedTokenDigest: null, issuedRefreshFamilyId: null },
     ]);
     expect(await exchangeAuthorizationCode(db, key, issue)).toEqual({
+      familyRevoked: false,
+      tokenRevoked: false,
       kind: "replayed",
       issuedTokenDigest: null,
       issuedRefreshFamilyId: null,

@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel } from "@backend/identity/session-kernel";
+import type { SessionKernel } from "@backend/identity/session-kernel/core";
 import {
   requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
   type SubjectAccessOperation,
   SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+} from "@backend/identity/subject-access/core";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";

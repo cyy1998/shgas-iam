@@ -1,17 +1,13 @@
 import { expect, test } from "bun:test";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
+import { unusedKernel } from "../../__tests__/memory";
 import { InvalidRedirectUriError } from "../authorization.error";
+import { createCustomSsoAuthorizationCore } from "../protocol/authorization";
 import { parseAuthorizationCode } from "../protocol/state";
 import { createSsoRedirectUrlValidator } from "../redirect-url.validator";
-import { createCustomSsoAuthorization } from "../sso";
 
 const redirectUrl = "https://rp.example:8443/orders/view?tab=open";
 const callbackEndpoint = "https://business.example/redeem";
@@ -24,11 +20,7 @@ function fixture(callbackEndpoints = [callbackEndpoint]) {
   const operations = createSubjectAccessOperations({
     store: { read: unexpected },
   });
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis: { eval: unexpected },
-    readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
-    assertOperationActive: requireSubjectAccessOperation,
-  });
+  const kernel = unusedKernel();
   const config = {
     protocol: ClientSsoProtocol.CustomSso as const,
     validRedirectUrls: ["https://rp.example:8443/orders/*"],
@@ -45,22 +37,25 @@ function fixture(callbackEndpoints = [callbackEndpoint]) {
     admissionFilter: null,
   };
   const writes: unknown[] = [];
-  const authorization = createCustomSsoAuthorization({
-    kernel,
-    clients: { acquire: async () => ({ kind: "present", value: client }) },
-    redis: {
-      async eval(_script: string, _keys: number, _key: string, payload?: string) {
-        if (!payload) throw new Error("Expected a continuation payload");
-        writes.push(JSON.parse(payload));
-        return "OK";
+  const authorization = createCustomSsoAuthorizationCore(
+    {
+      kernel,
+      clients: { acquire: async () => ({ kind: "present", value: client }) },
+      codeTtlSeconds: 30,
+      continuationTtlSeconds: 60,
+      redirectUrls: createSsoRedirectUrlValidator({ logger: { warn: unexpected } }),
+      admission: { evaluate: unexpected },
+    },
+    {
+      readContinuation: unexpected,
+      consumeContinuation: unexpected,
+      saveCode: unexpected,
+      async saveContinuation(pending) {
+        writes.push(JSON.parse(JSON.stringify(pending)));
+        return "a".repeat(43);
       },
     },
-    namespace: "custom",
-    codeTtlSeconds: 30,
-    continuationTtlSeconds: 60,
-    redirectUrls: createSsoRedirectUrlValidator({ logger: { warn: unexpected } }),
-    admission: { evaluate: unexpected },
-  });
+  );
   return {
     writes,
     authorize(url: string, callbackUrl?: string) {
@@ -77,9 +72,7 @@ test("freezes the configured callback and original redirect in the login continu
   const f = fixture();
   const result = await f.authorize(redirectUrl);
   expect(result).toMatchObject({ kind: "login", continuationTtlSeconds: 60 });
-  expect(f.writes).toEqual([
-    { clientCode: "rp", redirectUrl, callbackEndpoint, state: "original", browserDigest: expect.any(String) },
-  ]);
+  expect(f.writes).toEqual([{ clientCode: "rp", redirectUrl, callbackEndpoint, state: "original" }]);
 });
 
 test("rejects an invalid explicit callback before issuing a continuation", async () => {

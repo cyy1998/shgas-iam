@@ -17,7 +17,6 @@ export function bindPurveyorFacts(db: SqlSession) {
 interface RegisterPurveyorContactDeps {
   recordAuditLog: AuditLogWriter["recordAuditLog"];
   recordUserDocumentChanges: (tx: SourceTx, changes: readonly UserDocumentSourceChange[]) => Promise<void>;
-  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
   sendWelcomeSms?: (mobile: string, name: string) => Promise<void>;
   readDefaultPositionCode: () => Promise<string>;
   uuid: () => string;
@@ -80,7 +79,6 @@ export function createRegisterPurveyorContactUseCase(deps: RegisterPurveyorConta
           { kind: "user", userId: user.id },
           { kind: "employment", userId: user.id },
         ]);
-        tx.afterCommit.bestEffort("subject_access.invalidate", () => deps.invalidateSubjectAccess(subjectIdentifier));
         return { targetUserId: user.id, existingContact: false };
       },
       { observability: options.requestContext },

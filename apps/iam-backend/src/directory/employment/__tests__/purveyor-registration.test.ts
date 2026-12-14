@@ -41,7 +41,6 @@ function fixture({
   const deps: Parameters<typeof createRegisterPurveyorContactUseCase>[0] = {
     readDefaultPositionCode: async () => "P001",
     uuid: mock(() => "22222222-2222-4222-8222-222222222222"),
-    invalidateSubjectAccess: async () => {},
     async recordAuditLog(event) {
       audit.push(event);
     },

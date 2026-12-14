@@ -2,37 +2,12 @@ import { expect, test } from "bun:test";
 import { parseSessionClearArgs } from "../arguments";
 
 const stopped = ["--writers-stopped", "--drained"];
-const scope = [
-  "--layout",
-  "unified",
-  "--kernel-namespace",
-  "maintenance:kernel",
-  "--custom-namespace",
-  "maintenance:custom",
-  "--oidc-namespace",
-  "maintenance:oidc",
-  ...stopped,
-];
-
-test("session cleanup accepts explicit stopped and drained scopes without changing namespace bytes", () => {
-  const input = parseSessionClearArgs([
-    "apply",
-    "--layout",
-    "unified",
-    "--owner",
-    "custom-sso",
-    "--custom-namespace",
-    "maintenance:custom:",
-    ...stopped,
-  ]);
-  expect(input).toMatchObject({
-    mode: "apply",
-    owner: "custom-sso",
-    customNamespace: "maintenance:custom:",
-    deadlineMs: 300_000,
-  });
+const scope = stopped;
+test("session cleanup requires stopped writers and drained connections", () => {
+  expect(parseSessionClearArgs(["apply", ...scope])).toEqual({ mode: "apply", deadlineMs: 300000 });
+  expect(() => parseSessionClearArgs(["apply", "--writers-stopped"])).toThrow();
+  expect(() => parseSessionClearArgs(["apply", "--drained"])).toThrow();
 });
-
 test.each([
   ["incomplete scope", ["--layout", "unified"]],
   ["unsupported layout", ["--layout", "source", "--kernel-namespace", "maintenance", ...stopped]],

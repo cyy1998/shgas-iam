@@ -1,21 +1,10 @@
 import { expect, mock, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
+import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
-import type { AcceptedAuthorization, CustomSsoCodeRecord } from "@backend/protocols/custom-sso/protocol/state";
-import { codeDigest, createCustomSsoState, randomHandle } from "@backend/protocols/custom-sso/protocol/state";
-import { CustomSsoStateUnavailableError } from "@backend/protocols/custom-sso/protocol/state-redis";
-import {
-  type CustomSsoTokenRecord,
-  createCustomSsoTokenState,
-  tokenDigest,
-} from "@backend/protocols/custom-sso/protocol/token-state";
+import type { AcceptedAuthorization } from "@backend/protocols/custom-sso/protocol/state";
+import { createCustomSsoState } from "@backend/protocols/custom-sso/protocol/state";
 import {
   CustomSsoClientAuthError,
   CustomSsoClientAuthRateLimitedError,
@@ -28,7 +17,7 @@ import {
   createSsoRedirectUrlValidator,
   InvalidSsoClientError,
 } from "@backend/protocols/custom-sso/sso";
-import { createCustomSsoRedisTestScope } from "@backend/protocols/custom-sso/testing";
+import { createCustomSsoPostgresTestScope } from "@backend/protocols/custom-sso/testing";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoProtocol,
@@ -41,7 +30,6 @@ import {
 } from "@iam/contracts-core";
 import { captureRejection, releaseTogether } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
-import { waitForCondition } from "@iam/test-support/external-test-resources";
 
 const harness = useExclusiveRedisTestHarness();
 const authorization: AcceptedAuthorization = {
@@ -51,86 +39,10 @@ const authorization: AcceptedAuthorization = {
   state: "original",
 };
 
-async function fixture() {
-  const { clients, keyPrefix } = await harness().openScope("custom-sso", ["writer", "reader"]);
-  const namespace = keyPrefix.slice(0, -1);
-  return {
-    redis: clients.reader,
-    prefix: `${keyPrefix}custom-sso:v1:`,
-    tokens: createCustomSsoTokenState(clients.writer, namespace),
-    writer: createCustomSsoState(clients.writer, namespace),
-    reader: createCustomSsoState(clients.reader, namespace),
-  };
+const pg = useDrizzlePostgresTestHarness();
+function fixture() {
+  return { writer: createCustomSsoState(pg().db), reader: createCustomSsoState(pg().db) };
 }
-
-function acceptedCode(): CustomSsoCodeRecord {
-  const issuedAt = Date.now();
-  return {
-    ...authorization,
-    version: 1,
-    protocol: "custom_sso",
-    codeId: randomHandle(),
-    userSessionId: randomUUID(),
-    clientSessionId: randomUUID(),
-    userSessionInstance: randomUUID(),
-    clientSessionInstance: randomUUID(),
-    issuedAt,
-    expiresAt: issuedAt + 30_000,
-  };
-}
-
-test("atomic Code consumption allows one winner across Redis connections", async () => {
-  const { writer, reader } = await fixture();
-  const record = acceptedCode();
-  await writer.saveCode(record);
-  const code = `${record.codeId}.${record.userSessionId}.${record.clientSessionId}`;
-  expect(await reader.takeCode("other", record)).toEqual({ kind: "missing" });
-  expect(await reader.readCode(record.clientCode, code)).toEqual(record);
-  const taken = await releaseTogether([
-    () => writer.takeCode(record.clientCode, record),
-    () => reader.takeCode(record.clientCode, record),
-  ]);
-  expect(taken.map(({ kind }) => kind).sort()).toEqual(["code", "missing"]);
-  const winner = taken.find(({ kind }) => kind === "code");
-  if (winner?.kind !== "code") throw new Error("Expected the consumed Code");
-  expect(JSON.parse(winner.raw)).toEqual(record);
-  expect(winner.now).toBeGreaterThanOrEqual(record.issuedAt);
-  expect(await reader.readCode(record.clientCode, code)).toBeNull();
-});
-
-test("Redis expires the Code at a shortened PEXPIRE deadline", async () => {
-  const { writer, reader, redis, prefix } = await fixture();
-  const record = acceptedCode();
-  await writer.saveCode(record);
-  const code = `${record.codeId}.${record.userSessionId}.${record.clientSessionId}`;
-  const key = `${prefix}code:${codeDigest(record.clientCode, record)}`;
-  expect(await redis.pexpiretime(key)).toBe(record.expiresAt);
-  expect(await reader.readCode(record.clientCode, code)).toEqual(record);
-  expect(await redis.pexpire(key, 5)).toBe(1);
-  await waitForCondition(async () => (await redis.pttl(key)) === -2, { description: "Custom SSO Code expiry" });
-  expect(await reader.readCode(record.clientCode, code)).toBeNull();
-  expect(await writer.takeCode(record.clientCode, record)).toEqual({ kind: "missing" });
-});
-
-test("a Code tombstone retains the Token digest until the original Code deadline", async () => {
-  const { writer, reader, redis, prefix } = await fixture();
-  const record = acceptedCode();
-  const digest = tokenDigest(randomHandle());
-  const key = `${prefix}code-used:${codeDigest(record.clientCode, record)}`;
-  await writer.saveCode(record);
-  expect((await writer.takeCode(record.clientCode, record)).kind).toBe("code");
-  await writer.saveCodeTombstone(record, digest);
-  expect(await redis.pexpiretime(key)).toBe(record.expiresAt);
-  expect(await reader.takeCode(record.clientCode, record)).toEqual({ kind: "replayed", tokenDigest: digest });
-  expect(await redis.pexpire(key, 5)).toBe(1);
-  await waitForCondition(async () => (await redis.pttl(key)) === -2, {
-    description: "Custom SSO Code tombstone expiry",
-  });
-  expect(await reader.takeCode(record.clientCode, record)).toEqual({ kind: "missing" });
-  await writer.saveCodeTombstone({ ...record, expiresAt: Date.now() - 1000 }, digest);
-  expect(await redis.exists(key)).toBe(0);
-});
-
 test("continuation preserves original parameters, binds the browser, and is consumed once", async () => {
   const { writer, reader } = await fixture();
   const handle = await writer.saveContinuation(authorization, "original-browser", 60);
@@ -145,67 +57,6 @@ test("continuation preserves original parameters, binds the browser, and is cons
   expect(await reader.readContinuation(handle, "original-browser")).toBeNull();
 });
 
-test("Token state writes v2 without purpose and removes the exact record", async () => {
-  const { redis, tokens, prefix } = await fixture();
-  const record = tokenRecord();
-  const bearer = randomHandle();
-  const key = `${prefix}token:${tokenDigest(bearer)}`;
-  await tokens.save(bearer, record);
-  const raw = await redis.get(key);
-  expect(JSON.parse(raw!)).toEqual(record);
-  expect(await redis.pexpiretime(key)).toBe(record.expiresAt);
-  expect(await tokens.remove(bearer, { ...record, tokenId: randomUUID() })).toBe("replaced");
-  expect(await tokens.remove(bearer, record)).toBe("removed");
-  expect(await tokens.remove(bearer, record)).toBe("missing");
-  expect(await tokens.read(bearer)).toBeNull();
-});
-
-test("revocation by digest deletes only the selected Token", async () => {
-  const { tokens } = await fixture();
-  const bearer = randomHandle();
-  const sibling = randomHandle();
-  const record = tokenRecord();
-  await tokens.save(bearer, record);
-  await tokens.save(sibling, { ...record, tokenId: randomUUID() });
-  const invalid = await captureRejection(tokens.revokeByDigest("invalid"));
-  expect(invalid).toBeInstanceOf(CustomSsoStateUnavailableError);
-  expect(invalid).toMatchObject({ outcome: "corrupt" });
-  expect(await tokens.read(bearer)).not.toBeNull();
-  expect(await tokens.revokeByDigest(tokenDigest(bearer))).toBe("removed");
-  expect(await tokens.revokeByDigest(tokenDigest(bearer))).toBe("missing");
-  expect(await tokens.read(bearer)).toBeNull();
-  expect(await tokens.read(sibling)).not.toBeNull();
-});
-
-test.each(["business", "managed"])("Token state reads v1 %s records as v2 without rewriting Redis", async (purpose) => {
-  const { redis, tokens, prefix } = await fixture();
-  const record = tokenRecord();
-  const bearer = randomHandle();
-  const key = `${prefix}token:${tokenDigest(bearer)}`;
-  const legacy = JSON.stringify({ ...record, version: 1, purpose });
-  await redis.set(key, legacy, "PXAT", record.expiresAt);
-  const read = await tokens.read(bearer);
-  expect(read?.record).toEqual(record);
-  expect(read?.remainingSeconds).toBeGreaterThan(0);
-  expect(await redis.get(key)).toBe(legacy);
-});
-
-function tokenRecord(): CustomSsoTokenRecord {
-  const issuedAt = Date.now();
-  return {
-    version: 2,
-    protocol: "custom_sso",
-    tokenId: randomUUID(),
-    clientCode: authorization.clientCode,
-    userSessionId: randomUUID(),
-    clientSessionId: randomUUID(),
-    userSessionInstance: randomUUID(),
-    clientSessionInstance: randomUUID(),
-    issuedAt,
-    expiresAt: issuedAt + 30_000,
-  };
-}
-
 const clientCode = authorization.clientCode;
 const clientIp = "192.0.2.10";
 const clientSecret = "valid-secret";
@@ -213,16 +64,12 @@ const refreshToken = `cr_${"r".repeat(43)}`;
 
 async function operationsFixture({ graceWindowMs }: { graceWindowMs?: number } = {}) {
   const redis = harness();
-  const { clients, keyPrefix } = await redis.openScope("custom-sso-operations", ["sessions", "reader"]);
-  const codes = await createCustomSsoRedisTestScope(redis.url, redis.registerStopExecutor);
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis: clients.sessions,
-    namespace: keyPrefix.slice(0, -1),
-    assertOperationActive: requireSubjectAccessOperation,
+  const { db } = pg();
+  const { clients } = await redis.openScope("custom-sso-operations", ["reader"]);
+  const codes = await createCustomSsoPostgresTestScope(db, redis.url, redis.registerStopExecutor);
+  const { kernel, operations } = createSubjectAccessSessionStack({
+    db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
-  });
-  const operations = createSubjectAccessOperations({
-    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
   });
   const client: ClientSnapshotValue = {
     clientCode,
@@ -243,7 +90,7 @@ async function operationsFixture({ graceWindowMs }: { graceWindowMs?: number } =
   const authenticate = mock(async (code: string, secret: string) =>
     secret === clientSecret ? { clientCode: code } : null,
   );
-  const shared = { kernel, clients: { acquire }, redis: codes.redis, namespace: codes.namespace };
+  const shared = { db, kernel, clients: { acquire }, redis: codes.redis, namespace: codes.namespace };
   const custom = createCustomSsoOperations({
     ...shared,
     credentials: { authenticate },
@@ -268,11 +115,10 @@ async function operationsFixture({ graceWindowMs }: { graceWindowMs?: number } =
       },
     });
     return await operations.run(async (operation) => {
-      const subjectIdentifier = randomUUID();
-      const subjectContext = await operation.acquireForLogin(subjectIdentifier);
+      const { subjectIdentifier } = await seedUser(db);
+      const account = await operation.acquireForLogin(subjectIdentifier);
       const { bearer } = await kernel.forOperation(operation).createUserSession({
-        subjectIdentifier,
-        subjectContext,
+        ...account,
         amr: ["pwd"],
       });
       const granted = await authorize.forOperation(operation).authorize({
@@ -456,7 +302,7 @@ test("Redis clear failure compensates both exchange credentials after delivery p
   const failure = await captureRejection(
     f.exchange(clientSecret, code, async (result) => {
       issued = result;
-      expect(await f.codes.inspectToken(result.sid)).not.toBeNull();
+      expect(await f.codes.inspectToken(result.sid)).toBeNull();
       return result;
     }),
   );

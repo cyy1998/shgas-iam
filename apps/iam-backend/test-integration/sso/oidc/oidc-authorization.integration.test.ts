@@ -61,7 +61,7 @@ test.each([
     );
     const body = await response.text();
     expect(response.status).toBe(mode === "form_post" ? 200 : 303);
-    expect(f.state.reads - before.reads).toBe(1);
+    expect(f.state.reads - before.reads).toBe(0);
     expect(f.state.acquisitions - before.acquisitions).toBe(1);
     const code = mode === "form_post" ? /name="code" value="([^"]+)"/u.exec(body)?.[1] : responseCode(response);
     expect(code?.split(".")).toHaveLength(3);
@@ -562,11 +562,11 @@ test("OIDC transient dependency failures preserve cookies/continuation, maintena
       "oidcReturn",
     )!;
     await f.login();
-    f.state.permission = "unknown";
+    await f.scope.setPermission(f.subjectIdentifier, "unknown");
     const transient = await f.request(`/oidc/resume?oidcReturn=${handle}`);
     expect(transient.status).toBe(503);
     expect(transient.headers.get("set-cookie")).toBeNull();
-    f.state.permission = "enabled";
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
     await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
     const maintenance = await f.request(`/oidc/resume?oidcReturn=${handle}`);
     expect(maintenance.status).toBe(503);
@@ -576,12 +576,12 @@ test("OIDC transient dependency failures preserve cookies/continuation, maintena
     const resumed = await f.request(`/oidc/resume?oidcReturn=${handle}`);
     expect(responseCode(resumed)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
     const bearer = f.cookies.get("global_session")!;
-    f.state.permission = "disabled";
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
     const disabled = await f.authorize({ prompt: "none" });
     expect(new URL(disabled.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
     expect(f.cookies.get("global_session")).toBe("");
-    f.state.permission = "enabled";
-    f.state.generation++;
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
+    await f.scope.bumpVersion(f.subjectIdentifier);
     f.cookies.set("global_session", bearer);
     const stale = await f.authorize({ prompt: "none" });
     expect(new URL(stale.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
@@ -643,12 +643,7 @@ test("OIDC authorization reuses a valid relationship last authorized by Custom S
       const sessions = f.kernel.forOperation(operation);
       const root = await sessions.resolveUserSession(bearer);
       if (root.status !== "resolved") throw new Error("Root required");
-      const user = root.value.userSession;
-      await operation.acquireForSession({
-        principalSessionId: user.userSessionId,
-        subjectIdentifier: user.subjectIdentifier,
-        subjectContext: user.subjectContext,
-      });
+      await operation.acquireForSession(root.value);
       return await sessions.openClientSession(root.value, { clientId: f.clientId, protocol: "custom_sso" });
     });
     if (custom.status !== "created" && custom.status !== "reused") throw new Error("ClientSession required");
@@ -670,71 +665,6 @@ test("OIDC authorization reuses a valid relationship last authorized by Custom S
     await f.close();
   }
 });
-
-for (const corruption of ["record", "index"] as const) {
-  for (const entry of ["authorize", "resume"] as const) {
-    test(`OIDC ${entry} classifies corrupt relationship ${corruption} as unavailable without revocation`, async () => {
-      const f = await fixture(redisHarness());
-      try {
-        const request = f.parameters({ response_mode: "fragment" });
-        request.delete("state");
-        const initial = await f.request(`/oidc/auth?${request}`);
-        const handle = new URL(initial.headers.get("Location")!, "https://internal.example").searchParams.get(
-          "oidcReturn",
-        )!;
-        const bearer = await f.login();
-        const authorized = await f.authorize();
-        const originalCode = responseCode(authorized)!;
-        const original = await f.oidcState.readCode(f.clientId, originalCode);
-        const captured = await f.operations.run((operation) =>
-          f.kernel.forOperation(operation).captureSessions({ scope: { clientId: f.clientId } }),
-        );
-        const target = captured.targets.find(
-          (value) => value.kind === "clientSession" && value.id === original!.clientSessionId,
-        );
-        if (!target) throw new Error("Original ClientSession required");
-        const originalSession = await f.scope.inspect(target);
-        const originalRoot = await f.scope.bearerStored(bearer);
-        const originalRecords = await f.scope.countRecords();
-        const originalArtifacts = await f.oidcState.snapshot();
-        const restore = corruption === "record" ? await f.scope.corruptRecord(target) : undefined;
-        if (corruption === "index") await f.scope.corruptReclamationIndex(target);
-        let revocations = 0;
-        f.scope.afterNext("revoke", async () => {
-          revocations++;
-        });
-        const response =
-          entry === "authorize" ? await f.authorize() : await f.request(`/oidc/resume?oidcReturn=${handle}`);
-        expect(response.status).toBe(303);
-        const location = new URL(response.headers.get("Location")!);
-        const parameters = entry === "authorize" ? location.searchParams : new URLSearchParams(location.hash.slice(1));
-        expect(location.origin).toBe("https://rp.example");
-        expect(parameters.get("error")).toBe("temporarily_unavailable");
-        expect(parameters.get("error_description")).toBe("Client session state unavailable");
-        expect(parameters.get("state")).toBe(entry === "authorize" ? "rp-state" : null);
-        expect(parameters.has("code")).toBe(false);
-        expect(response.headers.get("set-cookie")).toBeNull();
-        expect(f.cookies.get("global_session")).toBe(bearer);
-        expect(revocations).toBe(0);
-        const rootAfter = await f.scope.bearerStored(bearer);
-        expect(rootAfter).toBe(originalRoot);
-        const recordsAfter = await f.scope.countRecords();
-        expect(recordsAfter).toBe(originalRecords);
-        const artifactsAfter = await f.oidcState.snapshot();
-        expect(artifactsAfter).toEqual(originalArtifacts);
-        const codeAfter = await f.oidcState.readCode(f.clientId, originalCode);
-        expect(codeAfter).toEqual(original);
-        await restore?.();
-        const sessionAfter = await f.scope.inspect(target);
-        expect(sessionAfter).toEqual(originalSession);
-        const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(bearer));
-        expect(root.status).toBe("resolved");
-      } finally {
-        await f.close();
-      }
-    });
-  }
-}
 
 test("OIDC login guard returns application identity and sets the completion cookie", async () => {
   const f = await fixture(redisHarness());

@@ -1,61 +1,39 @@
 import { z } from "zod";
+import type { resolveClientSessionForUse } from "../postgres";
+import type { SessionOrigin } from "../state/model";
 
-const id = z.uuid();
-const time = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const lifecycle = {
-  version: z.literal(1),
-  instance: id,
-  subjectIdentifier: id,
-  subjectContext: z.string().min(1),
-  createdAt: time,
-  expiresAt: time,
-  state: z.enum(["active", "terminated"]),
+type Joined = NonNullable<Awaited<ReturnType<typeof resolveClientSessionForUse>>>;
+export function userRecord(row: Joined["userSession"]) {
+  return {
+    ...row,
+    instance: row.userSessionId,
+    createdAt: row.createdAt.getTime(),
+    authTime: row.authTime.getTime(),
+    expiresAt: row.expiresAt.getTime(),
+  };
+}
+export function clientRecord(row: Joined["clientSession"]) {
+  const { clientCode, ...rest } = row;
+  return {
+    ...rest,
+    clientId: clientCode,
+    instance: row.clientSessionId,
+    createdAt: row.createdAt.getTime(),
+    authorizedAt: row.authorizedAt.getTime(),
+    expiresAt: row.expiresAt.getTime(),
+  };
+}
+export type UserSession = ReturnType<typeof userRecord>;
+export type ClientSession = ReturnType<typeof clientRecord>;
+export type SessionRecord = UserSession | ClientSession;
+export type UserSessionAuthentication = {
+  userId: number;
+  accessVersion: number;
+  amr: readonly string[];
+  origin?: SessionOrigin;
 };
 
-export const userSessionSchema = z
-  .object({
-    ...lifecycle,
-    kind: z.literal("userSession"),
-    userSessionId: id,
-    authTime: time,
-    amr: z.preprocess(
-      (value) =>
-        value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0 ? [] : value,
-      z.array(z.string().min(1)),
-    ),
-    origin: z
-      .object({ ip: z.string().max(64).optional(), userAgent: z.string().max(512).optional() })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
-export const clientSessionSchema = z
-  .object({
-    ...lifecycle,
-    kind: z.literal("clientSession"),
-    clientSessionId: id,
-    userSessionId: id,
-    parentInstance: id,
-    clientId: z.string().min(1).max(256),
-    protocol: z.enum(["oidc", "custom_sso"]),
-    authorizedAt: time,
-  })
-  .strict();
-
-export type UserSession = z.infer<typeof userSessionSchema>;
-export type ClientSession = z.infer<typeof clientSessionSchema>;
-export type SessionRecord = UserSession | ClientSession;
-export const sessionRecordSchema = z.discriminatedUnion("kind", [userSessionSchema, clientSessionSchema]);
-
-export const authenticationSchema = userSessionSchema.pick({
-  subjectIdentifier: true,
-  subjectContext: true,
-  amr: true,
-  origin: true,
-});
-export type UserSessionAuthentication = z.infer<typeof authenticationSchema>;
-
+const id = z.uuid();
 export const targetSchema = z
   .object({
     kind: z.enum(["userSession", "clientSession"]),
@@ -79,8 +57,9 @@ export function captureIdentity(record: SessionRecord): CapturedSession {
   };
 }
 
-export type SessionFailure = { status: "missing" | "terminated" | "expired" | "mismatch" | "corrupt" };
-export type SessionResolution<T> = SessionFailure | { status: "resolved"; value: T };
+export type SessionResolution<T> =
+  | { status: "missing" | "terminated" | "expired" | "user_disabled" | "version_stale" }
+  | { status: "resolved"; value: T };
 export type RevocationResult = {
   target: CapturedSession;
   status: "terminated" | "already_terminated" | "missing" | "expired" | "excluded" | "replaced" | "failed" | "unknown";

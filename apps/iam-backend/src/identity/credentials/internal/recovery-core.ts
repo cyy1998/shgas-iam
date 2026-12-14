@@ -7,7 +7,6 @@ import {
   isValidMobileNumber,
   type SmsChallengeService,
 } from "@backend/identity/authentication/sms-challenge";
-import type { createSubjectAccessSessionRevocation } from "@backend/identity/subject-access";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
@@ -47,13 +46,10 @@ export interface RecoveryCoreDeps {
   getPublishedMobileByUsername: (username: string) => Promise<string | null>;
   logger: {
     warn: (data: object, message: string) => void;
-    error: (data: object, message: string) => void;
   };
   readSmsPolicy: () => Promise<{ cooldownSeconds: number }>;
   checkLoginSmsSource: (ip?: string) => Promise<void>;
   rateLimit: RecoveryRateLimit;
-  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
-  revokeForPasswordReset: ReturnType<typeof createSubjectAccessSessionRevocation>["revokeForPasswordReset"];
   hashUserPassword: UserPasswordHelper["hashUserPassword"];
   smsChallenge: SmsChallengeService;
   uow: UnitOfWorkPort<RecoveryParticipants>;
@@ -195,59 +191,6 @@ export function createRecoveryCore(deps: RecoveryCoreDeps) {
     }
   }
 
-  async function revokeSessions(
-    user: BoundRecoveryAccount,
-    options: CredentialRequestOptions,
-  ): Promise<PasswordResetResult> {
-    const context = {
-      ...pickObservabilityContext(options.requestContext),
-      sourceApp: "auth-api",
-      targetUserId: user.id,
-    };
-    const revocation = await deps.revokeForPasswordReset(user.subjectIdentifier);
-    const batch = revocation.status === "completed" ? revocation.batch : undefined;
-    const details = {
-      revoked: batch ? batch.userSessionsTerminated + batch.clientSessionsTerminated : 0,
-      failed: batch?.results.filter(({ status }) => status === "failed").length ?? 0,
-      unknown: batch?.results.filter(({ status }) => status === "unknown").length ?? 0,
-      unfinished: batch?.unfinished.length ?? 0,
-      captureFailed: revocation.status === "capture_failed",
-      batchUnconfirmed: revocation.status === "execution_unconfirmed",
-    };
-    const incomplete = details.captureFailed || details.batchUnconfirmed || details.unfinished > 0;
-    if (incomplete) {
-      deps.logger.warn(
-        { ...context, ...details, event: SystemLogEvent.PasswordResetRevocationUnconfirmed },
-        "password reset session revocation unconfirmed",
-      );
-    }
-
-    let revocationAudit: PasswordResetResult["revocationAudit"] = "recorded";
-    try {
-      await deps.auditLogWriter.recordAuditLog({
-        ...options.requestContext,
-        ...buildPasswordResetRevocationAudit(user, details),
-      });
-    } catch {
-      const effectMayHaveOccurred = details.unknown > 0 || details.batchUnconfirmed;
-      const afterEffect = details.revoked > 0 || effectMayHaveOccurred;
-      revocationAudit = afterEffect ? "failed_after_effect" : "failed";
-      deps.logger.error(
-        {
-          ...context,
-          ...details,
-          changed: details.revoked > 0,
-          effectMayHaveOccurred,
-          event: afterEffect
-            ? SystemLogEvent.PasswordResetRevocationAuditFailedAfterEffect
-            : SystemLogEvent.PasswordResetRevocationAuditFailed,
-        },
-        "password reset session revocation audit failed",
-      );
-    }
-    return { passwordReset: true, sessionRevocation: incomplete ? "incomplete" : "complete", revocationAudit };
-  }
-
   async function resetPassword(
     input: ResetPasswordInput,
     options: CredentialRequestOptions = {},
@@ -266,13 +209,10 @@ export function createRecoveryCore(deps: RecoveryCoreDeps) {
           ...options.requestContext,
           ...buildPasswordResetSuccessAudit(user, phoneNumber),
         });
-        tx.afterCommit.bestEffort("subject_access.invalidate", () =>
-          deps.invalidateSubjectAccess(user.subjectIdentifier),
-        );
       },
       { observability: options.requestContext },
     );
-    return await revokeSessions(user, options);
+    return { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" };
   }
 
   async function takeRecoverySlot(kind: "send" | "reset", value: string, windowMs: number, limit: number) {
@@ -308,27 +248,8 @@ function buildPasswordResetSuccessAudit(user: UserAuditTarget, phoneNumber: stri
     details: {
       phoneNumber: maskMobileForAudit(phoneNumber),
       passwordReset: true,
+      sessionRevocation: "complete",
     },
-  };
-}
-
-function buildPasswordResetRevocationAudit(
-  user: UserAuditTarget,
-  details: {
-    revoked: number;
-    failed: number;
-    unknown: number;
-    unfinished: number;
-    captureFailed: boolean;
-    batchUnconfirmed: boolean;
-  },
-): AuditLogInput {
-  return {
-    action: "auth.password.reset.revoke_sessions",
-    outcome: details.captureFailed || details.batchUnconfirmed || details.unfinished > 0 ? "failure" : "success",
-    actorType: "anonymous",
-    ...userAuditTarget(user),
-    details: { reason: "password_reset", ...details },
   };
 }
 

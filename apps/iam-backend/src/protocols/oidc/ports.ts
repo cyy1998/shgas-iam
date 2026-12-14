@@ -1,20 +1,11 @@
 import type { RefreshTokenFamilyPort } from "@backend/identity/refresh-token-family";
 import type { OidcContinuationStore } from "./continuation";
-import type { OidcRefreshMetadata, OidcTokenRecord } from "./token-record";
-import type { OidcCodeRecord, OidcContinuation, OidcLogoutRecord, OidcTokenResponse, parseOidcCode } from "./wire";
+import type { OidcRefreshMetadata } from "./token-record";
+import type { OidcCodeRecord, OidcContinuation, OidcLogoutRecord, OidcTokenResponse } from "./wire";
 
 export interface OidcProtocolStores {
   codes: OidcContinuationStore & {
     saveCode(record: OidcCodeRecord): Promise<void>;
-    takeCode(
-      clientId: string,
-      locator: NonNullable<ReturnType<typeof parseOidcCode>>,
-    ): Promise<
-      | { kind: "code"; raw: string; now: number }
-      | { kind: "replayed"; tokenDigest: string; refreshFamilyId?: string; issuer?: string }
-      | { kind: "missing" }
-    >;
-    saveCodeTombstone(record: OidcCodeRecord, tokenDigest: string, refreshFamilyId?: string): Promise<void>;
     saveContinuation(
       pending: Omit<OidcContinuation, "version" | "expiresAt" | "browserDigest">,
       binding: string,
@@ -22,12 +13,7 @@ export interface OidcProtocolStores {
     ): Promise<string>;
     consumeContinuation(handle: string, binding: string): Promise<boolean>;
   };
-  tokens: {
-    save(bearer: string, record: OidcTokenRecord): Promise<void>;
-    read(bearer: string): Promise<OidcTokenRecord | null>;
-    remove(bearer: string, record: OidcTokenRecord): Promise<"removed" | "missing" | "replaced">;
-    revokeByDigest(digest: string, issuer: string): Promise<"removed" | "missing" | "mismatch">;
-  };
+  exchange: import("@backend/identity/refresh-token-family").CodeExchange;
   refreshTokens: RefreshTokenFamilyPort<OidcTokenResponse & { refresh_token: string }, OidcRefreshMetadata>;
   clientAuthRateLimiter: {
     checkBlocked(
@@ -43,7 +29,7 @@ export interface OidcProtocolStores {
       binding: string,
       ttl: number,
     ): Promise<{ handle: string; xsrf: string }>;
-    read(handle: string, binding: string, xsrf: string): Promise<{ raw: string; value: OidcLogoutRecord } | null>;
-    consume(handle: string, raw: string): Promise<boolean>;
+    read(handle: string, binding: string, xsrf: string): Promise<{ value: OidcLogoutRecord } | null>;
+    consume(handle: string, binding: string, xsrf: string): Promise<boolean>;
   };
 }

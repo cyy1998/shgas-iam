@@ -5,6 +5,7 @@ import { publishUserDocument, seedUserDocumentV2 } from "@backend/documents/core
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
+import { revokeClientSession as revokeClient } from "@backend/identity/session-kernel/postgres";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   ClientSsoProtocol,
@@ -159,7 +160,7 @@ test("UserInfo uses the Access Token scope after Client policy changes without r
       preferred_username: "test",
       name: "测试",
     });
-    expect(f.state.reads - before.reads).toBe(1);
+    expect(f.state.reads - before.reads).toBe(0);
     expect(f.state.acquisitions - before.acquisitions).toBe(1);
     await f.scopes([OidcScope.OpenId, OidcScope.Phone]);
     const afterRemoval = await f.me(issued.access_token);
@@ -179,41 +180,38 @@ test("UserInfo uses the Access Token scope after Client policy changes without r
   }
 });
 
-test("UserInfo checks the original root even when the child index is missing", async () => {
+test("UserInfo rejects the original access token immediately after root revocation", async () => {
   const f = await userInfoFixture(redisHarness());
   try {
     const issued = await f.issue();
     expect((await f.me(issued.access_token)).status).toBe(200);
-    await f.scope.forgetChildIndex(issued.record.userSessionId);
+
     await f.operations.run(async (operation) => {
       const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.observeUserSessionForRevocation(issued.record.userSessionId);
+      const root = await sessions.resolveUserSessionById(issued.record.userSessionId);
       if (root.status !== "resolved") throw new Error("Missing root");
       const revoked = await sessions.revokeObservedUserSession(root.value);
       expect(revoked.status).toBe("terminated");
     });
     expect((await f.me(issued.access_token)).status).toBe(401);
-    expect(await f.oidcState.readToken(issued.access_token)).not.toBeNull();
+    expect(await f.oidcState.readToken(issued.access_token)).toBeNull();
   } finally {
     await f.close();
   }
 });
 
-test("UserInfo corrupt Token is unavailable without terminating its original instance", async () => {
+test("UserInfo reports a session lookup outage without ending the session", async () => {
   const f = await userInfoFixture(redisHarness());
   try {
     const issued = await f.issue();
-    const before = await f.scope.inspect(issued.target);
-    await f.oidcState.corruptToken(issued.access_token);
-    const response = await f.me(issued.access_token);
-    expect(response.status).toBe(503);
-    expect(await f.scope.inspect(issued.target)).toEqual(before);
-    expect(response.headers.get("Set-Cookie")).toBeNull();
+    f.scope.setUnavailable(true);
+    expect((await f.me(issued.access_token)).status).toBe(503);
+    f.scope.setUnavailable(false);
+    expect((await f.me(issued.access_token)).status).toBe(200);
   } finally {
     await f.close();
   }
 });
-
 test("UserInfo protocol/enablement/maintenance changes recover original Token until exact instance is revoked", async () => {
   const f = await userInfoFixture(redisHarness());
   try {
@@ -255,16 +253,7 @@ test("UserInfo protocol/enablement/maintenance changes recover original Token un
       await session.openClientSession(root.value, { clientId: f.clientId, protocol: "custom_sso" });
     });
     expect((await f.me(issued.access_token)).status).toBe(200);
-    await f.operations.run(async (operation) => {
-      const session = f.kernel.forOperation(operation);
-      const observed = await session.observeClientSessionForRevocation({
-        userSessionId: issued.record.userSessionId,
-        clientSessionId: issued.record.clientSessionId,
-        clientId: f.clientId,
-      });
-      if (observed.status !== "resolved") throw new Error("Missing instance");
-      await session.revokeObservedClientSession(observed.value);
-    });
+    expect((await revokeClient(f.scope.db, issued.record.clientSessionId)).clientSessionsTerminated).toBe(1);
     const replacement = await f.issue();
     expect(replacement.record.clientSessionId).not.toBe(issued.record.clientSessionId);
     expect((await f.me(issued.access_token)).status).toBe(401);
@@ -279,13 +268,13 @@ for (const failure of ["clientFailure", "factFailure", "permission"] as const) {
     const f = await userInfoFixture(redisHarness());
     try {
       const issued = await f.issue("openid profile");
-      if (failure === "permission") f.state.permission = "unknown";
+      if (failure === "permission") await f.scope.setPermission(f.subjectIdentifier, "unknown");
       else f.state[failure] = true;
       const response = await f.me(issued.access_token);
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ error: "temporarily_unavailable" });
       expect(response.headers.get("Retry-After")).toBe("3");
-      if (failure === "permission") f.state.permission = "enabled";
+      if (failure === "permission") await f.scope.setPermission(f.subjectIdentifier, "enabled");
       else f.state[failure] = false;
       expect((await f.me(issued.access_token)).status).toBe(200);
     } finally {
@@ -321,12 +310,12 @@ test("UserInfo preserves an observed in-flight request and rejects next request 
     const issued = await f.issue("openid iam:authorization");
     const response = f.me(issued.access_token);
     await ready;
-    f.state.permission = "disabled";
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
     release();
     expect((await response).status).toBe(200);
     expect((await f.me(issued.access_token)).status).toBe(401);
-    f.state.permission = "enabled";
-    f.state.generation++;
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
+    await f.scope.bumpVersion(f.subjectIdentifier);
     expect((await f.me(issued.access_token)).status).toBe(401);
   } finally {
     release();

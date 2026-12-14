@@ -156,8 +156,8 @@ test(
                       db,
                     });
                     try {
-                      const record = await injected.session.subjectAccess.read("10000000-0000-4000-8000-000000000001");
-                      assert.equal(record.kind, "absent");
+                      const result=await injected.session.operations.run(operation=>injected.session.kernel.forOperation(operation).resolveUserSession("missing"));
+                      assert.equal(result.status,"missing");
                       const user = await injected.repositories.user.getAnyUserByUsername("missing");
                       assert.equal(user, null);
                     } finally {

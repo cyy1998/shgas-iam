@@ -18,16 +18,6 @@ interface ResignUserDeps extends AdminSourceCommandDeps {
     UserFacts,
     "getAnyUserByUsername" | "getUserByUsernameForAdmin" | "getResignationEmploymentOrganizations"
   >;
-  invalidateSubjectAccess: (subjectIdentifier: string) => Promise<void>;
-  sessionRevocation: {
-    revokeUserSessions: (input: {
-      userId: number;
-      subjectIdentifier: string;
-      reason: "user_disabled";
-      onlyBeforeAccessVersion: number;
-      auditContext?: AdminAuditContext;
-    }) => Promise<unknown>;
-  };
 }
 
 export function createResignUser(deps: ResignUserDeps, bind = bindEmploymentParticipants) {
@@ -80,18 +70,6 @@ export function createResignUser(deps: ResignUserDeps, bind = bindEmploymentPart
             ...documentChanges,
           ]);
         }
-        tx.afterCommit.bestEffort("subject_access.invalidate", () =>
-          deps.invalidateSubjectAccess(current.subjectIdentifier),
-        );
-        tx.afterCommit.bestEffort("admin.session_revoke.user", async () => {
-          await deps.sessionRevocation.revokeUserSessions({
-            userId: current.id,
-            subjectIdentifier: current.subjectIdentifier,
-            reason: "user_disabled",
-            onlyBeforeAccessVersion: updatedUser.accessVersion,
-            auditContext,
-          });
-        });
         return { changed, result: null };
       },
       adminAuditTransactionOptions(auditContext),

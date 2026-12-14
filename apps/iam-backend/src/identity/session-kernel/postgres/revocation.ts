@@ -2,7 +2,15 @@ import { clientSessions, refreshTokenFamilies as family, userSessions } from "@b
 import { and, eq, gt, isNull, ne, type SQL, sql } from "drizzle-orm";
 import type { SessionDb } from "./shared";
 
-async function revokeRoots(db: SessionDb, where: SQL, reason?: string) {
+async function revokeRoots(
+  db: SessionDb,
+  where: SQL,
+  reason?: string,
+  includeChildren?: { userId: number; userSessionId: string },
+) {
+  const extra = includeChildren
+    ? sql`OR (user_id = ${includeChildren.userId} AND user_session_id = ${includeChildren.userSessionId})`
+    : sql``;
   const [result] = await db.execute<{ userSessionsTerminated: number; clientSessionsTerminated: number }>(sql`
     WITH roots AS (
       UPDATE ${userSessions} SET revoked_at = now(), revoked_reason = ${reason ?? null}
@@ -10,7 +18,7 @@ async function revokeRoots(db: SessionDb, where: SQL, reason?: string) {
       RETURNING id
     ), children AS (
       UPDATE ${clientSessions} SET revoked_at = now()
-      WHERE user_session_id IN (SELECT id FROM roots) AND revoked_at IS NULL AND expires_at > now()
+      WHERE (user_session_id IN (SELECT id FROM roots) ${extra}) AND revoked_at IS NULL AND expires_at > now()
       RETURNING id
     )
     SELECT (SELECT count(*)::int FROM roots) AS "userSessionsTerminated",
@@ -29,12 +37,16 @@ export function revokeUserSessionsExcept(
   userId: number,
   excludeUserSessionId?: string,
   reason?: string,
+  options?: { revokeExcludedChildren: boolean },
 ) {
   const user = eq(userSessions.userId, userId);
   return revokeRoots(
     db,
     excludeUserSessionId === undefined ? user : sql`${user} AND ${ne(userSessions.id, excludeUserSessionId)}`,
     reason,
+    options?.revokeExcludedChildren && excludeUserSessionId
+      ? { userId, userSessionId: excludeUserSessionId }
+      : undefined,
   );
 }
 
