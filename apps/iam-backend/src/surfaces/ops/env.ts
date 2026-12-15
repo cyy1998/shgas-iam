@@ -30,6 +30,7 @@ const postgres = {
 const RawOpsEnvSchema = z.object({
   ...postgres,
   ...logging,
+  IAM_OPS_MIGRATIONS_FOLDER: z.string().optional(),
 });
 const redis = {
   IAM_OPS_REDIS_URL: backendEnvFields.redisUrl,

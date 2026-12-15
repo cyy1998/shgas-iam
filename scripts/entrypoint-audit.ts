@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import type { BuildMetafile } from "bun";
@@ -40,7 +40,7 @@ type RoleAuditRule = Readonly<{
   imports: readonly string[];
 }>;
 
-const roles: Record<string, RoleAuditRule> = {
+export const entrypointRoles: Readonly<Record<string, RoleAuditRule>> = {
   auth: {
     entry: `${backendSource}/entry/auth.ts`,
     paths: [
@@ -102,6 +102,8 @@ const roles: Record<string, RoleAuditRule> = {
   },
 };
 
+export const bundleFile = (role: string) => `${role}/index.js`;
+
 const atOrBelow = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 const npmPackage = (specifier: string) =>
   specifier
@@ -121,16 +123,16 @@ function matchesImport(specifier: string, forbidden: string) {
 }
 
 function externalFlags(graph: WorkspaceGraph, workspaceName: string) {
-  const names = new Set(Object.values(roles).flatMap(({ imports }) => imports));
+  const names = new Set(Object.values(entrypointRoles).flatMap(({ imports }) => imports));
   for (const name of graph.byName.get(workspaceName)?.productionDependencies ?? []) {
     if (!graph.byName.has(name)) names.add(name);
   }
   return [...names].sort().map((name) => `--external=${name}`);
 }
 
-function readBundle(repoRoot: string, entry: string, directory: string, flags: readonly string[]) {
+function readBundle(repoRoot: string, entry: string, bundlePath: string, flags: readonly string[]) {
+  const directory = dirname(bundlePath);
   mkdirSync(directory);
-  const bundlePath = join(directory, "index.js");
   const metaPath = join(directory, "meta.json");
   const result = Bun.spawnSync(
     [
@@ -169,7 +171,7 @@ function readBundle(repoRoot: string, entry: string, directory: string, flags: r
 function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: string, backendOnly = false) {
   const temp = mkdtempSync(join(tmpdir(), "iam-entrypoint-audit-"));
   try {
-    const selected = Object.entries(roles).filter(([role]) => !backendOnly || role !== "gateway");
+    const selected = Object.entries(entrypointRoles).filter(([role]) => !backendOnly || role !== "gateway");
     const reports = selected.map(([role, { entry, paths, allowedPaths = [], imports }]) => {
       const report = (message: string) => ({
         ruleId: "entrypoint-reachability",
@@ -179,7 +181,7 @@ function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: st
       });
       try {
         const flags = externalFlags(graph, role === "gateway" ? "@iam/gateway-apisix" : "@iam/backend");
-        const bundle = readBundle(repoRoot, entry, join(temp, role), flags);
+        const bundle = readBundle(repoRoot, entry, join(temp, bundleFile(role)), flags);
         const violations = [];
         for (const forbidden of paths) {
           const match = bundle.inputs.find((input) => matchesPath(input, forbidden));
@@ -210,7 +212,7 @@ function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: st
           bundle: {
             role,
             entry,
-            file: `${role}/index.js`,
+            file: bundleFile(role),
             bytes: bundle.artifact.length,
             tsInputs: bundle.inputs.filter((file) => /\.[cm]?tsx?$/u.test(file)).length,
             sha256: createHash("sha256").update(bundle.artifact).digest("hex"),
@@ -224,7 +226,8 @@ function auditEntrypoints(repoRoot: string, graph: WorkspaceGraph, buildDir?: st
     if (buildDir !== undefined && violations.length === 0) {
       for (const { role } of reports) {
         mkdirSync(join(buildDir, role), { recursive: true });
-        for (const file of ["index.js", "meta.json"]) copyFileSync(join(temp, role, file), join(buildDir, role, file));
+        for (const file of [bundleFile(role), `${role}/meta.json`])
+          copyFileSync(join(temp, file), join(buildDir, file));
       }
       writeFileSync(
         join(buildDir, "manifest.json"),

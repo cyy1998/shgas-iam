@@ -2,8 +2,11 @@
 
 ARG NODE_IMAGE=docker.xuanyuan.run/node:24.22.3-alpine
 ARG BUN_IMAGE=docker.xuanyuan.run/oven/bun:1.4.5-alpine
+ARG BUILD_BASE=deps
+
 FROM ${BUN_IMAGE} AS bun
 FROM ${NODE_IMAGE} AS deps
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 ARG HTTP_PROXY
@@ -26,10 +29,10 @@ COPY .npmrc pnpm-workspace.yaml pnpm-lock.yaml ./
 RUN --mount=type=cache,id=iam-pnpm-v12-cache,target=/pnpm/cache \
     PNPM_CONFIG_CACHE_DIR=/pnpm/cache pnpm fetch --prod --config.ignore-scripts=true --registry="${NPM_REGISTRY}"
 
-FROM deps AS builder
+FROM ${BUILD_BASE} AS builder
+WORKDIR /app
 ENV NODE_ENV=production
 ENV HUSKY=0
-COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY package.json ./
 COPY .husky/install.mjs ./.husky/install.mjs
 COPY scripts/entrypoint-audit.ts scripts/workspace-graph.ts ./scripts/
@@ -43,8 +46,13 @@ RUN pnpm install --offline --frozen-lockfile --filter @iam/backend... --prod \
 
 FROM ${BUN_IMAGE} AS runner
 ENV NODE_ENV=production
-WORKDIR /app
+ENV PATH="/opt/shgas-iam:$PATH"
+WORKDIR /opt/shgas-iam
 COPY --from=builder /app/apps/iam-backend/dist ./dist/
 COPY --from=builder /deploy/backend/node_modules ./node_modules/
-ENTRYPOINT ["bun", "--no-env-file", "run"]
-CMD ["dist/ops/index.js", "--help"]
+COPY apps/iam-backend/src/platform/db/migrations ./migrations/
+COPY docker/entrypoint/entrypoint.mjs docker/entrypoint/secrets.mjs ./
+COPY --chmod=0755 docker/entrypoint/ops ./ops
+USER 1000:1000
+ENTRYPOINT ["bun", "--no-env-file", "/opt/shgas-iam/entrypoint.mjs"]
+CMD ["ops", "--help"]

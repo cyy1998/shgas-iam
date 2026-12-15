@@ -27,7 +27,7 @@
     "typecheck:root": "tsc --project scripts/tsconfig.json",
     "check:architecture": "bun scripts/architecture-guard.ts && bun test scripts/__tests__/architecture-guard.test.ts",
     "check:docs": "bun scripts/check-docs-index.ts",
-    "check:env-names": "bun scripts/check-env-names.ts",
+    "check:env-names": "bun scripts/check-env-names.ts && bun test scripts/__tests__/check-env-names.test.ts docker/entrypoint/secrets.test.ts",
     "verify": "sh scripts/with-test-infra.sh sh -c 'pnpm check && pnpm test:unit && bun scripts/run-test-integration.ts && pnpm build'",
     "test:infra:up": "sh scripts/with-test-infra.sh docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml up -d --build --wait",
     "test:infra:down": "sh scripts/with-test-infra.sh docker compose --project-name iam-test-infra --project-directory . -f scripts/test-resources/compose.yaml down --volumes --remove-orphans",

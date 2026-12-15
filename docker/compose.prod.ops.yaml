@@ -17,7 +17,7 @@ services:
         http_proxy: ${http_proxy:-}
         https_proxy: ${https_proxy:-}
         no_proxy: ${no_proxy:-}
-    entrypoint: ["bun", "--no-env-file", "run", "dist/ops/index.js"]
+    entrypoint: ["/opt/shgas-iam/ops"]
     command: ["--help"]
     restart: "no"
     environment:

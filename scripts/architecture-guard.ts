@@ -1253,6 +1253,7 @@ function checkProductionDependencies(graph: WorkspaceGraph, workspaces: readonly
 }
 
 type DockerStage = {
+  name: string;
   workdir: string;
   dependencies: Set<DockerStage>;
   contextSources: Set<string>;
@@ -1262,6 +1263,12 @@ type DockerStage = {
 
 function readDockerStages(dockerfile: string, testSupportDir: string | undefined) {
   const stages: DockerStage[] = [];
+  const globals = new Map<string, string>();
+  const expand = (value: string) =>
+    value.replace(
+      /\$(?:\{(\w+)(?::-([^}]*))?\}|(\w+))/gu,
+      (_, key, fallback, bare) => globals.get(key ?? bare) || fallback || "",
+    );
   const namedStages = new Map<string, DockerStage>();
   const findCopyStage = (ref: string) =>
     namedStages.get(ref.toLowerCase()) ?? (/^\d+$/u.test(ref) ? stages[Number(ref)] : undefined);
@@ -1274,11 +1281,15 @@ function readDockerStages(dockerfile: string, testSupportDir: string | undefined
     const args = rawArgs.replaceAll(/\\\r?\n/gu, " ").trim();
     const line = dockerfile.slice(0, instruction.index).split("\n").length;
 
-    if (operation === "FROM") {
+    if (!stage && operation === "ARG") {
+      const [, key, value] = /^(\w+)=(.*)$/u.exec(args) ?? [];
+      if (key && value !== undefined) globals.set(key, expand(value.replace(/^(["'])(.*)\1$/u, "$2")));
+    } else if (operation === "FROM") {
       const [, image, alias] = /^(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?$/iu.exec(args) ?? [];
       if (!image) continue;
-      const base = namedStages.get(image.toLowerCase());
+      const base = namedStages.get(expand(image).toLowerCase());
       stage = {
+        name: alias ?? String(stages.length),
         workdir: base?.workdir ?? "/",
         dependencies: new Set(base ? [base] : []),
         contextSources: new Set(),
@@ -1293,7 +1304,7 @@ function readDockerStages(dockerfile: string, testSupportDir: string | undefined
       const [, options = "", operands] = /^((?:--\S+\s+)*)(.+)$/u.exec(args) ?? [];
       if (!operands) continue;
       const from = /(?:^|\s)--from=(\S+)/u.exec(options)?.[1];
-      const sourceStage = from ? findCopyStage(from) : undefined;
+      const sourceStage = from ? findCopyStage(expand(from)) : undefined;
       if (sourceStage) stage.dependencies.add(sourceStage);
       const paths = operands.startsWith("[") ? (JSON.parse(operands) as string[]) : operands.split(/\s+/u);
       const target = paths.pop();
@@ -1320,7 +1331,11 @@ function readDockerStages(dockerfile: string, testSupportDir: string | undefined
       }
     }
   }
-  return stages.at(-1);
+  const terminals = new Set(stages);
+  for (const stage of stages) {
+    for (const dependency of stage.dependencies) terminals.delete(dependency);
+  }
+  return terminals;
 }
 
 function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report: Report) {
@@ -1331,47 +1346,50 @@ function checkDockerBuildClosure(repoRoot: string, graph: WorkspaceGraph, report
     const dockerFile = join(repoRoot, file);
     if (!existsSync(dockerFile)) continue;
 
-    const runner = readDockerStages(readFileSync(dockerFile, "utf8"), testSupportDir);
-    const buildCopySources = new Set(runner?.contextSources);
-    const reachable = new Set(runner?.dependencies);
-    for (const stage of reachable) {
-      for (const dependency of stage.dependencies) reachable.add(dependency);
-      for (const source of stage.contextSources) buildCopySources.add(source);
-    }
-
-    const imageName = app.name ?? `@iam/${posix.basename(app.directory)}`;
-    for (const { line, source } of runner?.testSupportImports ?? []) {
-      const transfer = source
-        ? `copies test-support into its runner via "${source}"`
-        : "includes test-support in its runner base";
-      report(ruleId, file, line, `Docker image ${imageName} ${transfer}.`);
-    }
-
+    const terminals = readDockerStages(readFileSync(dockerFile, "utf8"), testSupportDir);
+    if (!terminals.size) report(ruleId, file, 1, "Dockerfile has no terminal stage.");
     const mode = app.iamWorkspace?.kind === "frontend" ? "all" : "production";
     const closure = expandWorkspaceClosure(graph, [app.manifestPath], mode);
-    for (const source of buildCopySources) {
-      const manifestPath = `${source}/package.json`;
-      if (source === "." || source === "packages" || source === "apps") {
-        report(ruleId, file, 1, `Docker image ${imageName} must COPY each required workspace explicitly.`);
-      } else if (graph.byManifestPath.has(manifestPath) && !closure.has(manifestPath)) {
-        report(ruleId, file, 1, `Docker image ${imageName} copies "${source}/" outside its workspace closure.`);
+    for (const runner of terminals) {
+      const buildCopySources = new Set(runner.contextSources);
+      const reachable = new Set(runner.dependencies);
+      for (const stage of reachable) {
+        for (const dependency of stage.dependencies) reachable.add(dependency);
+        for (const source of stage.contextSources) buildCopySources.add(source);
       }
-    }
-    for (const manifestPath of closure) {
-      const workspace = graph.byManifestPath.get(manifestPath);
-      if (!workspace) continue;
-      const directory = workspace.directory;
-      if (
-        buildCopySources.has(directory) ||
-        (workspace === app && buildCopySources.has(manifestPath) && buildCopySources.has(`${directory}/src`))
-      )
-        continue;
-      report(
-        ruleId,
-        file,
-        1,
-        `Docker image ${imageName} consumes ${workspace.name ?? directory} but does not COPY "${directory}/" from the workspace.`,
-      );
+
+      const imageName = `${app.name ?? app.directory} (${runner.name})`;
+      for (const { line, source } of runner.testSupportImports) {
+        const transfer = source
+          ? `copies test-support into its runner via "${source}"`
+          : "includes test-support in its runner base";
+        report(ruleId, file, line, `Docker image ${imageName} ${transfer}.`);
+      }
+
+      for (const source of buildCopySources) {
+        const manifestPath = `${source}/package.json`;
+        if (source === "." || source === "packages" || source === "apps") {
+          report(ruleId, file, 1, `Docker image ${imageName} must COPY each required workspace explicitly.`);
+        } else if (graph.byManifestPath.has(manifestPath) && !closure.has(manifestPath)) {
+          report(ruleId, file, 1, `Docker image ${imageName} copies "${source}/" outside its workspace closure.`);
+        }
+      }
+      for (const manifestPath of closure) {
+        const workspace = graph.byManifestPath.get(manifestPath);
+        if (!workspace) continue;
+        const directory = workspace.directory;
+        if (
+          buildCopySources.has(directory) ||
+          (workspace === app && buildCopySources.has(manifestPath) && buildCopySources.has(`${directory}/src`))
+        )
+          continue;
+        report(
+          ruleId,
+          file,
+          1,
+          `Docker image ${imageName} consumes ${workspace.name ?? directory} but does not COPY "${directory}/" from the workspace.`,
+        );
+      }
     }
   }
 }
