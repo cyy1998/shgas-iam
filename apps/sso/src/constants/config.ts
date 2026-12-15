@@ -71,7 +71,3 @@ function parseCapTimeoutMs(value?: string) {
 }
 
 export const CAP_TIMEOUT_MS = parseCapTimeoutMs(import.meta.env.IAM_SSO_WEB_CAP_TIMEOUT_MS);
-
-export const LOGIN_CREDENTIAL_KID = import.meta.env.IAM_SSO_WEB_LOGIN_CREDENTIAL_KID || "";
-
-export const LOGIN_CREDENTIAL_PUBLIC_KEY = import.meta.env.IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY || "";

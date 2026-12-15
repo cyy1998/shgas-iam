@@ -1,15 +1,7 @@
 import { expect, test } from "bun:test";
 import { type GenericClientRecord, toGenericClientRuntimeDto } from "@backend/directory/domain/client";
-import createApp from "@backend/platform/http/core/create-app";
-import { defineConfig } from "@backend/platform/http/core/define-config";
-import { createOpenHandlers } from "@backend/surfaces/auth/routes/open/open.handlers";
-import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.index";
 import { ClientStatus } from "@iam/contracts-core";
-import pino from "pino";
-
-function unexpectedCall(): never {
-  throw new Error("This request must not use unrelated dependencies");
-}
+import { createOpenTestApp } from "./open-http.fixture";
 
 function fixture({ clientCode = "portal", wechatQrEnabled = false } = {}) {
   const source = {
@@ -36,31 +28,8 @@ function fixture({ clientCode = "portal", wechatQrEnabled = false } = {}) {
       return currentSource?.clientSecret === secret ? toGenericClientRuntimeDto(currentSource) : null;
     },
   };
-  const handlers = createOpenHandlers({
-    wechatQrEnabled,
-    clientService,
-    publicCredentials: { sendSms: unexpectedCall, maskedMobile: unexpectedCall, resetPassword: unexpectedCall },
-    publicSourceIp: () => undefined,
-    humanVerification: { createCapChallenge: unexpectedCall, redeemCapChallenge: unexpectedCall },
-  });
-  const logger = pino({ enabled: false });
-  const app = createApp(
-    defineConfig({
-      prefix: "",
-      openapi: { enabled: true, docEndpoint: "/doc" },
-      tiers: [{ name: "auth", title: "Auth" }],
-    }),
-    {
-      env: { NODE_ENV: "test" },
-      logger,
-      routes: {
-        "src/routes/auth/open.index.ts": { default: createOpenRoute(handlers) },
-      },
-      middlewares: {},
-    },
-  );
   return {
-    app,
+    app: createOpenTestApp({ clientService, wechatQrEnabled }),
     removeSource() {
       currentSource = null;
     },

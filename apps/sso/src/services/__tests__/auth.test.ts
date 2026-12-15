@@ -18,10 +18,10 @@ describe("auth service", () => {
     createPasswordLoginCredential.mockReset();
   });
 
-  it("posts encrypted password login payload", () => {
-    createPasswordLoginCredential.mockReturnValue("credential");
+  it("posts encrypted password login payload", async () => {
+    createPasswordLoginCredential.mockResolvedValue("credential");
 
-    login({ username: "zhangsan", password: "secret", capToken: "cap-token" });
+    await login({ username: "zhangsan", password: "secret", capToken: "cap-token" });
 
     expect(createPasswordLoginCredential).toHaveBeenCalledWith({
       username: "zhangsan",

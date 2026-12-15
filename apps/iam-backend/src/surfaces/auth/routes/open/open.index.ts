@@ -6,6 +6,7 @@ import type { OpenBindings } from "./open.type";
 export function createOpenRoute(handlers: OpenHandlers) {
   return createRouter<OpenBindings>()
     .openapi(routes.capabilities, handlers.capabilities)
+    .openapi(routes.loginCredentialKey, handlers.loginCredentialKey)
     .openapi(routes.clientStatus, handlers.clientStatus)
     .openapi(routes.capChallenge, handlers.capChallenge)
     .openapi(routes.capRedeem, handlers.capRedeem)

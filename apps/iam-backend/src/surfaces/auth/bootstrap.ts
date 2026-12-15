@@ -70,6 +70,7 @@ import {
 import { createOidcWechatQrContinuation } from "@backend/protocols/oidc/wechat-qr";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { type Env, parseAuthApiEnv } from "@backend/surfaces/auth/env";
+import { deriveLoginCredentialKey } from "@backend/surfaces/auth/login-credential-key";
 import { createRootAuthHandlers } from "@backend/surfaces/auth/routes/auth/auth.handlers";
 import * as authRoutes from "@backend/surfaces/auth/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@backend/surfaces/auth/routes/open/image-captcha.routes";
@@ -329,6 +330,7 @@ function createAuthApiRoutes(options: {
   const publicSourceIp = createPublicSourceResolver(env.trustedProxyCidrs);
   const open = createOpenHandlers({
     wechatQrEnabled: env.integrations.wechat.qr.desktop !== null,
+    loginCredentialKey: deriveLoginCredentialKey(env.loginCredential),
     publicCredentials,
     publicSourceIp,
     clientService,
