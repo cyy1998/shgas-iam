@@ -117,7 +117,7 @@ test("非 Custom SSO、非法回调和重定向模式退出 2，日志不包含�
     },
   });
   const oidc = await change("add-callback", secondary, pattern, 2, "oidc-app");
-  expect(oidc.output).toContain("未启用 Custom SSO");
+  expect(oidc.output).toContain("未配置 Custom SSO");
   for (const mode of ["add-callback", "remove-callback"] as const) {
     for (const invalid of [
       "https://user:pass@gw.test/cb",
