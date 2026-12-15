@@ -54,7 +54,7 @@ export async function bindWechatQrPassword(
     "password",
     {
       capToken: input.capToken,
-      credential: createPasswordLoginCredential({
+      credential: await createPasswordLoginCredential({
         username: input.username,
         password: input.password,
         wechatQrRequestId: requestId,

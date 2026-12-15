@@ -6,6 +6,7 @@ import {
   LOGIN_CREDENTIAL_ALG,
   LOGIN_CREDENTIAL_PREFIX,
   LoginCredentialError,
+  LoginCredentialKeyDescriptorSchema,
 } from "../login-credential";
 
 const KEY_PAIR = {
@@ -25,6 +26,25 @@ const FIXED_INPUT = {
   macKey: "00112233445566778899aabbccddeeff",
   iv: "fedcba98765432100123456789abcdef",
 };
+
+describe("login credential key descriptor", () => {
+  const key = { kid: FIXED_INPUT.kid, alg: "SM2-SM4-CBC", publicKey: KEY_PAIR.publicKey } as const;
+
+  test("accepts the uncompressed SM2 public key", () => {
+    expect(LoginCredentialKeyDescriptorSchema.parse(key)).toEqual(key);
+  });
+
+  test.each([
+    { kid: "" },
+    { kid: " " },
+    { alg: "SM2-SM3" },
+    { publicKey: key.publicKey.slice(0, -2) },
+    { publicKey: `03${key.publicKey.slice(2)}` },
+    { publicKey: `04${"g".repeat(128)}` },
+  ])("rejects invalid key fields %j", (fields) => {
+    expect(LoginCredentialKeyDescriptorSchema.safeParse({ ...key, ...fields }).success).toBe(false);
+  });
+});
 
 describe("login credential protocol", () => {
   test("does not expose login plaintext in the wire envelope", () => {

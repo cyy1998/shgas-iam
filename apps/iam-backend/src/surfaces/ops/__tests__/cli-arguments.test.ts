@@ -3,6 +3,11 @@ import { runOps } from "../bootstrap";
 import { parseCommandDeadline } from "../commands/deadline-option";
 
 const operations = [
+  ["db", "migrate"],
+  ["seed", "init"],
+  ["seed", "reset"],
+  ["client", "add-callback"],
+  ["client", "remove-callback"],
   ["user-document", "backfill"],
   ["user-document", "repair"],
   ["user-document", "verify-postgres"],

@@ -1,20 +1,13 @@
 import { expect, test } from "bun:test";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { runDatabaseMigrations } from "@backend/platform/db/migrate";
 import { createEmptyPostgresTestHarness } from "@iam/test-support/postgres-test-harness";
-import { drizzle } from "drizzle-orm/postgres-js";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
-import postgres from "postgres";
 
 const migrationsFolder = fileURLToPath(new URL("../../../src/platform/db/migrations/", import.meta.url));
 
-async function applyMigrations(databaseUrl: string) {
-  const sql = postgres(databaseUrl, { max: 1, connect_timeout: 5, onnotice: () => {} });
-  try {
-    await migrate(drizzle({ client: sql }), { migrationsFolder });
-  } finally {
-    await sql.end({ timeout: 5 });
-  }
+function applyMigrations(databaseUrl: string) {
+  return runDatabaseMigrations({ databaseUrl, migrationsFolder });
 }
 
 test("迁移真实空库，重复迁移保留账本、对象身份和源行", async () => {

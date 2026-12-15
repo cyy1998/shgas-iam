@@ -62,6 +62,46 @@ function violation(ruleId: string, file: string, message: string, line = 1) {
   return { ruleId, file, line, message: expect.stringContaining(message) };
 }
 
+describe("Docker build closure", () => {
+  function check(depsCopy = "", assetCopy = "") {
+    const dockerfile = [
+      "ARG BUILD_BASE=deps",
+      "ARG OUTPUT=builder",
+      "FROM node AS deps",
+      depsCopy,
+      `FROM \${BUILD_BASE} AS builder`,
+      "WORKDIR /app",
+      "COPY apps/sso/ ./apps/sso/",
+      `FROM \${ASSET_BASE_IMAGE:-scratch} AS asset`,
+      "COPY --from=$OUTPUT --chown=1000:1000 /app/apps/sso/dist/ /dist/",
+      assetCopy,
+      "FROM nginx AS runner",
+      `COPY --from=\${UNSET:-builder} /app/apps/sso/dist/ /usr/share/nginx/html/`,
+    ].join("\n");
+    return analyze({
+      "apps/sso/Dockerfile": dockerfile,
+      "packages/unrelated/src/index.ts": "export {};",
+    }).filter(({ ruleId }) => ruleId === "docker-build-closure");
+  }
+
+  test("follows global ARGs and COPY flags for both terminal targets", () => {
+    expect(check()).toEqual([]);
+  });
+
+  test("includes the transitive default deps stage in each target's closure", () => {
+    expect(check("COPY packages/unrelated/ ./packages/unrelated/")).toEqual([
+      violation("docker-build-closure", "apps/sso/Dockerfile", '(asset) copies "packages/unrelated/"'),
+      violation("docker-build-closure", "apps/sso/Dockerfile", '(runner) copies "packages/unrelated/"'),
+    ]);
+  });
+
+  test("rejects a leak isolated to the non-final asset target", () => {
+    expect(check("", "COPY packages/unrelated/ /dist/")).toEqual([
+      violation("docker-build-closure", "apps/sso/Dockerfile", '(asset) copies "packages/unrelated/"'),
+    ]);
+  });
+});
+
 describe("dependency cycles", () => {
   test("reports one real cycle per component, including type edges, JS, aliases and self-loops", () => {
     const result = analyze({

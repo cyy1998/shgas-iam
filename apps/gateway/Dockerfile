@@ -2,6 +2,8 @@
 
 ARG NODE_IMAGE=docker.xuanyuan.run/node:24.22.3-alpine
 ARG BUN_IMAGE=docker.xuanyuan.run/oven/bun:1.4.5-alpine
+ARG BUILD_BASE=deps
+
 FROM ${NODE_IMAGE} AS deps
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -25,7 +27,8 @@ COPY .npmrc pnpm-workspace.yaml pnpm-lock.yaml ./
 RUN --mount=type=cache,id=iam-pnpm-v12-cache,target=/pnpm/cache \
     PNPM_CONFIG_CACHE_DIR=/pnpm/cache pnpm fetch --prod --config.ignore-scripts=true --registry="${NPM_REGISTRY}"
 
-FROM deps AS builder
+FROM ${BUILD_BASE} AS builder
+WORKDIR /app
 ENV HUSKY=0
 COPY package.json ./
 COPY .husky/install.mjs ./.husky/install.mjs
@@ -34,9 +37,11 @@ COPY apps/gateway/ ./apps/gateway/
 RUN pnpm install --offline --frozen-lockfile --filter @iam/gateway-apisix... --prod \
     && pnpm --config.inject-workspace-packages=true --filter @iam/gateway-apisix deploy --prod --offline /deploy/gateway
 
-FROM ${BUN_IMAGE} AS runtime
+FROM ${BUN_IMAGE} AS runner
 ENV NODE_ENV=production
-WORKDIR /app
-COPY --from=builder /deploy/gateway ./
+WORKDIR /opt/shgas-iam
+COPY --from=builder /deploy/gateway/ ./
+COPY docker/entrypoint/entrypoint.mjs docker/entrypoint/secrets.mjs ./
 EXPOSE 30004
-CMD ["bun", "run", "src/main.ts"]
+USER 1000:1000
+ENTRYPOINT ["bun", "--no-env-file", "/opt/shgas-iam/entrypoint.mjs", "gateway"]

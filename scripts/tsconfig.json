@@ -5,6 +5,7 @@
     "moduleResolution": "bundler",
     "types": ["bun", "node"],
     "allowImportingTsExtensions": true,
+    "allowJs": true,
     "erasableSyntaxOnly": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -12,5 +13,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["./**/*.ts"]
+  "include": ["./**/*.ts", "../docker/entrypoint/secrets.test.ts"]
 }

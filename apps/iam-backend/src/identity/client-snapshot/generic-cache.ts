@@ -21,7 +21,7 @@ function cacheKey(kind: LookupKind, value: string) {
   return `client-cache:v1:${kind}:${value}`;
 }
 
-function clientKeys(client: GenericClientCacheIdentity) {
+export function clientKeys(client: GenericClientCacheIdentity) {
   return [cacheKey("code", client.clientCode), cacheKey("secret", client.clientSecret)];
 }
 

@@ -167,7 +167,7 @@ test.each([
   { target: { type: "session", principalSessionId: "bad-id" } },
   { target: { type: "clientSession", clientSessionId: "bad-id" } },
   { target: { type: "clientSession", clientSessionId: subjectId, userId: 42 } },
-])("rejects a client-owned actor, exception or malformed target (%j)", async (input) => {
+] as const)("rejects a client-owned actor, exception or malformed target (%j)", async (input) => {
   const { mutate, revokeSessions } = fixture();
   expect((await mutate("revokeSessions", input)).status).toBe(400);
   expect(revokeSessions).not.toHaveBeenCalled();

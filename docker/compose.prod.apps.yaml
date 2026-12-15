@@ -47,7 +47,7 @@ x-backend: &backend
 services:
   auth-api: &auth-api
     <<: *backend
-    command: ["dist/auth/index.js"]
+    command: ["auth"]
     restart: unless-stopped
     ports:
       - "${IAM_AUTH_API_PUBLISHED_HOST:-0.0.0.0}:${IAM_AUTH_API_PUBLISHED_PORT:-30000}:30000"
@@ -128,7 +128,7 @@ services:
 
   sso-api: &sso-api
     <<: *backend
-    command: ["dist/sso/index.js"]
+    command: ["sso"]
     restart: unless-stopped
     ports:
       - "${IAM_SSO_API_PUBLISHED_HOST:-0.0.0.0}:${IAM_SSO_API_PUBLISHED_PORT:-30002}:30002"
@@ -194,7 +194,7 @@ services:
 
   integration-api:
     <<: *backend
-    command: ["dist/integration/index.js"]
+    command: ["integration"]
     restart: unless-stopped
     ports:
       - "${IAM_INTEGRATION_API_PUBLISHED_HOST:-0.0.0.0}:${IAM_INTEGRATION_API_PUBLISHED_PORT:-30005}:30005"
@@ -235,7 +235,7 @@ services:
 
   admin-api:
     <<: *backend
-    command: ["dist/admin/index.js"]
+    command: ["admin"]
     restart: unless-stopped
     ports:
       - "${IAM_ADMIN_API_PUBLISHED_HOST:-0.0.0.0}:${IAM_ADMIN_API_PUBLISHED_PORT:-30001}:30001"
@@ -268,7 +268,7 @@ services:
   # Consumes user-document rebuild jobs; dashboard is intentionally disabled here.
   worker-user-document:
     <<: *backend
-    command: ["dist/worker/index.js"]
+    command: ["worker"]
     restart: unless-stopped
     environment:
       <<: *worker-environment
@@ -288,7 +288,7 @@ services:
   # Independent Organization Search consumer; no User Document publishing or dashboard.
   worker-organization-document:
     <<: *backend
-    command: ["dist/worker/index.js"]
+    command: ["worker"]
     restart: unless-stopped
     environment:
       <<: *worker-environment
@@ -306,7 +306,7 @@ services:
   # Dashboard-only service; starts only with the ops profile and does not consume jobs.
   worker-dashboard:
     <<: *backend
-    command: ["dist/worker/index.js"]
+    command: ["worker"]
     restart: unless-stopped
     profiles:
       - ops
@@ -346,8 +346,6 @@ services:
         IAM_SSO_WEB_CAP_PAKO_URL: ${IAM_SSO_WEB_CAP_PAKO_URL:-}
         IAM_SSO_WEB_CAP_TIMEOUT_MS: ${IAM_SSO_WEB_CAP_TIMEOUT_MS:-}
         IAM_SSO_WEB_WELL_KNOWN_URL: ${IAM_SSO_WEB_WELL_KNOWN_URL:-}
-        IAM_SSO_WEB_LOGIN_CREDENTIAL_KID: ${IAM_SSO_WEB_LOGIN_CREDENTIAL_KID:?set IAM_SSO_WEB_LOGIN_CREDENTIAL_KID}
-        IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY: ${IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY:?set IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY}
     restart: unless-stopped
     ports:
       - "${IAM_SSO_PUBLISHED_HOST:-0.0.0.0}:${IAM_SSO_PUBLISHED_PORT:-30013}:80"

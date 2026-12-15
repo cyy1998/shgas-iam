@@ -2,6 +2,8 @@
 
 ARG NODE_IMAGE=docker.xuanyuan.run/node:24.22.3-alpine
 ARG NGINX_IMAGE=docker.xuanyuan.run/nginx:1.31.9-alpine
+ARG ASSET_BASE_IMAGE=scratch
+ARG BUILD_BASE=deps
 
 FROM ${NODE_IMAGE} AS deps
 ENV PNPM_HOME="/pnpm"
@@ -26,7 +28,8 @@ COPY .npmrc pnpm-workspace.yaml pnpm-lock.yaml ./
 RUN --mount=type=cache,id=iam-pnpm-v12-cache,target=/pnpm/cache \
     PNPM_CONFIG_CACHE_DIR=/pnpm/cache pnpm fetch --config.ignore-scripts=true --registry="${NPM_REGISTRY}"
 
-FROM deps AS builder
+FROM ${BUILD_BASE} AS builder
+WORKDIR /app
 ENV HUSKY=0
 COPY package.json ./
 COPY .husky/install.mjs ./.husky/install.mjs
@@ -51,6 +54,13 @@ ENV IAM_ADMIN_WEB_PORTAL_USER_INFO_URL=$IAM_ADMIN_WEB_PORTAL_USER_INFO_URL
 ENV IAM_ADMIN_WEB_CLIENT_CODE=$IAM_ADMIN_WEB_CLIENT_CODE
 # pnpm 12.21 reports a hoistPattern mismatch when checking this partial workspace.
 RUN pnpm --config.verify-deps-before-run=false --filter @iam/admin run build
+
+FROM ${ASSET_BASE_IMAGE} AS asset
+ARG ASSET_NAME=iam-admin
+ARG ASSET_VERSION=dev
+ENV ASSET_NAME=${ASSET_NAME}
+ENV ASSET_VERSION=${ASSET_VERSION}
+COPY --from=builder --chown=1000:1000 /app/apps/admin/dist/ /dist/
 
 FROM ${NGINX_IMAGE} AS runner
 COPY apps/admin/nginx.conf /etc/nginx/conf.d/default.conf

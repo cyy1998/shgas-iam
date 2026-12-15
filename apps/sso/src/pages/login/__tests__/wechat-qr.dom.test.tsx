@@ -1,9 +1,11 @@
 import { AuthErrorCode } from "@iam/contracts-auth";
+import { decryptLoginCredential } from "@iam/contracts-auth/login-credential";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
 import { ok } from "~sso/test/mocks/auth";
 import { stubEventSource } from "~sso/test/mocks/event-source";
+import { loginCredentialPrivateKeys } from "~sso/test/mocks/fixtures";
 import { server } from "~sso/test/mocks/server";
 import { act, fireEvent, screen, waitFor } from "~sso/test/render";
 import { registerSsoAppLifecycle, renderSsoApp } from "~sso/test/render-app";
@@ -233,7 +235,12 @@ it("replaces the QR and its EventSource when the server asks for a new scan", as
 it("submits a password credential for the current QR request and resumes", async () => {
   const bind = vi.fn(async ({ request }: { request: Request }) => {
     const { credential }: { credential: string } = await request.json();
-    expect(credential).toBeTruthy();
+    expect(decryptLoginCredential(credential, loginCredentialPrivateKeys).payload).toMatchObject({
+      typ: "wechat-binding-password",
+      requestId,
+      username: "zhangsan",
+      password: "secret123",
+    });
     return ok({ decision: "continue" });
   });
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});

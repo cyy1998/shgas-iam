@@ -3,7 +3,7 @@ import { request } from "@sso/lib/request";
 import type { LoginPasswordResult } from "@sso/types/api";
 import { imageCaptchaProofOptions } from "./image-captcha";
 
-export function login(
+export async function login(
   body: {
     username: string;
     password: string;
@@ -11,14 +11,15 @@ export function login(
   },
   options: { imageCaptchaProof?: string } = {},
 ) {
+  const credential = await createPasswordLoginCredential({
+    username: body.username,
+    password: body.password,
+  });
   return request<LoginPasswordResult>("/auth/login/password", {
     ...imageCaptchaProofOptions(options.imageCaptchaProof),
     method: "POST",
     body: JSON.stringify({
-      credential: createPasswordLoginCredential({
-        username: body.username,
-        password: body.password,
-      }),
+      credential,
       capToken: body.capToken,
     }),
   });

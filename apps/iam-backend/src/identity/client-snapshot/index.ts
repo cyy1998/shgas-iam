@@ -1,4 +1,9 @@
-export { type ClientSnapshotsOptions, createClientSnapshotInvalidation, createClientSnapshots } from "./composition";
+export {
+  type ClientSnapshotsOptions,
+  createClientSnapshotInvalidation,
+  createClientSnapshots,
+  createStrictClientCacheInvalidation,
+} from "./composition";
 export {
   type ClientSnapshot,
   type ClientSnapshotReader,

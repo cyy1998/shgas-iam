@@ -1,5 +1,10 @@
-import { createLoginCredential } from "@iam/contracts-auth/login-credential";
-import { LOGIN_CREDENTIAL_KID, LOGIN_CREDENTIAL_PUBLIC_KEY } from "@sso/constants/config";
+import {
+  createLoginCredential,
+  type LoginCredentialKeyDescriptor,
+  LoginCredentialKeyDescriptorSchema,
+} from "@iam/contracts-auth/login-credential";
+import { ServiceError } from "@sso/domain/service-error";
+import { request } from "@sso/lib/request";
 
 type PasswordLoginCredentialInput = {
   username: string;
@@ -7,19 +12,22 @@ type PasswordLoginCredentialInput = {
   wechatQrRequestId?: string;
 };
 
-function assertLoginCredentialConfig() {
-  if (!LOGIN_CREDENTIAL_KID || !LOGIN_CREDENTIAL_PUBLIC_KEY) {
-    throw new Error("登录加密配置未就绪");
-  }
+let cachedKey: Promise<LoginCredentialKeyDescriptor> | undefined;
+
+export function resetLoginCredentialKeyCache() {
+  cachedKey = undefined;
 }
 
-export function createPasswordLoginCredential(input: PasswordLoginCredentialInput): string {
-  assertLoginCredentialConfig();
-  return createLoginCredential({
-    username: input.username,
-    password: input.password,
-    ...(input.wechatQrRequestId !== undefined && { wechatQrRequestId: input.wechatQrRequestId }),
-    kid: LOGIN_CREDENTIAL_KID,
-    publicKey: LOGIN_CREDENTIAL_PUBLIC_KEY,
-  });
+export async function createPasswordLoginCredential(input: PasswordLoginCredentialInput): Promise<string> {
+  cachedKey ??= request<unknown>("/auth/login-credential-key", { skipAuthRedirect: true }).then((data) =>
+    LoginCredentialKeyDescriptorSchema.parse(data),
+  );
+  const pending = cachedKey;
+  try {
+    const { kid, publicKey } = await pending;
+    return createLoginCredential({ ...input, kid, publicKey });
+  } catch (error) {
+    if (cachedKey === pending) resetLoginCredentialKeyCache();
+    throw error instanceof ServiceError ? error : new ServiceError("登录加密配置未就绪", 500);
+  }
 }

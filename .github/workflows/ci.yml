@@ -118,7 +118,8 @@ jobs:
             --build-context docker.xuanyuan.run/oven/bun:1.4.5-alpine=docker-image://docker.io/oven/bun:1.4.5-alpine \
             --build-arg NPM_REGISTRY=https://registry.npmjs.org \
             -f apps/iam-backend/Dockerfile -t iam-backend:smoke .
-          docker run --rm iam-backend:smoke dist/ops/index.js --help
+          docker run --rm iam-backend:smoke ops --help
+          docker run --rm --entrypoint /opt/shgas-iam/ops iam-backend:smoke --help
           docker run --rm iam-backend:smoke
       - name: Validate the production app Compose configuration
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false

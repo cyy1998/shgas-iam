@@ -1,5 +1,6 @@
 import { SsoRoutes } from "@sso/app/SsoRoutes";
 import { portalBase } from "@sso/constants/paths";
+import { resetLoginCredentialKeyCache } from "@sso/lib/login-credential";
 import { restoreLoginRedirectState } from "@sso/utils/url";
 import { configure, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,8 +29,9 @@ export function renderSsoApp(initialEntry: string, { memory = false, restoreCall
 }
 
 export function registerSsoAppLifecycle() {
-  configure({ asyncUtilTimeout: 3000 });
+  configure({ asyncUtilTimeout: process.env.CI ? 10_000 : 3000 });
   afterEach(() => {
+    resetLoginCredentialKeyCache();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     sessionStorage.clear();

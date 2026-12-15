@@ -14,6 +14,7 @@ import {
   SMS_CODE_PATTERN,
   SmsSendResultSchema,
 } from "@iam/contracts-auth";
+import { LoginCredentialKeyDescriptorSchema } from "@iam/contracts-auth/login-credential";
 import { PublicClientStatusDtoSchema } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { retryAfter, smsSendErrors } from "../sms-send.openapi";
@@ -56,6 +57,19 @@ export const capabilities = createRoute({
     [HttpStatusCodes.OK]: jsonContent(
       createSuccessResponseSchema(z.object(AuthCapabilitiesSchema.shape).openapi("AuthCapabilities")),
       "登录能力",
+    ),
+  },
+});
+
+export const loginCredentialKey = createRoute({
+  method: "get",
+  path: `${routePrefix}/login-credential-key`,
+  middleware: [sensitiveNoStore],
+  tags,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent(
+      createSuccessResponseSchema(z.object(LoginCredentialKeyDescriptorSchema.shape).openapi("LoginCredentialKey")),
+      "当前密码登录使用的 SM2 公钥",
     ),
   },
 });

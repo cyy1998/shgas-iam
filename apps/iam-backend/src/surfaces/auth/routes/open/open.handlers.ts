@@ -3,6 +3,7 @@ import type { PublicCredentialOperations } from "@backend/identity/credentials";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
+import type { LoginCredentialKeyDescriptor } from "@iam/contracts-auth/login-credential";
 import { type PublicClientStatusDto, PublicClientStatusDtoSchema } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { OK } from "@iam/contracts-core/http";
@@ -10,6 +11,7 @@ import type { OpenRouteHandler } from "./open.type";
 
 interface CreateOpenHandlersDeps {
   wechatQrEnabled: boolean;
+  loginCredentialKey: LoginCredentialKeyDescriptor;
   publicCredentials: PublicCredentialOperations;
   publicSourceIp: (peerIp?: string, forwardedIp?: string) => string | undefined;
   clientService: { getClientByCode: (code: string) => Promise<PublicClientStatusDto | null> };
@@ -19,6 +21,9 @@ interface CreateOpenHandlersDeps {
 export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
   const capabilities: OpenRouteHandler<"capabilities"> = (c) =>
     c.json(resp.ok({ wechatQrEnabled: deps.wechatQrEnabled }), OK);
+
+  const loginCredentialKey: OpenRouteHandler<"loginCredentialKey"> = (c) =>
+    c.json(resp.ok(deps.loginCredentialKey), OK);
 
   const clientStatus: OpenRouteHandler<"clientStatus"> = async (c) => {
     const { clientCode } = c.req.valid("query");
@@ -72,7 +77,16 @@ export function createOpenHandlers(deps: CreateOpenHandlersDeps) {
     return c.json(result, OK);
   };
 
-  return { capabilities, capChallenge, capRedeem, clientStatus, codeSend, passwordReset, maskedMobile };
+  return {
+    capabilities,
+    capChallenge,
+    capRedeem,
+    clientStatus,
+    codeSend,
+    loginCredentialKey,
+    passwordReset,
+    maskedMobile,
+  };
 }
 
 export type OpenHandlers = ReturnType<typeof createOpenHandlers>;

@@ -158,8 +158,6 @@ services:
         IAM_SSO_WEB_CAP_WASM_URL: ${IAM_SSO_WEB_CAP_WASM_URL:-}
         IAM_SSO_WEB_CAP_PAKO_URL: ${IAM_SSO_WEB_CAP_PAKO_URL:-}
         IAM_SSO_WEB_WELL_KNOWN_URL: ${IAM_SSO_WEB_WELL_KNOWN_URL:-}
-        IAM_SSO_WEB_LOGIN_CREDENTIAL_KID: ${IAM_SSO_WEB_LOGIN_CREDENTIAL_KID:-2026-05-primary}
-        IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY: ${IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY:-04112ddd8854e8262db2520bba112535844884c03348a45fcf4ee0f9a967979be52bd46caf43be697ae557ed2e4fa5b4dca8d2dbfa08c0f2f710c0f61591bb17dc}
     restart: unless-stopped
     ports:
       - "${IAM_SSO_PUBLISHED_PORT:-30013}:80"
@@ -183,7 +181,7 @@ services:
 
   auth-api:
     <<: *backend
-    command: ["dist/auth/index.js"]
+    command: ["auth"]
     restart: unless-stopped
     ports:
       - "${IAM_AUTH_API_PUBLISHED_PORT:-30011}:30000"
@@ -237,7 +235,7 @@ services:
 
   sso-api:
     <<: *backend
-    command: ["dist/sso/index.js"]
+    command: ["sso"]
     restart: unless-stopped
     ports:
       - "${IAM_SSO_API_PUBLISHED_PORT:-30017}:30002"
@@ -268,7 +266,7 @@ services:
 
   integration-api:
     <<: *backend
-    command: ["dist/integration/index.js"]
+    command: ["integration"]
     restart: unless-stopped
     ports:
       - "${IAM_INTEGRATION_API_PUBLISHED_PORT:-30018}:30005"
@@ -299,7 +297,7 @@ services:
 
   admin-api:
     <<: *backend
-    command: ["dist/admin/index.js"]
+    command: ["admin"]
     restart: unless-stopped
     ports:
       - "${IAM_ADMIN_API_PUBLISHED_PORT:-30012}:30001"
@@ -324,7 +322,7 @@ services:
 
   worker-user-document:
     <<: *backend
-    command: ["dist/worker/index.js"]
+    command: ["worker"]
     restart: unless-stopped
     environment:
       <<: *worker-env
@@ -339,7 +337,7 @@ services:
   # Consumes organization search changes and rebuilds independently from User Document.
   worker-organization-document:
     <<: *backend
-    command: ["dist/worker/index.js"]
+    command: ["worker"]
     restart: unless-stopped
     environment:
       <<: *worker-env
@@ -354,7 +352,7 @@ services:
   # Dashboard-only service; it shows known queues and does not consume jobs.
   worker-dashboard:
     <<: *backend
-    command: ["dist/worker/index.js"]
+    command: ["worker"]
     restart: unless-stopped
     ports:
       - "${IAM_WORKER_DASHBOARD_PUBLISHED_PORT:-30016}:30003"

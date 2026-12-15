@@ -1,7 +1,6 @@
 import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, LoginPageGuardDecision } from "@iam/contracts-auth";
 import { decryptLoginCredential } from "@iam/contracts-auth/login-credential";
 import { ClientStatus, CommonErrorCode } from "@iam/contracts-core";
-import { LOGIN_CREDENTIAL_KID } from "@sso/constants/config";
 import * as navigation from "@sso/utils/navigation";
 import { HttpResponse, http } from "msw";
 import { expect, it, vi } from "vitest";
@@ -14,6 +13,7 @@ import {
   serviceFailure,
 } from "~sso/test/mocks/auth";
 import "~sso/test/mocks/cap-widget";
+import { loginCredentialKey, loginCredentialPrivateKeys } from "~sso/test/mocks/fixtures";
 import { server } from "~sso/test/mocks/server";
 import { fireEvent, screen, waitFor, within } from "~sso/test/render";
 import { registerSsoAppLifecycle, renderSsoApp } from "~sso/test/render-app";
@@ -106,8 +106,8 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
 it("uses the Custom SSO guard label and resumes after submitting a whitespace-sensitive password", async () => {
   const replace = observeContinuation();
   const password = "  secret 123  ";
-  const privateKey = "319b4e59ca80d7b4cc35955b63da4edf1ed51772ec8f33c0a4f769dda7b9fc65";
   const submitted: string[] = [];
+  const getLoginKey = vi.fn(() => ok(loginCredentialKey));
   const discovery = vi.fn(() => new HttpResponse(null, { status: 503 }));
   const clientStatus = vi.fn(() => new HttpResponse(null, { status: 503 }));
   server.use(
@@ -115,10 +115,11 @@ it("uses the Custom SSO guard label and resumes after submitting a whitespace-se
       ok(loginGuardResult(LoginPageGuardDecision.Login, { clientCode: "expense", clientName: "费用报销" })),
     ),
     http.get("*/api/iam/auth/client/status", clientStatus),
+    http.get("*/api/iam/auth/login-credential-key", getLoginKey),
     http.get("*/sso/.well-known/authentication-configuration", discovery),
     http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
       const { credential } = await request.json();
-      submitted.push(decryptLoginCredential(credential, { [LOGIN_CREDENTIAL_KID]: privateKey }).payload.password);
+      submitted.push(decryptLoginCredential(credential, loginCredentialPrivateKeys).payload.password);
       return ok({ isMobileSet: true });
     }),
   );
@@ -126,8 +127,10 @@ it("uses the Custom SSO guard label and resumes after submitting a whitespace-se
   expect(await screen.findByText("费用报销", { selector: ".client-name" })).toBeVisible();
   fill(screen.getByPlaceholderText(usernamePlaceholder), "zhangsan");
   fill(screen.getByPlaceholderText(passwordPlaceholder), password);
+  expect(getLoginKey).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: /安全登录/ }));
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  expect(getLoginKey).toHaveBeenCalledOnce();
   expect(submitted).toEqual([password]);
   expect(clientStatus).not.toHaveBeenCalled();
   expect(discovery).not.toHaveBeenCalled();

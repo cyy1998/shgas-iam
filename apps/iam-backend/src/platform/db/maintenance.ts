@@ -1,19 +1,35 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
-import { createDrizzle } from "./index";
+import { createDrizzle, type Database } from "./index";
+
+type MaintenanceScope = "user" | "organization" | "session" | "db-migrate" | "seed-reset" | "callback";
+
+// postgres.js gives URL query parameters precedence over connection options.
+export function maintenanceUrl(databaseUrl: string) {
+  const hashIndex = databaseUrl.indexOf("#");
+  const withoutHash = hashIndex === -1 ? databaseUrl : databaseUrl.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : databaseUrl.slice(hashIndex);
+  const queryIndex = withoutHash.indexOf("?");
+  if (queryIndex === -1) return databaseUrl;
+  const base = withoutHash.slice(0, queryIndex);
+  const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+  params.delete("application_name");
+  params.delete("statement_timeout");
+  const query = params.toString();
+  return `${base}${query ? `?${query}` : ""}${hash}`;
+}
 
 export function createMaintenancePostgresResources(options: {
   databaseUrl: string;
   deadlineMs: number;
-  scope?: "user" | "organization" | "session";
+  scope?: MaintenanceScope;
   invocationId?: string;
 }) {
-  // PostgreSQL truncates application_name to 63 bytes. Both the longest 48-byte name
-  // and its 55-byte cancellation name must retain the full invocation UUID.
   const applicationName = invocationApplicationName(options.scope, options.invocationId ?? randomUUID());
-  const client = postgres(options.databaseUrl, {
+  const client = postgres(maintenanceUrl(options.databaseUrl), {
     max: 1,
     connect_timeout: 2,
+    onnotice: () => {},
     connection: { application_name: applicationName, statement_timeout: options.deadlineMs },
   });
   const db = createDrizzle(client);
@@ -27,6 +43,34 @@ export function createMaintenancePostgresResources(options: {
       return closing;
     },
   };
+}
+
+export interface MaintenanceDatabaseOptions {
+  databaseUrl: string;
+  statementTimeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export async function withMaintenanceDatabase<T>(
+  scope: "db-migrate" | "seed-reset",
+  { databaseUrl, statementTimeoutMs = 300_000, signal }: MaintenanceDatabaseOptions,
+  run: (db: Database) => Promise<T>,
+) {
+  signal?.throwIfAborted();
+  const resources = createMaintenancePostgresResources({ databaseUrl, deadlineMs: statementTimeoutMs, scope });
+  const abort = () => {
+    // The finally block awaits the same close promise after the query unwinds.
+    void resources.close("aborted").catch(() => {});
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const result = await run(resources.db);
+    signal?.throwIfAborted();
+    return result;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    await resources.close("command-completed");
+  }
 }
 
 /** Called by the owner after its isolated process has stopped, including forced termination. */
@@ -43,10 +87,13 @@ export async function closeMaintenancePostgresInvocation(options: {
   });
 }
 
-function invocationApplicationName(scope: "user" | "organization" | "session" | undefined, invocationId: string) {
+function invocationApplicationName(scope: MaintenanceScope = "organization", invocationId: string) {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(invocationId))
     throw new Error("A PostgreSQL maintenance invocation requires a UUID");
-  return `iam-${scope === "session" ? "session" : scope === "user" ? "user" : "org"}-${invocationId}`;
+  // Leave space for "-cancel" within PostgreSQL's 63-byte limit.
+  const name = `iam-${scope === "organization" ? "org" : scope}-${invocationId}`;
+  if (Buffer.byteLength(name) > 55) throw new Error("PostgreSQL maintenance application name too long");
+  return name;
 }
 
 async function closeInvocation(options: {
@@ -62,7 +109,7 @@ async function closeInvocation(options: {
   const failures: unknown[] = [];
   const cancellation =
     options.cancel || options.confirmStopped
-      ? postgres(options.databaseUrl, {
+      ? postgres(maintenanceUrl(options.databaseUrl), {
           max: 1,
           connect_timeout: 2,
           connection: { application_name: `${applicationName}-cancel`, statement_timeout: 1000 },

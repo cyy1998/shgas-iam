@@ -1,4 +1,5 @@
 import smCrypto from "sm-crypto";
+import { z } from "zod";
 import { WechatQrIdSchema } from "./auth/wechat-qr";
 
 const { sm2, sm3, sm4 } = smCrypto;
@@ -9,6 +10,13 @@ export const LOGIN_CREDENTIAL_TYPE = "password-login";
 export const WECHAT_BINDING_CREDENTIAL_TYPE = "wechat-binding-password";
 export const LOGIN_CREDENTIAL_ALG = "SM2-SM4-CBC";
 export const LOGIN_CREDENTIAL_SM2_CIPHER_MODE = 1;
+
+export const LoginCredentialKeyDescriptorSchema = z.object({
+  kid: z.string().trim().min(1),
+  alg: z.literal(LOGIN_CREDENTIAL_ALG),
+  publicKey: z.string().regex(/^04[0-9a-fA-F]{128}$/u),
+});
+export type LoginCredentialKeyDescriptor = z.infer<typeof LoginCredentialKeyDescriptorSchema>;
 
 interface PasswordCredentialFields {
   v: typeof LOGIN_CREDENTIAL_VERSION;

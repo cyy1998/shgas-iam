@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ${{ vars.SHRQ_REGISTRY || '176.169.99.124:16030' }}
+  IMAGE_NAMESPACE: ${{ vars.SHRQ_IMAGE_NAMESPACE || 'xxzx' }}
+  OFFLINE_BUILDER: ${{ vars.SHRQ_OFFLINE_BUILDER || 'shrq-offline' }}
+  BUILDX_CONFIG: ${{ vars.SHRQ_BUILDX_CONFIG || '/srv/gitea-runner/.docker/buildx' }}
+  BUN_RUNTIME_IMAGE: ${{ vars.SHRQ_BUN_RUNTIME_IMAGE || '176.169.99.124:16030/xxzx/upstream-bun-alpine:1.4.5-alpine' }}
+  ASSET_BASE_IMAGE: ${{ vars.SHRQ_ASSET_BASE_IMAGE || '176.169.99.124:16030/xxzx/asset-base:c466979d534e' }}
+  BUILDX_GIT_INFO: "0"
+  BUILDX_GIT_LABELS: "0"
+
+jobs:
+  offline-build:
+    runs-on: ci-build
+    steps:
+      - name: Checkout
+        uses: http://176.169.99.124:16030/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Log in to the registry
+        env:
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_TOKEN: ${{ secrets.OCI_TOKEN }}
+        run: |
+          set -eu
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/iam-docker-config.XXXXXX")"
+          export DOCKER_CONFIG
+          printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          printf '%s\n' "$OCI_TOKEN" | docker login "$REGISTRY" -u "$OCI_USER" --password-stdin
+
+      - name: Verify offline in the Stage 1 image
+        run: scripts/offline-ci-verify.sh
+
+      - name: Build and push the verified revision
+        run: |
+          set -eu
+          revision="$(git rev-parse HEAD)"
+          tag="$(printf '%s' "$revision" | cut -c1-12)"
+          build_image() {
+            name="$1"
+            shift
+            docker buildx build --builder "${OFFLINE_BUILDER}" --network=none \
+              --platform linux/amd64 --provenance=false --sbom=false --push \
+              --build-arg BUILD_BASE="$BUILD_BASE" \
+              -t "${REGISTRY}/${IMAGE_NAMESPACE}/${name}:${tag}" "$@" .
+          }
+
+          build_image iam-backend -f apps/iam-backend/Dockerfile --build-arg BUN_IMAGE="$BUN_RUNTIME_IMAGE"
+          build_image iam-gateway -f apps/gateway/Dockerfile --build-arg BUN_IMAGE="$BUN_RUNTIME_IMAGE"
+          build_image iam-sso --target asset -f apps/sso/Dockerfile \
+            --build-arg ASSET_BASE_IMAGE="$ASSET_BASE_IMAGE" --build-arg ASSET_VERSION="$tag"
+          build_image iam-admin --target asset -f apps/admin/Dockerfile \
+            --build-arg ASSET_BASE_IMAGE="$ASSET_BASE_IMAGE" --build-arg ASSET_VERSION="$tag"
+
+      - name: Remove registry credentials
+        if: always()
+        run: |
+          case "${DOCKER_CONFIG:-}" in
+            "${RUNNER_TEMP:-/tmp}"/iam-docker-config.??????)
+              docker logout "$REGISTRY" || true
+              rm -rf "$DOCKER_CONFIG"
+              ;;
+          esac
