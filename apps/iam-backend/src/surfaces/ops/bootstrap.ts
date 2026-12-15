@@ -1,3 +1,4 @@
+import { createClientCallbackCommands } from "@backend/directory/client/callback-commands";
 import { verifyEmployments } from "@backend/directory/employment/verify";
 import {
   type InitializationInput,
@@ -6,12 +7,19 @@ import {
 } from "@backend/directory/initialization/source";
 import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/maintenance";
 import { createCurrentUserDocumentPostgresReadiness } from "@backend/documents/core/user/maintenance";
+import { createDocumentBackfillDrainProbe } from "@backend/documents/jobs/documents/drain";
+import { createStrictClientCacheInvalidation } from "@backend/identity/client-snapshot";
 import { createOwnedDatabase } from "@backend/platform/db";
 import { type AuditActionMaintenanceMode, runAuditActionMaintenance } from "@backend/platform/db/audit";
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
-import { closeMaintenanceResources } from "@backend/platform/runtime/maintenance";
+import { runDatabaseMigrations } from "@backend/platform/db/migrate";
+import { truncateApplicationData } from "@backend/platform/db/reset";
+import { closeMaintenanceResources, createMaintenanceRedis } from "@backend/platform/runtime/maintenance";
+import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import type { Logger } from "pino";
 import type { CommandContext } from "./command-context";
+import { initializePrepared } from "./commands/initialization/initialize";
+import type { SeedPipelineCompositions } from "./commands/seed/seed-init";
 import { loadOpsEnvironment } from "./env";
 
 export { loadOpsEnvironment };
@@ -34,7 +42,39 @@ const loadAuditActionMaintenance = loadWithDependency(
   runAuditActionMaintenanceCommand,
 );
 
+const loadClientCallback = loadWithDependency(
+  () => import("./commands/client-callback"),
+  createClientCallbackCommandComposition,
+);
+
+const seed: SeedPipelineCompositions = {
+  initialize: (run) => initializePrepared(run, createInitializationCommandComposition),
+  drain: (redis) => createDocumentBackfillDrainProbe({ redis }),
+  userDocumentVerify: async (args, context) => {
+    const { run } = await import("./commands/user-document/user-document-readiness");
+    return run(args, createUserDocumentReadinessCommandComposition, context);
+  },
+  organizationDocumentVerify: async (args, context) => {
+    const { run } = await import("./commands/organization-document/organization-document-verify");
+    return run(args, createOrganizationDocumentVerifyCommandComposition, context);
+  },
+};
+
 const commands = {
+  db: {
+    migrate: { load: loadWithDependency(() => import("./commands/db-migrate"), runDatabaseMigrations), prefix: [] },
+  },
+  seed: {
+    init: { load: loadWithDependency(() => import("./commands/seed/seed-init"), seed), prefix: [] },
+    reset: {
+      load: loadWithDependency(() => import("./commands/seed/seed-reset"), { ...seed, truncateApplicationData }),
+      prefix: [],
+    },
+  },
+  client: {
+    "add-callback": { load: loadClientCallback, prefix: ["add-callback"] },
+    "remove-callback": { load: loadClientCallback, prefix: ["remove-callback"] },
+  },
   "user-document": {
     backfill: { load: () => import("./commands/user-document/user-document-backfill"), prefix: [] },
     repair: { load: () => import("./commands/user-document/user-document-repair"), prefix: [] },
@@ -93,6 +133,9 @@ function help(group?: keyof typeof commands, operation?: string) {
     if (!group || name === group) console.log(`  ${name}: ${Object.keys(operations).join(", ")}`);
   }
   const options: Record<string, string> = {
+    db: "migrate [--deadline-ms <ms>] uses IAM_OPS_MIGRATIONS_FOLDER",
+    seed: "init --input <file> | reset --confirm --input <file> [--deadline-ms <ms>]",
+    client: "--client <code> --callback <url> --redirect <pattern> [--deadline-ms <ms>]",
     "user-document":
       "backfill / verify: --batch-size <n> --deadline-ms <ms>; repair: --limit <n> --stale-before <date> --deadline-ms <ms>",
     "organization-document":
@@ -178,6 +221,32 @@ export function createEmploymentVerifyCommandComposition(databaseUrl: string) {
   return {
     verify: () => verifyEmployments(resources.db),
     close: resources.close,
+  };
+}
+
+function createClientCallbackCommandComposition(options: {
+  databaseUrl: string;
+  deadlineMs: number;
+  redis: RedisConfig;
+  signal: AbortSignal;
+}) {
+  const postgres = createMaintenancePostgresResources({
+    databaseUrl: options.databaseUrl,
+    deadlineMs: options.deadlineMs,
+    scope: "callback",
+  });
+  const connection = createMaintenanceRedis(options.redis, options.signal);
+  return {
+    commands: createClientCallbackCommands({
+      db: postgres.db,
+      signal: options.signal,
+      invalidateClientCache: createStrictClientCacheInvalidation(connection),
+    }),
+    connect: connection.connect,
+    shutdown(reason: string) {
+      connection.close();
+      return postgres.close(reason);
+    },
   };
 }
 

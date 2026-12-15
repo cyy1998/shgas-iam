@@ -33,54 +33,83 @@ async function main(args: string[], createComposition: CreateComposition, contex
     options: { input: { type: "string" }, "deadline-ms": { type: "string" } },
   });
   if (!values.input) throw new Error("initialization-invalid-arguments");
-  const input = InitializationInputSchema.parse(await Bun.file(values.input).json());
-  const secrets = resolveInitializationSecrets(context.env);
+  const prepared = await prepareInitialization(values.input, context);
   const deadlineMs = parseCommandDeadline(values["deadline-ms"]);
-  const env = parseInitializationCommandEnv(context.env, context.stderr);
-  const logger = createCommandLogger(context, env);
-  const shutdowns: Array<(reason: string) => void | Promise<void>> = [];
-  const result = await runMaintenanceCommandWithLifecycle({
+  await runInitialization(context, prepared, deadlineMs, (run) => initializePrepared(run, createComposition));
+}
+
+export async function runInitialization(
+  context: CommandContext,
+  prepared: InitializationRun["prepared"],
+  deadlineMs: number,
+  run: (options: InitializationRun) => Promise<void>,
+) {
+  const shutdowns: InitializationRun["shutdowns"] = [];
+  await runMaintenanceCommandWithLifecycle({
     signals: context,
     deadlineMs,
     shutdown: (reason) =>
       closeMaintenanceResources(shutdowns.map((shutdown) => Promise.resolve().then(() => shutdown(reason)))),
-    async run(signal) {
-      const initialization = createComposition({
-        databaseUrl: env.databaseUrl,
-        deadlineMs,
-        passwordHashRounds: env.passwordHashRounds,
-      });
-      shutdowns.push(initialization.close);
-      const userEnv = parseUserDocumentCommandEnv(context.env, context.stderr);
-      const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
-      const user = createUserDocumentCommandComposition({
-        env: userEnv,
-        logger,
-        deadlineMs,
-        signal,
-        limit: userEnv.userDocument.backfillBatchSize,
-      });
-      shutdowns.push(user.shutdown);
-      const organization = createOrganizationDocumentCommandComposition({
-        env: organizationEnv,
-        logger,
-        deadlineMs,
-      });
-      shutdowns.push(organization.shutdown);
-      const source = await initialization.initializeSource(input, secrets);
-      signal.throwIfAborted();
-      const userDocument = await user.maintenance.backfillAllUsers({
-        batchSize: userEnv.userDocument.backfillBatchSize,
-        signal,
-      });
-      const organizationDocument = await organization.processor.backfillAllOrganizations({
-        batchSize: organizationEnv.organizationDocument.backfillBatchSize,
-        signal,
-      });
-      return { ...source, userDocument, organizationDocument, publication: "not-verified" };
-    },
+    run: (signal) => run({ prepared, deadlineMs, signal, shutdowns }),
   });
-  logger.info(result, "IAM initialization source committed");
+}
+
+export async function prepareInitialization(path: string, context: CommandContext) {
+  const input = InitializationInputSchema.parse(await Bun.file(path).json());
+  const secrets = resolveInitializationSecrets(context.env);
+  const env = parseInitializationCommandEnv(context.env, context.stderr);
+  const userEnv = parseUserDocumentCommandEnv(context.env, context.stderr);
+  const organizationEnv = parseOrganizationDocumentBackfillCommandEnv(context.env, context.stderr);
+  const logger = createCommandLogger(context, env);
+  return { input, secrets, env, userEnv, organizationEnv, logger };
+}
+
+export interface InitializationRun {
+  prepared: Awaited<ReturnType<typeof prepareInitialization>>;
+  deadlineMs: number;
+  signal: AbortSignal;
+  shutdowns: Array<(reason: string) => Promise<void>>;
+}
+
+export async function initializePrepared(
+  { prepared, deadlineMs, signal, shutdowns }: InitializationRun,
+  createComposition: CreateComposition,
+) {
+  const { input, secrets, env, logger, userEnv, organizationEnv } = prepared;
+  const initialization = createComposition({
+    databaseUrl: env.databaseUrl,
+    deadlineMs,
+    passwordHashRounds: env.passwordHashRounds,
+  });
+  shutdowns.push(initialization.close);
+  const user = createUserDocumentCommandComposition({
+    env: userEnv,
+    logger,
+    deadlineMs,
+    signal,
+    limit: userEnv.userDocument.backfillBatchSize,
+  });
+  shutdowns.push(user.shutdown);
+  const organization = createOrganizationDocumentCommandComposition({
+    env: organizationEnv,
+    logger,
+    deadlineMs,
+  });
+  shutdowns.push(organization.shutdown);
+  const source = await initialization.initializeSource(input, secrets);
+  signal.throwIfAborted();
+  const userDocument = await user.maintenance.backfillAllUsers({
+    batchSize: userEnv.userDocument.backfillBatchSize,
+    signal,
+  });
+  const organizationDocument = await organization.processor.backfillAllOrganizations({
+    batchSize: organizationEnv.organizationDocument.backfillBatchSize,
+    signal,
+  });
+  logger.info(
+    { ...source, userDocument, organizationDocument, publication: "not-verified" },
+    "IAM initialization source committed",
+  );
 }
 
 export async function run(args: string[], createComposition: CreateComposition, context: CommandContext = process) {

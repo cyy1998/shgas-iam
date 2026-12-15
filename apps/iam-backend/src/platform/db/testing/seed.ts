@@ -1,13 +1,8 @@
 import { randomUUID } from "node:crypto";
-import {
-  GLOBAL_ROLE_PREFIX,
-  getChildOrganizationLevel,
-  OrganizationResponsibilityAssignmentCardinality,
-  OrganizationType,
-  RoleType,
-} from "@iam/contracts-core";
+import { GLOBAL_ROLE_PREFIX, getChildOrganizationLevel, OrganizationType, RoleType } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import type { DbClient } from "../index.ts";
+import { defaultResponsibilityTypes } from "../reset-presets";
 import { roleAssignments } from "../schema/core/role-assignments.ts";
 import {
   clients,
@@ -136,22 +131,7 @@ export async function seedOrganizationResponsibilityType(
 export async function seedDefaultOrganizationResponsibilityTypes(db: DbClient) {
   await db
     .insert(organizationResponsibilityTypes)
-    .values([
-      {
-        code: "head",
-        name: "负责人",
-        description: "对目标组织承担负责人责任。",
-        assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Single,
-        displayOrder: 10,
-      },
-      {
-        code: "supervising",
-        name: "分管领导",
-        description: "对目标组织承担分管领导责任。",
-        assignmentCardinality: OrganizationResponsibilityAssignmentCardinality.Multiple,
-        displayOrder: 20,
-      },
-    ])
+    .values(defaultResponsibilityTypes)
     .onConflictDoNothing({ target: organizationResponsibilityTypes.code });
 }
 

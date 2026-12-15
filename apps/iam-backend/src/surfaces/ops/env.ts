@@ -30,7 +30,6 @@ const postgres = {
 const RawOpsEnvSchema = z.object({
   ...postgres,
   ...logging,
-  IAM_OPS_MIGRATIONS_FOLDER: z.string().optional(),
 });
 const redis = {
   IAM_OPS_REDIS_URL: backendEnvFields.redisUrl,
@@ -79,6 +78,10 @@ export function parsePostgresMaintenanceEnv(
 ) {
   const raw = parse(z.object(postgres), source, stderr);
   return { databaseUrl: raw.IAM_OPS_DATABASE_URL };
+}
+export function parseMigrationCommandEnv(source: NodeJS.ProcessEnv, stderr: CommandContext["stderr"] = process.stderr) {
+  const raw = parse(RawOpsEnvSchema.extend({ IAM_OPS_MIGRATIONS_FOLDER: z.string().trim().min(1) }), source, stderr);
+  return { ...toPostgresCommandEnv(raw), migrationsFolder: raw.IAM_OPS_MIGRATIONS_FOLDER };
 }
 export function parseInitializationCommandEnv(
   source: NodeJS.ProcessEnv,

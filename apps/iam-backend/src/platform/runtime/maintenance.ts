@@ -5,3 +5,4 @@ export {
   repairStaleSecondsEnvOptions,
   repairStaleSecondsSchema,
 } from "./maintenance/document-repair-config";
+export { createMaintenanceRedis } from "./maintenance/redis";

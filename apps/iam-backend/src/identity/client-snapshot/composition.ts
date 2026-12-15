@@ -4,6 +4,7 @@ import type { ClientSnapshot, ClientSnapshotRedis, ClientSnapshotSource } from "
 import { ClientSnapshotUnavailableError, ClientSnapshotValueSchema, DEFAULT_TTL_SECONDS } from "./contract";
 import type { ClientCredentialSource } from "./credentials";
 import { ClientCredentialValueSchema } from "./credentials";
+import { clientKeys, type GenericClientCacheIdentity } from "./generic-cache";
 
 type SnapshotKind = "client" | "credential";
 
@@ -18,10 +19,20 @@ export interface ClientSnapshotsOptions {
   readonly logger?: { warn: (fields: { clientCode: string }, message: string) => void };
 }
 
+function snapshotKeys(clientCode: string) {
+  return [cacheKey("client", clientCode), cacheKey("credential", clientCode)];
+}
+
+export function createStrictClientCacheInvalidation({ redis }: { redis: Pick<ClientSnapshotRedis, "del"> }) {
+  return async (client: GenericClientCacheIdentity) => {
+    await redis.del(...snapshotKeys(client.clientCode), ...clientKeys(client));
+  };
+}
+
 export function createClientSnapshotInvalidation({ redis, logger }: Pick<ClientSnapshotsOptions, "redis" | "logger">) {
   return async function invalidateClientBestEffort(clientCode: string) {
     try {
-      await redis.del(cacheKey("client", clientCode), cacheKey("credential", clientCode));
+      await redis.del(...snapshotKeys(clientCode));
     } catch {
       try {
         logger?.warn({ clientCode }, "Client Snapshot invalidation failed");
