@@ -69,7 +69,7 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
    docker compose --env-file docker/.env -f docker/compose.prod.gateway.yaml up -d apisix
    ```
 
-2. **执行数据库迁移**：通过安全环境提供 `DATABASE_URL` 运行正式迁移（Compose 不自动迁移；失败须查明原因，禁 `db:push` 或删 migration journal）：
+2. **执行数据库迁移**：通过安全环境提供 `DATABASE_URL` 运行正式迁移（Compose 不自动迁移；失败须查明原因，禁 `db:push` 或删 migration journal）；使用发布镜像时也可通过一次性 Ops 容器执行 `ops db migrate`（见 [SHRQ 离线 CI 与运维](shrq-ci-and-ops.md#运行-ops)）：
 
    ```bash
    pnpm install --frozen-lockfile && pnpm --filter @iam/backend db:migrate

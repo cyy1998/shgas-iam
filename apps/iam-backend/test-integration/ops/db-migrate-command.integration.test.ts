@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { createEmptyPostgresTestHarness } from "@iam/test-support/postgres-test-harness";
 import { runOpsCommand } from "./support/run-ops-command";
 
-/** 经正式 `ops db migrate` 命令路径执行编程式迁移（与镜像内 /opt/shgas-iam/ops 一致）。 */
 const migrationsFolder = fileURLToPath(new URL("../../src/platform/db/migrations/", import.meta.url));
 
 test("ops db migrate 对真实空库前向迁移并幂等重跑", async () => {

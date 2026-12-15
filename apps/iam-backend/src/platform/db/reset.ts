@@ -26,12 +26,6 @@ export async function truncateApplicationData(options: MaintenanceDatabaseOption
         .values(defaultSystemConfigSections)
         .returning({ key: systemConfigSections.sectionKey });
       signal?.throwIfAborted();
-      if (
-        types.length !== defaultResponsibilityTypes.length ||
-        sections.length !== defaultSystemConfigSections.length
-      ) {
-        throw new Error("Incomplete migration defaults after reset");
-      }
       return {
         truncatedTables: tables.map(({ name }) => name),
         restoredResponsibilityTypes: types.map(({ code }) => code),

@@ -111,6 +111,40 @@ function requireInput(env, name) {
   return env[name];
 }
 
+function requireNonBlank(env, name) {
+  const value = requireInput(env, name);
+  if (!value.trim()) throw new SecretEnvError(`${name} 不能为空白`);
+  return value;
+}
+
+function requireHost(env, name) {
+  const value = requireInput(env, name);
+  if (
+    !/^\[[0-9a-fA-F:.]+\]$|^[A-Za-z0-9_.-]+$/u.test(value) ||
+    value === "." ||
+    value === ".." ||
+    value.startsWith(".") ||
+    value.endsWith(".")
+  ) {
+    throw new SecretEnvError(`${name} 不是合法主机名或 IP`);
+  }
+  return value;
+}
+
+function requirePort(env, name) {
+  const value = requireInput(env, name);
+  if (!/^[1-9]\d{0,4}$/u.test(value) || Number(value) > 65535) {
+    throw new SecretEnvError(`${name} 必须是 1-65535 端口`);
+  }
+  return value;
+}
+
+function requireNonNegativeInt(env, name) {
+  const value = requireInput(env, name);
+  if (!/^\d+$/u.test(value)) throw new SecretEnvError(`${name} 必须是非负整数`);
+  return value;
+}
+
 function forbidConflict(env, target, input) {
   if (env[target]) throw new SecretEnvError(`${target} 与 ${input} 同时出现，二者互斥`);
 }
@@ -140,10 +174,10 @@ function assembleDatabaseUrl(contract, target, env, readFile) {
   if (encodeURIComponent(name) !== name || name === "." || name === "..") {
     throw new SecretEnvError(`${database} 含 URL 保留字符`);
   }
-  const secret = env[file] ? readSecret(env, file, readFile) : stripOneTrailingLineEnding(requireInput(env, password));
+  const secret = env[file] ? readSecret(env, file, readFile) : requireInput(env, password);
   if (!secret.trim()) throw new SecretEnvError(`${env[file] ? file : password} 密码不能为空`);
   const credentials = `${encodeURIComponent(requireInput(env, user))}:${encodeURIComponent(secret)}`;
-  env[target] = `postgresql://${credentials}@${requireInput(env, host)}:${requireInput(env, port)}/${name}`;
+  env[target] = `postgresql://${credentials}@${requireHost(env, host)}:${requirePort(env, port)}/${name}`;
 }
 
 function assembleRedisUrl(contract, target, env, readFile) {
@@ -158,21 +192,23 @@ function assembleRedisUrl(contract, target, env, readFile) {
   }
   const protocol = flag === "true" || flag === "1" ? "rediss" : "redis";
   const secret = env[file] ? readSecret(env, file, readFile) : env[password];
+  if (env[file] && !secret.trim()) throw new SecretEnvError(`${file} 密码不能为空`);
   const credentials =
     env[username] || secret ? `${encodeURIComponent(env[username] || "")}:${encodeURIComponent(secret || "")}@` : "";
-  env[target] = `${protocol}://${credentials}${env[host]}:${requireInput(env, port)}/${requireInput(env, db)}`;
+  env[target] =
+    `${protocol}://${credentials}${requireHost(env, host)}:${requirePort(env, port)}/${requireNonNegativeInt(env, db)}`;
 }
 
 function assembleOidcJwk(contract, target, env, readFile) {
   const [file] = contract.fileInputs;
   const [kidName] = contract.plainInputs;
   if (!env[file] && !env[kidName]) return;
-  const kid = requireInput(env, kidName);
+  forbidConflict(env, target, env[file] ? file : kidName);
+  const kid = requireNonBlank(env, kidName);
   const current = STRUCTURAL_CONTRACTS.oidcCurrentJwk;
-  if (contract !== current && kid === requireInput(env, current.plainInputs[0])) {
+  if (contract !== current && kid === requireNonBlank(env, current.plainInputs[0])) {
     throw new SecretEnvError(`${kidName} 不得与现役 kid 相同`);
   }
-  forbidConflict(env, target, file);
   const pem = readSecret(env, file, readFile);
   let jwk;
   try {
@@ -190,8 +226,10 @@ function assembleHexKeys(contract, target, env, readFile) {
   if (!env[file] && !env[previousFile] && !env[previousVersion]) return;
   requireInput(env, file);
   forbidConflict(env, target, file);
-  const active = env[version] || contract.defaultVersion || requireInput(env, version);
-  const previous = env[previousVersion];
+  const active = env[version]
+    ? requireNonBlank(env, version)
+    : contract.defaultVersion || requireNonBlank(env, version);
+  const previous = env[previousVersion] ? requireNonBlank(env, previousVersion) : undefined;
   if (Boolean(env[previousFile]) !== Boolean(previous)) {
     throw new SecretEnvError(`${previousFile} 与 ${previousVersion} 必须成对提供`);
   }
@@ -207,9 +245,16 @@ function assembleHexKeys(contract, target, env, readFile) {
   env[target] = JSON.stringify(keys);
 }
 
-export function applyFileBackedEnv(env = process.env, readFile = readFileSync) {
+export function applyFileBackedEnv(env = process.env, readFile = readFileSync, allowedPrefixes = ["IAM_"]) {
   for (const name of Object.keys(env)) {
-    if (!env[name] || !name.startsWith("IAM_") || !name.endsWith("_FILE") || STRUCTURAL_FILE_VARS.has(name)) continue;
+    if (
+      !env[name] ||
+      !allowedPrefixes.some((prefix) => name.startsWith(prefix)) ||
+      !name.endsWith("_FILE") ||
+      STRUCTURAL_FILE_VARS.has(name)
+    ) {
+      continue;
+    }
     env[name.slice(0, -"_FILE".length)] = readSecret(env, name, readFile);
   }
 }
@@ -221,7 +266,8 @@ export function assembleEntryEnv(role, env = process.env, readFile = readFileSyn
     const target = contract.targetEnv ?? definition.envPrefix + contract.targetEnvSuffix;
     contract.assemble(contract, target, env, readFile);
   }
-  applyFileBackedEnv(env, readFile);
+  const allowedPrefixes = role === "ops" ? [definition.envPrefix, "IAM_INITIAL_"] : [definition.envPrefix];
+  applyFileBackedEnv(env, readFile, allowedPrefixes);
 }
 
 export function prepareArgvForBundle(argv, target, consumed) {

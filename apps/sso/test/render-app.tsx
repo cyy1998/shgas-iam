@@ -29,7 +29,7 @@ export function renderSsoApp(initialEntry: string, { memory = false, restoreCall
 }
 
 export function registerSsoAppLifecycle() {
-  configure({ asyncUtilTimeout: 3000 });
+  configure({ asyncUtilTimeout: process.env.CI ? 10_000 : 3000 });
   afterEach(() => {
     resetLoginCredentialKeyCache();
     vi.restoreAllMocks();

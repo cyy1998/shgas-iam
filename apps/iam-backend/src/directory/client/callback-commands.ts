@@ -30,8 +30,8 @@ export function createClientCallbackCommands(deps: {
   invalidateClientCache: (client: { clientCode: string; clientSecret: string }) => Promise<void>;
   signal?: AbortSignal;
 }) {
-  async function apply(mode: "add" | "remove", change: ClientCallbackChange) {
-    const { clientCode, callback, redirect } = change;
+  async function apply(mode: "add" | "remove", rawChange: ClientCallbackChange) {
+    const { clientCode, callback, redirect } = parseClientCallbackChange(rawChange);
     function update(values: string[], value: string) {
       if (mode === "remove") return values.filter((item) => item !== value);
       return values.includes(value) ? values : [...values, value];
@@ -44,7 +44,7 @@ export function createClientCallbackCommands(deps: {
       if (!client) throw new ClientNotFoundError();
       const current = client.ssoConfig && normalizeClientSsoConfig(client.ssoConfig);
       if (current?.protocol !== ClientSsoProtocol.CustomSso) {
-        throw new ClientCallbackUsageError("客户端未启用 Custom SSO，无法维护回调地址");
+        throw new ClientCallbackUsageError("客户端未配置 Custom SSO，无法维护回调地址");
       }
       const callbackEndpoints = update(current.callbackEndpoints, callback);
       const validRedirectUrls = update(current.validRedirectUrls, redirect);

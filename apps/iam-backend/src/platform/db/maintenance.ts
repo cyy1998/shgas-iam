@@ -5,11 +5,18 @@ import { createDrizzle, type Database } from "./index";
 type MaintenanceScope = "user" | "organization" | "session" | "db-migrate" | "seed-reset" | "callback";
 
 // postgres.js gives URL query parameters precedence over connection options.
-function maintenanceUrl(databaseUrl: string) {
-  const url = new URL(databaseUrl);
-  url.searchParams.delete("application_name");
-  url.searchParams.delete("statement_timeout");
-  return url.href;
+export function maintenanceUrl(databaseUrl: string) {
+  const hashIndex = databaseUrl.indexOf("#");
+  const withoutHash = hashIndex === -1 ? databaseUrl : databaseUrl.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : databaseUrl.slice(hashIndex);
+  const queryIndex = withoutHash.indexOf("?");
+  if (queryIndex === -1) return databaseUrl;
+  const base = withoutHash.slice(0, queryIndex);
+  const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+  params.delete("application_name");
+  params.delete("statement_timeout");
+  const query = params.toString();
+  return `${base}${query ? `?${query}` : ""}${hash}`;
 }
 
 export function createMaintenancePostgresResources(options: {

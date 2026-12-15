@@ -103,6 +103,26 @@ describe("single-field secrets", () => {
     expect(() => applyFileBackedEnv({ IAM_FOO: "direct", IAM_FOO_FILE: "missing" })).toThrow(/IAM_FOO .*IAM_FOO_FILE/);
     expect(() => applyFileBackedEnv({ IAM_FOO_FILE: "missing" })).toThrow(/IAM_FOO_FILE.*missing/);
   });
+
+  test("isolates single-field *_FILE variables by role prefix and allows IAM_INITIAL_* only for ops", () => {
+    const capFile = file("cap", "cap-secret\n");
+    const initFile = file("init", "init-secret\n");
+    const workerEnv = assembled("worker", {
+      IAM_AUTH_API_CAP_SECRET_FILE: capFile,
+      IAM_INITIAL_ADMIN_PASSWORD_FILE: initFile,
+      IAM_WORKER_BULL_BOARD_PASSWORD_FILE: file("bull", "bull-pass\n"),
+    });
+    expect(workerEnv.IAM_AUTH_API_CAP_SECRET).toBeUndefined();
+    expect(workerEnv.IAM_INITIAL_ADMIN_PASSWORD).toBeUndefined();
+    expect(workerEnv.IAM_WORKER_BULL_BOARD_PASSWORD).toBe("bull-pass");
+
+    const opsEnv = assembled("ops", {
+      IAM_AUTH_API_CAP_SECRET_FILE: "missing",
+      IAM_INITIAL_ADMIN_PASSWORD_FILE: initFile,
+    });
+    expect(opsEnv.IAM_AUTH_API_CAP_SECRET).toBeUndefined();
+    expect(opsEnv.IAM_INITIAL_ADMIN_PASSWORD).toBe("init-secret");
+  });
 });
 
 describe("database", () => {
@@ -139,6 +159,16 @@ describe("database", () => {
       expect(() => assembled("ops", { IAM_OPS_DATABASE_URL: "direct", [key]: "value" })).toThrow(`${key} `);
     }
   });
+
+  test("rejects unsafe host or port injection and accepts bracketed IPv6", () => {
+    expect(assembled("auth", { ...db, IAM_DB_HOST: "[::1]" }).IAM_AUTH_API_DATABASE_URL).toContain("@[::1]:5432/iam");
+    for (const host of ["attacker.com:5432/evil?", "u@host", "host/path", "host name", "..", ".host"]) {
+      expect(() => assembled("auth", { ...db, IAM_DB_HOST: host })).toThrow("IAM_DB_HOST");
+    }
+    for (const port of ["0", "65536", "5432/other?sslmode=disable#", "abc"]) {
+      expect(() => assembled("auth", { ...db, IAM_DB_PORT: port })).toThrow("IAM_DB_PORT");
+    }
+  });
 });
 
 describe("Redis", () => {
@@ -168,6 +198,23 @@ describe("Redis", () => {
         expect(() => assembled("ops", input)).toThrow("IAM_REDIS_HOST");
         expect(assembled("gateway", input)).toEqual(input);
       }
+    }
+  });
+
+  test("rejects blank Redis password files and invalid host, port or db components", () => {
+    for (const content of ["", "\n", "  \r\n"]) {
+      expect(() => assembled("worker", { ...redis, IAM_REDIS_PASSWORD_FILE: file("redis-blank", content) })).toThrow(
+        "IAM_REDIS_PASSWORD_FILE",
+      );
+    }
+    for (const host of ["other@evil.host", "host:6379/1", "host?x=1", "bad host"]) {
+      expect(() => assembled("worker", { ...redis, IAM_REDIS_HOST: host })).toThrow("IAM_REDIS_HOST");
+    }
+    for (const port of ["0", "70000", "6379/2"]) {
+      expect(() => assembled("worker", { ...redis, IAM_REDIS_PORT: port })).toThrow("IAM_REDIS_PORT");
+    }
+    for (const dbIndex of ["-1", "0?x=1", "abc"]) {
+      expect(() => assembled("worker", { ...redis, IAM_REDIS_DB: dbIndex })).toThrow("IAM_REDIS_DB");
     }
   });
 });
@@ -206,6 +253,7 @@ describe("OIDC signing keys", () => {
     for (const input of [
       { ...current, IAM_OIDC_PRIVATE_KEY_FILE: "" },
       { ...current, IAM_SSO_API_OIDC_CURRENT_KID: "" },
+      { ...current, IAM_SSO_API_OIDC_CURRENT_KID: "   " },
       previous,
       { ...current, ...previous, IAM_OIDC_PREVIOUS_PRIVATE_KEY_FILE: "" },
       { ...current, ...previous, IAM_SSO_API_OIDC_PREVIOUS_KID: "" },
@@ -218,6 +266,9 @@ describe("OIDC signing keys", () => {
       { ...current, ...previous, IAM_OIDC_PREVIOUS_PRIVATE_KEY_FILE: ecFile },
     ])
       expect(() => assembled("sso", input)).toThrow(SecretEnvError);
+    expect(() =>
+      assembled("sso", { IAM_SSO_API_OIDC_CURRENT_JWK_JSON: "direct", IAM_SSO_API_OIDC_CURRENT_KID: "new" }),
+    ).toThrow(/IAM_SSO_API_OIDC_CURRENT_JWK_JSON .*IAM_SSO_API_OIDC_CURRENT_KID/);
   });
 });
 
