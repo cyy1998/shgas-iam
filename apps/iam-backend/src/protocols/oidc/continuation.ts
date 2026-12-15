@@ -1,10 +1,10 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
+import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel/core";
 import {
   requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
   type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+} from "@backend/identity/subject-access/core";
 import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
@@ -35,7 +35,7 @@ function invalid(description: string): never {
 }
 
 export function qrRootDigest({ userSession }: UserSessionObservation) {
-  return digest(JSON.stringify([userSession.userSessionId, userSession.instance]));
+  return digest(userSession.userSessionId);
 }
 
 export function createOidcAuthorizationContext(options: OidcContinuationOptions, state: OidcContinuationStore) {
@@ -65,11 +65,7 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions,
           case "resolved":
             return outcome.observation;
           case "absent":
-          case "disabled":
-          case "unauthorized":
             return null;
-          case "corrupt":
-            throw new OidcProtocolError("temporarily_unavailable", "Session state unavailable", 503);
           case "storage_error":
             throw outcome.error;
           case "denied":

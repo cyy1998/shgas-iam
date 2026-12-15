@@ -22,7 +22,7 @@
 
 ### Admin 写入结果与失败恢复
 
-响应丢失会让调用者无法判断提交结果。先重读业务状态，再决定能否重试。会话撤销先作用于 Redis，随后审计失败也可能已经生效。交付 SSO Secret 原文则要先确认审计提交，避免无人能追溯的披露。见 [ADR-0025](../adr/0025-align-admin-mutation-results-with-committed-facts.md)。
+响应丢失会让调用者无法判断提交结果。先重读业务状态，再决定能否重试。会话撤销与解除临时登录限制在同一 PostgreSQL 事务内写入审计。审计失败时事务回滚。交付 SSO Secret 原文则要先确认审计提交，避免无人能追溯的披露。见 [ADR-0025](../adr/0025-align-admin-mutation-results-with-committed-facts.md)。
 
 ## 认证、会话与访问控制
 
@@ -30,7 +30,7 @@
 
 ### Custom SSO、OIDC 与企微扫码续接
 
-协议共同使用根会话，但各自拥有授权与补偿。多入口部署尤其要核对浏览器回到的 origin、代理重写和协议状态所在的 Redis 命名空间。详见[接入方责任](../features/application-integration.md)。
+两种协议共用根会话和[授权码兑换事务](../adr/0066-store-sessions-tokens-and-login-restrictions-in-postgres.md)，各自校验协议参数。多入口部署须核对浏览器回到的 origin、代理重写和共享的 PostgreSQL 库。详见[接入方责任](../features/application-integration.md)。
 
 ## 审计与日志
 

@@ -1,5 +1,4 @@
 import { createPageResultSchema } from "@backend/directory/admin/pagination";
-import { CapturedSessionSchema } from "@backend/identity/session-kernel";
 import type {
   AdminLoginRestrictionListResult,
   AdminLoginRestrictionReleaseResult,
@@ -15,6 +14,8 @@ import {
   AdminSessionBrowser,
   AdminSessionDeviceType,
   AdminSessionOperatingSystem,
+  AdminSessionRecordSchema,
+  AdminSessionRevokeInputSchema,
   AdminSessionRevokeResultSchema,
 } from "@backend/identity/session-management/admin";
 import { z } from "zod";
@@ -56,16 +57,8 @@ export const SessionManagementListLoginRestrictionsInputSchema = z
 
 export const SessionManagementSessionVoSchema = z
   .object({
-    principalSessionId: z.string().min(1),
-    record: z
-      .object({
-        kind: z.enum(["userSession", "clientSession"]),
-        identity: CapturedSessionSchema,
-        clientId: z.string().optional(),
-        protocol: z.enum(["oidc", "custom_sso"]).optional(),
-      })
-      .strict()
-      .optional(),
+    principalSessionId: z.uuid(),
+    record: AdminSessionRecordSchema,
     user: z
       .object({
         id: z.int().positive().nullable(),
@@ -125,25 +118,7 @@ export const SessionManagementReleaseLoginRestrictionInputSchema = z
 
 export const SessionManagementReleaseLoginRestrictionResultVoSchema = AdminLoginRestrictionReleaseResultSchema;
 
-export const SessionManagementRevokeSessionsInputSchema = z
-  .object({
-    target: z.discriminatedUnion("type", [
-      z.object({ type: z.literal("captured"), targets: z.array(CapturedSessionSchema).min(1).max(10000) }).strict(),
-      z
-        .object({
-          type: z.literal("session"),
-          principalSessionId: z.string().min(1).max(128),
-        })
-        .strict(),
-      z
-        .object({
-          type: z.literal("user"),
-          userId: z.int().positive(),
-        })
-        .strict(),
-    ]),
-  })
-  .strict();
+export const SessionManagementRevokeSessionsInputSchema = AdminSessionRevokeInputSchema;
 
 export const SessionManagementRevokeSessionsResultVoSchema = AdminSessionRevokeResultSchema;
 
@@ -151,7 +126,7 @@ export function toSessionManagementSessionListResultVo(input: AdminSessionListRe
   const result = {
     result: input.result.map((session) => ({
       principalSessionId: session.principalSessionId,
-      ...(session.record ? { record: session.record } : {}),
+      record: session.record,
       user: {
         id: session.user.id,
         subjectId: session.user.subjectId,
@@ -217,19 +192,6 @@ export function toSessionManagementReleaseLoginRestrictionResultVo(input: AdminL
 export function toSessionManagementRevokeSessionsResultVo(input: AdminSessionRevokeResult) {
   return SessionManagementRevokeSessionsResultVoSchema.parse({
     changed: input.changed,
-    result: {
-      scope: input.result.scope,
-      generation: "unified",
-      currentPrincipalSessionExcluded: input.result.currentPrincipalSessionExcluded,
-      sessions: {
-        userSessionsTerminated: input.result.sessions.userSessionsTerminated,
-        clientSessionsTerminated: input.result.sessions.clientSessionsTerminated,
-        excluded: input.result.sessions.excluded,
-        failed: input.result.sessions.failed,
-        unknown: input.result.sessions.unknown,
-      },
-      ...(input.result.batch ? { batch: input.result.batch } : {}),
-      ...(input.result.artifactCleanup ? { artifactCleanup: input.result.artifactCleanup } : {}),
-    },
+    result: input.result,
   });
 }

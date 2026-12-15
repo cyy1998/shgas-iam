@@ -7,7 +7,7 @@ export function buildLoginRedirectUrl(currentHref: string) {
   return `${SSO_AUTHORIZE_URL}?client=${SSO_CLIENT_CODE}&redirectUrl=${encodeURIComponent(navigation.redirectUrl)}${stateQuery}`;
 }
 
-// 调用后端 /sso/logout：清 global_session cookie 与 Redis 会话，随后 302 回指定地址。
+// 调用后端 /sso/logout：清除 global_session cookie 并终止用户会话，随后 302 回指定地址。
 // 回到 Admin 后，启动时的 401 会导向 SSO 登录页。
 export function buildLogoutRedirectUrl(
   { origin, pathname }: { origin: string; pathname: string },

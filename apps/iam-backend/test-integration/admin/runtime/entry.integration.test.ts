@@ -37,7 +37,6 @@ function createEntryEnvironment(context: ProcessContext, nodeEnv: "development" 
       IAM_ADMIN_API_REDIS_URL: "redis://127.0.0.1:1/15",
       IAM_ADMIN_API_LOG_LEVEL: "info",
       IAM_ADMIN_API_LOG_FORMAT: "json",
-      IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: `sess:admin-api-entry-smoke:${context.port}:`,
       FORCE_COLOR: "0",
       NO_COLOR: "1",
       NO_PROXY: "127.0.0.1,localhost",
@@ -156,8 +155,8 @@ test(
                       db,
                     });
                     try {
-                      const record = await injected.session.subjectAccess.read("10000000-0000-4000-8000-000000000001");
-                      assert.equal(record.kind, "absent");
+                      const result=await injected.session.operations.run(operation=>injected.session.kernel.forOperation(operation).resolveUserSession("missing"));
+                      assert.equal(result.status,"missing");
                       const user = await injected.repositories.user.getAnyUserByUsername("missing");
                       assert.equal(user, null);
                     } finally {

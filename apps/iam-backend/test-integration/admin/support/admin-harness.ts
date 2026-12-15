@@ -8,7 +8,7 @@ import {
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessOperations,
-  createSubjectAccessStore,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
@@ -169,7 +169,6 @@ export function useFullStackAdminHarness() {
     const overrides = {
       IAM_ADMIN_API_DATABASE_URL: wrapped?.url ?? pg.databaseUrl,
       IAM_ADMIN_API_REDIS_URL: redisHarness.url,
-      IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: `iam:test:admin-api:${randomUUID()}:`,
       IAM_ADMIN_API_ADMIN_CLIENT_CODES: "iam-admin",
       IAM_ADMIN_API_LOG_LEVEL: "silent",
     };
@@ -177,10 +176,9 @@ export function useFullStackAdminHarness() {
     const { app, close } = await createAdminApiComposition({ env });
     redisHarness.registerStopExecutor(close);
 
-    const store = createSubjectAccessStore({ db: pg.db, redis });
+    const store = createSubjectAccessReader(pg.db);
     const kernel = createSessionKernel<SubjectAccessOperation>({
-      redis,
-      ...env.sessionKernel,
+      db: pg.db,
       readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
       assertOperationActive: requireSubjectAccessOperation,
     });
@@ -190,10 +188,9 @@ export function useFullStackAdminHarness() {
     async function signIn(user: Awaited<ReturnType<typeof seedUser>>) {
       const subjectIdentifier = user.subjectIdentifier;
       const { bearer } = await operations.run(async (operation) => {
-        const subjectContext = await operation.acquireForLogin(subjectIdentifier);
+        const account = await operation.acquireForLogin(subjectIdentifier);
         return await kernel.forOperation(operation).createUserSession({
-          subjectIdentifier,
-          subjectContext,
+          ...account,
           amr: ["pwd"],
         });
       });

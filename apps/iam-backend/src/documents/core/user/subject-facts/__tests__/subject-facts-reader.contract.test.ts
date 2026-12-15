@@ -21,7 +21,7 @@ function createPermittedProjectionFixture(
     store: {
       async read(subjectIdentifier) {
         if (subjectIdentifier !== SUBJECT_IDENTIFIER) throw new Error("unexpected subject in projection fixture");
-        return { kind: "present", enabled: true, accessVersion: 1 };
+        return { kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 };
       },
     },
   });

@@ -1,335 +1,131 @@
-import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
-import type {
-  createSubjectAccessSessionRevocation,
-  SubjectAccessRevocationSummary,
-} from "@backend/identity/subject-access";
-import type { AdminAuditContext, AuditLogWriter } from "@backend/platform/runtime/audit";
-import { SystemLogEvent } from "@backend/platform/runtime/logger";
+import { toRestriction } from "@backend/identity/login-restriction/login-restriction";
+import { clearLoginStateInTx } from "@backend/identity/login-restriction/postgres-login-restriction-store";
+import type { SessionKernel } from "@backend/identity/session-kernel";
+import {
+  revokeClientSession,
+  revokeUserSession,
+  revokeUserSessionsExcept,
+} from "@backend/identity/session-kernel/postgres";
+import { resolvePermittedRootSession, type SubjectAccessOperation } from "@backend/identity/subject-access";
+import type { SourceUnitOfWork, SqlSession } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
+import { type AdminAuditContext, createAdminAuditWriter } from "@backend/platform/runtime/audit";
+import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
-import {
-  AdminLoginRestrictionCause,
-  type AdminLoginRestrictionReleaseInput,
-  type AdminLoginRestrictionReleaseResult,
-  AdminLoginRestrictionTriggerMethod,
-  type AdminSessionActorContext,
-  type AdminSessionRevokeInput,
-  type AdminSessionRevokeResult,
+import type {
+  AdminLoginRestrictionReleaseInput,
+  AdminLoginRestrictionReleaseResult,
+  AdminSessionActorContext,
+  AdminSessionRevokeInput,
+  AdminSessionRevokeResult,
 } from "./admin-schema";
-import {
-  buildAdminLoginRestrictionReleaseAudit,
-  buildAdminSessionBatchRevokeAudit,
-  buildAdminSessionRevokeAudit,
-  buildAdminSessionRevokeUserAudit,
-} from "./internal/audit";
+import { buildAdminLoginRestrictionReleaseAudit, buildAdminSessionRevokeAudit } from "./internal/audit";
 import {
   AdminLoginStateAuditFailedError,
   AdminLoginStateUnavailableError,
   AdminSessionCurrentProtectedError,
 } from "./internal/errors";
 
-export { createAdminLifecycleRevocation, createAdminRootResolver } from "./internal/lifecycle";
-
-type SessionRevocation = ReturnType<typeof createSubjectAccessSessionRevocation>;
-
-export interface AdminSessionCommandDeps {
-  recordAuditLog: AuditLogWriter["recordAuditLog"];
-  revokePrincipalSession: SessionRevocation["revokePrincipalSession"];
-  executeCapturedSessions?: SessionRevocation["executeCapturedSessions"];
-  revokeUserSessions: SessionRevocation["revokeUserSessions"];
-  getSessionManagementUserSummaries: (userIds: readonly number[]) => Promise<readonly { subjectIdentifier: string }[]>;
-  clearLoginState: LoginRestriction["clearLoginState"];
-  logger: { error: (fields: Record<string, unknown>, message: string) => void };
-}
-
-export function createAdminSessionCommands(deps: AdminSessionCommandDeps) {
-  async function rejectProtectedRevoke(audit: AuditLogInput): Promise<never> {
-    try {
-      await deps.recordAuditLog(audit);
-    } catch (cause) {
-      throw new AdminLoginStateAuditFailedError(cause);
-    }
-    throw new AdminSessionCurrentProtectedError();
-  }
-
-  async function recordMutationAudit(input: {
-    audit: AuditLogInput;
-    changed: boolean;
-    actorUserIdFallback: number | null;
-    logFields: Record<string, unknown>;
-  }) {
-    try {
-      await deps.recordAuditLog(input.audit);
-    } catch (err) {
-      deps.logger.error(
-        {
-          event: SystemLogEvent.AdminLoginStateAuditFallback,
-          sourceApp: "iam-admin-api",
-          requestId: input.audit.requestId ?? null,
-          traceId: input.audit.traceId ?? null,
-          actorUserId: input.audit.actorUserId ?? input.actorUserIdFallback,
-          auditAction: input.audit.action,
-          auditOutcome: input.audit.outcome,
-          ...input.logFields,
-          changed: input.changed,
-          err,
-        },
-        "admin login state audit write failed",
-      );
-    }
-  }
-
-  async function revokeSessions(
-    input: AdminSessionRevokeInput,
-    actor: AdminSessionActorContext,
-    auditContext: AdminAuditContext,
-  ): Promise<AdminSessionRevokeResult> {
-    const currentPrincipalSessionId = actor.principalSessionId?.trim() || null;
-
-    if (input.target.type === "captured") {
-      if (!currentPrincipalSessionId) {
-        return await rejectProtectedRevoke(
-          buildAdminSessionBatchRevokeAudit(
-            {
-              outcome: "failure",
-              result: emptySessionRevokeResult("session"),
-              currentPrincipalSessionProtected: true,
-            },
-            auditContext,
-          ),
-        );
-      }
-      if (!deps.executeCapturedSessions) throw new AdminLoginStateUnavailableError();
-
-      let summary: SubjectAccessRevocationSummary;
-      try {
-        summary = await deps.executeCapturedSessions(input.target.targets, currentPrincipalSessionId);
-      } catch (cause) {
-        throw new AdminLoginStateUnavailableError(cause);
-      }
-      const result = toSessionRevokeResult(summary, "session");
-      const outcome = sessionRevokeAuditOutcome(result.result.sessions);
-      await recordMutationAudit({
-        audit: buildAdminSessionBatchRevokeAudit(
-          {
-            outcome,
-            result,
-          },
-          auditContext,
-        ),
-        changed: result.changed,
-        actorUserIdFallback: actor.actorUserId,
-        logFields: {
-          targetScope: "captured",
-          sessions: result.result.sessions,
-        },
-      });
-      return result;
-    }
-
-    if (input.target.type === "user") {
-      const isCurrentUser = input.target.userId === actor.actorUserId;
-      const exceptPrincipalSessionId = isCurrentUser ? currentPrincipalSessionId : undefined;
-      if (exceptPrincipalSessionId === null) {
-        const result = emptySessionRevokeResult("user");
-        return rejectProtectedRevoke(
-          buildAdminSessionRevokeUserAudit(
-            {
-              userId: input.target.userId,
-              outcome: "failure",
-              result,
-              currentPrincipalSessionProtected: true,
-            },
-            auditContext,
-          ),
-        );
-      }
-
-      const [targetUser] = await deps.getSessionManagementUserSummaries([input.target.userId]);
-      if (targetUser === undefined) {
-        const result = emptySessionRevokeResult("user");
-        await recordMutationAudit({
-          audit: buildAdminSessionRevokeUserAudit(
-            {
-              userId: input.target.userId,
-              outcome: "success",
-              result,
-            },
-            auditContext,
-          ),
-          changed: false,
-          actorUserIdFallback: actor.actorUserId,
-          logFields: {
-            targetScope: result.result.scope,
-            targetUserId: input.target.userId,
-            sessions: result.result.sessions,
-          },
-        });
-        return result;
-      }
-
-      let summary: SubjectAccessRevocationSummary;
-      try {
-        summary = await deps.revokeUserSessions({ subjectId: targetUser.subjectIdentifier }, "admin_revoke", {
-          exceptPrincipalSessionId,
-        });
-      } catch (cause) {
-        throw new AdminLoginStateUnavailableError(cause);
-      }
-      const result = toSessionRevokeResult(summary, "user", exceptPrincipalSessionId !== undefined);
-      const outcome = sessionRevokeAuditOutcome(result.result.sessions);
-      await recordMutationAudit({
-        audit: buildAdminSessionRevokeUserAudit(
-          {
-            userId: input.target.userId,
-            outcome,
-            result,
-          },
-          auditContext,
-        ),
-        changed: result.changed,
-        actorUserIdFallback: actor.actorUserId,
-        logFields: {
-          targetScope: result.result.scope,
-          targetUserId: input.target.userId,
-          sessions: result.result.sessions,
-        },
-      });
-      return result;
-    }
-
-    if (currentPrincipalSessionId === null || input.target.principalSessionId === currentPrincipalSessionId) {
-      const result = emptySessionRevokeResult("session");
-      return rejectProtectedRevoke(
-        buildAdminSessionRevokeAudit(
-          {
-            principalSessionId: input.target.principalSessionId,
-            outcome: "failure",
-            result,
-            currentPrincipalSessionProtected: true,
-          },
-          auditContext,
-        ),
-      );
-    }
-
-    let summary: SubjectAccessRevocationSummary;
-    try {
-      summary = await deps.revokePrincipalSession(input.target.principalSessionId, "admin_revoke");
-    } catch (cause) {
-      throw new AdminLoginStateUnavailableError(cause);
-    }
-    const result = toSessionRevokeResult(summary, "session");
-    const outcome = sessionRevokeAuditOutcome(result.result.sessions);
-    await recordMutationAudit({
-      audit: buildAdminSessionRevokeAudit(
-        {
-          principalSessionId: input.target.principalSessionId,
-          outcome,
-          result,
-        },
-        auditContext,
-      ),
-      changed: result.changed,
-      actorUserIdFallback: actor.actorUserId,
-      logFields: {
-        targetScope: result.result.scope,
-        targetPrincipalSessionId: input.target.principalSessionId,
-        sessions: result.result.sessions,
-      },
-    });
-    return result;
-  }
-
-  async function releaseLoginRestriction(
-    input: AdminLoginRestrictionReleaseInput,
-    auditContext: AdminAuditContext,
-  ): Promise<AdminLoginRestrictionReleaseResult> {
-    let transition: Awaited<ReturnType<typeof deps.clearLoginState>>;
-    try {
-      transition = await deps.clearLoginState(input.userId);
-    } catch (cause) {
-      throw new AdminLoginStateUnavailableError(cause);
-    }
-    const result: AdminLoginRestrictionReleaseResult = {
-      changed: transition.changed,
-      result: { failureStateCleared: transition.failureStateCleared },
-    };
-
-    await recordMutationAudit({
-      audit: buildAdminLoginRestrictionReleaseAudit(
-        {
-          userId: input.userId,
-          outcome: "success",
-          result,
-          triggerMethod: transition.restriction?.triggerMethod ?? null,
-        },
-        auditContext,
-      ),
-      changed: result.changed,
-      actorUserIdFallback: null,
-      logFields: {
-        targetScope: "login_restriction",
-        targetUserId: input.userId,
-        cause: transition.restriction?.cause ?? AdminLoginRestrictionCause.TooManyLoginFailures,
-        triggerMethod: transition.restriction?.triggerMethod ?? AdminLoginRestrictionTriggerMethod.Unknown,
-        failureStateCleared: result.result.failureStateCleared,
-      },
-    });
-
-    return result;
-  }
-
-  async function resetPasswordSessionEffect(input: { userId: number; auditContext?: AdminAuditContext }) {
-    if (input.auditContext?.actorUserId === undefined || input.auditContext.actorUserId === null)
-      throw new Error("Password reset actor is required");
-    const effect = await revokeSessions(
-      { target: { type: "user", userId: input.userId } },
-      {
-        actorUserId: input.auditContext.actorUserId,
-        principalSessionId: input.auditContext.principalSessionId ?? null,
-      },
-      input.auditContext,
-    );
-    return effect.result.sessions;
-  }
-
-  return { releaseLoginRestriction, resetPasswordSessionEffect, revokeSessions };
-}
-
-export type AdminSessionCommands = Omit<ReturnType<typeof createAdminSessionCommands>, "resetPasswordSessionEffect">;
-
-function sessionRevokeAuditOutcome(sessions: AdminSessionRevokeResult["result"]["sessions"]): AuditLogInput["outcome"] {
-  return sessions.failed > 0 || sessions.unknown > 0 ? "failure" : "success";
-}
-
-function emptySessionRevokeResult(scope: AdminSessionRevokeResult["result"]["scope"]): AdminSessionRevokeResult {
-  return toSessionRevokeResult(
-    { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] },
-    scope,
-  );
-}
-
-function toSessionRevokeResult(
-  summary: SubjectAccessRevocationSummary,
-  scope: AdminSessionRevokeResult["result"]["scope"],
-  currentPrincipalSessionExcluded = false,
-): AdminSessionRevokeResult {
-  return {
-    changed: summary.userSessionsTerminated > 0 || summary.clientSessionsTerminated > 0,
-    result: {
-      scope,
-      generation: "unified",
-      currentPrincipalSessionExcluded:
-        currentPrincipalSessionExcluded || summary.results.some((result) => result.status === "excluded"),
-      sessions: {
-        userSessionsTerminated: summary.userSessionsTerminated,
-        clientSessionsTerminated: summary.clientSessionsTerminated,
-        excluded: summary.results.filter((result) => result.status === "excluded").length,
-        failed: summary.results.filter((result) => result.status === "failed").length,
-        unknown: summary.results.filter((result) => result.status === "unknown").length,
-      },
-      batch: { results: summary.results, unfinished: summary.unfinished },
-      artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
-    },
+export function createAdminRootResolver(kernel: SessionKernel<SubjectAccessOperation>) {
+  return async (token: string, operation: SubjectAccessOperation) => {
+    const root = await resolvePermittedRootSession(kernel.forOperation(operation), operation, token);
+    return root?.userSession ?? null;
   };
 }
+
+async function revokeTarget(db: SqlSession, target: AdminSessionRevokeInput["target"], exceptSessionId?: string) {
+  switch (target.type) {
+    case "session":
+      return revokeUserSession(db, target.principalSessionId, "admin_revoke");
+    case "clientSession":
+      return { userSessionsTerminated: 0, ...(await revokeClientSession(db, target.clientSessionId)) };
+    case "user":
+      return revokeUserSessionsExcept(db, target.userId, exceptSessionId, "admin_revoke", {
+        revokeExcludedChildren: true,
+      });
+  }
+}
+
+export interface AdminSessionCommandDeps {
+  uow: SourceUnitOfWork;
+}
+export function createAdminSessionCommands({ uow }: AdminSessionCommandDeps) {
+  async function audited<T>(
+    context: AdminAuditContext,
+    command: (db: SqlSession) => Promise<{ result: T; audit: AuditLogInput }>,
+  ) {
+    try {
+      return await uow.transaction(
+        async ({ db }) => {
+          const { result, audit } = await command(db);
+          try {
+            await createAdminAuditWriter(createAuditRepository(db)).recordAuditLog(audit);
+          } catch (cause) {
+            throw new AdminLoginStateAuditFailedError(cause);
+          }
+          return result;
+        },
+        { observability: pickObservabilityContext(context) },
+      );
+    } catch (cause) {
+      if (cause instanceof AdminLoginStateAuditFailedError) throw cause;
+      throw new AdminLoginStateUnavailableError(cause);
+    }
+  }
+  async function revokeSessions(
+    { target }: AdminSessionRevokeInput,
+    actor: AdminSessionActorContext,
+    auditContext: AdminAuditContext,
+  ) {
+    const current = actor.principalSessionId?.trim();
+    const self = target.type === "user" && target.userId === actor.actorUserId;
+    const protectedSession =
+      target.type === "user"
+        ? self && !current
+        : !current || (target.type === "session" && current.toLowerCase() === target.principalSessionId.toLowerCase());
+    const response = await audited(auditContext, async (db) => {
+      const counts = protectedSession
+        ? { userSessionsTerminated: 0, clientSessionsTerminated: 0 }
+        : await revokeTarget(db, target, self ? current : undefined);
+      const excluded = self && !protectedSession;
+      const result: AdminSessionRevokeResult = {
+        changed: counts.userSessionsTerminated > 0 || counts.clientSessionsTerminated > 0,
+        result: {
+          scope: target.type === "user" ? "user" : "session",
+          currentPrincipalSessionExcluded: excluded,
+          sessions: { ...counts, excluded: excluded ? 1 : 0 },
+        },
+      };
+      const audit = buildAdminSessionRevokeAudit({ target, result, protectedSession }, auditContext);
+      return { result, audit };
+    });
+    if (protectedSession) throw new AdminSessionCurrentProtectedError();
+    return response;
+  }
+  async function releaseLoginRestriction(
+    { userId }: AdminLoginRestrictionReleaseInput,
+    auditContext: AdminAuditContext,
+  ) {
+    return audited(auditContext, async (db) => {
+      const transition = await clearLoginStateInTx(db, userId);
+      const result: AdminLoginRestrictionReleaseResult = {
+        changed: transition.changed,
+        result: { failureStateCleared: true },
+      };
+      return {
+        result,
+        audit: buildAdminLoginRestrictionReleaseAudit(
+          {
+            userId,
+            outcome: "success",
+            result,
+            triggerMethod: toRestriction(transition.restriction)?.triggerMethod ?? null,
+          },
+          auditContext,
+        ),
+      };
+    });
+  }
+  return { releaseLoginRestriction, revokeSessions };
+}
+export type AdminSessionCommands = ReturnType<typeof createAdminSessionCommands>;

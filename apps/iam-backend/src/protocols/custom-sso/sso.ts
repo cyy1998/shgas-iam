@@ -1,3 +1,5 @@
+import { createCodeExchange } from "@backend/identity/refresh-token-family";
+import { CustomSsoStateUnavailableError } from "./authorization.error";
 import {
   type CustomSsoClientAuthRateLimitOptions,
   createCustomSsoClientAuthRateLimiter,
@@ -6,13 +8,8 @@ import { type CustomSsoAuthorizationCoreOptions, createCustomSsoAuthorizationCor
 import { type CustomSsoOperationsCoreOptions, createCustomSsoOperationsCore } from "./protocol/operations";
 import { createCustomSsoRefreshTokenState } from "./protocol/refresh-token-state";
 import { createCustomSsoState } from "./protocol/state";
-import type { CustomSsoStateRedis } from "./protocol/state-redis";
-import { createCustomSsoTokenState } from "./protocol/token-state";
 
-export {
-  InvalidRedirectUriError,
-  InvalidSsoClientError,
-} from "./authorization.error";
+export { CustomSsoStateUnavailableError, InvalidRedirectUriError, InvalidSsoClientError } from "./authorization.error";
 export {
   CustomSsoClientAuthError,
   CustomSsoClientAuthRateLimitedError,
@@ -31,20 +28,22 @@ export {
   type CustomSsoRefreshOutcome,
   type CustomSsoRefreshResult,
 } from "./protocol/operations";
-export { CustomSsoStateUnavailableError } from "./protocol/state-redis";
 export { CustomSsoRequestMismatchError, shouldPreserveCustomSsoSessionCookie } from "./protocol-validation.error";
 export { createSsoRedirectUrlValidator } from "./redirect-url.validator";
 export { createRootSessionService } from "./root-session";
 
 interface CustomSsoStorageOptions {
-  redis: CustomSsoStateRedis;
+  db: Parameters<typeof createCodeExchange>[0];
+  redis: { eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown> };
   namespace: string;
 }
 
-export interface CustomSsoAuthorizationOptions extends CustomSsoAuthorizationCoreOptions, CustomSsoStorageOptions {}
+export interface CustomSsoAuthorizationOptions
+  extends CustomSsoAuthorizationCoreOptions,
+    Pick<CustomSsoStorageOptions, "db"> {}
 
-export function createCustomSsoAuthorization({ redis, namespace, ...options }: CustomSsoAuthorizationOptions) {
-  return createCustomSsoAuthorizationCore(options, createCustomSsoState(redis, namespace));
+export function createCustomSsoAuthorization({ db, ...options }: CustomSsoAuthorizationOptions) {
+  return createCustomSsoAuthorizationCore(options, createCustomSsoState(db));
 }
 
 export interface CustomSsoOperationsOptions extends CustomSsoOperationsCoreOptions, CustomSsoStorageOptions {
@@ -52,19 +51,15 @@ export interface CustomSsoOperationsOptions extends CustomSsoOperationsCoreOptio
 }
 
 export function createCustomSsoOperations({
+  db,
   redis,
   namespace,
   clientAuthRateLimit,
   ...options
 }: CustomSsoOperationsOptions) {
-  const tokens = createCustomSsoTokenState(redis, namespace);
   return createCustomSsoOperationsCore(options, {
-    codes: createCustomSsoState(redis, namespace),
-    tokens,
-    refreshTokens: createCustomSsoRefreshTokenState(redis, namespace, {
-      accessTokenKeyPrefix: tokens.keyPrefix,
-      graceWindowMs: options.refreshTokenGraceWindowMs,
-    }),
+    exchange: createCodeExchange(db, (cause) => new CustomSsoStateUnavailableError("unknown", { cause })),
+    refreshTokens: createCustomSsoRefreshTokenState(db),
     clientAuthRateLimiter: createCustomSsoClientAuthRateLimiter({ redis, namespace, ...clientAuthRateLimit }),
   });
 }

@@ -1,21 +1,15 @@
 import { expect, mock, test } from "bun:test";
 import type { ClientSessionObservation } from "../../session-kernel";
-import {
-  matchesRefreshFamilySession,
-  renewOnlineRefreshSession,
-  resolveOnlineRefreshLifetimes,
-} from "../online-session";
+import { resolveOnlineRefreshLifetimes } from "../online-session";
 
 const observation = {
   userSession: {
     userSessionId: "u-1",
-    instance: "u-inst-1",
     subjectIdentifier: "sub-1",
     expiresAt: 100_000,
   },
   clientSession: {
     clientSessionId: "c-1",
-    instance: "c-inst-1",
     clientId: "app",
     userSessionId: "u-1",
     subjectIdentifier: "sub-1",
@@ -24,33 +18,6 @@ const observation = {
   observedAt: 10_000,
   remainingSeconds: 40,
 } as unknown as ClientSessionObservation;
-
-test("matchesRefreshFamilySession checks all five session binding fields", () => {
-  const base = {
-    userSessionId: "u-1",
-    clientSessionId: "c-1",
-    userSessionInstance: "u-inst-1",
-    clientSessionInstance: "c-inst-1",
-    clientId: "app",
-  };
-  expect(matchesRefreshFamilySession(base, observation)).toBe(true);
-  expect(matchesRefreshFamilySession({ ...base, userSessionInstance: "u-inst-2" }, observation)).toBe(false);
-  expect(matchesRefreshFamilySession({ ...base, clientSessionInstance: "c-inst-2" }, observation)).toBe(false);
-  expect(matchesRefreshFamilySession({ ...base, clientId: "other" }, observation)).toBe(false);
-});
-
-test("renewOnlineRefreshSession skips renewal for grace-eligible retries and renews active presentations", async () => {
-  const renewedObservation = { ...observation, remainingSeconds: 90 } as ClientSessionObservation;
-  const renewClientSession = mock(async () => ({ status: "renewed" as const, value: renewedObservation }));
-
-  const graceResult = await renewOnlineRefreshSession({ renewClientSession }, observation, "grace_eligible");
-  expect(graceResult).toEqual({ kind: "ready", observation });
-  expect(renewClientSession).not.toHaveBeenCalled();
-
-  const activeResult = await renewOnlineRefreshSession({ renewClientSession }, observation, "active");
-  expect(activeResult).toEqual({ kind: "ready", observation: renewedObservation });
-  expect(renewClientSession).toHaveBeenCalledTimes(1);
-});
 
 test("resolveOnlineRefreshLifetimes clamps access TTL to refresh TTL and rejects zero remaining seconds", async () => {
   const requestedTtls: number[] = [];

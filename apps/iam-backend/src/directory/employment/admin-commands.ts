@@ -21,7 +21,7 @@ export function createAdminEmploymentCommands(
   {
     source,
     ...resignation
-  }: Pick<Parameters<typeof createResignUser>[0], "sessionRevocation" | "invalidateSubjectAccess" | "userReader"> & {
+  }: Pick<Parameters<typeof createResignUser>[0], "userReader"> & {
     source: AdminSourceCommandDeps;
   },
   bind = bindEmploymentParticipants,

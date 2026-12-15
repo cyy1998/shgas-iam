@@ -1,7 +1,6 @@
 export {
   type AdminSessionCommandDeps,
   type AdminSessionCommands,
-  createAdminLifecycleRevocation,
   createAdminRootResolver,
   createAdminSessionCommands,
 } from "./admin-commands";
@@ -25,9 +24,10 @@ export {
   AdminSessionDeviceType,
   type AdminSessionListResult,
   AdminSessionOperatingSystem,
+  AdminSessionRecordSchema,
+  AdminSessionRevokeInputSchema,
   type AdminSessionRevokeResult,
   AdminSessionRevokeResultSchema,
-  SessionEffectSchema,
 } from "./admin-schema";
 export {
   AdminLoginStateAuditFailedError,

@@ -1,6 +1,6 @@
 import { SessionManagementError, SessionManagementErrorKind } from "@admin/domain/session-management";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
-import { listSessions, type SessionListItem } from "@admin/services/session-management";
+import { listSessions, type SessionListItem, type SessionRevokeTarget } from "@admin/services/session-management";
 import { type ActionType, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Space } from "antd";
 import { type RefObject, useState } from "react";
@@ -9,8 +9,7 @@ import RevokeButton from "./RevokeButton";
 type ClientSessionsTableProps = {
   userSessionId: string;
   actionRef: RefObject<ActionType | undefined>;
-  revokingTarget: string | null;
-  hasUnfinished: boolean;
+  revokingTarget: SessionRevokeTarget | null;
   canRevoke: boolean;
   onRevoke: (session: SessionListItem) => void;
   beginCapabilityRead: () => (allowed: boolean) => void;
@@ -33,7 +32,9 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
       <ProTable<SessionListItem>
         size="small"
         actionRef={props.actionRef}
-        rowKey={(session) => session.record?.identity.id ?? session.principalSessionId}
+        rowKey={({ record, principalSessionId }) =>
+          record.kind === "clientSession" ? record.clientSessionId : principalSessionId
+        }
         headerTitle="应用会话"
         search={false}
         options={false}
@@ -45,13 +46,14 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
           {
             title: "应用",
             key: "client",
-            render: (_, row) => row.record?.clientId,
+            dataIndex: ["record", "clientId"],
           },
           {
             title: "协议",
             key: "protocol",
             width: 120,
-            render: (_, row) => (row.record?.protocol === "oidc" ? "OIDC" : "Custom SSO"),
+            render: (_, { record }) =>
+              record.kind === "clientSession" && (record.protocol === "oidc" ? "OIDC" : "Custom SSO"),
           },
           {
             title: "授权时间",
@@ -70,18 +72,20 @@ export default function ClientSessionsTable(props: ClientSessionsTableProps) {
             key: "actions",
             fixed: "right",
             width: 140,
-            render: (_, row) => (
-              <RevokeButton
-                hasUnfinished={props.hasUnfinished}
-                targetIssue={row.record ? undefined : "缺少会话记录"}
-                canRevoke={canRevoke && props.canRevoke}
-                isRevoking={props.revokingTarget !== null}
-                loading={props.revokingTarget === `session:${row.record?.identity.id}`}
-                onClick={() => props.onRevoke(row)}
-              >
-                下线应用会话
-              </RevokeButton>
-            ),
+            render: (_, row) =>
+              row.record.kind === "clientSession" && (
+                <RevokeButton
+                  canRevoke={canRevoke && props.canRevoke}
+                  isRevoking={props.revokingTarget !== null}
+                  loading={
+                    props.revokingTarget?.type === "clientSession" &&
+                    props.revokingTarget.clientSessionId === row.record.clientSessionId
+                  }
+                  onClick={() => props.onRevoke(row)}
+                >
+                  下线应用会话
+                </RevokeButton>
+              ),
           },
         ]}
         request={(params) => {

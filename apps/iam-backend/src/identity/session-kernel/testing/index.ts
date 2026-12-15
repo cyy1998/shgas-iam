@@ -1,255 +1,243 @@
-import { createHash, randomUUID } from "node:crypto";
-import Redis from "ioredis";
-import type { SessionKernelOptions } from "../kernel/factory";
+import type { Database } from "@backend/platform/db";
+import { relations } from "@backend/platform/db/relations";
+import {
+  accessTokens,
+  authorizationCodes,
+  clientSessions,
+  protocolTransientStates,
+  userSessions,
+  users,
+} from "@backend/platform/db/schema/public";
+import { UserStatus } from "@iam/contracts-core";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { createSessionKernel } from "../kernel/factory";
-import type { CapturedSession, ClientSession, SessionRecord, UserSession } from "../kernel/model";
-import { captureIdentity, SessionObservationRequiredError, sessionRecordSchema } from "../kernel/model";
+import { SessionStorageError } from "../kernel/model";
+import { digest, verifyAccessToken } from "../postgres";
 
-export { createSessionMaintenanceTestFixture } from "./online-maintenance";
-
-const SEED_CLIENT_SESSIONS = `
-local prefix, userId, subject, expiresAt = ARGV[1], ARGV[2], ARGV[3], ARGV[4]
-local function index(key, id)
-  redis.call('ZADD', key, expiresAt, id)
-  redis.call('PEXPIREAT', key, expiresAt, 'NX')
-  redis.call('PEXPIREAT', key, expiresAt, 'GT')
-end
-for i = 5, #ARGV, 3 do
-  local id, clientId, record = ARGV[i], ARGV[i + 1], ARGV[i + 2]
-  redis.call('SET', prefix .. 'client:' .. id, record, 'PXAT', expiresAt)
-  redis.call('SET', prefix .. 'slot:' .. userId .. ':' .. clientId, id, 'PXAT', expiresAt)
-  index(prefix .. 'children:' .. userId, id)
-  index(prefix .. 'client-index:' .. clientId, id)
-  index(prefix .. 'inventory:clientSession', id)
-  index(prefix .. 'subject-clients:' .. subject, id)
-end
-return (#ARGV - 4) / 3
-`;
-
-/** Owner-only real Redis fixture; it never emulates Redis commands or lifecycle transitions. */
-export async function createSessionRedisTestScope(
-  redisUrl: string,
-  ttl: { user?: number; client?: number } = {},
-  trackStop?: (stop: () => Promise<void>) => void,
-) {
-  const redis = new Redis(redisUrl, { maxRetriesPerRequest: 0, retryStrategy: () => null });
-  let closePromise: Promise<void> | undefined;
-  let initialized = false;
-  function close() {
-    closePromise ??= (async () => {
-      const ended =
-        redis.status === "end" ? Promise.resolve() : new Promise<void>((resolve) => redis.once("end", resolve));
-      try {
-        if (initialized && redis.status !== "end") await redis.quit();
-      } finally {
-        redis.disconnect();
-        await ended;
-      }
-    })();
-    return closePromise;
-  }
-  try {
-    trackStop?.(close);
-    await redis.ping();
-    if (closePromise) throw new Error("Kernel Redis test scope stopped during setup");
-    initialized = true;
-  } catch (error) {
-    try {
-      await close();
-    } catch (closeError) {
-      throw new AggregateError([error, closeError], "Kernel Redis test scope setup failed");
-    }
-    throw error;
-  }
-  const namespace = `test:unified:${randomUUID()}`;
-  const prefix = `${namespace}:unified:v1:`;
-  const operations = new WeakSet<object>();
-  let fault: { action: string; after: boolean; remaining: number } | undefined;
+export function createSessionPostgresTestScope(db: Database, ttl: { user?: number; client?: number } = {}) {
+  let unavailable = false;
+  let fault: { action: string; after: boolean } | undefined;
   let interception: { action: string; callback: () => Promise<void> } | undefined;
-  const adapter = {
-    async eval(script: string, keyCount: number, ...args: Array<string | number>) {
-      const request: { action: string } = JSON.parse(String(args[1]));
-      const currentFault = fault?.action === request.action ? fault : undefined;
-      if (currentFault && --currentFault.remaining === 0) fault = undefined;
-      if (currentFault && !currentFault.after) throw new Error("Injected Redis transport failure before execution");
-      const result = await redis.eval(script, keyCount, ...args);
-      if (interception?.action === request.action) {
-        const callback = interception.callback;
-        interception = undefined;
-        await callback();
-      }
-      if (currentFault?.after) throw new Error("Injected Redis response loss after execution");
-      return result;
+  const observedDb = drizzle({
+    client: db.$client,
+    relations,
+    logger: {
+      logQuery() {
+        if (unavailable) throw new Error("Session PostgreSQL unavailable");
+      },
     },
-  };
-  function assertOperationActive(operation: object) {
-    if (!operations.has(operation)) throw new SessionObservationRequiredError();
-  }
-  function createFactory(
-    overrides: Partial<Awaited<ReturnType<SessionKernelOptions<object>["readSessionTtls"]>>> = {},
-  ) {
-    return createSessionKernel({
-      redis: adapter,
-      namespace,
+  });
+  function createFactoryForOperations<Operation extends object>(assertOperationActive: (operation: Operation) => void) {
+    const kernel = createSessionKernel({
+      db: observedDb,
       assertOperationActive,
       readSessionTtls: async () => ({
-        userSessionTtlSeconds: overrides.userSessionTtlSeconds ?? ttl.user ?? 3600,
-        clientSessionTtlSeconds: overrides.clientSessionTtlSeconds ?? ttl.client ?? 1800,
+        userSessionTtlSeconds: ttl.user ?? 3600,
+        clientSessionTtlSeconds: ttl.client ?? 1800,
       }),
     });
-  }
-  async function recordKey(target: CapturedSession) {
-    if (target.kind === "clientSession") return `${prefix}client:${target.id}`;
-    const hash = await redis.get(`${prefix}user-id:${target.id}`);
-    if (!hash) throw new Error("Fixture UserSession reverse ID missing");
-    return `${prefix}user:${hash}`;
-  }
-  async function inspect(target: CapturedSession) {
-    const key = await recordKey(target);
-    const raw = await redis.get(key);
-    const record = raw ? sessionRecordSchema.parse(JSON.parse(raw)) : null;
-    const expiresAt = await redis.pexpiretime(key);
-    const relatedKey =
-      target.kind === "userSession"
-        ? `${prefix}user-id:${target.id}`
-        : `${prefix}slot:${target.userSessionId}:${target.clientId}`;
-    return {
-      record,
-      expiresAt,
-      relatedExpiresAt: await redis.pexpiretime(relatedKey),
-      relatedValue: await redis.get(relatedKey),
+    const bind = kernel.forOperation;
+    kernel.forOperation = (...args) => {
+      const session = bind(...args);
+      function wrap<Args extends unknown[], Result>(action: string, work: (...args: Args) => Promise<Result>) {
+        return async (...args: Args) => {
+          const current = fault?.action === action ? fault : undefined;
+          if (current) fault = undefined;
+          if (current && !current.after) throw new SessionStorageError("failed");
+          const result = await work(...args);
+          if (interception?.action === action) {
+            const cb = interception.callback;
+            interception = undefined;
+            await cb();
+          }
+          if (current) throw new SessionStorageError("unknown");
+          return result;
+        };
+      }
+      return {
+        ...session,
+        async findLogoutTarget(bearer, kind) {
+          const target = await wrap("resolveUser", session.findLogoutTarget)(bearer, kind);
+          if (!target) return null;
+          return {
+            ...target,
+            async revoke() {
+              if (fault?.action !== "revoke") return target.revoke();
+              const { after } = fault;
+              fault = undefined;
+              if (after) await target.revoke();
+              return { status: "unknown" as const };
+            },
+          };
+        },
+        openClientSession: wrap("open", session.openClientSession),
+        resolveUserSession: wrap("resolveUser", session.resolveUserSession),
+        verifyAccessToken: wrap("resolveClient", session.verifyAccessToken),
+        revokeObservedUserSession: wrap("revoke", session.revokeObservedUserSession),
+      };
     };
+    return kernel;
   }
   return {
-    namespace,
-    redis,
-    kernel: createFactory(),
-    createFactory,
-    createFactoryForOperations<Operation extends object>(assertActive: (operation: Operation) => void) {
-      return createSessionKernel({
-        redis: adapter,
-        namespace,
-        assertOperationActive: assertActive,
-        readSessionTtls: async () => ({
-          userSessionTtlSeconds: ttl.user ?? 3600,
-          clientSessionTtlSeconds: ttl.client ?? 1800,
-        }),
-      });
+    db,
+    createFactoryForOperations,
+    failNext(action: string, after = false) {
+      fault = { action, after };
     },
-    createOperation() {
-      const operation = Object.freeze({});
-      operations.add(operation);
-      return { operation, close: () => operations.delete(operation) };
-    },
-    failNext(
-      action: "create" | "open" | "resolveUser" | "resolveClient" | "revoke" | "capture" | "list",
-      after = false,
-      count = 1,
-    ) {
-      fault = { action, after, remaining: count };
-    },
-    afterNext(
-      action: "create" | "open" | "resolveUser" | "resolveClient" | "revoke" | "capture",
-      callback: () => Promise<void>,
-    ) {
+    afterNext(action: string, callback: () => Promise<void>) {
       interception = { action, callback };
     },
-    // Aggregate tests supply fresh client IDs and seed storage without exercising the open-session workflow.
-    async seedClientSessions(parent: Readonly<UserSession>, clientIds: readonly string[]) {
-      if (clientIds.length === 0) return [];
-      const createdAt = parent.createdAt;
-      const expiresAt = Math.min(parent.expiresAt, createdAt + (ttl.client ?? 1800) * 1000);
-      const pipeline = redis.pipeline();
-      const records = clientIds.map(
-        (clientId): ClientSession => ({
-          version: 1,
-          kind: "clientSession",
-          state: "active",
-          instance: randomUUID(),
-          clientSessionId: randomUUID(),
-          clientId,
-          userSessionId: parent.userSessionId,
-          parentInstance: parent.instance,
-          subjectIdentifier: parent.subjectIdentifier,
-          subjectContext: parent.subjectContext,
-          protocol: "oidc",
-          createdAt,
-          authorizedAt: createdAt,
-          expiresAt,
-        }),
-      );
-      const batchSize = 500;
-      for (let start = 0; start < records.length; start += batchSize) {
-        const batch = records.slice(start, start + batchSize);
-        pipeline.eval(
-          SEED_CLIENT_SESSIONS,
-          0,
-          prefix,
-          parent.userSessionId,
-          parent.subjectIdentifier,
-          expiresAt,
-          ...batch.flatMap((record) => [record.clientSessionId, record.clientId, JSON.stringify(record)]),
-        );
-      }
-      const replies = await pipeline.exec();
-      let seeded = 0;
-      for (const [error, count] of replies ?? []) {
-        if (error) throw error;
-        if (typeof count !== "number") throw new Error("Invalid client session seed reply");
-        seeded += count;
-      }
-      if (seeded !== records.length) throw new Error("Incomplete client session seed batch");
-      return records.map(captureIdentity);
+    setUnavailable(value: boolean) {
+      unavailable = value;
     },
-    inspect,
-    async forgetInventory(kind: "userSession" | "clientSession") {
-      await redis.del(`${prefix}inventory:${kind}`);
+    async setPermission(subject: string, status: string) {
+      unavailable = status === "unknown";
+      if (!unavailable)
+        await db
+          .update(users)
+          .set({ status: status === "disabled" ? UserStatus.Disable : UserStatus.Enable })
+          .where(eq(users.subjectIdentifier, subject));
     },
-    async forgetChildIndex(userSessionId: string) {
-      await redis.del(`${prefix}children:${userSessionId}`);
+    async bumpVersion(subject: string) {
+      await db
+        .update(users)
+        .set({ accessVersion: sql`${users.accessVersion}+1` })
+        .where(eq(users.subjectIdentifier, subject));
     },
-    async corruptReclamationIndex(target: CapturedSession) {
-      const key =
+    async inspect(target: { kind: "userSession" | "clientSession"; id: string }) {
+      const [row] =
         target.kind === "userSession"
-          ? `${prefix}subject:${target.subjectIdentifier}`
-          : `${prefix}children:${target.userSessionId}`;
-      await redis.set(key, "wrong-type", "EX", 3600);
-    },
-    async replaceInstance(target: CapturedSession) {
-      const key = await recordKey(target);
-      const raw = await redis.get(key);
-      if (!raw) throw new Error("Fixture target missing");
-      const record: SessionRecord = sessionRecordSchema.parse(JSON.parse(raw));
-      record.instance = randomUUID();
-      await redis.set(key, JSON.stringify(record), "KEEPTTL");
-      return record;
-    },
-    async removeRecord(target: CapturedSession) {
-      await redis.del(await recordKey(target));
-    },
-    async replaceSubjectContext(target: CapturedSession, context: unknown) {
-      const key = await recordKey(target);
-      const raw = await redis.get(key);
-      if (!raw) throw new Error("Fixture target missing");
-      await redis.set(key, JSON.stringify({ ...JSON.parse(raw), subjectContext: context }), "KEEPTTL");
-    },
-    async corruptRecord(target: CapturedSession) {
-      const key = await recordKey(target);
-      const original = await redis.get(key);
-      const expiresAt = await redis.pexpiretime(key);
-      if (!original || expiresAt < 0) throw new Error("Fixture target or expiry missing");
-      await redis.set(key, "broken", "KEEPTTL");
-      return async () => {
-        await redis.set(key, original, "PXAT", expiresAt);
-      };
+          ? await db.select().from(userSessions).where(eq(userSessions.id, target.id))
+          : await db.select().from(clientSessions).where(eq(clientSessions.id, target.id));
+      const expiresAt = row?.expiresAt.getTime();
+      const record = row
+        ? {
+            ...row,
+            kind: target.kind,
+            state: row.revokedAt ? "terminated" : "active",
+            createdAt: row.createdAt.getTime(),
+            expiresAt,
+          }
+        : null;
+      return { record, expiresAt };
     },
     async countRecords() {
-      return (await redis.keys(`${prefix}user:*`)).length + (await redis.keys(`${prefix}client:*`)).length;
+      return (await db.$count(userSessions)) + (await db.$count(clientSessions));
     },
     async bearerStored(bearer: string) {
-      const hash = createHash("sha256").update(bearer).digest("hex");
-      return await redis.get(`${prefix}user:${hash}`);
+      return (
+        (
+          await db
+            .select()
+            .from(userSessions)
+            .where(eq(userSessions.tokenDigest, digest(bearer)))
+        )[0] ?? null
+      );
     },
-    close,
+  };
+}
+
+export function protocolRows(
+  db: Database,
+  protocol: "custom_sso" | "oidc",
+  codeKey: (client: string, code: string) => Buffer,
+) {
+  let failure: string | undefined;
+  const codeWhere = (client: string, code: string) => eq(authorizationCodes.codeDigest, codeKey(client, code));
+  async function patchCode(client: string, code: string, patch: object) {
+    const result = await db
+      .update(authorizationCodes)
+      .set({ payload: sql`${authorizationCodes.payload} || ${patch}::jsonb` })
+      .where(codeWhere(client, code));
+    if (!result.count) throw new Error("Missing authorization code");
+  }
+  const active = and(eq(accessTokens.protocol, protocol), isNull(accessTokens.revokedAt));
+  function token(row: typeof accessTokens.$inferSelect) {
+    return {
+      ...row,
+      id: row.tokenId,
+      clientId: row.clientCode,
+      digest: row.tokenDigest.toString("hex"),
+      issuedAt: row.issuedAt.getTime(),
+      expiresAt: row.expiresAt.getTime(),
+    };
+  }
+  async function tokens() {
+    return (await db.select().from(accessTokens).where(active)).map(token);
+  }
+  async function readToken(bearer: string) {
+    if (!(await verifyAccessToken(db, { bearer, protocol }))) return null;
+    const [row] = await db
+      .select()
+      .from(accessTokens)
+      .where(and(active, eq(accessTokens.tokenDigest, digest(bearer))));
+    return row ? token(row) : null;
+  }
+  async function snapshot() {
+    const rows = await db.select().from(authorizationCodes).where(eq(authorizationCodes.protocol, protocol));
+    const transient = await db.select().from(protocolTransientStates);
+    return [
+      ...rows.map((row) => ({
+        kind: row.consumedAt ? "code-used" : "code",
+        key: row.codeDigest.toString("hex"),
+        value: JSON.stringify(row.payload),
+        expiresAt: row.expiresAt.getTime(),
+      })),
+      ...transient
+        .filter((row) => row.kind.startsWith(protocol))
+        .map((row) => ({
+          kind: row.kind,
+          key: row.handleDigest.toString("hex"),
+          value: JSON.stringify(row.payload),
+          expiresAt: row.expiresAt.getTime(),
+        })),
+      ...(await tokens()).map((row) => ({
+        kind: "token",
+        key: row.digest,
+        value: JSON.stringify(row),
+        expiresAt: row.expiresAt,
+      })),
+    ].sort((a, b) => a.key.localeCompare(b.key));
+  }
+  return {
+    db: drizzle({
+      client: db.$client,
+      relations,
+      logger: {
+        logQuery(query) {
+          if (failure && query.toLowerCase().includes(failure)) {
+            failure = undefined;
+            throw new Error("Injected PostgreSQL statement failure");
+          }
+        },
+      },
+    }),
+    failQuery(fragment: string) {
+      failure = fragment;
+    },
+    patchCode,
+    readToken,
+    tokens,
+    snapshot,
+    async codeExpiry(client: string, code: string) {
+      return (await db.select().from(authorizationCodes).where(codeWhere(client, code)))[0]?.expiresAt.getTime();
+    },
+    async corruptCode(client: string, code: string) {
+      await patchCode(client, code, { version: 0 });
+    },
+    async patchLogout(handle: string, patch: object) {
+      if ("expiresAt" in patch) {
+        await db
+          .update(protocolTransientStates)
+          .set({ createdAt: new Date(Date.now() - 2000), expiresAt: new Date(Date.now() - 1000) })
+          .where(eq(protocolTransientStates.handleDigest, digest(handle)));
+        return;
+      }
+      await db
+        .update(protocolTransientStates)
+        .set({ payload: sql`${protocolTransientStates.payload} || ${patch}::jsonb` })
+        .where(eq(protocolTransientStates.handleDigest, digest(handle)));
+    },
   };
 }

@@ -244,7 +244,6 @@ function createSubjects() {
     employmentRepository: repositories.employment,
     roleAssignmentResolver,
   });
-  const invalidateSubjectAccess = mock(async () => {});
   const userService = {
     ...createAdminUserQueries({
       userRepository: repositories.user,
@@ -260,8 +259,9 @@ function createSubjects() {
         password: async () => "unused-password",
         uuid: () => "10000000-0000-4000-8000-000000000001",
       },
-      invalidateSubjectAccess,
-      sessionRevocation: { revokeUserSessions: async () => ({}) },
+      revokeOtherSessions: async () => {
+        throw new Error("Unexpected self reset");
+      },
     }),
   };
   const roleService = {

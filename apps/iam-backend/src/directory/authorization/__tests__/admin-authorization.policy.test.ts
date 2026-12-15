@@ -730,19 +730,8 @@ describe("Admin Authorization Policy", () => {
     { target: { type: "session", principalSessionId: "ps-42" }, resourceIdentifier: "ps-42" },
     { target: { type: "user", userId: 42 }, resourceIdentifier: 42 },
     {
-      target: {
-        type: "captured",
-        targets: [
-          {
-            kind: "userSession",
-            id: "00000000-0000-4000-8000-000000000001",
-            instance: "00000000-0000-4000-8000-000000000002",
-            userSessionId: "00000000-0000-4000-8000-000000000001",
-            subjectIdentifier: "00000000-0000-4000-8000-000000000003",
-          },
-        ],
-      },
-      resourceIdentifier: "collection",
+      target: { type: "clientSession", clientSessionId: "00000000-0000-4000-8000-000000000001" },
+      resourceIdentifier: "00000000-0000-4000-8000-000000000001",
     },
   ])("logs the expected denied session revocation target for $target.type", async ({ target, resourceIdentifier }) => {
     const warn = mock();

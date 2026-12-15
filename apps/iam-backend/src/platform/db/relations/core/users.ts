@@ -3,6 +3,10 @@ import type { RelationsConfig, RelationsHelper } from "../types";
 export function usersRelations(r: RelationsHelper) {
   return {
     users: {
+      userSessions: r.many.userSessions(),
+      clientSessions: r.many.clientSessions(),
+      loginFailureEvents: r.many.loginFailureEvents(),
+      loginRestriction: r.one.loginRestrictions(),
       employments: r.many.employments({
         from: r.users.id,
         to: r.employments.userId,

@@ -12,17 +12,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("shows confirmed session effects separately from unknown results", async () => {
+it("confirms session invalidation with the new password", async () => {
   reset.mockResolvedValue({
     changed: true,
     result: "NewPassword",
-    sessions: {
-      userSessionsTerminated: 1,
-      clientSessionsTerminated: 2,
-      excluded: 1,
-      failed: 0,
-      unknown: 1,
-    },
   });
   await act(async () => {
     confirmResetPassword({
@@ -33,8 +26,7 @@ it("shows confirmed session effects separately from unknown results", async () =
   const user = userEvent.setup({ delay: null });
   await user.click(await screen.findByRole("button", { name: /^重\s*置$/ }));
   expect(await screen.findByText("NewPassword")).toBeInTheDocument();
-  expect(await screen.findByText(/已终止 1 个根会话、2 个应用会话/)).toBeInTheDocument();
-  expect(screen.getByText(/结果未知 1 项/)).toBeInTheDocument();
+  expect(screen.getByText("原有 IAM 会话已失效。重置本人密码时，仅保留当前管理会话。")).toBeVisible();
   expect(reset).toHaveBeenCalledTimes(1);
 });
 

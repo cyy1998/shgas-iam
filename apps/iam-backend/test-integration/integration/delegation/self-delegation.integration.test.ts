@@ -4,7 +4,6 @@ import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } fro
 import { seedClient, seedOrganization, seedUser } from "@backend/platform/db/testing/seed";
 import { createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
 import { ClientStatus, OrganizationStatus, ClientDelegationStatus as Status, UserStatus } from "@iam/contracts-core";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import pino from "pino";
 import { testEnvironment } from "../support/resources.fixture";
@@ -17,7 +16,6 @@ let harness: DrizzlePostgresTestHarness;
 let api: Awaited<ReturnType<typeof createIntegrationApiApp>>;
 let sessionFixture: ReturnType<typeof createSessionFixture>;
 const bearerBySubject = new Map<string, string>();
-const redisHarness = createExclusiveRedisTestHarness();
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness();
 });
@@ -26,17 +24,13 @@ afterAll(async () => {
 });
 afterEach(async () => {
   await api?.close();
-  await redisHarness.reset();
 });
 beforeEach(async () => {
   bearerBySubject.clear();
   await harness.reset();
   const env = testEnvironment(harness.databaseUrl);
   api = await createIntegrationApiApp({ env, logger: pino({ enabled: false }) });
-  const {
-    clients: { redis },
-  } = await redisHarness.openScope("self-delegation", ["redis"]);
-  sessionFixture = createSessionFixture(redis, env, harness.db);
+  sessionFixture = createSessionFixture(harness.db);
   await seedUser(harness.db, {
     username: "alice",
     name: "Alice",
@@ -147,14 +141,14 @@ test("query filters cannot expand the authenticated user's own or received scope
   const forgedReceiver = await request("/search", { direction: "incoming", delegateeUsernames: ["carol"] });
   expect(forgedReceiver.body.data).toEqual([]);
 });
-test("a permitted operation only resolves identity and does not add a second account-state rejection", async () => {
+test("the next authenticated request observes a disabled account immediately", async () => {
   await request("", input());
   await harness.db.update(users).set({ status: UserStatus.Disable }).where(eq(users.subjectIdentifier, aliceSubject));
   const outgoing = await request("/search", { direction: "outgoing" });
-  expect(outgoing.status).toBe(200);
-  expect(outgoing.body.data).toHaveLength(1);
+  expect(outgoing.status).toBe(401);
 });
 test("missing trusted identity fails closed instead of falling back to request identities", async () => {
+  bearerBySubject.set("00000000-0000-4000-8000-000000000099", "invalid-session");
   const result = await request(
     "/search",
     { direction: "outgoing", delegatorUsernames: ["alice"] },

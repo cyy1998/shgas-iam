@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import { encodeSubjectAccessContext } from "@backend/identity/subject-access";
 import {
   auditLogs,
   clients,
@@ -32,7 +31,6 @@ import { createWorkerRedisTestHarness, type WorkerRedisTestHarness } from "../su
 
 const adminApiRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const clientCode = "iam-admin";
-const namespace = "employment-admin-race";
 const date = Temporal.Now.plainDateISO("Asia/Shanghai");
 const dueDate = date.add({ days: 2 }).toString();
 const extendedEnd = date.add({ days: 4 }).toString();
@@ -71,7 +69,7 @@ beforeAll(async () => {
   pg = await createDrizzlePostgresTestHarness({ client: { max: 4 } });
   redis = await createWorkerRedisTestHarness();
   stopExecutors.push(redis.close);
-  const auth = await seedAdmin(pg, redis);
+  const auth = await seedAdmin(pg);
   admin = await startAdmin(pg, stopExecutors, auth);
 });
 
@@ -158,7 +156,7 @@ for (const scenario of cases) {
   }, 45_000);
 }
 
-async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestHarness) {
+async function seedAdmin(pg: DrizzlePostgresTestHarness) {
   const subjectIdentifier = randomUUID();
   const [actor] = await pg.db
     .insert(users)
@@ -230,18 +228,13 @@ async function seedAdmin(pg: DrizzlePostgresTestHarness, redis: WorkerRedisTestH
   });
 
   const kernel = createSessionKernel({
-    redis: redis.writer,
-    namespace,
+    db: pg.db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
     assertOperationActive() {},
   });
   const root = await kernel.forOperation({}).createUserSession({
-    subjectIdentifier,
-    subjectContext: encodeSubjectAccessContext({
-      version: 1,
-      subjectIdentifier,
-      accessVersion: 1,
-    }),
+    userId: actor.id,
+    accessVersion: 1,
     amr: ["pwd"],
   });
   return root.bearer;
@@ -269,7 +262,6 @@ async function startAdmin(
           IAM_ADMIN_API_REDIS_URL: requireDedicatedRedisTestUrl(),
           IAM_ADMIN_API_PORT: String(port),
           IAM_ADMIN_API_ADMIN_CLIENT_CODES: clientCode,
-          IAM_ADMIN_API_SESSION_KERNEL_NAMESPACE: namespace,
           IAM_ADMIN_API_LOG_FORMAT: "json",
           IAM_ADMIN_API_LOG_LEVEL: "info",
         },

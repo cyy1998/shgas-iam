@@ -25,9 +25,7 @@ export const customSsoAuthModules: ReadonlySet<string> = new Set([
   "internal/traffic-gate",
   "protocol/continuation",
   "protocol/state",
-  "protocol/state-redis",
   "protocol/token-authentication",
-  "protocol/token-state",
 ]);
 
 type AllowedPathRule = Readonly<{

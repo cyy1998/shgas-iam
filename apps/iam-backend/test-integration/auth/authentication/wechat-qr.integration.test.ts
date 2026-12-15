@@ -5,7 +5,7 @@ import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessOperations,
-  createSubjectAccessStore,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
@@ -206,10 +206,9 @@ async function setup(
             subjectClaims: [SubjectClaim.SubjectIdentifier],
           },
   });
-  const store = createSubjectAccessStore({ db: pg.db, redis });
+  const store = createSubjectAccessReader(pg.db);
   const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    ...env.sessionKernel,
+    db: pg.db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive: requireSubjectAccessOperation,
   });
@@ -219,8 +218,8 @@ async function setup(
   const clients = createClientSnapshotRuntime({ db: pg.db, redis }).client;
   const protocolOptions = {
     kernel,
+    db: pg.db,
     clients,
-    redis,
     codeTtlSeconds: 60,
     continuationTtlSeconds,
     admission: { evaluate: async () => "match" as const },
@@ -228,7 +227,7 @@ async function setup(
   const issuer = `${continuationOrigin}/oidc`;
   const state = "client-state";
   if (protocol === "oidc") {
-    const oidc = createOidcAuthorization({ ...protocolOptions, namespace: env.oidc.namespace });
+    const oidc = createOidcAuthorization(protocolOptions);
     const parameters = new URLSearchParams({
       client_id: clientCode,
       redirect_uri: redirectUri,
@@ -285,7 +284,6 @@ async function setup(
   }
   const custom = createCustomSsoAuthorization({
     ...protocolOptions,
-    namespace: env.sessionKernel.namespace,
     redirectUrls: createSsoRedirectUrlValidator({ logger }),
   });
   async function newCustomBrowser() {

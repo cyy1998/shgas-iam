@@ -1,0 +1,3720 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "29901511-9a8b-4b9f-952b-b768171fbe24",
+  "prevIds": [
+    "eebd6998-6087-45f6-889e-217da470e1a1"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "access_token"
+      ],
+      "writes": [
+        "s|tbl|public.access_token",
+        "n|tbl|public.access_token",
+        "e|tbl|public.access_token",
+        "n|rel|public.access_token",
+        "n|type|public.access_token",
+        "n|rel|public.access_token_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "authorization_code"
+      ],
+      "writes": [
+        "s|tbl|public.authorization_code",
+        "n|tbl|public.authorization_code",
+        "e|tbl|public.authorization_code",
+        "n|rel|public.authorization_code",
+        "n|type|public.authorization_code",
+        "n|rel|public.authorization_code_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "client_session"
+      ],
+      "writes": [
+        "s|tbl|public.client_session",
+        "n|tbl|public.client_session",
+        "e|tbl|public.client_session",
+        "n|rel|public.client_session",
+        "n|type|public.client_session",
+        "n|rel|public.client_session_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "login_failure_event"
+      ],
+      "writes": [
+        "s|tbl|public.login_failure_event",
+        "n|tbl|public.login_failure_event",
+        "e|tbl|public.login_failure_event",
+        "n|rel|public.login_failure_event",
+        "n|type|public.login_failure_event",
+        "n|rel|public.login_failure_event_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "login_restriction"
+      ],
+      "writes": [
+        "s|tbl|public.login_restriction",
+        "n|tbl|public.login_restriction",
+        "e|tbl|public.login_restriction",
+        "n|rel|public.login_restriction",
+        "n|type|public.login_restriction",
+        "n|rel|public.login_restriction_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "protocol_transient_state"
+      ],
+      "writes": [
+        "s|tbl|public.protocol_transient_state",
+        "n|tbl|public.protocol_transient_state",
+        "e|tbl|public.protocol_transient_state",
+        "n|rel|public.protocol_transient_state",
+        "n|type|public.protocol_transient_state",
+        "n|rel|public.protocol_transient_state_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "refresh_token_family"
+      ],
+      "writes": [
+        "s|tbl|public.refresh_token_family",
+        "n|tbl|public.refresh_token_family",
+        "e|tbl|public.refresh_token_family",
+        "n|rel|public.refresh_token_family",
+        "n|type|public.refresh_token_family",
+        "n|rel|public.refresh_token_family_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "refresh_token"
+      ],
+      "writes": [
+        "s|tbl|public.refresh_token",
+        "n|tbl|public.refresh_token",
+        "e|tbl|public.refresh_token",
+        "n|rel|public.refresh_token",
+        "n|type|public.refresh_token",
+        "n|rel|public.refresh_token_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_session"
+      ],
+      "writes": [
+        "s|tbl|public.user_session",
+        "n|tbl|public.user_session",
+        "e|tbl|public.user_session",
+        "n|rel|public.user_session",
+        "n|type|public.user_session",
+        "n|rel|public.user_session_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "access_token",
+        "access_token_id_uq"
+      ],
+      "writes": [
+        "s|idx|public.access_token_id_uq",
+        "n|idx|public.access_token_id_uq",
+        "e|idx|public.access_token_id_uq",
+        "n|rel|public.access_token_id_uq"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|col|public.access_token.token_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "access_token",
+        "access_token_expires_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.access_token_expires_at_idx",
+        "n|idx|public.access_token_expires_at_idx",
+        "e|idx|public.access_token_expires_at_idx",
+        "n|rel|public.access_token_expires_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|col|public.access_token.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "access_token",
+        "access_token_refresh_family_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.access_token_refresh_family_id_idx",
+        "n|idx|public.access_token_refresh_family_id_idx",
+        "e|idx|public.access_token_refresh_family_id_idx",
+        "n|rel|public.access_token_refresh_family_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|col|public.access_token.refresh_family_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "access_token",
+        "access_token_client_session_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.access_token_client_session_id_idx",
+        "n|idx|public.access_token_client_session_id_idx",
+        "e|idx|public.access_token_client_session_id_idx",
+        "n|rel|public.access_token_client_session_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|col|public.access_token.client_session_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "authorization_code",
+        "authorization_code_expires_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.authorization_code_expires_at_idx",
+        "n|idx|public.authorization_code_expires_at_idx",
+        "e|idx|public.authorization_code_expires_at_idx",
+        "n|rel|public.authorization_code_expires_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.authorization_code",
+        "n|sch|public",
+        "n|col|public.authorization_code.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "client_session",
+        "client_session_active_slot_uq"
+      ],
+      "writes": [
+        "s|idx|public.client_session_active_slot_uq",
+        "n|idx|public.client_session_active_slot_uq",
+        "e|idx|public.client_session_active_slot_uq",
+        "n|rel|public.client_session_active_slot_uq"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.client_session.user_session_id",
+        "n|col|public.client_session.client_code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "client_session",
+        "client_session_client_active_idx"
+      ],
+      "writes": [
+        "s|idx|public.client_session_client_active_idx",
+        "n|idx|public.client_session_client_active_idx",
+        "e|idx|public.client_session_client_active_idx",
+        "n|rel|public.client_session_client_active_idx"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.client_session.client_code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "client_session",
+        "client_session_user_active_idx"
+      ],
+      "writes": [
+        "s|idx|public.client_session_user_active_idx",
+        "n|idx|public.client_session_user_active_idx",
+        "e|idx|public.client_session_user_active_idx",
+        "n|rel|public.client_session_user_active_idx"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.client_session.user_id",
+        "n|col|public.client_session.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "client_session",
+        "client_session_user_session_active_idx"
+      ],
+      "writes": [
+        "s|idx|public.client_session_user_session_active_idx",
+        "n|idx|public.client_session_user_session_active_idx",
+        "e|idx|public.client_session_user_session_active_idx",
+        "n|rel|public.client_session_user_session_active_idx"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.client_session.user_session_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "login_failure_event",
+        "login_failure_event_user_occurred_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.login_failure_event_user_occurred_at_idx",
+        "n|idx|public.login_failure_event_user_occurred_at_idx",
+        "e|idx|public.login_failure_event_user_occurred_at_idx",
+        "n|rel|public.login_failure_event_user_occurred_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.login_failure_event",
+        "n|sch|public",
+        "n|col|public.login_failure_event.user_id",
+        "n|col|public.login_failure_event.occurred_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "login_failure_event",
+        "login_failure_event_expires_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.login_failure_event_expires_at_idx",
+        "n|idx|public.login_failure_event_expires_at_idx",
+        "e|idx|public.login_failure_event_expires_at_idx",
+        "n|rel|public.login_failure_event_expires_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.login_failure_event",
+        "n|sch|public",
+        "n|col|public.login_failure_event.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "login_restriction",
+        "login_restriction_restricted_until_idx"
+      ],
+      "writes": [
+        "s|idx|public.login_restriction_restricted_until_idx",
+        "n|idx|public.login_restriction_restricted_until_idx",
+        "e|idx|public.login_restriction_restricted_until_idx",
+        "n|rel|public.login_restriction_restricted_until_idx"
+      ],
+      "reads": [
+        "n|tbl|public.login_restriction",
+        "n|sch|public",
+        "n|col|public.login_restriction.restricted_until"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "protocol_transient_state",
+        "protocol_transient_state_expires_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.protocol_transient_state_expires_at_idx",
+        "n|idx|public.protocol_transient_state_expires_at_idx",
+        "e|idx|public.protocol_transient_state_expires_at_idx",
+        "n|rel|public.protocol_transient_state_expires_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.protocol_transient_state",
+        "n|sch|public",
+        "n|col|public.protocol_transient_state.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "refresh_token_family",
+        "refresh_token_family_retention_expires_idx"
+      ],
+      "writes": [
+        "s|idx|public.refresh_token_family_retention_expires_idx",
+        "n|idx|public.refresh_token_family_retention_expires_idx",
+        "e|idx|public.refresh_token_family_retention_expires_idx",
+        "n|rel|public.refresh_token_family_retention_expires_idx"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|col|public.refresh_token_family.replay_retention_expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "refresh_token_family",
+        "refresh_token_family_client_session_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.refresh_token_family_client_session_id_idx",
+        "n|idx|public.refresh_token_family_client_session_id_idx",
+        "e|idx|public.refresh_token_family_client_session_id_idx",
+        "n|rel|public.refresh_token_family_client_session_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|col|public.refresh_token_family.client_session_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "refresh_token",
+        "refresh_token_family_generation_uq"
+      ],
+      "writes": [
+        "s|idx|public.refresh_token_family_generation_uq",
+        "n|idx|public.refresh_token_family_generation_uq",
+        "e|idx|public.refresh_token_family_generation_uq",
+        "n|rel|public.refresh_token_family_generation_uq"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token",
+        "n|sch|public",
+        "n|col|public.refresh_token.family_id",
+        "n|col|public.refresh_token.generation"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "refresh_token",
+        "refresh_token_expires_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.refresh_token_expires_at_idx",
+        "n|idx|public.refresh_token_expires_at_idx",
+        "e|idx|public.refresh_token_expires_at_idx",
+        "n|rel|public.refresh_token_expires_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token",
+        "n|sch|public",
+        "n|col|public.refresh_token.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "user_session",
+        "user_session_token_digest_uq"
+      ],
+      "writes": [
+        "s|idx|public.user_session_token_digest_uq",
+        "n|idx|public.user_session_token_digest_uq",
+        "e|idx|public.user_session_token_digest_uq",
+        "n|rel|public.user_session_token_digest_uq"
+      ],
+      "reads": [
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.user_session.token_digest"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "user_session",
+        "user_session_active_expires_idx"
+      ],
+      "writes": [
+        "s|idx|public.user_session_active_expires_idx",
+        "n|idx|public.user_session_active_expires_idx",
+        "e|idx|public.user_session_active_expires_idx",
+        "n|rel|public.user_session_active_expires_idx"
+      ],
+      "reads": [
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.user_session.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "user_session",
+        "user_session_user_active_expires_idx"
+      ],
+      "writes": [
+        "s|idx|public.user_session_user_active_expires_idx",
+        "n|idx|public.user_session_user_active_expires_idx",
+        "e|idx|public.user_session_user_active_expires_idx",
+        "n|rel|public.user_session_user_active_expires_idx"
+      ],
+      "reads": [
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.user_session.user_id",
+        "n|col|public.user_session.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "user_session",
+        "user_session_expires_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.user_session_expires_at_idx",
+        "n|idx|public.user_session_expires_at_idx",
+        "e|idx|public.user_session_expires_at_idx",
+        "n|rel|public.user_session_expires_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.user_session.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "access_token"
+      ],
+      "writes": [
+        "s|fk|public.access_token.access_token_user_session_id_user_session_id_fkey",
+        "n|fk|public.access_token.access_token_user_session_id_user_session_id_fkey",
+        "e|fk|public.access_token.access_token_user_session_id_user_session_id_fkey",
+        "n|con|public.access_token.access_token_user_session_id_user_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.access_token.user_session_id",
+        "n|col|public.user_session.id",
+        "e|uniqueness|public.user_session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "access_token"
+      ],
+      "writes": [
+        "s|fk|public.access_token.access_token_client_session_id_client_session_id_fkey",
+        "n|fk|public.access_token.access_token_client_session_id_client_session_id_fkey",
+        "e|fk|public.access_token.access_token_client_session_id_client_session_id_fkey",
+        "n|con|public.access_token.access_token_client_session_id_client_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.access_token.client_session_id",
+        "n|col|public.client_session.id",
+        "e|uniqueness|public.client_session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "access_token"
+      ],
+      "writes": [
+        "s|fk|public.access_token.access_token_refresh_family_id_refresh_token_family_id_fkey",
+        "n|fk|public.access_token.access_token_refresh_family_id_refresh_token_family_id_fkey",
+        "e|fk|public.access_token.access_token_refresh_family_id_refresh_token_family_id_fkey",
+        "n|con|public.access_token.access_token_refresh_family_id_refresh_token_family_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.access_token",
+        "n|sch|public",
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|col|public.access_token.refresh_family_id",
+        "n|col|public.refresh_token_family.id",
+        "e|uniqueness|public.refresh_token_family.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "authorization_code"
+      ],
+      "writes": [
+        "s|fk|public.authorization_code.authorization_code_user_session_id_user_session_id_fkey",
+        "n|fk|public.authorization_code.authorization_code_user_session_id_user_session_id_fkey",
+        "e|fk|public.authorization_code.authorization_code_user_session_id_user_session_id_fkey",
+        "n|con|public.authorization_code.authorization_code_user_session_id_user_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.authorization_code",
+        "n|sch|public",
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.authorization_code.user_session_id",
+        "n|col|public.user_session.id",
+        "e|uniqueness|public.user_session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "authorization_code"
+      ],
+      "writes": [
+        "s|fk|public.authorization_code.authorization_code_client_session_id_client_session_id_fkey",
+        "n|fk|public.authorization_code.authorization_code_client_session_id_client_session_id_fkey",
+        "e|fk|public.authorization_code.authorization_code_client_session_id_client_session_id_fkey",
+        "n|con|public.authorization_code.authorization_code_client_session_id_client_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.authorization_code",
+        "n|sch|public",
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.authorization_code.client_session_id",
+        "n|col|public.client_session.id",
+        "e|uniqueness|public.client_session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "authorization_code"
+      ],
+      "writes": [
+        "s|fk|public.authorization_code.authorization_code_issued_refresh_family_id_fkey",
+        "n|fk|public.authorization_code.authorization_code_issued_refresh_family_id_fkey",
+        "e|fk|public.authorization_code.authorization_code_issued_refresh_family_id_fkey",
+        "n|con|public.authorization_code.authorization_code_issued_refresh_family_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.authorization_code",
+        "n|sch|public",
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|col|public.authorization_code.issued_refresh_family_id",
+        "n|col|public.refresh_token_family.id",
+        "e|uniqueness|public.refresh_token_family.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "client_session"
+      ],
+      "writes": [
+        "s|fk|public.client_session.client_session_user_session_id_user_session_id_fkey",
+        "n|fk|public.client_session.client_session_user_session_id_user_session_id_fkey",
+        "e|fk|public.client_session.client_session_user_session_id_user_session_id_fkey",
+        "n|con|public.client_session.client_session_user_session_id_user_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.client_session.user_session_id",
+        "n|col|public.user_session.id",
+        "e|uniqueness|public.user_session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "client_session"
+      ],
+      "writes": [
+        "s|fk|public.client_session.client_session_user_id_user_id_fkey",
+        "n|fk|public.client_session.client_session_user_id_user_id_fkey",
+        "e|fk|public.client_session.client_session_user_id_user_id_fkey",
+        "n|con|public.client_session.client_session_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.client_session.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "login_failure_event"
+      ],
+      "writes": [
+        "s|fk|public.login_failure_event.login_failure_event_user_id_user_id_fkey",
+        "n|fk|public.login_failure_event.login_failure_event_user_id_user_id_fkey",
+        "e|fk|public.login_failure_event.login_failure_event_user_id_user_id_fkey",
+        "n|con|public.login_failure_event.login_failure_event_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.login_failure_event",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.login_failure_event.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "login_restriction"
+      ],
+      "writes": [
+        "s|fk|public.login_restriction.login_restriction_user_id_user_id_fkey",
+        "n|fk|public.login_restriction.login_restriction_user_id_user_id_fkey",
+        "e|fk|public.login_restriction.login_restriction_user_id_user_id_fkey",
+        "n|con|public.login_restriction.login_restriction_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.login_restriction",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.login_restriction.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "refresh_token_family"
+      ],
+      "writes": [
+        "s|fk|public.refresh_token_family.refresh_token_family_user_session_id_user_session_id_fkey",
+        "n|fk|public.refresh_token_family.refresh_token_family_user_session_id_user_session_id_fkey",
+        "e|fk|public.refresh_token_family.refresh_token_family_user_session_id_user_session_id_fkey",
+        "n|con|public.refresh_token_family.refresh_token_family_user_session_id_user_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.refresh_token_family.user_session_id",
+        "n|col|public.user_session.id",
+        "e|uniqueness|public.user_session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "refresh_token_family"
+      ],
+      "writes": [
+        "s|fk|public.refresh_token_family.refresh_token_family_client_session_id_client_session_id_fkey",
+        "n|fk|public.refresh_token_family.refresh_token_family_client_session_id_client_session_id_fkey",
+        "e|fk|public.refresh_token_family.refresh_token_family_client_session_id_client_session_id_fkey",
+        "n|con|public.refresh_token_family.refresh_token_family_client_session_id_client_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|tbl|public.client_session",
+        "n|sch|public",
+        "n|col|public.refresh_token_family.client_session_id",
+        "n|col|public.client_session.id",
+        "e|uniqueness|public.client_session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "refresh_token"
+      ],
+      "writes": [
+        "s|fk|public.refresh_token.refresh_token_family_id_refresh_token_family_id_fkey",
+        "n|fk|public.refresh_token.refresh_token_family_id_refresh_token_family_id_fkey",
+        "e|fk|public.refresh_token.refresh_token_family_id_refresh_token_family_id_fkey",
+        "n|con|public.refresh_token.refresh_token_family_id_refresh_token_family_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.refresh_token",
+        "n|sch|public",
+        "n|tbl|public.refresh_token_family",
+        "n|sch|public",
+        "n|col|public.refresh_token.family_id",
+        "n|col|public.refresh_token_family.id",
+        "e|uniqueness|public.refresh_token_family.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_session"
+      ],
+      "writes": [
+        "s|fk|public.user_session.user_session_user_id_user_id_fkey",
+        "n|fk|public.user_session.user_session_user_id_user_id_fkey",
+        "e|fk|public.user_session.user_session_user_id_user_id_fkey",
+        "n|con|public.user_session.user_session_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.user_session.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "access_token",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "authorization_code",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "client_session",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "login_failure_event",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "login_restriction",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "protocol_transient_state",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "refresh_token_family",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "refresh_token",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "user_session",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "token_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "token_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "user_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "client_code",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "protocol",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "client_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "refresh_family_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "issuer",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "scope",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "issued_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "code_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "user_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "client_code",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "protocol",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "client_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "issuer",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "payload",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "issued_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "consumed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "issued_token_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "issued_refresh_family_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "user_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_code",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "protocol",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "user_id",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "authorized_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "id",
+        "type": "bigserial",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "user_id",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "occurred_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "user_id",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "trigger_method",
+        "type": "varchar(32)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "restricted_until",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "kind",
+        "type": "varchar(24)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "handle_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "browser_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "csrf_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "completion_digest",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "payload",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "user_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "client_code",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "protocol",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "client_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "status",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'active'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "current_generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "1",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "current_token_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "previous_token_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "grace_until",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "grace_fingerprint",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "grace_sealed_payload",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "metadata",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'{}'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "replay_retention_expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "token_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "family_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "client_code",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "status",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'active'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "issued_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "used_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "token_digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_id",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "access_version",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "auth_time",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "amr",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "origin_ip",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "origin_user_agent",
+        "type": "varchar(512)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "revoked_reason",
+        "type": "varchar(32)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_id_uq",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "token_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_expires_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_refresh_family_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "refresh_family_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"refresh_family_id\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_client_session_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "client_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_expires_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_active_slot_uq",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "client_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"revoked_at\" IS NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_client_active_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "client_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"revoked_at\" IS NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_user_active_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"revoked_at\" IS NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_user_session_active_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"revoked_at\" IS NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "login_failure_event_user_occurred_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "occurred_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "login_failure_event_expires_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "login_restriction_restricted_until_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "restricted_until",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_expires_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_retention_expires_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "replay_retention_expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_client_session_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "client_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_family_generation_uq",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "family_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "generation",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_expires_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_token_digest_uq",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "token_digest",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_active_expires_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"revoked_at\" IS NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_user_active_expires_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"revoked_at\" IS NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_expires_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_user_session_id_user_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user_session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_client_session_id_client_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "client_session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "client_session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_refresh_family_id_refresh_token_family_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "refresh_family_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "refresh_token_family",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_user_session_id_user_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user_session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_client_session_id_client_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "client_session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "client_session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_issued_refresh_family_id_fkey",
+        "nameExplicit": true,
+        "columns": [
+          "issued_refresh_family_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "refresh_token_family",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_user_session_id_user_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user_session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "login_failure_event_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "login_restriction_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_user_session_id_user_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user_session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_client_session_id_client_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "client_session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "client_session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_family_id_refresh_token_family_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "family_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "refresh_token_family",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_pkey",
+        "columns": [
+          "kind",
+          "handle_digest"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_pkey",
+        "columns": [
+          "token_digest"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_pkey",
+        "columns": [
+          "code_digest"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "login_failure_event_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_restriction",
+        "name": "login_restriction_pkey",
+        "columns": [
+          "user_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_pkey",
+        "columns": [
+          "token_digest"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_digest_length_check",
+        "value": "octet_length(\"token_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_protocol_check",
+        "value": "\"protocol\" IN ('oidc', 'custom_sso')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_expiry_check",
+        "value": "\"expires_at\" > \"issued_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "access_token",
+        "name": "access_token_protocol_fields_check",
+        "value": "(\"protocol\" = 'oidc' AND \"issuer\" IS NOT NULL AND \"scope\" IS NOT NULL)\n        OR (\"protocol\" = 'custom_sso' AND \"issuer\" IS NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_digest_length_check",
+        "value": "octet_length(\"code_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_protocol_check",
+        "value": "\"protocol\" IN ('oidc', 'custom_sso')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_payload_object_check",
+        "value": "jsonb_typeof(\"payload\") = 'object'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_expiry_check",
+        "value": "\"expires_at\" > \"issued_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_issued_digest_length_check",
+        "value": "\"issued_token_digest\" IS NULL OR octet_length(\"issued_token_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "authorization_code",
+        "name": "authorization_code_consumed_check",
+        "value": "\"consumed_at\" IS NOT NULL OR (\"issued_token_digest\" IS NULL AND \"issued_refresh_family_id\" IS NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_protocol_check",
+        "value": "\"protocol\" IN ('oidc', 'custom_sso')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_expiry_check",
+        "value": "\"expires_at\" > \"created_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_session",
+        "name": "client_session_revoked_check",
+        "value": "\"revoked_at\" IS NULL OR \"revoked_at\" >= \"created_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "login_failure_event",
+        "name": "login_failure_event_expiry_check",
+        "value": "\"expires_at\" > \"occurred_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_kind_check",
+        "value": "\"kind\" IN ('custom_sso_cont', 'oidc_cont', 'oidc_logout')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_handle_digest_length_check",
+        "value": "octet_length(\"handle_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_browser_digest_length_check",
+        "value": "octet_length(\"browser_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_csrf_digest_length_check",
+        "value": "\"csrf_digest\" IS NULL OR octet_length(\"csrf_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_payload_object_check",
+        "value": "jsonb_typeof(\"payload\") = 'object'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "protocol_transient_state",
+        "name": "protocol_transient_state_expiry_check",
+        "value": "\"expires_at\" > \"created_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_protocol_check",
+        "value": "\"protocol\" IN ('oidc', 'custom_sso')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_status_check",
+        "value": "\"status\" IN ('active', 'revoked')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_generation_check",
+        "value": "\"current_generation\" >= 1",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_current_digest_length_check",
+        "value": "octet_length(\"current_token_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_previous_digest_length_check",
+        "value": "\"previous_token_digest\" IS NULL OR octet_length(\"previous_token_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_metadata_object_check",
+        "value": "jsonb_typeof(\"metadata\") = 'object'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_expiry_check",
+        "value": "\"expires_at\" > \"created_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_retention_check",
+        "value": "\"replay_retention_expires_at\" >= \"expires_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_revoked_check",
+        "value": "(\"status\" = 'active' AND \"revoked_at\" IS NULL)\n        OR (\"status\" = 'revoked' AND \"revoked_at\" IS NOT NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_previous_generation_check",
+        "value": "(\"current_generation\" = 1 AND \"previous_token_digest\" IS NULL)\n        OR (\"current_generation\" > 1 AND \"previous_token_digest\" IS NOT NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token_family",
+        "name": "refresh_token_family_grace_check",
+        "value": "(\"grace_until\" IS NULL) = (\"grace_fingerprint\" IS NULL)\n        AND (\"grace_until\" IS NULL) = (\"grace_sealed_payload\" IS NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_digest_length_check",
+        "value": "octet_length(\"token_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_generation_check",
+        "value": "\"generation\" >= 1",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_status_check",
+        "value": "\"status\" IN ('active', 'used')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_expiry_check",
+        "value": "\"expires_at\" > \"issued_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refresh_token",
+        "name": "refresh_token_used_check",
+        "value": "(\"status\" = 'active' AND \"used_at\" IS NULL)\n        OR (\"status\" = 'used' AND \"used_at\" IS NOT NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_token_digest_length_check",
+        "value": "octet_length(\"token_digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_access_version_positive_check",
+        "value": "\"access_version\" > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_expiry_check",
+        "value": "\"expires_at\" > \"created_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_revoked_check",
+        "value": "\"revoked_at\" IS NULL OR \"revoked_at\" >= \"created_at\"",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

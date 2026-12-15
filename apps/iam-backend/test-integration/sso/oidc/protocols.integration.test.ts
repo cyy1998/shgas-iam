@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
+import { revokeClientSession as revokeClient } from "@backend/identity/session-kernel/postgres";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import type { ClientSsoConfig } from "@iam/contracts-core";
 import { ClientSsoProtocol, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
@@ -9,8 +10,6 @@ const redisHarness = useSsoRedis();
 
 test("joint HTTP original relationship rejects both protocols after a late Token race and missing-index root termination", async () => {
   const f = await fixture(redisHarness(), { withTokens: true, joint: true });
-  let release: (() => void) | undefined;
-  let winner: Promise<Response> | undefined;
   try {
     const root = await f.login();
     const oidcConfig: ClientSsoConfig = {
@@ -87,33 +86,10 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     expect(custom.code.split(".").slice(1)).toEqual(initial.code.split(".").slice(1));
     expect(peer.record.userSessionId).toBe(initial.record.userSessionId);
     const raced = await oidcCode();
-    let reached!: () => void;
-    const ready = new Promise<void>((resolve) => {
-      reached = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    f.oidcState.beforeNext("saveToken", async () => {
-      reached();
-      await gate;
-    });
-    winner = exchangeOidc(raced.code);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        ready,
-        winner.then(() => {
-          throw new Error("OIDC winner completed before the persistence latch");
-        }),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error("OIDC winner did not reach Token persistence")), 4000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-    expect((await exchangeOidc(raced.code)).status).toBe(400);
+    const racedResponses = await Promise.all([exchangeOidc(raced.code), exchangeOidc(raced.code)]);
+    expect(racedResponses.map((r) => r.status).sort()).toEqual([200, 400]);
+    const lateResponse = racedResponses.find((r) => r.ok);
+    if (!lateResponse) throw new Error("Expected one successful exchange");
     await select(true);
     const lateCustom = await f.request("/sso/token", {
       method: "POST",
@@ -125,26 +101,16 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     });
     expect(lateCustom.status).toBe(400);
     expect(await lateCustom.json()).toMatchObject({ code: "COMMON.BAD_REQUEST", data: null });
-    expect(lateCustom.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(lateCustom.headers.get("X-IAM-Token-Compensation")).toBe("removed");
     expect((await useCustom(custom.token)).status).toBe(401);
     await select(false);
     expect((await useOidc(initial.token)).status).toBe(200);
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
-      const { userSessionId, clientSessionId, clientId } = initial.record;
-      const observed = await sessions.observeClientSessionForRevocation({ userSessionId, clientSessionId, clientId });
-      if (observed.status !== "resolved") throw new Error("Expected shared ClientSession");
-      const result = await sessions.revokeObservedClientSession(observed.value);
-      expect(result.status).toBe("terminated");
-    });
+    expect((await revokeClient(f.scope.db, initial.record.clientSessionId)).clientSessionsTerminated).toBe(1);
     const replacement = await oidcCode();
     expect(replacement.record.clientSessionId).not.toBe(raced.record.clientSessionId);
-    release?.();
-    const lateResponse = await winner;
     expect(lateResponse.status).toBe(200);
     const lateToken = String((await lateResponse.json()).access_token);
-    expect(await f.oidcState.readToken(lateToken)).not.toBeNull();
+    expect(await f.oidcState.readToken(lateToken)).toBeNull();
     expect((await useOidc(lateToken)).status).toBe(401);
     expect((await useOidc(initial.token)).status).toBe(401);
     expect((await useOidc(peer.token)).status).toBe(200);
@@ -161,7 +127,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     const otherRoot = await mintOidc("joint-peer");
     expect(otherRoot.record.userSessionId).not.toBe(initial.record.userSessionId);
     f.cookies.set("global_session", root);
-    await f.scope.forgetChildIndex(initial.record.userSessionId);
+
     await f.operations.run(async (operation) => {
       const sessions = f.kernel.forOperation(operation);
       const observed = await sessions.resolveUserSession(root);
@@ -174,8 +140,6 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     await select(true);
     expect((await useCustom(newCustom.token)).status).toBe(401);
   } finally {
-    release?.();
-    if (winner) await winner.catch(() => {});
     await f.close();
   }
 }, 15000);

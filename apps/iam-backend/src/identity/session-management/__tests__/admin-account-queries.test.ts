@@ -19,7 +19,7 @@ const globalRole = { id: 4, roleCode: "global:reader", roleName: "Reader", clien
 
 function createOperation() {
   return createSubjectAccessOperations({
-    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
+    store: { read: async () => ({ kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 }) },
   }).createOperation();
 }
 

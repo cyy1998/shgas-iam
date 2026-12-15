@@ -15,7 +15,7 @@ status: accepted
 
 ## 取舍
 
-- **统一兑换的失败语义**。重放 Code 时只尝试撤销该 Code 签发的 Token。兑换失败仅在 Token 补偿结果未知时尝试撤销原应用会话。结果未知时重新发起授权。见 [ADR-0035](0035-unify-user-and-client-session-lifecycles.md#一次消费失败撤销与直接-token-定位)。
+- **统一兑换的失败语义**。消费 Code 后签发失败，回滚本次签发并保留应用会话。重放 Code 时撤销该码签发的 Token 和关联刷新令牌族。结果未知时重新发起授权。见 [ADR-0066](0066-store-sessions-tokens-and-login-restrictions-in-postgres.md)。
 - **显式登记每个入口**。接入方须维护每个回调的完整地址和对应路由。通配落地规则可以保留，回调地址须逐一登记。
 - **联动轮换凭据**。应用后端与网关路由使用 Client 当前的 SSO Secret。轮换无双值宽限期，须更新该应用所有兑换和刷新调用方。
 

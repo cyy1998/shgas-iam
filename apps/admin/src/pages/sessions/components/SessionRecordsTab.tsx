@@ -2,12 +2,11 @@ import {
   authMethodDisplay,
   browserDisplay,
   deviceTypeDisplay,
+  formatRevokeSummary,
   formatSessionUser,
   operatingSystemDisplay,
-  reconcileSessionRevoke,
   SessionManagementError,
   SessionManagementErrorKind,
-  sessionRevokeTarget,
   userRevokeSafetyGuidance,
 } from "@admin/domain/session-management";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
@@ -16,7 +15,7 @@ import {
   listSessions,
   revokeSessions,
   type SessionListItem,
-  type SessionRevokeInput,
+  type SessionRevokeTarget,
 } from "@admin/services/session-management";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space, Tag, Typography } from "antd";
@@ -52,7 +51,7 @@ export default function SessionRecordsTab() {
   });
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [sessionRows, setSessionRows] = useState<SessionListItem[]>([]);
-  const [revokingTarget, setRevokingTarget] = useState<string | null>(null);
+  const [revokingTarget, setRevokingTarget] = useState<SessionRevokeTarget | null>(null);
   const [canRevoke, setCanRevoke] = useState(false);
   const capabilityRequests = useRequestSequence();
   const beginCapabilityRead = useCallback(() => {
@@ -61,7 +60,6 @@ export default function SessionRecordsTab() {
       if (request.isCurrent()) setCanRevoke(allowed);
     };
   }, [capabilityRequests]);
-  const [retryTarget, setRetryTarget] = useState<Extract<SessionRevokeInput["target"], { type: "captured" }>>();
   const refreshTimerRef = useRef<number | null>(null);
 
   useEffect(
@@ -89,14 +87,12 @@ export default function SessionRecordsTab() {
     }, 0);
   };
 
-  const executeRevoke = async (input: SessionRevokeInput, targetKey: string) => {
-    setRevokingTarget(targetKey);
+  const executeRevoke = async (target: SessionRevokeTarget) => {
+    setRevokingTarget(target);
     try {
-      const result = await revokeSessions(input);
+      const { changed, result } = await revokeSessions(target);
       scheduleRefreshSessions();
-      const { type, text, retryTarget } = reconcileSessionRevoke(result);
-      setRetryTarget(retryTarget);
-      message[type](text);
+      message[changed ? "success" : "info"](formatRevokeSummary(result.sessions));
     } catch (error) {
       const kind = error instanceof SessionManagementError ? error.kind : undefined;
       if (kind === SessionManagementErrorKind.CurrentSessionProtected) {
@@ -116,12 +112,11 @@ export default function SessionRecordsTab() {
   };
 
   const confirmRevokeSession = (session: SessionListItem) => {
-    const record = session.record;
-    if (!record) return;
+    const { record, principalSessionId } = session;
     const effect =
       record.kind === "clientSession"
-        ? `应用 ID：${record.clientId}。终止这个应用会话，其协议凭据后续访问将被拒绝；保留用户登录和其他应用会话。`
-        : "终止这个根登录并尽力处理其已捕获的应用关系；根终止后新协议访问将被拒绝。";
+        ? `仅终止应用 ${record.clientId} 的本次会话，保留用户登录和其他应用会话。`
+        : "将终止本次用户登录及其所有应用会话。";
     Modal.confirm({
       title: "确认强制下线本次会话？",
       content: `目标用户：${formatSessionUser(session.user)}。${effect}${userRevokeSafetyGuidance}`,
@@ -130,32 +125,26 @@ export default function SessionRecordsTab() {
       cancelText: "取消",
       onOk: () =>
         executeRevoke(
-          { target: sessionRevokeTarget(session.principalSessionId, record) },
-          `session:${record.identity.id}`,
+          record.kind === "clientSession"
+            ? { type: "clientSession", clientSessionId: record.clientSessionId }
+            : { type: "session", principalSessionId },
         ),
     });
   };
 
   const confirmRevokeUser = (session: SessionListItem) => {
     if (session.user.id === null) return;
-    const targetUserId = session.user.id;
-
+    const userId = session.user.id;
+    const effect = session.isCurrentUser
+      ? "保留当前管理会话，终止本人的其他用户会话和全部应用会话。"
+      : "将终止该用户的全部用户会话和应用会话。";
     Modal.confirm({
       title: "确认下线该用户全部会话？",
-      content: `目标用户：${formatSessionUser(session.user)}。${session.isCurrentUser ? "保留当前管理端根会话（UserSession）本身；尝试终止包括当前根在内的目标根下已捕获应用关系，以及本人的其他根会话；" : ""}先捕获该用户的根登录和应用关系，再精确终止原实例；重试只处理未完成集合。${userRevokeSafetyGuidance}`,
+      content: `目标用户：${formatSessionUser(session.user)}。${effect}${userRevokeSafetyGuidance}`,
       okText: "确认下线",
       okType: "danger",
       cancelText: "取消",
-      onOk: () =>
-        executeRevoke(
-          {
-            target: {
-              type: "user",
-              userId: targetUserId,
-            },
-          },
-          `user:${targetUserId}`,
-        ),
+      onOk: () => executeRevoke({ type: "user", userId }),
     });
   };
 
@@ -218,7 +207,6 @@ export default function SessionRecordsTab() {
             type="link"
             size="small"
             style={{ paddingInline: 0, fontWeight: 500 }}
-            disabled={session.record?.kind !== "userSession"}
             onClick={() =>
               setExpandedSessionId((current) =>
                 current === session.principalSessionId ? null : session.principalSessionId,
@@ -229,21 +217,20 @@ export default function SessionRecordsTab() {
           </Button>
           <RevokeButton
             protectedSession={session.isCurrentSession}
-            hasUnfinished={retryTarget !== undefined}
-            targetIssue={session.record ? undefined : "缺少会话记录"}
             canRevoke={canRevoke}
             isRevoking={revokingTarget !== null}
-            loading={revokingTarget === `session:${session.record?.identity.id}`}
+            loading={
+              revokingTarget?.type === "session" && revokingTarget.principalSessionId === session.principalSessionId
+            }
             onClick={() => confirmRevokeSession(session)}
           >
             强制下线本次
           </RevokeButton>
           <RevokeButton
-            hasUnfinished={retryTarget !== undefined}
-            targetIssue={session.user.id === null ? "缺少用户标识" : session.record ? undefined : "缺少会话记录"}
+            targetIssue={session.user.id === null ? "缺少用户标识" : undefined}
             canRevoke={canRevoke}
             isRevoking={revokingTarget !== null}
-            loading={revokingTarget === `user:${session.user.id}`}
+            loading={revokingTarget?.type === "user" && revokingTarget.userId === session.user.id}
             onClick={() => confirmRevokeUser(session)}
           >
             下线该用户全部
@@ -255,28 +242,6 @@ export default function SessionRecordsTab() {
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-      {retryTarget ? (
-        <Alert
-          type="warning"
-          showIcon
-          message={`原批次仍有 ${retryTarget.targets.length} 项未确认完成`}
-          description="重试只处理保存的原实例。结果丢失后需重新查询并发起新操作，不会自动扩大旧批次。"
-          action={
-            <Button
-              disabled={!canRevoke || revokingTarget !== null}
-              onClick={() =>
-                Modal.confirm({
-                  title: "确认重试原未完成集合？",
-                  content: "只重试上次返回的原确切实例，不纳入后来创建的会话。",
-                  onOk: () => executeRevoke({ target: retryTarget }, "retry"),
-                })
-              }
-            >
-              重试未完成集合
-            </Button>
-          }
-        />
-      ) : null}
       {table.loadError ? (
         <Alert showIcon type="error" message={table.loadError} description="请稍后手动刷新。" />
       ) : null}
@@ -308,7 +273,7 @@ export default function SessionRecordsTab() {
             />
           </div>
         }
-        rowKey={(session) => session.record?.identity.id ?? session.principalSessionId}
+        rowKey="principalSessionId"
         columns={columns}
         expandable={{
           expandedRowKeys: expandedSessionId ? [expandedSessionId] : [],
@@ -320,7 +285,6 @@ export default function SessionRecordsTab() {
                 userSessionId={session.principalSessionId}
                 actionRef={clientActionRef}
                 revokingTarget={revokingTarget}
-                hasUnfinished={retryTarget !== undefined}
                 canRevoke={canRevoke}
                 onRevoke={confirmRevokeSession}
                 beginCapabilityRead={beginCapabilityRead}

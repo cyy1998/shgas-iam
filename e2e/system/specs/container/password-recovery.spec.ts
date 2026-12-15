@@ -62,7 +62,7 @@ test("two-step password recovery through APISIX revokes the old browser session"
       code,
     });
     expect(await reset.json()).toMatchObject({
-      data: { passwordReset: true, sessionRevocation: "complete", revocationAudit: "recorded" },
+      data: { passwordReset: true },
     });
     await expect(recoveryPage.getByRole("dialog", { name: "密码重置完成" })).toBeVisible();
     expect((await identity(page)).status()).toBe(401);

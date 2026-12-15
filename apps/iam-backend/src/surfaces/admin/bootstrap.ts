@@ -52,22 +52,20 @@ import {
 } from "@backend/documents/jobs/documents/user/write-resources";
 import { createClientCacheInvalidationRuntime, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createLoginRestriction, type LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
-import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
+import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
 import type { SessionKernel } from "@backend/identity/session-kernel";
 import {
-  type AdminSessionCommandDeps,
   createAdminAccountQueries,
-  createAdminLifecycleRevocation,
   createAdminRootResolver,
   createAdminSessionCommands,
   createAdminSessionInventory,
   createAdminSessionQueries,
 } from "@backend/identity/session-management/admin";
 import {
-  createSubjectAccessRuntime,
   createSubjectAccessSessionStack,
+  revokeClientSessionsByClientCode,
+  revokeUserSessionsExcept,
   type SubjectAccessOperation,
-  type SubjectAccessReadPort,
 } from "@backend/identity/subject-access";
 import {
   createDatabasePool,
@@ -203,8 +201,6 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
     });
     const useCases = createAdminApiCommands({
       source,
-      sessionRevocation: services.rootSecurity.lifecycleRevocation,
-      invalidateSubjectAccess: session.subjectAccess.invalidate,
       userReader: repositories.user,
     });
     const db = compositionDb;
@@ -305,38 +301,29 @@ interface CreateAdminApiSessionOptions {
 
 function createAdminApiSession(options: CreateAdminApiSessionOptions) {
   const loginRestriction = createLoginRestriction({
-    clock: options.runtime.clock,
-    random: options.runtime.random,
     readConfig: () => options.runtime.systemConfig.readSection("login_restriction"),
-    store: createRedisLoginRestrictionStore({
-      redis: options.runtime.redis,
-    }),
+    store: createPostgresLoginRestrictionStore(options.db),
   });
-  const { store, kernel, operations, revocation } = createSubjectAccessSessionStack({
-    db: options.db,
-    redis: options.runtime.redis,
-    logger: options.runtime.logger,
-    ttlSeconds: options.runtime.config.subjectAccessCacheTtlSeconds,
-    sessionKernel: {
-      ...options.runtime.config.sessionKernel,
+  return {
+    ...createSubjectAccessSessionStack({
+      db: options.db,
       readSessionTtls: () => options.runtime.systemConfig.readSection("session"),
-    },
-  });
-  return { kernel, runtime: { operations, revocation }, loginRestriction, subjectAccess: store };
+    }),
+    loginRestriction,
+  };
 }
 
 type AdminApiSession = ReturnType<typeof createAdminApiSession>;
 
 export interface RootSecurityCompositionOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
-  store: SubjectAccessReadPort;
-  user: Omit<AdminUserCommandDeps, "sessionRevocation" | "resetPasswordSessionEffect"> &
+  db: DbClient;
+  operations: AdminApiSession["operations"];
+  user: Omit<AdminUserCommandDeps, "revokeOtherSessions"> &
     AdminUserQueryDeps & {
       userRepository: UserFacts;
     };
   sessions: {
-    audit: AuditLogWriter;
-    logger: AdminSessionCommandDeps["logger"];
     users: UserFacts;
     loginRestrictions: LoginRestriction;
   };
@@ -344,32 +331,26 @@ export interface RootSecurityCompositionOptions {
 }
 
 /** Authentication and management use the same root session generation. */
-export function createRootSecurityComposition(
-  options: RootSecurityCompositionOptions,
-  { operations, revocation } = createSubjectAccessRuntime(options.kernel, options.store),
-) {
-  const { audit, logger, loginRestrictions, users } = options.sessions;
-  const lifecycleRevocation = createAdminLifecycleRevocation(revocation, logger);
-  const sessionCommands = createAdminSessionCommands({
-    ...revocation,
-    ...users,
-    ...loginRestrictions,
-    ...audit,
-    logger,
-  });
+export function createRootSecurityComposition(options: RootSecurityCompositionOptions) {
+  const { operations } = options;
+  const { loginRestrictions, users } = options.sessions;
+  const sessionCommands = createAdminSessionCommands({ uow: options.user.uow });
   const sessionManagement = {
     revokeSessions: sessionCommands.revokeSessions,
     releaseLoginRestriction: sessionCommands.releaseLoginRestriction,
     ...createAdminSessionQueries({
       ...users,
       ...loginRestrictions,
-      listPrincipalSessions: createAdminSessionInventory(options.kernel, operations),
+      listPrincipalSessions: createAdminSessionInventory(options.db),
     }),
   };
   const userCommands = createAdminUserCommands({
     ...options.user,
-    sessionRevocation: lifecycleRevocation,
-    resetPasswordSessionEffect: sessionCommands.resetPasswordSessionEffect,
+    async revokeOtherSessions(tx, userId, current) {
+      await revokeUserSessionsExcept(tx, userId, current, "admin_revoke", {
+        revokeExcludedChildren: true,
+      });
+    },
   });
   const userQueries = createAdminUserQueries(options.user);
   const accountQueries = createAdminAccountQueries({
@@ -384,7 +365,7 @@ export function createRootSecurityComposition(
     config: options.config,
     resolveRoot: createAdminRootResolver(options.kernel),
   });
-  return { authentication, operations, revocation, lifecycleRevocation, sessionManagement, user };
+  return { authentication, operations, sessionManagement, user };
 }
 
 export function createAdminApiRepositories(client: DbClient) {
@@ -455,43 +436,32 @@ interface CreateAdminApiServicesOptions {
 
 function createAdminApiServices(options: CreateAdminApiServicesOptions) {
   const { roleAssignmentResolver, runtime, repositories, session, source } = options;
-  const rootSecurity = createRootSecurityComposition(
-    {
-      kernel: session.kernel,
-      store: session.subjectAccess,
-      config: { allowedClientCodes: runtime.config.auth.adminClientCodes },
-      sessions: {
-        audit: options.auditService,
-        loginRestrictions: session.loginRestriction,
-        logger: runtime.logger,
-        users: repositories.user,
-      },
-      user: {
-        userRepository: repositories.user,
-        customAttributeDefinitions: repositories.customAttribute,
-        employmentRepository: repositories.employment,
-        roleAssignmentResolver,
-        passwordHasher: runtime.passwordHasher,
-        random: runtime.random,
-        invalidateSubjectAccess: session.subjectAccess.invalidate,
-        uow: source.uow,
-        recordUserDocumentChanges: source.recordUserDocumentChanges,
-      },
+  const rootSecurity = createRootSecurityComposition({
+    kernel: session.kernel,
+    db: options.db,
+    operations: session.operations,
+    config: { allowedClientCodes: runtime.config.auth.adminClientCodes },
+    sessions: {
+      loginRestrictions: session.loginRestriction,
+      users: repositories.user,
     },
-    session.runtime,
-  );
+    user: {
+      userRepository: repositories.user,
+      customAttributeDefinitions: repositories.customAttribute,
+      employmentRepository: repositories.employment,
+      roleAssignmentResolver,
+      passwordHasher: runtime.passwordHasher,
+      random: runtime.random,
+      uow: source.uow,
+      recordUserDocumentChanges: source.recordUserDocumentChanges,
+    },
+  });
 
   const clientAdmin = createClientAdmin({
     clientRepository: repositories.client,
     uow: source.uow,
     clientCache: runtime.clientCache,
-    sessionTermination: {
-      async revokeClientSessions(clientCode) {
-        const result = await rootSecurity.revocation.revokeClientSessions(clientCode);
-        if (result.unfinished.length > 0) throw new Error("Client session termination was not confirmed");
-        return result;
-      },
-    },
+    revokeClientSessionsByClientCode,
     admission: {
       evaluate: createApplicationAdmissionEvaluator(options.db).evaluate,
       validateFilter(input) {

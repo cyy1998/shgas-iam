@@ -1,61 +1,54 @@
+import type { SessionDb } from "@backend/identity/session-kernel/postgres";
 import {
-  CAS_DEL_EXACT_LUA,
-  GET_WITH_TIME_LUA,
-  parseRedisValueWithTime,
-  SET_PX_WITH_TIME_NX_LUA,
-} from "@backend/platform/runtime/redis/atomic-state-scripts";
+  consumeTransientState,
+  digest,
+  readTransientState,
+  saveTransientState,
+} from "@backend/identity/session-kernel/postgres";
 import { OidcStateUnavailableError } from "./errors";
-import type { OidcStateRedis } from "./state";
-import { statePrefix } from "./state";
-import { digest, logoutRecordSchema, type OidcLogoutRecord, OidcReturnHandleSchema, randomHandle } from "./wire";
-export function createOidcLogoutState(redis: OidcStateRedis, namespace: string) {
-  const prefix = `${statePrefix(namespace)}logout:`;
-  async function execute(script: string, handle: string, ...args: string[]) {
-    try {
-      return await redis.eval(script, 1, `${prefix}${digest(handle)}`, ...args);
-    } catch {
-      throw new OidcStateUnavailableError();
-    }
+import { logoutRecordSchema, type OidcLogoutRecord, OidcReturnHandleSchema, randomHandle } from "./wire";
+
+export function createOidcLogoutState(db: SessionDb) {
+  function key(handle: string, binding: string, xsrf: string) {
+    return {
+      kind: "oidc_logout" as const,
+      handleDigest: digest(handle),
+      browserDigest: digest(binding),
+      csrfDigest: digest(xsrf),
+    };
+  }
+  function run<T>(work: Promise<T>) {
+    return work.catch((cause: unknown) => {
+      throw new OidcStateUnavailableError("unknown", { cause });
+    });
   }
   return {
     async save(
       input: Omit<OidcLogoutRecord, "version" | "expiresAt" | "browserDigest" | "csrfDigest">,
       binding: string,
-      ttl: number,
+      ttlSeconds: number,
     ) {
       const handle = randomHandle();
       const xsrf = randomHandle();
-      const value = { ...input, version: 1, browserDigest: digest(binding), csrfDigest: digest(xsrf) };
-      const result = await execute(SET_PX_WITH_TIME_NX_LUA, handle, JSON.stringify(value), String(ttl * 1000));
-      if (result !== "OK") throw new OidcStateUnavailableError();
+      await run(saveTransientState(db, { ...key(handle, binding, xsrf), payload: input, ttlSeconds }));
       return { handle, xsrf };
     },
     async read(handle: string, binding: string, xsrf: string) {
-      if (
-        !OidcReturnHandleSchema.safeParse(handle).success ||
-        !OidcReturnHandleSchema.safeParse(binding).success ||
-        !OidcReturnHandleSchema.safeParse(xsrf).success
-      ) {
-        return null;
-      }
-      const raw = await execute(GET_WITH_TIME_LUA, handle);
-      try {
-        const timedValue = parseRedisValueWithTime(raw);
-        if (timedValue === null) return null;
-        const [text, now] = timedValue;
-        const value = logoutRecordSchema.parse(JSON.parse(text));
-        if (value.browserDigest !== digest(binding) || value.csrfDigest !== digest(xsrf) || value.expiresAt <= now) {
-          return null;
-        }
-        return { value, raw: text };
-      } catch {
-        throw new OidcStateUnavailableError("corrupt");
-      }
+      if (![handle, binding, xsrf].every((x) => OidcReturnHandleSchema.safeParse(x).success)) return null;
+      const row = await run(readTransientState(db, key(handle, binding, xsrf)));
+      if (!row) return null;
+      const result = logoutRecordSchema.safeParse({
+        ...row.payload,
+        version: 1,
+        browserDigest: row.browserDigest.toString("hex"),
+        csrfDigest: row.csrfDigest?.toString("hex"),
+        expiresAt: row.expiresAt.getTime(),
+      });
+      if (!result.success) throw new OidcStateUnavailableError("corrupt");
+      return { value: result.data };
     },
-    async consume(handle: string, raw: string) {
-      const result = await execute(CAS_DEL_EXACT_LUA, handle, raw);
-      if (result !== 0 && result !== 1) throw new OidcStateUnavailableError();
-      return result === 1;
+    async consume(handle: string, binding: string, xsrf: string) {
+      return (await run(consumeTransientState(db, key(handle, binding, xsrf)))) !== null;
     },
   };
 }

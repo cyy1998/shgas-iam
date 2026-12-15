@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import { createClientSecretAuthenticator, createClientSnapshots } from "@backend/identity/client-snapshot";
+import { digest as tokenHash } from "@backend/identity/session-kernel/postgres";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
+import { userSessions } from "@backend/platform/db/schema/public";
 import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@backend/platform/http/http";
 import { computePkceS256Challenge } from "@backend/platform/runtime/pkce";
-import { CustomSsoStateUnavailableError } from "@backend/protocols/custom-sso/sso";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoProtocol,
@@ -16,7 +16,7 @@ import {
   SubjectClaim,
 } from "@iam/contracts-core";
 import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
-import { captureRejection, createDeferredLatch } from "@iam/test-support/assertions";
+import { eq } from "drizzle-orm";
 import {
   businessFixture,
   createWarmSubjectFixture,
@@ -30,7 +30,6 @@ const pkceChallenge = computePkceS256Challenge(pkceVerifier);
 
 function expectExchangeNotAttempted(response: Response) {
   expect(response.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
-  expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
   expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
 }
 
@@ -96,7 +95,6 @@ test.each([
     } else {
       const consumed = verifiers.length < 2;
       expect(exchanged.headers.get("X-IAM-Code-Consumption")).toBe(consumed ? "consumed" : "not_attempted");
-      expect(exchanged.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
       expect(Boolean(await f.codes.inspectCode("app", code))).toBe(!consumed);
       expect((await f.scope.inspect(await f.target(code))).record?.state).toBe("active");
       expect(await f.codes.tokenInventory()).toEqual([]);
@@ -221,7 +219,7 @@ test.each(["https://internal.example", "https://public.example"])(
       expect(callback.origin + callback.pathname).toBe("https://app.example/sso/callback");
       expect(callback.searchParams.get("redirectUrl")).toBe("https://app.example/callback");
     } finally {
-      await f.scope.close();
+      await f.close();
     }
   },
 );
@@ -290,7 +288,7 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     const resumed = await f.app.request(`${resume}&state=changed&redirectUrl=https://other.example/home`, { headers });
     expect(resumed.status).toBe(302);
     expect(f.state.clientReads).toBe(1);
-    expect(f.state.permissionReads).toBe(1);
+    expect(f.state.permissionReads).toBe(0);
     const callback = new URL(resumed.headers.get("location")!);
     expect(callback.origin + callback.pathname).toBe("https://app.example/callback");
     expect(callback.searchParams.get("state")).toBe("opaque-state");
@@ -330,7 +328,7 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     expect(exchanged.status).toBe(200);
     expect((await exchanged.json()).data).toMatchObject({ state: "opaque-state" });
   } finally {
-    await f.scope.close();
+    await f.close();
   }
 });
 
@@ -398,8 +396,8 @@ test("Custom state failure and wrong continuation keep the browser root and neve
     const token = await f.login();
     const headers = { Cookie: `global_session=${token}` };
     const query = new URLSearchParams({ client: "iam", redirectUrl: "https://app.example/callback" });
-    for (const after of [false, true]) {
-      f.codes.failNext(after);
+    {
+      f.codes.failQuery("authorization_code");
       const failed = await f.app.request(`/sso/authorize?${query}`, { headers });
       expect(failed.status).toBe(503);
       expect(failed.headers.get("location")).toBeNull();
@@ -411,7 +409,7 @@ test("Custom state failure and wrong continuation keep the browser root and neve
     const info = await f.app.request("/sso/user-info", { headers: { ...headers, Client: "iam" } });
     expect(info.status).toBe(200);
   } finally {
-    await f.scope.close();
+    await f.close();
   }
 });
 
@@ -422,17 +420,17 @@ test("candidate root UserInfo keeps Client delivery, published facts and one per
     const headers = { Client: "iam", Cookie: `global_session=${token}` };
     f.state.permissionReads = 0;
     f.duringFacts(async () => {
-      f.state.permission = "disabled";
+      await f.scope.setPermission(f.subjectIdentifier, "disabled");
     });
     const first = await f.app.request("/sso/user-info", { headers });
     expect(first.status).toBe(200);
-    expect(f.state.permissionReads).toBe(1);
+    expect(f.state.permissionReads).toBe(0);
     expect(f.state.factsReads).toBe(1);
     const denied = await f.app.request("/sso/user-info", { headers });
     expect(denied.status).toBe(401);
     expect(denied.headers.get("set-cookie")).toContain("Max-Age=0");
-    f.state.permission = "enabled";
-    f.state.generation++;
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
+    await f.scope.bumpVersion(f.subjectIdentifier);
     const old = await f.app.request("/sso/user-info", { headers });
     expect(old.status).toBe(401);
     const fresh = await f.login();
@@ -443,7 +441,7 @@ test("candidate root UserInfo keeps Client delivery, published facts and one per
     expect(disabledClient.status).toBe(401);
     expect(disabledClient.headers.get("set-cookie")).toBeNull();
   } finally {
-    await f.scope.close();
+    await f.close();
   }
 });
 
@@ -469,11 +467,11 @@ test("unified login guard preserves temporary Cookie state and logout terminates
     const reuseBody = await reuse.json();
     expect(reuse.status).toBe(200);
     expect(reuseBody).toMatchObject({ data: { decision: "continue" } });
-    f.state.permission = "unknown";
+    await f.scope.setPermission(f.subjectIdentifier, "unknown");
     const unknown = await f.app.request(path, { headers });
     expect(unknown.status).toBe(503);
     expect(unknown.headers.get("set-cookie")).toBeNull();
-    f.state.permission = "enabled";
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
     f.scope.failNext("resolveUser");
     const storageUnknown = await f.app.request(path, { headers });
     expect(storageUnknown.status).toBe(503);
@@ -487,17 +485,17 @@ test("unified login guard preserves temporary Cookie state and logout terminates
     const logout = await f.app.request("/sso/logout?redirectUrl=https%3A%2F%2Fiam.example", { headers });
     expect(logout.status).toBe(302);
     expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
-    f.state.permission = "enabled";
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
     const after = await f.app.request(path, { headers });
     const afterBody = await after.json();
     expect(afterBody).toMatchObject({ data: { decision: "login" } });
     expect(after.headers.getSetCookie()).toEqual([expect.stringMatching(/global_session=;.*Max-Age=0/u)]);
   } finally {
-    await f.scope.close();
+    await f.close();
   }
 });
 
-test("candidate sub-only delivery avoids Facts, never falls back from a cookie, and logout works with a missing child index", async () => {
+test("candidate sub-only delivery avoids Facts, never falls back from a cookie, and logout revokes derived access", async () => {
   const f = await fixture(redisHarness());
   try {
     const token = await f.login();
@@ -545,7 +543,7 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
       if (child.status !== "created" && child.status !== "reused") throw new Error("Missing child");
       return child.value.clientSession;
     });
-    await f.scope.forgetChildIndex(child.userSessionId);
+
     const logout = await f.app.request("/sso/logout?redirectUrl=https%3A%2F%2Fiam.example", {
       headers: { Cookie: `global_session=${token}` },
     });
@@ -560,62 +558,30 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
     );
     expect(access.status).toBe("terminated");
   } finally {
-    await f.scope.close();
-  }
-});
-
-test("invalid Custom SSO Token shapes fail authentication and remain discoverable for clearing", async () => {
-  const f = await businessFixture(redisHarness());
-  try {
-    for (const patch of [
-      { tokenId: null },
-      { clientCode: "" },
-      { unexpected: { sessionId: "external-session" } },
-      { purpose: "external" },
-    ]) {
-      const exchange = await f.exchange(await f.authorize());
-      expect(exchange.status).toBe(200);
-      const {
-        data: { sid: token },
-      } = await exchange.json();
-      await f.codes.replaceToken(token, patch);
-      const response = await f.request("/sso/user-info", {
-        headers: { Authorization: token, Client: "app" },
-      });
-      expect(response.status).toBe(503);
-    }
-    expect(await f.codes.maintenance.inventory({ limit: 1000 })).toMatchObject({ matching: 8, unknown: 0 });
-    expect(await f.codes.maintenance.apply({ limit: 1000 })).toMatchObject({ matching: 8, removed: 8, unknown: 0 });
-    expect(await f.codes.independentInventory()).toMatchObject({ matching: 0 });
-  } finally {
     await f.close();
   }
 });
 
-test.each(["managed", "business"])(
-  "a v1 %s Token still authenticates and logs out after callback changes",
-  async (purpose) => {
-    const f = await businessFixture(redisHarness());
-    try {
-      const response = await f.exchange(await f.authorize());
-      expect(response.status).toBe(200);
-      const {
-        data: { sid },
-      } = await response.json();
-      await f.codes.replaceToken(sid, { version: 1, purpose });
-      const config = f.getClient().ssoConfig;
-      if (config?.protocol !== ClientSsoProtocol.CustomSso) throw new Error("Expected Custom SSO configuration");
-      f.setClient({ ...f.getClient(), ssoConfig: { ...config, callbackEndpoints: ["https://new.example/callback"] } });
+test("issued Token authenticates and logs out after callback changes", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const response = await f.exchange(await f.authorize());
+    expect(response.status).toBe(200);
+    const {
+      data: { sid },
+    } = await response.json();
+    const config = f.getClient().ssoConfig;
+    if (config?.protocol !== ClientSsoProtocol.CustomSso) throw new Error("Expected Custom SSO configuration");
+    f.setClient({ ...f.getClient(), ssoConfig: { ...config, callbackEndpoints: ["https://new.example/callback"] } });
 
-      expect((await f.use(sid)).status).toBe(200);
-      expect((await f.use(sid, "app", true)).status).toBe(200);
-      expect((await f.request(`/sso/logout?${new URLSearchParams({ token: sid })}`)).status).toBe(302);
-      expect((await f.use(sid)).status).toBe(401);
-    } finally {
-      await f.close();
-    }
-  },
-);
+    expect((await f.use(sid)).status).toBe(200);
+    expect((await f.use(sid, "app", true)).status).toBe(200);
+    expect((await f.request(`/sso/logout?${new URLSearchParams({ token: sid })}`)).status).toBe(302);
+    expect((await f.use(sid)).status).toBe(401);
+  } finally {
+    await f.close();
+  }
+});
 
 async function warmCustomSsoFixture() {
   const warm = await createWarmSubjectFixture(redisHarness(), {
@@ -714,12 +680,12 @@ test("Gateway authorization dynamically trims published facts and preserves temp
     f.setClient({ ...f.getClient(), ssoEnabled: true });
     const restored = await useCookie();
     expect(restored.status).toBe(200);
-    f.state.permission = "unknown";
+    await f.scope.setPermission(f.subjectIdentifier, "unknown");
     const unknown = await useCookie();
     expect(unknown.status).toBe(503);
     expect(unknown.headers.get("set-cookie")).toBeNull();
-    f.state.permission = "enabled";
-    f.state.generation++;
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
+    await f.scope.bumpVersion(f.subjectIdentifier);
     const stale = await useCookie();
     expect(stale.status).toBe(401);
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
@@ -730,7 +696,7 @@ test("Gateway authorization dynamically trims published facts and preserves temp
     const {
       data: { sid: freshToken },
     } = await freshDelivery.json();
-    await f.scope.forgetChildIndex(freshCode.split(".")[1]!);
+
     await f.operations.run((operation) => f.roots.forOperation(operation).logout(freshRoot));
     const afterRoot = await f.use(freshToken, "app", true);
     expect(afterRoot.status).toBe(401);
@@ -755,7 +721,7 @@ test.each(["", "#/djDesk/orgStruct?tab=1"])(
       expect(data.sid).not.toBe(code.split(".")[2]);
       expect(data.ttl).toBeGreaterThan(0);
       const before = await f.codes.inspectToken(data.sid);
-      expect(before?.record.version).toBe(2);
+      expect(before?.record.protocol).toBe("custom_sso");
       expect(await f.codes.inspectCode("app", code)).toBeNull();
       const info = await f.use(data.sid);
       expect(info.status).toBe(200);
@@ -797,24 +763,23 @@ test.each(["disabled", "unknown"])("Client Maintenance takes precedence over %s 
       f.request("/sso/authz", { headers: { Client: "app", "X-Forwarded-Uri": "/home", Cookie: cookie } });
     const initial = f.getClient();
     f.setClient({ ...initial, status: ClientStatus.Maintenance });
-    f.state.permission = permission;
+    await f.scope.setPermission(f.subjectIdentifier, permission);
     const response = await authorize();
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ code: CommonErrorCode.Maintenance });
     expect(response.headers.getSetCookie()).toEqual([]);
 
     f.setClient(initial);
-    f.state.permission = "enabled";
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
     expect((await authorize()).status).toBe(200);
   } finally {
     await f.close();
   }
 });
 
-test("silent authorization distinguishes session loss from storage failure and corruption", async () => {
+test("silent authorization distinguishes session loss from a storage failure", async () => {
   const f = await businessFixture(redisHarness());
   try {
-    const target = await f.target(await f.authorize());
     const redirectUrl = "https://app.example/callback";
     const query = new URLSearchParams({ client: "app", redirectUrl, prompt: "none", state: "opaque" });
     const authorize = () => f.request(`/sso/authorize?${query}`, { headers: { Cookie: `global_session=${f.root}` } });
@@ -824,29 +789,11 @@ test("silent authorization distinguishes session loss from storage failure and c
     expect(outage.headers.get("Retry-After")).toBe("3");
     expect(outage.headers.getSetCookie()).toEqual([]);
 
-    const restore = await f.scope.corruptRecord(target);
-    const corrupted = await authorize();
-    expect(corrupted.status).toBe(503);
-    expect(corrupted.headers.get("Retry-After")).toBe("3");
-    expect(corrupted.headers.getSetCookie()).toEqual([]);
-    await restore();
-
-    const shortRoot = await f.operations.run(async (operation) => {
-      const existing = await f.kernel.forOperation(operation).resolveUserSession(f.root);
-      if (existing.status !== "resolved") throw new Error("Fixture root missing");
-      const shortKernel = f.scope.createFactory({ userSessionTtlSeconds: 1 });
-      const op = f.scope.createOperation();
-      try {
-        const created = await shortKernel.forOperation(op.operation).createUserSession({
-          subjectIdentifier: existing.value.userSession.subjectIdentifier,
-          subjectContext: existing.value.userSession.subjectContext,
-          amr: ["pwd"],
-        });
-        return created.bearer;
-      } finally {
-        op.close();
-      }
-    });
+    const shortRoot = await f.login();
+    await f.scope.db
+      .update(userSessions)
+      .set({ expiresAt: new Date(Date.now() + 900) })
+      .where(eq(userSessions.tokenDigest, tokenHash(shortRoot)));
     f.scope.afterNext("resolveUser", async () => {
       await Bun.sleep(1100);
     });
@@ -992,6 +939,22 @@ test("unavailable limiter Redis returns retryable 503 before touching Code or Cl
   }
 });
 
+test("an unavailable session binding returns 503 without consuming the code", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const code = await f.authorize();
+    f.scope.setUnavailable(true);
+    const failed = await f.exchange(code);
+    expect(failed.status).toBe(503);
+    expectExchangeNotAttempted(failed);
+    f.scope.setUnavailable(false);
+    expect((await f.exchange(code)).status).toBe(200);
+    expect(f.audits).toMatchObject([{ action: "auth.login.local", outcome: "success" }]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("limiter Redis failure during successful delivery compensates the prepared Token", async () => {
   const f = await businessFixture(redisHarness());
   try {
@@ -1003,8 +966,8 @@ test("limiter Redis failure during successful delivery compensates the prepared 
     expect(failed.status).toBe(503);
     expect(failed.headers.get("Retry-After")).toBe("3");
     expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(failed.headers.get("X-IAM-Token-Compensation")).toBe("removed");
+    expect(f.audits).toEqual([]);
     expect(await f.codes.inspectCode("app", code)).toBeNull();
     expect(await f.codes.tokenInventory()).toEqual([]);
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
@@ -1013,29 +976,30 @@ test("limiter Redis failure during successful delivery compensates the prepared 
   }
 });
 
-test.each([
-  { fault: "save-before", status: 503, compensation: "missing" },
-  { fault: "save-after", status: 503, compensation: "removed" },
-  { fault: "tombstone", status: 503, compensation: "removed" },
-])("business exchange compensates a Token after $fault", async ({ fault, status, compensation }) => {
-  const f = await businessFixture(redisHarness());
-  try {
-    const code = await f.authorize();
-    const target = await f.target(code);
-    if (fault.startsWith("save-")) f.codes.failAction("saveToken", fault === "save-after");
-    if (fault === "tombstone") f.codes.failAction("saveTombstone");
-    const response = await f.exchange(code);
-    expect(response.status).toBe(status);
-    expect(response.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
-    expect(response.headers.get("X-IAM-Token-Compensation")).toBe(compensation);
-    expect((await f.scope.inspect(target)).record?.state).toBe("active");
-    expect(await f.codes.inspectCode("app", code)).toBeNull();
-    expect(await f.codes.tokenInventory()).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
+test.each(["access_token", "issued_token_digest"])(
+  "business exchange rolls back issuance after a %s write failure",
+  async (fault) => {
+    const f = await businessFixture(redisHarness());
+    try {
+      const code = await f.authorize();
+      const target = await f.target(code);
+      f.codes.failQuery(fault === "access_token" ? 'insert into "access_token"' : 'set "issued_token_digest"');
+      const status = 503;
+      const response = await f.exchange(code);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+      expect(response.headers.get("X-IAM-Token-Compensation")).toBe(
+        fault === "access_token" ? "not_attempted" : "removed",
+      );
+      expect((await f.scope.inspect(target)).record?.state).toBe("active");
+      expect(await f.codes.inspectCode("app", code)).toBeNull();
+      expect(await f.codes.tokenInventory()).toEqual([]);
+      expect(f.audits).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test("best-effort independent login audit failure still delivers the issued Token", async () => {
   const f = await businessFixture(redisHarness());
@@ -1086,9 +1050,7 @@ test.each([
   { fault: "redirect-format", status: 400, consumption: "not_attempted" },
   { fault: "redirect-mismatch", status: 400, consumption: "consumed" },
   { fault: "corrupt", status: 503, consumption: "corrupt" },
-  { fault: "consume-before", status: 503, consumption: "unknown" },
-  { fault: "consume-after", status: 503, consumption: "unknown" },
-  { fault: "instance", status: 400, consumption: "consumed" },
+  { fault: "session-id", status: 400, consumption: "consumed" },
   { fault: "payload-expiry", status: 400, consumption: "consumed" },
   { fault: "permission", status: 401, consumption: "consumed" },
   { fault: "projection", status: 500, consumption: "consumed" },
@@ -1102,10 +1064,9 @@ test.each([
     const original = await f.codes.inspectCode("app", code);
     if (fault === "maintenance") f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
     if (fault === "corrupt") await f.codes.corruptCode("app", code);
-    if (fault.startsWith("consume-")) f.codes.failAction("consume", fault === "consume-after");
-    if (fault === "instance") await f.codes.replaceCode("app", code, { userSessionInstance: randomUUID() });
+    if (fault === "session-id") await f.codes.replaceCode("app", code, { userSessionId: randomUUID() });
     if (fault === "payload-expiry") await f.codes.replaceCode("app", code, { expiresAt: Date.now() - 1 });
-    if (fault === "permission") f.state.permission = "disabled";
+    if (fault === "permission") await f.scope.setPermission(f.subjectIdentifier, "disabled");
     if (fault === "projection")
       f.duringFacts(async () => {
         throw new Error("projection failed");
@@ -1120,7 +1081,6 @@ test.each([
       redirect,
     );
     expect(response.status).toBe(status);
-    expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(response.headers.get("X-IAM-Code-Consumption")).toBe(consumption);
     expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
     if (fault === "permission") {
@@ -1134,7 +1094,7 @@ test.each([
         effect: { kind: "none" },
       });
     }
-    const preserved = consumption === "not_attempted" || fault === "missing" || fault === "consume-before";
+    const preserved = consumption === "not_attempted" || fault === "missing";
     expect(await f.codes.inspectCode("app", code)).toEqual(preserved ? original : null);
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
     expect((await f.scope.inspect(otherTarget)).record?.state).toBe("active");
@@ -1193,14 +1153,12 @@ test("Custom SSO Code replay revokes only its Token and preserves the shared Cli
     const { data: firstToken } = await (await f.exchange(first)).json();
     const { data: siblingToken } = await (await f.exchange(sibling)).json();
     expect((await f.use(firstToken.sid)).status).toBe(200);
-    f.codes.failAction("revokeToken");
-    for (const status of ["unknown", "removed", "missing"]) {
+    for (const status of ["removed", "missing"]) {
       const replay = await f.exchange(first);
       expect(replay.status).toBe(400);
       expect(replay.headers.get("X-IAM-Code-Consumption")).toBe("missing");
       expect(replay.headers.get("X-IAM-Token-Compensation")).toBe(status);
-      expect(replay.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
-      expect((await f.use(firstToken.sid)).status).toBe(status === "unknown" ? 200 : 401);
+      expect((await f.use(firstToken.sid)).status).toBe(401);
       expect((await f.use(siblingToken.sid)).status).toBe(200);
     }
     expect((await f.scope.inspect(target)).record?.state).toBe("active");
@@ -1209,7 +1167,7 @@ test("Custom SSO Code replay revokes only its Token and preserves the shared Cli
   }
 });
 
-test("root termination denies Token even with missing child index; other root and later instance survive", async () => {
+test("root termination denies the token and preserves unrelated sessions", async () => {
   const f = await businessFixture(redisHarness());
   try {
     const code = await f.authorize();
@@ -1217,7 +1175,7 @@ test("root termination denies Token even with missing child index; other root an
     const otherRoot = await f.login();
     const otherCode = await f.authorize("app", otherRoot);
     const other = await (await f.exchange(otherCode)).json();
-    await f.scope.forgetChildIndex(code.split(".")[1]!);
+
     await f.operations.run(async (operation) => {
       const sessions = f.kernel.forOperation(operation);
       const root = await sessions.resolveUserSession(f.root);
@@ -1232,80 +1190,7 @@ test("root termination denies Token even with missing child index; other root an
   }
 });
 
-for (const after of [false, true]) {
-  test(`business revocation ${after ? "unknown committed" : "failed before write"} is distinct from burned Code and failed Token compensation`, async () => {
-    const f = await businessFixture(redisHarness());
-    try {
-      const code = await f.authorize();
-      const target = await f.target(code);
-      f.codes.afterAction("saveToken", async () => {
-        f.scope.failNext("revoke", after);
-        f.codes.failAction("removeToken");
-      });
-      const failure = await captureRejection(
-        f.operations.run((operation) =>
-          f.customAccess!.forOperation(operation).exchange(
-            {
-              clientCode: "app",
-              clientSecret: "business-secret",
-              clientIp: "127.0.0.1",
-              code,
-              redirectUri: "https://app.example/callback",
-            },
-            () => {
-              throw new Error("delivery failed");
-            },
-          ),
-        ),
-      );
-      expect(failure).toMatchObject({
-        consumption: "consumed",
-        effect: { kind: "client_session_revoked", revocation: { status: "unknown" } },
-      });
-      expect(await f.codes.inspectCode("app", code)).toBeNull();
-      const inventory = await f.codes.tokenInventory();
-      expect(inventory).toHaveLength(1);
-      expect((await f.scope.inspect(target)).record?.state).toBe(after ? "terminated" : "active");
-      const report = await f.codes.maintenance.apply({ limit: 1000 });
-      expect(report.removed).toBe(2);
-      expect(report.unknown).toBe(0);
-      const verification = await f.codes.independentInventory();
-      expect(verification.matching).toBe(0);
-    } finally {
-      await f.close();
-    }
-  });
-}
-
-test("owner maintenance clears Tokens, a legacy index and malformed Code while preserving sessions", async () => {
-  const f = await businessFixture(redisHarness());
-  try {
-    const code = await f.authorize();
-    const token = await (await f.exchange(code)).json();
-    const otherCode = await f.authorize("other");
-    const other = await (
-      await f.exchange(otherCode, "business-secret", "", "https://app.example/callback", "other")
-    ).json();
-    const malformed = await f.authorize();
-    const target = await f.target(malformed);
-    const sessionBefore = await f.scope.inspect(target);
-    await f.codes.corruptCode("app", malformed);
-    await f.codes.removeTokenTtl(token.data.sid);
-    await f.codes.seedLegacyTokenIndex(other.data.sid);
-    const report = await f.codes.maintenance.apply({ limit: 1000 });
-    expect(report).toMatchObject({ matching: 6, removed: 6, unknown: 0 });
-    expect((await f.use(token.data.sid)).status).toBe(401);
-    expect((await f.use(other.data.sid, "other")).status).toBe(401);
-    const verification = await f.codes.independentInventory();
-    expect(verification.matching).toBe(0);
-    const sessionAfter = await f.scope.inspect(target);
-    expect(sessionAfter).toEqual(sessionBefore);
-  } finally {
-    await f.close();
-  }
-});
-
-test("Custom SSO business HTTP flows reuse warm Redis data without source reads", async () => {
+test("Custom SSO business HTTP flows reuse cached subject facts", async () => {
   const f = await warmCustomSsoFixture();
   try {
     const warmResult = await f.exchange(await f.authorize());
@@ -1329,69 +1214,32 @@ test("Custom SSO business HTTP flows reuse warm Redis data without source reads"
     }
 
     expect(f.sourceReads).toEqual({ client: 0, credential: 0 });
-    expect(f.observations.barrierHits).toBeGreaterThan(before.barrierHits);
     expect(f.observations.factsHits).toBeGreaterThan(before.factsHits);
-    expect(f.observations).toMatchObject({ barrierMisses: 0, factsSourceReads: 0, factsSql: 0 });
+    expect(f.observations).toMatchObject({ factsSourceReads: 0, factsSql: 0 });
   } finally {
     await f.close();
   }
 });
 
-test("a terminated original root rejects a consumed Code without revoking its application session", async () => {
+test("terminating the original root revokes the child and prevents exchange", async () => {
   const f = await businessFixture(redisHarness());
   try {
     const next = await f.authorize();
     const target = await f.target(next);
-    await f.scope.forgetChildIndex(target.userSessionId);
+
     const before = await f.scope.inspect(target);
     await f.operations.run(async (operation) => {
       const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.observeUserSessionForRevocation(next.split(".")[1]!);
+      const root = await sessions.resolveUserSession(f.root);
       if (root.status !== "resolved") throw new Error("root missing");
       await sessions.revokeObservedUserSession(root.value);
     });
     const failed = await f.exchange(next);
     expect(failed.status).toBe(401);
     expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-    expect(failed.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
     expect(await f.codes.inspectCode("app", next)).toBeNull();
-    expect(await f.scope.inspect(target)).toEqual(before);
-  } finally {
-    await f.close();
-  }
-});
-
-test("failed Token compensation reports a known corrupt ClientSession revocation", async () => {
-  const f = await businessFixture(redisHarness());
-  try {
-    const code = await f.authorize();
-    const target = await f.target(code);
-    let restore: (() => Promise<void>) | undefined;
-    const failure = await captureRejection(
-      f.operations.run((operation) =>
-        f.customAccess!.forOperation(operation).exchange(
-          {
-            clientCode: "app",
-            clientSecret: "business-secret",
-            clientIp: "127.0.0.1",
-            code,
-            redirectUri: "https://app.example/callback",
-          },
-          async () => {
-            restore = await f.scope.corruptRecord(target);
-            f.codes.failAction("removeToken");
-            throw new Error("delivery failed");
-          },
-        ),
-      ),
-    );
-    expect(failure).toMatchObject({
-      consumption: "consumed",
-      effect: { kind: "client_session_revoked", revocation: { status: "failed" } },
-    });
-    expect(await f.codes.tokenInventory()).toHaveLength(1);
-    await restore?.();
-    expect((await f.scope.inspect(target)).record?.state).toBe("active");
+    expect(before.record?.state).toBe("active");
+    expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
   } finally {
     await f.close();
   }
@@ -1424,117 +1272,15 @@ test("new protocol marker does not invalidate old Token, but protocol selection 
     expect((await f.use(data.sid)).status).toBe(400);
     f.setClient(initial);
     expect((await f.use(data.sid)).status).toBe(200);
-    f.state.permission = "disabled";
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
     expect((await f.use(data.sid)).status).toBe(401);
-    f.state.permission = "enabled";
-    f.state.generation++;
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
+    await f.scope.bumpVersion(f.subjectIdentifier);
     expect((await f.use(data.sid)).status).toBe(401);
     const newRoot = await f.login();
     const newCode = await f.authorize("app", newRoot);
     const newToken = await (await f.exchange(newCode)).json();
     expect((await f.use(newToken.data.sid)).status).toBe(200);
-  } finally {
-    await f.close();
-  }
-});
-
-test.each(["terminated", "unknown"] as const)(
-  "a Custom SSO Token removal timeout falls back to bounded ClientSession revocation (%s)",
-  async (status) => {
-    const f = await businessFixture(redisHarness(), { failureEffectTimeoutMs: 25 });
-    const removal = createDeferredLatch();
-    const revocation = createDeferredLatch();
-    try {
-      const code = await f.authorize();
-      const target = await f.target(code);
-      f.codes.failAction("clientAuthClear");
-      f.codes.beforeAction("removeToken", async () => {
-        await removal.wait();
-        throw new Error("Token removal rejected after deadline");
-      });
-      if (status === "unknown") f.scope.afterNext("revoke", revocation.wait);
-      const response = await f.exchange(code);
-      expect(response.status).toBe(503);
-      expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe(status);
-      expect(response.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
-      expect(response.headers.get("X-IAM-Token-Compensation")).toBe("unknown");
-      expect(await f.codes.tokenInventory()).toHaveLength(1);
-      expect((await f.scope.inspect(target)).record?.state).toBe("terminated");
-      const fresh = await f.authorize();
-      const replacement = await f.target(fresh);
-      expect(replacement).not.toEqual(target);
-      removal.release();
-      revocation.release();
-      expect((await f.scope.inspect(replacement)).record?.state).toBe("active");
-    } finally {
-      removal.release();
-      revocation.release();
-      await f.close();
-    }
-  },
-);
-
-test("malformed and unavailable Token state fails closed without session revocation", async () => {
-  const f = await businessFixture(redisHarness());
-  try {
-    const next = await f.authorize();
-    const target = await f.target(next);
-    const nextToken = await (await f.exchange(next)).json();
-    f.codes.failNext();
-    expect((await f.use(nextToken.data.sid)).status).toBe(503);
-    await f.codes.corruptToken(nextToken.data.sid);
-    expect((await f.use(nextToken.data.sid)).status).toBe(503);
-    expect((await f.scope.inspect(target)).record?.state).toBe("active");
-  } finally {
-    await f.close();
-  }
-});
-
-test.each(["future issuance", "expiry equal to issuance"])(
-  "Custom SSO rejects token time corruption: %s",
-  async (kind) => {
-    const f = await businessFixture(redisHarness());
-    try {
-      const response = await f.exchange(await f.authorize());
-      expect(response.status).toBe(200);
-      const { data } = await response.json();
-      const stored = await f.codes.inspectToken(data.sid);
-      if (!stored) throw new Error("Token required");
-      const { issuedAt, expiresAt } = stored.record;
-      const patch =
-        kind === "future issuance"
-          ? { issuedAt: expiresAt + 60_000, expiresAt: expiresAt + 120_000 }
-          : { expiresAt: issuedAt };
-      await f.codes.replaceToken(data.sid, patch);
-      const failure = await captureRejection(f.codes.inspectToken(data.sid));
-      expect(failure).toBeInstanceOf(CustomSsoStateUnavailableError);
-      expect(failure).toMatchObject({ outcome: "corrupt" });
-    } finally {
-      await f.close();
-    }
-  },
-);
-
-test("maintenance inventory carries SCAN overflow without exceeding the per-page work budget", async () => {
-  const f = await businessFixture(redisHarness());
-  try {
-    const consumed = await f.authorize();
-    expect((await f.exchange(consumed)).status).toBe(200);
-    await f.authorize();
-    await f.authorize();
-    let cursor = "0";
-    let matching = 0;
-    let pages = 0;
-    do {
-      const page = await f.codes.maintenance.inventory({ cursor, limit: 1 });
-      expect(page.matching).toBeLessThanOrEqual(1);
-      expect(page.unknown).toBe(0);
-      matching += page.matching;
-      cursor = page.nextCursor;
-      pages++;
-      expect(pages).toBeLessThan(30);
-    } while (cursor !== "0");
-    expect(matching).toBe(4);
   } finally {
     await f.close();
   }
@@ -1561,6 +1307,22 @@ test("root Cookie takes precedence over query application Token during logout", 
   }
 });
 
+test("a failed application logout lookup returns 503 and leaves the token usable", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const response = await f.exchange(await f.authorize());
+    const {
+      data: { sid },
+    } = await response.json();
+    f.scope.afterNext("resolveUser", async () => f.scope.failNext("resolveUser"));
+    const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: sid })}`);
+    expect(logout.status).toBe(503);
+    expect((await f.use(sid)).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
 test("application Token logout remains available during Client Maintenance and preserves unrelated roots", async () => {
   const f = await businessFixture(redisHarness());
   try {
@@ -1571,12 +1333,13 @@ test("application Token logout remains available during Client Maintenance and p
     } = await response.json();
     const other = await f.login();
     f.setClient({ ...f.getClient(), status: ClientStatus.Maintenance });
-    f.state.permission = "disabled";
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
     const permissionReads = f.state.permissionReads;
     const logout = await f.request(`/sso/logout?${new URLSearchParams({ token })}`);
     expect(logout.status).toBe(302);
     expect(f.state.permissionReads).toBe(permissionReads);
     const original = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
+    await f.scope.setPermission(f.subjectIdentifier, "enabled");
     const unrelated = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(other));
     expect(original.status).toBe("terminated");
     expect(unrelated.status).toBe("resolved");

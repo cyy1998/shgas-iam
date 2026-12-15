@@ -1,57 +1,52 @@
 import { expect, test } from "bun:test";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
-import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
+import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";
+import { unusedKernel } from "../../__tests__/memory";
+import { createOidcAuthorizationCore } from "../authorization";
 import type { OidcBrowserInput } from "../continuation";
 import { OidcProtocolError } from "../errors";
-import { createOidcAuthorization } from "../sso";
 import { authorizationParameters, issuer, oidcClients, redirectUri } from "../testing/authorization";
 
 function unexpected(): never {
   throw new Error("Unexpected session, admission or subject lookup");
 }
 
-function fixture({ unauthorizedRoot = false } = {}) {
+function fixture({ terminatedRoot = false } = {}) {
   const operations = createSubjectAccessOperations({
     store: { read: unexpected },
   });
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis: { eval: unexpected },
-    readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
-    assertOperationActive: requireSubjectAccessOperation,
-  });
+  const kernel = unusedKernel();
   const writes: unknown[] = [];
-  const authorization = createOidcAuthorization({
-    kernel: unauthorizedRoot
-      ? {
-          forOperation(operation) {
-            return {
-              ...kernel.forOperation(operation),
-              async resolveUserSession() {
-                throw new AuthzUnauthorizedError();
-              },
-            };
-          },
-        }
-      : kernel,
-    clients: oidcClients(),
-    redis: {
-      async eval(_script: string, _keys: number, _key: string, payload?: string) {
-        if (!payload) throw new Error("Expected a continuation payload");
-        writes.push(JSON.parse(payload));
-        return "OK";
+  const authorization = createOidcAuthorizationCore(
+    {
+      kernel: terminatedRoot
+        ? {
+            forOperation(operation) {
+              return {
+                ...kernel.forOperation(operation),
+                async resolveUserSession() {
+                  return { status: "terminated" };
+                },
+              };
+            },
+          }
+        : kernel,
+      clients: oidcClients(),
+      codeTtlSeconds: 30,
+      continuationTtlSeconds: 60,
+      admission: { evaluate: unexpected },
+    },
+    {
+      readContinuation: unexpected,
+      consumeContinuation: unexpected,
+      saveCode: unexpected,
+      updateCompletion: unexpected,
+      async saveContinuation(pending) {
+        writes.push(JSON.parse(JSON.stringify(pending)));
+        return "a".repeat(43);
       },
     },
-    namespace: "oidc",
-    codeTtlSeconds: 30,
-    continuationTtlSeconds: 60,
-    admission: { evaluate: unexpected },
-  });
+  );
   return {
     writes,
     authorize: (parameters: URLSearchParams, browser: OidcBrowserInput = {}) =>
@@ -59,8 +54,8 @@ function fixture({ unauthorizedRoot = false } = {}) {
   };
 }
 
-test("an unauthorized root enters interactive login and clears the stale Cookie", async () => {
-  const f = fixture({ unauthorizedRoot: true });
+test("a terminated root enters interactive login and clears the stale Cookie", async () => {
+  const f = fixture({ terminatedRoot: true });
   const result = await f.authorize(authorizationParameters("rp"), { globalSessionToken: "unauthorized" });
   expect(result).toMatchObject({ kind: "login", clearGlobalSessionCookie: true });
 });

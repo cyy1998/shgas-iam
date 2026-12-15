@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
-import { createMaintenanceInventory, createMaintenanceRemoval } from "@backend/identity/session-kernel/maintenance";
+import { randomUUID } from "node:crypto";
+import {
+  consumeTransientState,
+  digest,
+  readTransientState,
+  revokeClientSession as revokeClient,
+  saveTransientState,
+} from "@backend/identity/session-kernel/postgres";
+import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { createOidcState } from "@backend/protocols/oidc/state";
+import { randomHandle } from "@backend/protocols/oidc/wire";
 import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
-import Redis from "ioredis";
+import type Redis from "ioredis";
 import { createOidcProtocolFixture } from "./oidc-protocol.fixture";
 
 async function fixture() {
@@ -26,118 +36,6 @@ async function fixture() {
   }
 }
 
-test("closing OIDC state preserves the Kernel until the complete case resets", async () => {
-  return await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    const f = await fixture();
-    registerCleanup(f.close);
-    await f.authorize("target");
-    await f.state.close();
-    const root = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveUserSession(f.root.bearer),
-    );
-    expect(root.status).toBe("resolved");
-    await f.close();
-    const nextCase = new Redis(f.url, { maxRetriesPerRequest: 0, retryStrategy: () => null });
-    try {
-      const remaining = await nextCase.dbsize();
-      expect(remaining).toBe(0);
-    } finally {
-      await nextCase.quit();
-    }
-  });
-});
-
-test("OIDC maintenance clears every Client and unknown key family while preserving Session Kernel state", async () => {
-  return await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    const f = await fixture();
-    registerCleanup(f.close);
-    const authorized = await f.authorize("target");
-    if (authorized.kind !== "response" || !("code" in authorized.response.parameters)) throw new Error("Code required");
-    const code = authorized.response.parameters.code;
-    const continuation = await f.authorize("target", false);
-    if (continuation.kind !== "login") throw new Error("Continuation required");
-    await f.state.removeCodeTtl("target", code);
-    await f.state.removeContinuationTtl(continuation.handle);
-    await f.authorize("other");
-    await f.state.addUnknown();
-    const maintenance = createMaintenanceRemoval(f.state.redis, `${f.state.namespace}:oidc:`);
-    let cursor = "0";
-    let matched = 0;
-    do {
-      const page = await maintenance.inventory({ cursor, limit: 1 });
-      matched += page.matching;
-      cursor = page.nextCursor;
-    } while (cursor !== "0");
-    expect(matched).toBe(4);
-    let removed = 0;
-    do {
-      const page = await maintenance.apply({ cursor, limit: 100 });
-      removed += page.removed;
-      cursor = page.nextCursor;
-    } while (cursor !== "0");
-    expect(removed).toBe(4);
-    const after = await f.state.snapshot();
-    expect(after).toHaveLength(0);
-    const connection = f.trackConnection(new Redis(f.url, { maxRetriesPerRequest: 0, retryStrategy: () => null }));
-    await connection.ping();
-    const verifier = createMaintenanceInventory(
-      { scan: (...args) => connection.scan(...args) },
-      `${f.state.namespace}:oidc:`,
-    );
-    let matching = 0;
-    do {
-      const page = await verifier.inventory({ cursor });
-      cursor = page.nextCursor;
-      matching += page.matching;
-    } while (cursor !== "0");
-    expect(matching).toBe(0);
-    const roots = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveUserSession(f.root.bearer),
-    );
-    expect(roots.status).toBe("resolved");
-  });
-});
-
-test("OIDC maintenance reports failed writes and permits an explicit retry", async () => {
-  return await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    const f = await fixture();
-    registerCleanup(f.close);
-    const authorization = await f.authorize("target");
-    if (authorization.kind !== "response" || !("code" in authorization.response.parameters))
-      throw new Error("Code required");
-    const maintenance = createMaintenanceRemoval(
-      {
-        scan: (...args) => f.state.redis.scan(...args),
-        unlink: async () => {
-          throw new Error("Injected write unavailable");
-        },
-      },
-      `${f.state.namespace}:oidc:`,
-    );
-    const failed = await maintenance.apply();
-    expect(failed).toMatchObject({ removed: 0, unknown: 1 });
-    const surviving = await f.state.readCode("target", authorization.response.parameters.code);
-    expect(surviving).not.toBeNull();
-    const retry = await createMaintenanceRemoval(f.state.redis, `${f.state.namespace}:oidc:`).apply();
-    expect(retry).toMatchObject({ removed: 1, unknown: 0 });
-  });
-});
-
-test("OIDC maintenance clears corrupt Code payloads", async () => {
-  return await runWithOwnedTestResources(async ({ registerCleanup }) => {
-    const f = await fixture();
-    registerCleanup(f.close);
-    const authorization = await f.authorize("target");
-    if (authorization.kind !== "response" || !("code" in authorization.response.parameters))
-      throw new Error("Code required");
-    await f.state.corruptCode("target", authorization.response.parameters.code);
-    const corrupt = await createMaintenanceRemoval(f.state.redis, `${f.state.namespace}:oidc:`).apply();
-    expect(corrupt).toMatchObject({ matching: 1, removed: 1, unknown: 0 });
-    const after = await f.state.snapshot();
-    expect(after).toHaveLength(0);
-  });
-});
-
 test("OIDC record keeps original instance and fixed deadline when authorization renews or recreates relationship", async () => {
   return await runWithOwnedTestResources(async ({ registerCleanup }) => {
     const f = await fixture();
@@ -157,8 +55,9 @@ test("OIDC record keeps original instance and fixed deadline when authorization 
         clientSessionId: original!.clientSessionId,
       });
       if (target.status !== "resolved") throw new Error("ClientSession required");
-      const revoked = await sessions.revokeObservedClientSession(target.value);
-      expect(revoked.status).toBe("terminated");
+      expect(await revokeClient(f.db, target.value.clientSession.clientSessionId)).toMatchObject({
+        clientSessionsTerminated: 1,
+      });
     });
     const reopened = await f.authorize("target");
     if (reopened.kind !== "response" || !("code" in reopened.response.parameters)) throw new Error("Code required");
@@ -168,4 +67,42 @@ test("OIDC record keeps original instance and fixed deadline when authorization 
     expect(retained).toEqual(original);
     expect(original!.expiresAt).toBeLessThanOrEqual(f.root.observation.userSession.expiresAt);
   });
+});
+
+const pg = useDrizzlePostgresTestHarness();
+test("OIDC completion keeps QR and guard independently, preserves reauthentication and never rounds maxAge", async () => {
+  const { db } = pg();
+  const state = createOidcState(db);
+  const issuer = "https://issuer.example";
+  const guard = digest("guard").toString("hex"),
+    qr = digest("qr").toString("hex");
+  for (const reauth of [false, true]) {
+    const handle = randomHandle(),
+      binding = randomHandle();
+    const key = { handleDigest: digest(handle), browserDigest: digest(binding), kind: "oidc_cont" as const };
+    const payload = {
+      authorization: { issuer, maxAge: Number.MAX_SAFE_INTEGER },
+      ...(reauth ? { reauthFrom: { userSessionId: randomUUID() } } : {}),
+    };
+    await saveTransientState(db, { ...key, payload, ttlSeconds: 60 });
+    const read = () => readTransientState(db, key);
+    const initial = await read();
+    const update = (proof: { kind: "guard" | "qr"; digest: string } | { kind: "existing" }) =>
+      state.updateCompletion(handle, binding, issuer, proof);
+    expect(await state.updateCompletion(handle, binding, "other", { kind: "existing" })).toBe(false);
+    expect(await update({ kind: "guard", digest: guard })).toBe(true);
+    expect((await read())?.completionDigest).toBe(guard);
+    expect(await update({ kind: "existing" })).toBe(true);
+    expect((await read())?.completionDigest).toBe(reauth ? guard : null);
+    await Promise.all([update({ kind: "guard", digest: guard }), update({ kind: "qr", digest: qr })]);
+    expect((await read())?.completionDigest).toBe(`qr:${qr}:${guard}`);
+    await update({ kind: "existing" });
+    expect(await read()).toMatchObject({
+      payload,
+      expiresAt: initial?.expiresAt,
+      completionDigest: `qr:${qr}:${reauth ? guard : ""}`,
+    });
+    expect(await consumeTransientState(db, key)).not.toBeNull();
+    expect(await update({ kind: "existing" })).toBe(false);
+  }
 });

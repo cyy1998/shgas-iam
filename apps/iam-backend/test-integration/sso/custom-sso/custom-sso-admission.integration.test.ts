@@ -132,9 +132,7 @@ test("closed admission skips document lookup; missing and corrupt documents retu
     const code = new URL(granted.headers.get("location")!).searchParams.get("code")!;
     const priorGrant = await f.codes.inspectCode(client, code);
     expect(priorGrant).not.toBeNull();
-    const beforeSessions = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).captureSessions({ scope: { clientId: client } }),
-    );
+    const beforeSessions = await f.scope.countRecords();
     const beforeCodeKeys = await f.codes.independentInventory();
     await f.enablePolicy();
 
@@ -160,9 +158,7 @@ test("closed admission skips document lookup; missing and corrupt documents retu
     await publishUserDocument(f.db, 1, "2");
     const denied = await f.authorize(root);
     expect(denied.headers.get("location")).toBe("/portal/application-access-denied?client=expense");
-    const afterSessions = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).captureSessions({ scope: { clientId: client } }),
-    );
+    const afterSessions = await f.scope.countRecords();
     expect(afterSessions).toEqual(beforeSessions);
     expect(await f.codes.independentInventory()).toEqual(beforeCodeKeys);
     expect(await f.codes.inspectCode(client, code)).toEqual(priorGrant);
@@ -229,7 +225,7 @@ test("matching admission never substitutes for Subject Access", async () => {
     await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
     await publishUserDocument(f.db, 1);
     const root = await f.login();
-    f.state.permission = "disabled";
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
     const blocked = await f.authorize(root);
     expect(blocked.headers.get("location")).toStartWith("/portal/login?");
     expect(await f.scope.countRecords()).toBe(1);

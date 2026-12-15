@@ -1,9 +1,8 @@
 import { createClientAuthFailureLimiter } from "@backend/platform/runtime/redis/client-auth-rate-limit";
 import { OidcStateUnavailableError } from "./errors";
-import type { OidcStateRedis } from "./state";
 
 export function createOidcClientAuthRateLimiter(options: {
-  redis: OidcStateRedis;
+  redis: { eval: (script: string, keyCount: number, ...args: string[]) => Promise<unknown> };
   namespace: string;
   limit?: number;
   windowSeconds?: number;

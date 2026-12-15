@@ -282,7 +282,6 @@ test("accepts overrides for cache expiry, client authentication and failure effe
   const env = parseSsoApiEnv({
     ...minimum,
     IAM_SSO_API_SUBJECT_FACTS_CACHE_TTL_SECONDS: "8",
-    IAM_SSO_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: "9",
     IAM_SSO_API_CLIENT_CACHE_TTL_SECONDS: "11",
     IAM_SSO_API_CLIENT_AUTH_RATE_LIMIT_MAX: "2",
     IAM_SSO_API_CLIENT_AUTH_RATE_LIMIT_WINDOW_SECONDS: "15",
@@ -290,7 +289,6 @@ test("accepts overrides for cache expiry, client authentication and failure effe
   });
   expect(env).toMatchObject({
     subjectFactsCacheTtlSeconds: 8,
-    subjectAccessCacheTtlSeconds: 9,
     clientCacheTtlSeconds: 11,
     clientAuthRateLimit: { limit: 2, windowSeconds: 15 },
     failureEffectTimeoutMs: 500,

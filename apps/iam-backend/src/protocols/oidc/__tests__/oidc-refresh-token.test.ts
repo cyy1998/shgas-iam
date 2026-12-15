@@ -1,16 +1,11 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
-import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "../errors";
+import { unusedDb, unusedKernel } from "../../__tests__/memory";
+import { OidcProtocolError, OidcStateUnavailableError } from "../errors";
 import { createOidcTokens, type OidcTokenClientAuthentication, type OidcTokenOptions } from "../sso";
-import { digest, statePrefix } from "../state";
+
 import { issuer, oidcClients } from "../testing/authorization";
 import type { OidcTokenInput } from "../tokens";
 
@@ -32,11 +27,7 @@ function fixture({
   clientAuthentication?: OidcTokenClientAuthentication;
 } = {}) {
   const operations = createSubjectAccessOperations({ store: { read: unexpected } });
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis: { eval: unexpected },
-    readSessionTtls: unexpected,
-    assertOperationActive: requireSubjectAccessOperation,
-  });
+  const kernel = unusedKernel();
   const clients: ClientSnapshotReader = {
     async acquire(clientId) {
       const snapshot = await oidcClients(status).acquire(clientId);
@@ -55,6 +46,7 @@ function fixture({
     signing: { sign: unexpected, jwks: unexpected },
     redis,
     namespace: "test",
+    db: unusedDb,
     tokenTtlSeconds: 300,
   });
   return async (
@@ -119,106 +111,6 @@ test("refresh with Post authentication records a rejected method before consulti
   expect(actions).toEqual(["check", "record"]);
 });
 
-const now = Date.now();
-const familyId = randomUUID();
-const refreshDigest = digest(refreshToken);
-const family = {
-  familyId,
-  clientId: "rp",
-  userSessionId: randomUUID(),
-  clientSessionId: randomUUID(),
-  userSessionInstance: randomUUID(),
-  clientSessionInstance: randomUUID(),
-  version: 1,
-  status: "active",
-  currentGeneration: 2,
-  currentDigest: "a".repeat(64),
-  currentAccessDigest: "b".repeat(64),
-  previousDigest: refreshDigest,
-  metadata: { issuer, scope: "openid profile", authTime: String(now - 5000), amr: '["pwd"]' },
-  createdAt: now - 2000,
-  expiresAt: now + 300_000,
-  replayRetentionExpiresAt: now + 300_000,
-};
-const usedRefresh = {
-  version: 1,
-  familyId,
-  clientId: "rp",
-  generation: 1,
-  status: "used",
-  digest: refreshDigest,
-  issuedAt: now - 2000,
-  usedAt: now - 1000,
-  expiresAt: family.expiresAt,
-};
-
-test("refresh rejects a peer issuer before attempting replay revocation", async () => {
-  const actions: string[] = [];
-  const exchange = fixture({
-    redis: {
-      async eval(_script, _keys, prefix, accessPrefix, raw) {
-        expect(prefix).toBe(statePrefix("test"));
-        expect(accessPrefix).toBe(`${statePrefix("test")}token:`);
-        actions.push(JSON.parse(raw ?? "").action);
-        return JSON.stringify({ kind: "replayed", family, token: usedRefresh, now });
-      },
-    },
-  });
-  const error = await exchange({}, "https://peer.example/oidc");
-  expect(error).toMatchObject({ errorCode: "invalid_grant" });
-  expect(actions).toEqual(["inspect"]);
-});
-
-test.each(["", "profile", "openid profile", "openid unknown"])(
-  "invalid scope %p preserves a grace-eligible refresh",
-  async (scope) => {
-    let writes = 0;
-    const exchange = fixture({
-      redis: {
-        async eval(_script, _keys, _prefix, _accessPrefix, raw) {
-          if (JSON.parse(raw ?? "").action !== "inspect") writes++;
-          return JSON.stringify({ kind: "grace_eligible", family, token: usedRefresh, now });
-        },
-      },
-    });
-    const error = await exchange({ scope });
-    expect(error).toMatchObject({ errorCode: "invalid_scope" });
-    expect(writes).toBe(0);
-  },
-);
-
-test("refresh replay reports revocation without including refresh identifiers", async () => {
-  const exchange = fixture({
-    redis: {
-      async eval(_script, _keys, _prefix, _accessPrefix, raw) {
-        const { action } = JSON.parse(raw ?? "");
-        if (action === "inspect") return JSON.stringify({ kind: "replayed", family, token: usedRefresh, now });
-        expect(action).toBe("replay");
-        return JSON.stringify({
-          kind: "revoked",
-          familyId,
-          revokedCurrentRefresh: true,
-          revokedCurrentAccess: true,
-        });
-      },
-    },
-  });
-  const error = await exchange();
-  expect(error).toBeInstanceOf(OidcExchangeFailure);
-  expect(error).toMatchObject({
-    failure: { errorCode: "invalid_grant" },
-    failureCode: "invalid_grant",
-    consumption: "consumed",
-    effect: { kind: "replay_family_revoked", status: "revoked" },
-  });
-  expect(JSON.stringify(error)).not.toContain(refreshToken);
-  expect(JSON.stringify(error)).not.toContain(refreshDigest);
-  expect(JSON.stringify(error)).not.toContain(familyId);
-});
-
-test.each(["corrupt", "unknown"] as const)("refresh maps %s Redis outcomes to OIDC state errors", async (outcome) => {
-  const exchange = fixture({ redis: { eval: outcome === "unknown" ? unexpected : async () => "{}" } });
-  const error = await exchange();
-  expect(error).toBeInstanceOf(OidcStateUnavailableError);
-  expect(error).toMatchObject({ outcome });
+test("an unavailable refresh store produces a retryable protocol failure", async () => {
+  expect(await fixture()()).toBeInstanceOf(OidcStateUnavailableError);
 });

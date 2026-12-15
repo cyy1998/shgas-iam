@@ -9,7 +9,7 @@ import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,
 } from "@backend/documents/core/user/worker";
-import { createSubjectAccessStore } from "@backend/identity/subject-access";
+import { createSubjectAccessReader } from "@backend/identity/subject-access";
 import {
   organizationResponsibilityAssignments,
   userDocumentOutboxEntries,
@@ -226,7 +226,7 @@ test.each([UserStatus.Pause, UserStatus.Disable])(
     const detail = await createInternalUserDocumentQuery(pg.db).getDetailByUsername("first", "internal");
     const facts = await createDocumentFactsReader({ db: pg.db, cache: scope.firstCache }).read(subject);
     expect(detail.status).toBe(status);
-    expect(await createSubjectAccessStore({ db: pg.db, redis: scope.firstRedis }).read(subject)).toMatchObject({
+    expect(await createSubjectAccessReader(pg.db).read(subject)).toMatchObject({
       kind: "present",
       enabled: false,
     });

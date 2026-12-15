@@ -41,7 +41,7 @@ function fixture({ trustProxy = true, cookieSecure = true }: { trustProxy?: bool
     }),
   );
   const operations = createSubjectAccessOperations({
-    store: { read: async () => ({ kind: "present", enabled: true, accessVersion: 1 }) },
+    store: { read: async () => ({ kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 }) },
   });
   const custom = {
     forOperation: () => ({
@@ -307,7 +307,7 @@ function expectExpiredCookie(cookie: string | undefined, name: string) {
 
 function expectNotAttempted(response: Response) {
   expect(response.headers.get("X-IAM-Code-Consumption")).toBe("not_attempted");
-  expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
+  expect(response.headers.has("X-IAM-Client-Session-Revocation")).toBe(false);
   expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
 }
 

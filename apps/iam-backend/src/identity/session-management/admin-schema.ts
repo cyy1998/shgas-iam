@@ -1,58 +1,35 @@
-import { type CapturedSession, CapturedSessionSchema } from "@backend/identity/session-kernel";
 import { createAdminMutationResultSchema } from "@iam/contracts-directory";
 import { z } from "zod";
 
-export const SessionEffectSchema = z
-  .object({
-    userSessionsTerminated: z.int().nonnegative(),
-    clientSessionsTerminated: z.int().nonnegative(),
-    excluded: z.int().nonnegative(),
-    failed: z.int().nonnegative(),
-    unknown: z.int().nonnegative(),
-  })
-  .strict();
+export const AdminSessionRevokeInputSchema = z.strictObject({
+  target: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("session"), principalSessionId: z.uuid() }),
+    z.strictObject({ type: z.literal("clientSession"), clientSessionId: z.uuid() }),
+    z.strictObject({ type: z.literal("user"), userId: z.int().positive() }),
+  ]),
+});
 
-const SessionRevokeSchema = z
-  .object({
+export const AdminSessionRecordSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("userSession") }),
+  z.strictObject({
+    kind: z.literal("clientSession"),
+    clientSessionId: z.uuid(),
+    clientId: z.string().min(1),
+    protocol: z.enum(["oidc", "custom_sso"]),
+  }),
+]);
+
+export const AdminSessionRevokeResultSchema = createAdminMutationResultSchema(
+  z.strictObject({
     scope: z.enum(["session", "user"]),
-    generation: z.literal("unified"),
-    sessions: SessionEffectSchema,
     currentPrincipalSessionExcluded: z.boolean(),
-    batch: z
-      .object({
-        results: z.array(
-          z
-            .object({
-              target: CapturedSessionSchema,
-              status: z.enum([
-                "terminated",
-                "already_terminated",
-                "missing",
-                "expired",
-                "excluded",
-                "replaced",
-                "failed",
-                "unknown",
-              ]),
-            })
-            .strict(),
-        ),
-        unfinished: z.array(CapturedSessionSchema),
-      })
-      .strict()
-      .optional(),
-    artifactCleanup: z
-      .object({
-        attempted: z.int().nonnegative(),
-        succeeded: z.int().nonnegative(),
-        failed: z.int().nonnegative(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
-export const AdminSessionRevokeResultSchema = createAdminMutationResultSchema(SessionRevokeSchema).strict();
+    sessions: z.strictObject({
+      userSessionsTerminated: z.int().nonnegative(),
+      clientSessionsTerminated: z.int().nonnegative(),
+      excluded: z.int().nonnegative(),
+    }),
+  }),
+).strict();
 
 export const AdminLoginRestrictionReleaseResultSchema = createAdminMutationResultSchema(
   z
@@ -127,19 +104,7 @@ export interface AdminSessionActorContext {
   principalSessionId: string | null;
 }
 
-export interface AdminSessionRevokeInput {
-  target:
-    | { type: "captured"; targets: CapturedSession[] }
-    | {
-        type: "session";
-        principalSessionId: string;
-      }
-    | {
-        type: "user";
-        userId: number;
-      };
-}
-
+export type AdminSessionRevokeInput = z.infer<typeof AdminSessionRevokeInputSchema>;
 export type AdminSessionRevokeResult = z.infer<typeof AdminSessionRevokeResultSchema>;
 
 export interface AdminSessionOriginSummary {
@@ -151,12 +116,7 @@ export interface AdminSessionOriginSummary {
 
 export interface AdminSessionListItem {
   principalSessionId: string;
-  record?: {
-    kind: "userSession" | "clientSession";
-    identity: CapturedSession;
-    clientId?: string;
-    protocol?: "oidc" | "custom_sso";
-  };
+  record: z.infer<typeof AdminSessionRecordSchema>;
   user: {
     id: number | null;
     subjectId: string;

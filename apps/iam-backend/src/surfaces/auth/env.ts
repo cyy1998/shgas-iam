@@ -6,7 +6,6 @@ import {
   httpOriginString,
   httpUrlString,
   intString,
-  namespaceString,
   nonEmptyString,
   nonEmptyStringWithDefault,
   optionalBooleanString,
@@ -123,7 +122,6 @@ const RawEnvSchema = z
     IAM_AUTH_API_REDIS_COMMAND_TIMEOUT_MS: backendEnvFields.redisCommandTimeoutMs,
     IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST: backendEnvFields.redisMaxRetriesPerRequest,
     IAM_AUTH_API_CLIENT_CACHE_TTL_SECONDS: backendEnvFields.clientCacheTtlSeconds,
-    IAM_AUTH_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: backendEnvFields.subjectAccessCacheTtlSeconds,
     IAM_AUTH_API_SSO_ORIGIN: httpOriginString(),
     IAM_AUTH_API_BRAND_NAME: nonEmptyStringWithDefault("上海燃气 IAM"),
     IAM_AUTH_API_COOKIE_SECURE: optionalBooleanString(),
@@ -145,7 +143,6 @@ const RawEnvSchema = z
     IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS: intString({ default: 5 * 60 * 1000, min: 1 }),
     IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS: intString({ default: 11 * 60, min: 1 }),
     IAM_AUTH_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
-    IAM_AUTH_API_OIDC_NAMESPACE: namespaceString("iam:oidc"),
   })
   .superRefine((raw, ctx) => {
     const capSecret = raw.IAM_AUTH_API_CAP_SECRET ?? developmentCapSecret;
@@ -228,7 +225,6 @@ export interface Env extends Record<string, unknown> {
   dbPool: DatabasePoolConfig;
   http: HttpServerConfig;
   clientCacheTtlSeconds: number;
-  subjectAccessCacheTtlSeconds: number;
   passwordHashRounds: number;
   port: number;
   hostname?: string;
@@ -256,9 +252,6 @@ export interface Env extends Record<string, unknown> {
     nonceTtlSeconds: number;
   };
   sessionKernel: {
-    namespace: string;
-  };
-  oidc: {
     namespace: string;
   };
   smsChallenge: SmsChallengeConfig;
@@ -320,7 +313,6 @@ function toApiEnv(raw: RawEnv): Env {
       maxRetriesPerRequest: raw.IAM_AUTH_API_REDIS_MAX_RETRIES_PER_REQUEST,
     },
     clientCacheTtlSeconds: raw.IAM_AUTH_API_CLIENT_CACHE_TTL_SECONDS,
-    subjectAccessCacheTtlSeconds: raw.IAM_AUTH_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS,
     log: {
       level: raw.IAM_AUTH_API_LOG_LEVEL,
       format: raw.IAM_AUTH_API_LOG_FORMAT,
@@ -347,9 +339,6 @@ function toApiEnv(raw: RawEnv): Env {
     },
     sessionKernel: {
       namespace: raw.IAM_AUTH_API_SESSION_KERNEL_NAMESPACE,
-    },
-    oidc: {
-      namespace: raw.IAM_AUTH_API_OIDC_NAMESPACE,
     },
     smsChallenge: {
       maxConcurrentSends: raw.IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS,

@@ -1,18 +1,15 @@
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import { createSubjectAccessStore, encodeSubjectAccessContext } from "@backend/identity/subject-access";
+import { createSubjectAccessReader } from "@backend/identity/subject-access";
 import type { Database } from "@backend/platform/db";
 import { users } from "@backend/platform/db/schema/public";
-import type { Env } from "@backend/surfaces/integration/env";
 import { UserStatus } from "@iam/contracts-core";
 import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { eq, sql } from "drizzle-orm";
-import type Redis from "ioredis";
 
-export function createSessionFixture(redis: Redis, env: Env, db: Database) {
-  const store = createSubjectAccessStore({ db, redis });
+export function createSessionFixture(db: Database) {
+  const store = createSubjectAccessReader(db);
   const sessions = createSessionKernel<object>({
-    redis,
-    ...env.sessionKernel,
+    db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive() {},
   }).forOperation({});
@@ -24,17 +21,16 @@ export function createSessionFixture(redis: Redis, env: Env, db: Database) {
         accessVersion: state === "disabled" ? sql`${users.accessVersion} + 1` : undefined,
       })
       .where(eq(users.subjectIdentifier, subjectIdentifier));
-    await store.invalidate(subjectIdentifier);
   }
 
   return {
     setAccess,
     async issueRoot(subjectIdentifier: string) {
       const account = await store.read(subjectIdentifier);
-      const accessVersion = account.kind === "present" ? account.accessVersion : 1;
+      if (account.kind !== "present") throw new Error("Expected a user");
       return await sessions.createUserSession({
-        subjectIdentifier,
-        subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion }),
+        userId: account.userId,
+        accessVersion: account.accessVersion,
         amr: ["pwd"],
       });
     },

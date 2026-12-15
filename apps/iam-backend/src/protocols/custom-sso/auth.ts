@@ -1,11 +1,9 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel } from "@backend/identity/session-kernel";
-import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access";
+import type { SessionKernel } from "@backend/identity/session-kernel/core";
+import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { createCustomSsoAuthorizationContext } from "./protocol/continuation";
 import { createCustomSsoState } from "./protocol/state";
-import type { CustomSsoStateRedis } from "./protocol/state-redis";
 import { authenticateCustomSsoToken } from "./protocol/token-authentication";
-import { createCustomSsoTokenState } from "./protocol/token-state";
 
 export { InvalidSsoClientError } from "./authorization.error";
 export { shouldPreserveCustomSsoSessionCookie } from "./protocol-validation.error";
@@ -13,12 +11,11 @@ export { shouldPreserveCustomSsoSessionCookie } from "./protocol-validation.erro
 interface CustomSsoAuthOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;
-  redis: CustomSsoStateRedis;
-  namespace: string;
+  db: import("@backend/identity/session-kernel/postgres").SessionDb;
 }
 
 export function createCustomSsoWechatQrContinuation(options: CustomSsoAuthOptions) {
-  const context = createCustomSsoAuthorizationContext(options, createCustomSsoState(options.redis, options.namespace));
+  const context = createCustomSsoAuthorizationContext(options, createCustomSsoState(options.db));
   return {
     forOperation(operation: SubjectAccessOperation) {
       return { inspectLoginContinuation: context.forOperation(operation).inspectLoginContinuation };
@@ -26,8 +23,7 @@ export function createCustomSsoWechatQrContinuation(options: CustomSsoAuthOption
   };
 }
 
-export function createCustomSsoPublicTokenAuthenticator({ kernel, clients, redis, namespace }: CustomSsoAuthOptions) {
-  const tokens = createCustomSsoTokenState(redis, namespace);
+export function createCustomSsoPublicTokenAuthenticator({ kernel, clients }: Omit<CustomSsoAuthOptions, "db">) {
   return {
     forOperation(operation: SubjectAccessOperation) {
       requireSubjectAccessOperation(operation);
@@ -35,7 +31,6 @@ export function createCustomSsoPublicTokenAuthenticator({ kernel, clients, redis
       return {
         async authenticatePublicToken(bearer: string, clientCode: string) {
           const { access } = await authenticateCustomSsoToken({
-            tokens,
             sessions,
             operation,
             clients,

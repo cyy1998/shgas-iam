@@ -39,14 +39,7 @@ export type TokenFailureReporter<Failure extends TokenFailure> = (
 
 function setFailureHeaders(c: Context, header: OutcomeHeader, outcome: string, effect: TokenFailure["effect"]) {
   c.header(header, outcome);
-  c.header(
-    "X-IAM-Client-Session-Revocation",
-    effect.kind === "client_session_revoked" ? effect.revocation.status : "not_attempted",
-  );
-  c.header(
-    "X-IAM-Token-Compensation",
-    effect.kind === "client_session_revoked" ? "unknown" : "status" in effect ? effect.status : "not_attempted",
-  );
+  c.header("X-IAM-Token-Compensation", "status" in effect ? effect.status : "not_attempted");
 }
 
 export function createCustomSsoTokenEndpointHandler<Failure extends TokenFailure>(options: {

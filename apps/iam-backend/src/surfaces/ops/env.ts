@@ -63,10 +63,7 @@ function toPostgresCommandEnv(raw: z.output<typeof RawOpsEnvSchema>) {
   };
 }
 
-export function parseOfflineMaintenanceEnv(
-  source: NodeJS.ProcessEnv,
-  stderr: CommandContext["stderr"] = process.stderr,
-) {
+export function parseDocumentRedisEnv(source: NodeJS.ProcessEnv, stderr: CommandContext["stderr"] = process.stderr) {
   return parse(z.object(redis), source, stderr).IAM_OPS_REDIS_URL;
 }
 export function parseEmploymentCommandEnv(
@@ -75,7 +72,7 @@ export function parseEmploymentCommandEnv(
 ) {
   return toPostgresCommandEnv(parse(RawOpsEnvSchema, source, stderr));
 }
-export function parseAuditActionMaintenanceCommandEnv(
+export function parsePostgresMaintenanceEnv(
   source: NodeJS.ProcessEnv,
   stderr: CommandContext["stderr"] = process.stderr,
 ) {
@@ -120,7 +117,7 @@ export function parseUserDocumentCommandEnv(
   );
   return {
     ...base,
-    redis: parseOfflineMaintenanceEnv(source, stderr),
+    redis: parseDocumentRedisEnv(source, stderr),
     userDocument: { ...base.userDocument, repairStaleSeconds: raw.IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS },
   };
 }
@@ -147,7 +144,7 @@ export function parseOrganizationDocumentBackfillCommandEnv(
   );
   return {
     ...parseEmploymentCommandEnv(source, stderr),
-    redis: parseOfflineMaintenanceEnv(source, stderr),
+    redis: parseDocumentRedisEnv(source, stderr),
     organizationDocument: {
       backfillBatchSize: raw.IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE,
       repairStaleSeconds: raw.IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS,

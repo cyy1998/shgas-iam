@@ -36,7 +36,7 @@ import {
   createUserSelfCommands,
 } from "@backend/identity/credentials";
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
-import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
+import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
 import { createIamRootSessionService, createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import {
   createDatabasePool,
@@ -60,7 +60,7 @@ import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
-import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
+import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import {
   createCustomSsoPublicTokenAuthenticator,
   createCustomSsoWechatQrContinuation,
@@ -159,7 +159,6 @@ function createAuthApiRoutes(options: {
 }): CreateAppOptions["routes"] {
   const { env, db, logger, redis, smsChallengeRedis, integrationFetch, userDocumentJobProducer } = options;
   const clock = createRuntimeClock();
-  const random = createRuntimeRandom();
   const systemConfig = createSystemConfigReader({ db, redis, logger });
   const readSessionTtls = () => systemConfig.readSection("session");
   const readSmsPolicy = () => systemConfig.readSection("sms_challenge");
@@ -192,18 +191,7 @@ function createAuthApiRoutes(options: {
 
   const recordUserDocumentChanges = createUserDocumentRecorder({ jobProducer: userDocumentJobProducer, clock });
 
-  const {
-    store: subjectAccess,
-    kernel,
-    operations,
-    revocation: sessionRevocation,
-  } = createSubjectAccessSessionStack({
-    db,
-    redis,
-    logger,
-    ttlSeconds: env.subjectAccessCacheTtlSeconds,
-    sessionKernel: { ...env.sessionKernel, readSessionTtls },
-  });
+  const { kernel, operations } = createSubjectAccessSessionStack({ db, readSessionTtls });
   const clientService = createGenericClientRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
   const clientSnapshots = createClientSnapshotRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
 
@@ -236,10 +224,8 @@ function createAuthApiRoutes(options: {
   });
 
   const loginRestriction = createLoginRestriction({
-    clock,
-    random,
     readConfig: () => systemConfig.readSection("login_restriction"),
-    store: createRedisLoginRestrictionStore({ redis }),
+    store: createPostgresLoginRestrictionStore(db),
   });
   const loginCredentialParser = createLoginCredentialParser({ nonceStore: redis, config: env.loginCredential });
   const smsSendRateLimit = createSmsSendRateLimit(smsChallengeRedis, async () => {
@@ -256,8 +242,6 @@ function createAuthApiRoutes(options: {
     readSmsPolicy,
     checkLoginSmsSource: smsSendRateLimit.checkLoginSource,
     redis,
-    invalidateSubjectAccess: subjectAccess.invalidate,
-    revokeForPasswordReset: sessionRevocation.revokeForPasswordReset,
     hashUserPassword: passwordHelper.hashUserPassword,
     smsChallenge,
     uow,
@@ -269,8 +253,6 @@ function createAuthApiRoutes(options: {
   const customSsoTokens = createCustomSsoPublicTokenAuthenticator({
     kernel,
     clients,
-    redis,
-    namespace: env.sessionKernel.namespace,
   });
   const principalSessions = createUserSessionAuthenticationAdapter(kernel, operations);
   const config = {
@@ -501,13 +483,13 @@ function createAuthApiRoutes(options: {
       },
     });
     const continuation = {
-      redis,
+      db,
       kernel,
       clients,
     };
     const httpContinuation = createWechatQrContinuationHttp({
-      customSso: createCustomSsoWechatQrContinuation({ ...continuation, namespace: env.sessionKernel.namespace }),
-      oidc: createOidcWechatQrContinuation({ ...continuation, namespace: env.oidc.namespace }),
+      customSso: createCustomSsoWechatQrContinuation(continuation),
+      oidc: createOidcWechatQrContinuation(continuation),
       operations,
       oidcIssuer: `${env.sso.origin}/oidc`,
       retryAfterSeconds: env.sso.projectionRetryAfterSeconds,

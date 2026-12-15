@@ -9,7 +9,6 @@ import {
 const checking = transition(initialResetState, { type: "check" });
 const account = { username: "alice", mobile: "138****0000" };
 const ready = transition(checking, { type: "checked", ...account });
-const result = { passwordReset: true, sessionRevocation: "incomplete", revocationAudit: "failed" } as const;
 
 it("blocks recovery without a bound mobile and clears the warning on edit or retry", () => {
   const missing = transition(checking, { type: "checked", username: "alice", mobile: null });
@@ -35,11 +34,11 @@ it("keeps the account during SMS and reset retries and isolates cooldowns when g
   expect(resetSmsTarget(other)).not.toEqual(resetSmsTarget(ready));
 });
 
-it("accepts a result only from a submission and keeps the final session warnings", () => {
-  const completed = { type: "completed", result } as const;
+it("only completes a pending submission and stays complete", () => {
+  const completed = { type: "completed" } as const;
   expect(transition(ready, completed)).toEqual(ready);
   const done = transition(transition(ready, { type: "submit" }), completed);
-  expect(done).toEqual({ step: "complete", status: "idle", account, result });
+  expect(done).toEqual({ step: "complete", status: "idle", account });
   for (const type of ["settled", "submit", "back", "send"] as const) expect(transition(done, { type })).toEqual(done);
 });
 

@@ -67,7 +67,7 @@ export interface ClientAdminDeps<Filter extends ClientAdmissionFilter = ClientAd
   clientRepository: ClientRepository;
   uow: SourceUnitOfWork;
   clientCache: ClientCacheInvalidation;
-  sessionTermination?: { revokeClientSessions: (clientCode: string) => Promise<unknown> };
+  revokeClientSessionsByClientCode?: (tx: SourceTx["db"], clientCode: string) => Promise<unknown>;
   admission?: ClientAdminAdmissionDeps<Filter>;
   createCredential?: typeof createClientSsoCredential;
 }
@@ -119,19 +119,19 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
     mutate: (
       tx: ClientAdminTransaction,
       client: Locked,
+      db: SourceTx["db"],
     ) => Promise<{
       result: AdminMutationResult<T>;
       updated?: ClientCacheInvalidationTarget;
-      afterCommit?: (port: AfterCommitRegistrationPort) => void;
     }>,
   ) {
     return deps.uow.transaction(async (rawTx) => {
       const tx = bind(rawTx);
       const existing = await lock(tx.clientRepository);
       if (existing === null) throw new ClientNotFoundError("客户端不存在");
-      const outcome = await mutate(tx, existing);
+      const outcome = await mutate(tx, existing, rawTx.db);
       registerClientCacheInvalidation(rawTx.afterCommit, deps.clientCache, existing, outcome.updated ?? existing);
-      outcome.afterCommit?.(rawTx.afterCommit);
+
       return outcome.result;
     }, adminAuditTransactionOptions(auditContext));
   }
@@ -214,12 +214,12 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
     clientCode: string,
     auditContext?: AdminAuditContext,
   ): Promise<{ changed: boolean; result: null }> {
-    const termination = deps.sessionTermination;
+    const termination = deps.revokeClientSessionsByClientCode;
     if (!termination) throw new Error("Client session termination must be configured");
     return runLocked(
       (clientRepository) => clientRepository.lockClient(clientCode, true),
       auditContext,
-      async ({ clientRepository, auditService }, client) => {
+      async ({ clientRepository, auditService }, client, db) => {
         const changed = !client.isDelete;
         if (changed) {
           const blockers = await clientRepository.getDeletionBlockers(client.id);
@@ -237,14 +237,8 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
             auditContext,
           ),
         );
-        return {
-          result: { changed, result: null },
-          afterCommit(afterCommit) {
-            afterCommit.bestEffort("admin.client.sessions.terminate", async () => {
-              await termination.revokeClientSessions(client.clientCode);
-            });
-          },
-        };
+        await termination(db, client.clientCode);
+        return { result: { changed, result: null } };
       },
     );
   }

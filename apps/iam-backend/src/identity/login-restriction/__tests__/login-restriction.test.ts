@@ -7,31 +7,31 @@ import {
   createLoginRestriction,
   LoginRestrictionUnavailableError,
 } from "@backend/identity/login-restriction/login-restriction";
-import { createRedisLoginRestrictionStore } from "@backend/identity/login-restriction/redis-login-restriction-store";
 
 const state = {
   remainingMilliseconds: 1_001,
   restrictedUntil: 1_800_000_001_001,
-  triggerMethod: "unrecognized",
+  triggerMethod: "unknown" as const,
   userId: 1001,
 };
 
 test("uses the configured lockout policy and reports the correct number of attempts left", async () => {
   const failureThreshold = 3;
-  const store = createRedisLoginRestrictionStore({
-    redis: {
-      async eval(_script, keyCount, ...args) {
-        const [, window, duration, threshold] = args.slice(keyCount);
-        expect([window, duration, threshold]).toEqual(["45", "90000", "3"]);
-        return [1, 0, null, null, -2];
-      },
+  const unexpected = () => {
+    throw new Error("unexpected call");
+  };
+  const store: LoginRestrictionAtomicStorePort = {
+    clearLoginState: unexpected,
+    getRestriction: unexpected,
+    listRestrictions: unexpected,
+    async recordFailure({ config }) {
+      expect(config).toEqual({ failureThreshold, failureWindowSeconds: 45, restrictionDurationSeconds: 90 });
+      return { failureCount: 1, newlyRestricted: false, restriction: null };
     },
-  });
+  };
   const restriction = createLoginRestriction({
     store,
     readConfig: async () => ({ failureThreshold, failureWindowSeconds: 45, restrictionDurationSeconds: 90 }),
-    clock: { now: () => 1000 },
-    random: { uuid: () => "failure-id" },
   });
   expect(await restriction.recordFailure({ userId: 1001, triggerMethod: "password" })).toEqual({
     failureCount: 1,
@@ -46,8 +46,6 @@ function createSubject(store: Partial<LoginRestrictionAtomicStorePort> = {}) {
     throw new Error("Unexpected store operation");
   };
   return createLoginRestriction({
-    clock: { now: () => 1_800_000_000_000 },
-    random: { uuid: () => "failure-id" },
     store: {
       clearLoginState: unexpected,
       getRestriction: unexpected,
@@ -83,7 +81,7 @@ test.each([
   });
 });
 
-test("failure results normalize unknown methods, round remaining seconds up and clamp remaining attempts", async () => {
+test("failure results preserve unknown methods, round remaining seconds up and clamp remaining attempts", async () => {
   const subject = createSubject({
     recordFailure: async () => ({ failureCount: 6, newlyRestricted: false, restriction: state }),
   });
@@ -116,7 +114,7 @@ const operations: ReadonlyArray<{ name: string; run: (subject: LoginRestriction)
 ];
 
 test.each(operations)("$name exposes dependency failure as unavailable with the original cause", async ({ run }) => {
-  const cause = new Error("Redis unavailable");
+  const cause = new Error("PostgreSQL unavailable");
   const fail = async () => {
     throw cause;
   };

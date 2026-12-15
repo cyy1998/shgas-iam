@@ -81,10 +81,6 @@ export const SystemLogEvent = {
   RedirectPatternInvalid: "sso.redirect_pattern.invalid",
   SubjectFactsOperationObserved: "subject_facts.operation.observed",
   PublicSmsDeliveryUnconfirmed: "auth.sms_code.delivery_unconfirmed",
-  PasswordResetRevocationUnconfirmed: "auth.password_reset.revocation_unconfirmed",
-  PasswordResetRevocationAuditFailed: "auth.password_reset.revocation_audit_failed",
-  PasswordResetRevocationAuditFailedAfterEffect: "auth.password_reset.revocation_audit_failed_after_effect",
-  AdminLoginStateAuditFallback: "admin.login_state.audit_fallback",
   AdminAuthorizationDenied: "admin.authorization.denied",
   InternalAuthzChecked: "auth.internal_authorization.checked",
 } as const;

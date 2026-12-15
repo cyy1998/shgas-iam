@@ -39,11 +39,9 @@ const RawEnvSchema = z
     IAM_INTEGRATION_API_REDIS_COMMAND_TIMEOUT_MS: backendEnvFields.redisCommandTimeoutMs,
     IAM_INTEGRATION_API_REDIS_MAX_RETRIES_PER_REQUEST: backendEnvFields.redisMaxRetriesPerRequest,
     IAM_INTEGRATION_API_CLIENT_CACHE_TTL_SECONDS: backendEnvFields.clientCacheTtlSeconds,
-    IAM_INTEGRATION_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS: backendEnvFields.subjectAccessCacheTtlSeconds,
     IAM_INTEGRATION_API_LOG_LEVEL: backendEnvFields.logLevel,
     IAM_INTEGRATION_API_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_INTEGRATION_API_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
-    IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE: backendEnvFields.sessionKernelNamespace,
     IAM_INTEGRATION_API_SMS_URL: optionalHttpUrlString(),
     IAM_INTEGRATION_API_SMS_SIGNATURE_KEY: optionalNonEmptyString(),
     IAM_INTEGRATION_API_SMS_ORIGIN: nonEmptyStringWithDefault("SHGAS"),
@@ -92,14 +90,10 @@ export function parseIntegrationApiEnv(source: NodeJS.ProcessEnv = process.env) 
       maxRetriesPerRequest: raw.IAM_INTEGRATION_API_REDIS_MAX_RETRIES_PER_REQUEST,
     },
     clientCacheTtlSeconds: raw.IAM_INTEGRATION_API_CLIENT_CACHE_TTL_SECONDS,
-    subjectAccessCacheTtlSeconds: raw.IAM_INTEGRATION_API_SUBJECT_ACCESS_CACHE_TTL_SECONDS,
     log: {
       level: raw.IAM_INTEGRATION_API_LOG_LEVEL,
       format: raw.IAM_INTEGRATION_API_LOG_FORMAT,
       extraRedactPaths: raw.IAM_INTEGRATION_API_LOG_EXTRA_REDACT_PATHS,
-    },
-    sessionKernel: {
-      namespace: raw.IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE,
     },
     sms:
       raw.NODE_ENV === "production" && smsUrl && signatureKey

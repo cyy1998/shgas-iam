@@ -5,17 +5,14 @@ describe("admin audit event builders", () => {
   test("builds a safe exact Principal Session revocation target", () => {
     const audit = sessionManagementAudit.buildAdminSessionRevokeAudit(
       {
-        principalSessionId: "ps-target",
-        outcome: "success",
+        target: { type: "session", principalSessionId: "ps-target" },
+        protectedSession: false,
         result: {
           changed: true,
           result: {
             scope: "session",
-            generation: "unified" as const,
             currentPrincipalSessionExcluded: false,
-            sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0, failed: 0, unknown: 0 },
-            batch: { results: [], unfinished: [] },
-            artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
+            sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0 },
           },
         },
       },
@@ -40,26 +37,23 @@ describe("admin audit event builders", () => {
         scope: "session",
         changed: true,
         currentPrincipalSessionExcluded: false,
-        sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0, failed: 0, unknown: 0 },
+        sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0 },
       },
     });
     expect(JSON.stringify(audit)).not.toContain("ps-actor-must-not-be-persisted");
   });
 
   test("builds a safe user-level Session Revocation target with only counts and exception state", () => {
-    const audit = sessionManagementAudit.buildAdminSessionRevokeUserAudit(
+    const audit = sessionManagementAudit.buildAdminSessionRevokeAudit(
       {
-        userId: 42,
-        outcome: "success",
+        target: { type: "user", userId: 42 },
+        protectedSession: false,
         result: {
           changed: true,
           result: {
             scope: "user",
-            generation: "unified" as const,
             currentPrincipalSessionExcluded: true,
-            sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0, failed: 0, unknown: 0 },
-            batch: { results: [], unfinished: [] },
-            artifactCleanup: { attempted: 0, succeeded: 0, failed: 0 },
+            sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 1 },
           },
         },
       },
@@ -84,7 +78,7 @@ describe("admin audit event builders", () => {
         scope: "user",
         changed: true,
         currentPrincipalSessionExcluded: true,
-        sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 0, failed: 0, unknown: 0 },
+        sessions: { userSessionsTerminated: 1, clientSessionsTerminated: 2, excluded: 1 },
       },
     });
     const persistedAudit = JSON.stringify(audit);

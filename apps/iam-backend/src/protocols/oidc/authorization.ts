@@ -1,6 +1,6 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
+import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel/core";
+import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
@@ -19,7 +19,13 @@ import { OidcProtocolError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import type { OidcHintVerificationPort } from "./signing";
 import type { OidcAuthorizationResponse } from "./wire";
-import { type AcceptedAuthorization, digest, OidcResponseModeSchema, randomHandle } from "./wire";
+import {
+  type AcceptedAuthorization,
+  digest,
+  OidcResponseModeSchema,
+  parseCompletionDigest,
+  randomHandle,
+} from "./wire";
 
 export type { OidcBrowserInput } from "./continuation";
 
@@ -58,9 +64,8 @@ function hasFirstLoginProof(
   completion: string | undefined,
   root: UserSessionObservation,
 ) {
-  if (!completionDigest?.startsWith("qr:")) return Boolean(completion && completionDigest === digest(completion));
-  // The tagged value retains the v1 Redis record shape. Older readers fail closed for tagged proofs.
-  const [, exactRoot, guard] = completionDigest.split(":");
+  const { root: exactRoot, guard } = parseCompletionDigest(completionDigest);
+  if (!exactRoot) return Boolean(completion && guard === digest(completion));
   if (exactRoot === qrRootDigest(root)) return true;
   const amr = root.userSession.amr;
   return Boolean(
@@ -275,21 +280,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           clientId: accepted.clientId,
           protocol: "oidc",
         });
-        if (opened.status !== "created" && opened.status !== "reused") {
-          if (opened.status === "expired" || opened.status === "missing" || opened.status === "terminated")
-            return loginRequired(accepted);
-          const error = "temporarily_unavailable";
-          const description = "Client session state unavailable";
-          throw new OidcProtocolError(error, description, 503, {
-            redirectUri: accepted.redirectUri,
-            responseMode: accepted.responseMode,
-            parameters: {
-              ...callbackParameters(accepted.issuer, accepted.state),
-              error,
-              error_description: description,
-            },
-          });
-        }
+        if (opened.status === "missing") return loginRequired(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
         await consume(resume);
@@ -302,8 +293,6 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           codeId,
           userSessionId: userSession.userSessionId,
           clientSessionId: clientSession.clientSessionId,
-          userSessionInstance: userSession.instance,
-          clientSessionInstance: clientSession.instance,
           issuedAt: lifetime.issuedAt,
           expiresAt: lifetime.expiresAt,
         });
@@ -334,7 +323,6 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           if (accepted.prompt === "none") return loginRequired(accepted, clearGlobalSessionCookie);
           const reauthFrom = parent && {
             userSessionId: parent.userSession.userSessionId,
-            instance: parent.userSession.instance,
             authTime: parent.userSession.authTime,
           };
           const browserBinding = browser.browserBinding || randomHandle();

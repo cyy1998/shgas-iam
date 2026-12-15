@@ -1,4 +1,4 @@
-import type { SessionOrigin } from "@backend/identity/session-kernel";
+import type { SessionOrigin } from "@backend/identity/session-kernel/core";
 
 export interface LoginPrincipalSessions {
   createPrincipalSession(

@@ -7,12 +7,9 @@ import {
 import { createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
 import type { createLogger } from "@backend/platform/runtime/logger";
-import {
-  closeMaintenanceResources,
-  createOfflineMaintenanceRedis,
-  runMaintenanceCommandWithLifecycle,
-} from "@backend/platform/runtime/maintenance";
+import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
+import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import type { CreateJobQueueInput } from "../../queue";
 import { createUserDocumentWriteResources } from "../user/write-resources";
@@ -38,7 +35,9 @@ export function createUserDocumentCommandComposition(options: UserDocumentComman
     scope: "user",
     invocationId: options.postgresInvocationId,
   });
-  const redis = createOfflineMaintenanceRedis(options.env.redis, options.signal);
+  const redis = createOwnedRedisClient({ ...options.env.redis, maxRetriesPerRequest: 0 });
+  const disconnect = () => redis.disconnect();
+  options.signal.addEventListener("abort", disconnect, { once: true });
   const clock = createRuntimeClock();
   const writes = createUserDocumentWriteResources({
     redis: options.env.redis,
@@ -50,7 +49,7 @@ export function createUserDocumentCommandComposition(options: UserDocumentComman
     db: postgres.db,
     projection: createCurrentUserDocumentProjectionBundle(),
     jobProducer: writes.jobProducer,
-    subjectFactsCache: createSubjectFactsRedisCache(redis.redis, options.logger),
+    subjectFactsCache: createSubjectFactsRedisCache(redis, options.logger),
     clock,
     batchSize: options.env.userDocument.rebuildBatchSize,
   });
@@ -69,11 +68,15 @@ export function createUserDocumentCommandComposition(options: UserDocumentComman
         input,
       );
     },
-    connect: redis.connect,
+    async connect() {
+      options.signal.throwIfAborted();
+      await redis.ping();
+    },
     shutdown(reason: string) {
       options.logger.info({ reason, applicationName: postgres.applicationName }, "User Document command shutting down");
+      options.signal.removeEventListener("abort", disconnect);
       closing ??= closeMaintenanceResources([
-        Promise.resolve().then(() => redis.close()),
+        Promise.resolve().then(disconnect),
         postgres.close(reason),
         Promise.resolve().then(() => writes.close()),
       ]);

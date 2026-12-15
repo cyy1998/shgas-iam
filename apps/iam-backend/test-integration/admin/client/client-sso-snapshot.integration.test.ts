@@ -14,7 +14,7 @@ import { createSessionKernel } from "@backend/identity/session-kernel";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
   createSubjectAccessOperations,
-  createSubjectAccessStore,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db";
@@ -177,18 +177,17 @@ test("rotation authentication uses cached current credentials, retains accepted 
     const code = scope.clientCode("secret");
     await seed(code);
     const sessions = createSessionKernel({
-      redis: scope.clients.redis,
-      namespace: code,
+      db: getPg().db,
       readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
       assertOperationActive() {},
     }).forOperation({});
     const root = await sessions.createUserSession({
-      subjectIdentifier: randomUUID(),
-      subjectContext: "test-context",
+      userId: (await seedUser(getPg().db)).id,
+      accessVersion: 1,
       amr: ["pwd"],
     });
     const child = await sessions.openClientSession(root.observation, { clientId: code, protocol: "oidc" });
-    if (!("value" in child)) throw new Error("Expected ClientSession");
+    if (!child.value) throw new Error("Expected ClientSession");
     const candidate = snapshotManagement(scope);
     const { snapshots: observer, queries } = observeSnapshotQueries(scope.clients.observer);
     const authentication = createClientSecretAuthenticator(observer.credential);
@@ -332,10 +331,8 @@ test("Client writes clear both Redis caches without selecting from PostgreSQL af
       clientRepository: createClientRepository(db),
       clientCache: createClientCacheInvalidationRuntime({ redis, logger }),
       uow,
-      sessionTermination: {
-        async revokeClientSessions() {
-          cachedDuringTermination = await observer.mget(...keys);
-        },
+      async revokeClientSessionsByClientCode() {
+        cachedDuringTermination = await observer.mget(...keys);
       },
       admission: {
         evaluate: createApplicationAdmissionEvaluator(db).evaluate,
@@ -374,7 +371,7 @@ test("Client writes clear both Redis caches without selecting from PostgreSQL af
       ).toEqual([]);
       expect(await observer.mget(...keys), operation).toEqual([null, null, null, null]);
     }
-    expect(cachedDuringTermination).toEqual([null, null, null, null]);
+    expect(cachedDuringTermination?.every((value) => value !== null)).toBe(true);
   });
 });
 
@@ -444,19 +441,17 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
     }
 
     const operations = createSubjectAccessOperations({
-      store: createSubjectAccessStore({ db: getPg().db, redis: scope.clients.observer }),
+      store: createSubjectAccessReader(getPg().db),
     });
     const kernel = createSessionKernel<SubjectAccessOperation>({
-      redis: scope.clients.observer,
-      namespace: code,
+      db: getPg().db,
       readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
       assertOperationActive: requireSubjectAccessOperation,
     });
     const root = await operations.run(async (operation) => {
-      const subjectContext = await operation.acquireForLogin(subjectIdentifier);
+      const account = await operation.acquireForLogin(subjectIdentifier);
       return kernel.forOperation(operation).createUserSession({
-        subjectIdentifier,
-        subjectContext,
+        ...account,
         amr: ["pwd"],
       });
     });
@@ -468,9 +463,8 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
     const evaluator = createApplicationAdmissionEvaluator(getPg().db);
     const authorization = createCustomSsoAuthorization({
       kernel,
+      db: getPg().db,
       clients: observer.client,
-      redis: scope.clients.observer,
-      namespace: code,
       codeTtlSeconds: 60,
       continuationTtlSeconds: 60,
       redirectUrls: createSsoRedirectUrlValidator({ logger }),

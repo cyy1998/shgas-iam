@@ -6,7 +6,6 @@ import type { AdminPermittedActor } from "@backend/identity/session-management/a
 import type { SubjectAccessOperation } from "@backend/identity/subject-access";
 import {
   createSubjectAccessOperations,
-  encodeSubjectAccessContext,
   SubjectAccessDisabledError,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access";
@@ -16,7 +15,7 @@ import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/
 import { mountAdminRpc, requestAdminQuery } from "@backend/surfaces/admin/testing/admin-rpc";
 import { Hono } from "hono";
 
-type PrincipalSession = Pick<UserSession, "userSessionId" | "subjectIdentifier" | "subjectContext">;
+type PrincipalSession = Pick<UserSession, "userSessionId" | "subjectIdentifier">;
 
 type TestResponse = {
   status: number;
@@ -39,14 +38,22 @@ function createProtectedApp(options: {
   readBarrier?: () => Promise<number>;
 }) {
   const handlers = createAdminRootAuthenticationHandlers({
-    resolveRoot: async (token) => {
+    resolveRoot: async (token, op) => {
       const result = await options.resolvePrincipalSession(token);
-      return result.status === "resolved" ? (result.value ?? null) : null;
+      if (result.status !== "resolved" || !result.value) return null;
+      if ((await op.acquireForLogin(result.value.subjectIdentifier)).accessVersion !== 1)
+        throw new SubjectAccessDisabledError();
+      return result.value;
     },
     subjectAccess: createSubjectAccessOperations({
       store: {
         async read() {
-          return { kind: "present", enabled: true, accessVersion: await (options.readBarrier?.() ?? 1) };
+          return {
+            kind: "present" as const,
+            userId: 1,
+            enabled: true,
+            accessVersion: await (options.readBarrier?.() ?? 1),
+          };
         },
       },
     }),
@@ -236,11 +243,6 @@ function principalSession(overrides: Partial<PrincipalSession> = {}): PrincipalS
   return {
     userSessionId: "30000000-0000-4000-8000-000000000001",
     subjectIdentifier: "00000000-0000-4000-8000-000000000001",
-    subjectContext: encodeSubjectAccessContext({
-      version: 1,
-      subjectIdentifier: "00000000-0000-4000-8000-000000000001",
-      accessVersion: 1,
-    }),
     ...overrides,
   };
 }
@@ -268,17 +270,18 @@ function createPermittedApp(
   const operations = createSubjectAccessOperations({
     store: {
       async read() {
-        return { kind: "present", enabled: true, accessVersion: await readBarrier() };
+        return { kind: "present" as const, userId: 1, enabled: true, accessVersion: await readBarrier() };
       },
     },
   });
   const loadUser = mock(options.loadUser ?? (async () => adminUser()));
   const handlers = createAdminRootAuthenticationHandlers({
     subjectAccess: operations,
-    resolveRoot: async () => ({
-      ...principalSession(),
-      subjectContext: encodeSubjectAccessContext({ version: 1, subjectIdentifier, accessVersion }),
-    }),
+    resolveRoot: async (_, op) => {
+      if ((await op.acquireForLogin(subjectIdentifier)).accessVersion !== accessVersion)
+        throw new SubjectAccessDisabledError();
+      return principalSession();
+    },
     userService: { getUserDetailForPermittedAdmin: loadUser },
     config: { allowedClientCodes: ["iam"] },
   });

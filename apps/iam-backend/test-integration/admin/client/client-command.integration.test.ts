@@ -49,7 +49,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
         invalidateUpdatedClient: async () => undefined,
         invalidateRuntimeSnapshot: invalidateClient,
       },
-      sessionTermination: { revokeClientSessions: revokeClientAllProtocols },
+      revokeClientSessionsByClientCode: revokeClientAllProtocols,
       uow: createSourceUnitOfWork(getPg().db, { warn }),
     },
     (tx) => decorate(bindClientAdminTransaction(tx)),

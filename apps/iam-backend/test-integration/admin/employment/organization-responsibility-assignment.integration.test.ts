@@ -714,8 +714,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const userRepository = createAdminApiRepositories(getHarness().db).user;
     const subject = await userRepository.getUserByUsernameForAdmin("holder");
     if (subject === null) throw new Error("mixed-scope resignation fixture user is missing");
-    const revokeUserSessions = mock(async () => undefined);
-    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions);
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs);
 
     expect(
       await captureRejection(
@@ -736,7 +735,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(await auditRows()).toEqual([]);
     expect(await dirtyRows()).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    expect(revokeUserSessions).not.toHaveBeenCalled();
   });
 
   test("rejects every zero-Open non-retry User through production readers without writes", async () => {
@@ -752,12 +750,11 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     await getHarness().db.update(users).set({ status: UserStatus.Disable }).where(eq(users.id, fixture.secondUserId));
 
     const enqueueRebuildJobs = mockRebuildQueue();
-    const revokeUserSessions = mock(async () => undefined);
     const userRepository = createAdminApiRepositories(getHarness().db).user;
     const holder = await userRepository.getUserByUsernameForAdmin("holder");
     const secondHolder = await userRepository.getUserByUsernameForAdmin("second-holder");
     if (holder === null || secondHolder === null) throw new Error("zero-Open resignation fixture user is missing");
-    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions);
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs);
     const authorization = await createHolderRootUserAuthorization(fixture);
 
     const enableFailure = await captureRejection(resign.execute({ username: "holder" }, { authorization }));
@@ -783,7 +780,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(await auditRows()).toEqual([]);
     expect(await dirtyRows()).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    expect(revokeUserSessions).not.toHaveBeenCalled();
   });
 
   test("atomically commits scoped HR resignation through production Subject Access and accepts only its completed retry", async () => {
@@ -811,22 +807,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const subject = await userRepository.getUserByUsernameForAdmin("holder");
     if (subject === null) throw new Error("resignation fixture user is missing");
     const authorization = await createHolderRootUserAuthorization(fixture);
-    const committedSnapshots: Array<{
-      employmentStatuses: EmploymentStatus[];
-      userStatus: UserStatus;
-    }> = [];
-    const revokeUserSessions = mock(async () => {
-      const employmentRecords = await employmentStatuses(eq(employments.userId, fixture.userId)).orderBy(
-        employments.id,
-      );
-      const [userRow] = await userStatuses(fixture.userId);
-      committedSnapshots.push({
-        employmentStatuses: employmentRecords.map((row) => row.status),
-        userStatus: userRow!.status,
-      });
-      throw new Error("session revocation unavailable");
-    });
-    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions);
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs);
 
     expect(await resign.execute({ username: "holder" }, { authorization })).toEqual({ changed: true, result: null });
 
@@ -868,12 +849,8 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       { action: "admin.employment.resign_user" },
     ]);
     expect(enqueueRebuildJobs).toHaveBeenCalled();
-    expect(committedSnapshots).toEqual([
-      {
-        employmentStatuses: [EmploymentStatus.Disable, EmploymentStatus.Disable],
-        userStatus: UserStatus.Disable,
-      },
-    ]);
+    const committed = await getHarness().db.query.users.findFirst({ where: { id: fixture.userId } });
+    expect(committed).toMatchObject({ status: UserStatus.Disable, accessVersion: 2 });
 
     const auditRowsBeforeRetry = await auditRows();
     const dirtyRowsBeforeRetry = await dirtyRows();
@@ -886,17 +863,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     });
     expect(await dirtyRows()).toEqual(dirtyRowsBeforeRetry);
     expect(enqueueRebuildJobs).toHaveBeenCalled();
-    expect(revokeUserSessions).toHaveBeenCalledTimes(2);
-    expect(committedSnapshots).toEqual([
-      {
-        employmentStatuses: [EmploymentStatus.Disable, EmploymentStatus.Disable],
-        userStatus: UserStatus.Disable,
-      },
-      {
-        employmentStatuses: [EmploymentStatus.Disable, EmploymentStatus.Disable],
-        userStatus: UserStatus.Disable,
-      },
-    ]);
+    expect(await getHarness().db.query.users.findFirst({ where: { id: fixture.userId } })).toEqual(committed);
   });
 
   test("rolls back every resignation database fact when the final business audit fails", async () => {
@@ -908,8 +875,7 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     if (subject === null) throw new Error("resignation rollback fixture user is missing");
     const authorization = await createHolderRootUserAuthorization(fixture);
     const expected = new Error("resignation audit unavailable");
-    const revokeUserSessions = mock(async () => undefined);
-    const resign = resignCommand(fixture.now, enqueueRebuildJobs, revokeUserSessions, (tx) => ({
+    const resign = resignCommand(fixture.now, enqueueRebuildJobs, (tx) => ({
       auditLogWriter: {
         ...tx.auditLogWriter,
         recordAuditLog: async (input) => {
@@ -931,7 +897,6 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     expect(await auditRows()).toEqual([]);
     expect(await dirtyRows()).toEqual([]);
     expect(enqueueRebuildJobs).not.toHaveBeenCalled();
-    expect(revokeUserSessions).not.toHaveBeenCalled();
   });
 
   test("guards an Organization by all descendant Open targets while ignoring enabled descendants and Ended history", async () => {
@@ -1895,14 +1860,12 @@ type EmploymentOverrides = (participants: EmploymentParticipants) => Partial<Emp
 
 function directoryCommands(
   uow: ReturnType<typeof createUnitOfWork>,
-  { revoke = async () => {}, overrides }: { revoke?: () => Promise<void>; overrides?: EmploymentOverrides } = {},
+  { overrides }: { overrides?: EmploymentOverrides } = {},
 ) {
   return createAdminApiCommands(
     {
       source: uow.source,
       userReader: createAdminApiRepositories(getHarness().db).user,
-      invalidateSubjectAccess: async () => {},
-      sessionRevocation: { revokeUserSessions: revoke },
     },
     overrides &&
       ((tx) => {
@@ -1949,10 +1912,10 @@ function createOrganizationCommand(
 function resignCommand(
   now: Date,
   producer: Parameters<typeof createUserDocumentSourceConsumer>[1],
-  revoke: () => Promise<void>,
+
   overrides?: EmploymentOverrides,
 ) {
-  return directoryCommands(createUnitOfWork(now, producer), { revoke, overrides }).employment.resignUser;
+  return directoryCommands(createUnitOfWork(now, producer), { overrides }).employment.resignUser;
 }
 
 function mockRebuildQueue() {
@@ -2120,12 +2083,13 @@ function createHistoryParentCommands(
     organization: createOrganizationCommand(uow),
     position: createPositionCommands(uow.source),
     user: createAdminUserCommands({
+      revokeOtherSessions: async () => {
+        throw new Error("Unexpected password reset");
+      },
       ...uow.source,
       userRepository: repositories.user,
       passwordHasher: { hashPassword: async (password) => `hash:${password}` },
       random: { uuid: randomUUID, password: async () => "Random123!" },
-      sessionRevocation: { revokeUserSessions: async () => undefined },
-      invalidateSubjectAccess: async () => {},
     }),
   };
 }

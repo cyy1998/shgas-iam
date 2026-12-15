@@ -135,7 +135,6 @@ test("accepts only a single nonempty refresh_token form parameter", async () => 
 function expectNotAttempted(response: Response) {
   expect(response.headers.get("X-IAM-Refresh-Outcome")).toBe("not_attempted");
   expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
-  expect(response.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
 }
 
 test.each([null, "Basic !!!"])("invalid refresh Basic header %j produces a challenge", async (authorization) => {
@@ -210,7 +209,6 @@ test("maps replay and maintenance failures to distinct HTTP outcomes and reports
   expect(replayed.status).toBe(401);
   expect(replayed.headers.get("X-IAM-Refresh-Outcome")).toBe("consumed");
   expect(replayed.headers.get("X-IAM-Token-Compensation")).toBe("revoked");
-  expect(replayed.headers.get("X-IAM-Client-Session-Revocation")).toBe("not_attempted");
   expect(replayed.headers.get("X-IAM-Code-Consumption")).toBeNull();
   expect(f.reportRefreshFailure).toHaveBeenCalledWith(replay, { requestId: "refresh-request", traceId: null });
 

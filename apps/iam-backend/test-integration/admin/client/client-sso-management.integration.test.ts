@@ -102,12 +102,12 @@ test.each([
       endTime: new Date(end),
     })
     .returning();
-  const revokeClientSessions = mock(async () => undefined);
+  const revokeClientSessions = mock(async (_code: string) => undefined);
   const command = createClientAdmin({
     clientRepository: createClientRepository(getPg().db),
     uow: createSourceUnitOfWork(getPg().db, logger),
     clientCache: noopCache,
-    sessionTermination: { revokeClientSessions },
+    revokeClientSessionsByClientCode: (_tx, code) => revokeClientSessions(code),
   });
   const before = await facts();
   const blocked = await captureRejection(command.deleteClient("portal"));
@@ -124,29 +124,25 @@ test.each([
   expect(await getPg().db.select().from(clientDelegations)).toEqual(ended);
   expect(revokeClientSessions).toHaveBeenCalledTimes(1);
 });
-test("Client deletion returns committed success when session termination fails", async () => {
+test("Client deletion rolls back when session termination fails", async () => {
   const client = await seed();
   await getPg().db.update(roles).set({ isDelete: true }).where(eq(roles.clientId, client.id));
-  const failure = new Error("Redis unavailable");
+  const failure = new Error("Session update failed");
   const warn = mock(() => undefined);
-  const revokeClientSessions = mock(async () => {
+  const revokeClientSessions = mock(async (_code: string) => {
     throw failure;
   });
   const command = createClientAdmin({
     clientRepository: createClientRepository(getPg().db),
     uow: createSourceUnitOfWork(getPg().db, { warn }),
     clientCache: noopCache,
-    sessionTermination: { revokeClientSessions },
+    revokeClientSessionsByClientCode: (_tx, code) => revokeClientSessions(code),
   });
 
-  const outcome = await command.deleteClient(client.clientCode);
-  expect(outcome).toEqual({ changed: true, result: null });
-  expect((await facts()).clients).toMatchObject([{ clientCode: client.clientCode, isDelete: true }]);
+  expect(await captureRejection(command.deleteClient(client.clientCode))).toBe(failure);
+  expect((await facts()).clients).toMatchObject([{ clientCode: client.clientCode, isDelete: false }]);
   expect(revokeClientSessions).toHaveBeenCalledWith(client.clientCode);
-  expect(warn).toHaveBeenCalledWith(
-    expect.objectContaining({ afterCommit: "admin.client.sessions.terminate", err: failure }),
-    "best-effort afterCommit task failed",
-  );
+  expect(warn).not.toHaveBeenCalled();
 });
 
 function http(candidate: ReturnType<typeof createClientSsoAdapter>, rolesForActor = ["iam:admin"]) {

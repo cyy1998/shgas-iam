@@ -25,19 +25,9 @@ export function confirmResetPassword({ username, name, onSuccess }: Args) {
       showGeneratedPassword({
         title: "新密码已生成",
         password: outcome.result,
-        extra: outcome.sessions ? (
-          <Typography.Text
-            type={outcome.sessions.failed || outcome.sessions.unknown ? "warning" : "secondary"}
-            style={{ fontSize: 13 }}
-          >
-            已终止 {outcome.sessions.userSessionsTerminated} 个根会话、
-            {outcome.sessions.clientSessionsTerminated} 个应用会话；保留 {outcome.sessions.excluded} 个当前根。
-            {(outcome.sessions.failed > 0 || outcome.sessions.unknown > 0) &&
-              `失败 ${outcome.sessions.failed} 项，结果未知 ${outcome.sessions.unknown} 项，请刷新确认。`}
-          </Typography.Text>
-        ) : (
-          <Typography.Text type="warning" style={{ fontSize: 13 }}>
-            会话撤销结果未确认，请查看登录会话。
+        extra: (
+          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+            原有 IAM 会话已失效。重置本人密码时，仅保留当前管理会话。
           </Typography.Text>
         ),
       });

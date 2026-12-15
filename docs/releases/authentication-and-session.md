@@ -36,8 +36,8 @@
 ## 企业微信扫码登录配置
 
 1. **企微后台与正交能力配置**：在企微自建应用配置公网 HTTPS 可信域名，确认承接手机回调的 Auth API 可出网 HTTPS 访问 `qyapi.weixin.qq.com`。Auth API 将桌面出码与手机回调拆分为两项正交能力按实例启用（SSO API 不再配置企微扫码开关，桌面登录页通过同源 `GET /api/iam/auth/capabilities` 发现能力）：
-   - **桌面出码能力**（挂载 `/api/iam/auth/wechat-qr*` 并在 `GET /api/iam/auth/capabilities` 返回 `wechatQrEnabled: true`）：在需要出码的入口 Auth API（纯内网或公网实例均可）配置 `IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN` 为规范的公网 `https:` origin（如 `https://iam.example.com`）。该实例须与同入口 SSO API 保持入口 origin（`IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_SSO_API_SSO_ORIGIN`）、OIDC namespace、Session Kernel namespace 与 Redis DB 一致。
-   - **手机回调能力**（挂载 `/sso/wechat-qr/mobile/*`）：在承接公网 HTTPS 回调的 Auth API 实例配齐 `IAM_AUTH_API_WECHAT_CORP_ID`、`IAM_AUTH_API_WECHAT_CORP_SECRET`、纯数字 `IAM_AUTH_API_WECHAT_QR_AGENT_ID` 与规范的 `https:` 回调地址 `IAM_AUTH_API_WECHAT_QR_CALLBACK_URL`（路径固定为 `/sso/wechat-qr/mobile/callback`，hostname 须与该实例的 `IAM_AUTH_API_SSO_ORIGIN` 一致；后两项须成对配置，仅配一项时启动失败）。手机回调实例须与桌面出码实例共享 Redis DB 与 Session Kernel namespace。
+   - **桌面出码能力**（挂载 `/api/iam/auth/wechat-qr*` 并在 `GET /api/iam/auth/capabilities` 返回 `wechatQrEnabled: true`）：在需要出码的入口 Auth API（纯内网或公网实例均可）配置 `IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN` 为规范的公网 `https:` origin（如 `https://iam.example.com`）。该实例须与同入口 SSO API 保持入口 origin（`IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_SSO_API_SSO_ORIGIN`）和 PostgreSQL 数据库一致。
+   - **手机回调能力**（挂载 `/sso/wechat-qr/mobile/*`）：在承接公网 HTTPS 回调的 Auth API 实例配齐 `IAM_AUTH_API_WECHAT_CORP_ID`、`IAM_AUTH_API_WECHAT_CORP_SECRET`、纯数字 `IAM_AUTH_API_WECHAT_QR_AGENT_ID` 与规范的 `https:` 回调地址 `IAM_AUTH_API_WECHAT_QR_CALLBACK_URL`（路径固定为 `/sso/wechat-qr/mobile/callback`，hostname 须与该实例的 `IAM_AUTH_API_SSO_ORIGIN` 一致；后两项须成对配置，仅配一项时启动失败）。手机回调实例须与桌面出码实例共享 Redis DB 和扫码前缀 `IAM_AUTH_API_SESSION_KERNEL_NAMESPACE`。
    - **典型组合**：内外网分入口部署时，内网 Auth API 仅配 `IAM_AUTH_API_WECHAT_QR_MOBILE_ORIGIN` 指向公网 HTTPS origin，公网 Auth API 配置手机回调（也可同时配桌面出码）；单公网入口时，同一公网 Auth API 同时配置桌面出码（指向自身 `https:` origin）与手机回调。
 2. **前置 NGINX 与 APISIX 路由**：前置 NGINX 终止公网 TLS，仅向公网 HTTPS 开放 `/sso/wechat-qr/mobile/*`（公网 HTTP 拒绝转发，禁绕过直连）。APISIX 按 `http_host` 将各入口的 `/api/iam/auth/*`（含 `/api/iam/auth/capabilities` 与 `/api/iam/auth/wechat-qr*`）路由到该入口对应的 Auth API 上游，将公网 HTTPS Host 的 `/sso/wechat-qr/mobile/*` 路由到启用手机回调的 Auth API 上游；SSE 保留流式与 `X-Accel-Buffering: no`（读超时长于心跳）。
 3. **日志与追踪脱敏**：若启用 OTel，扫码路由的 sampler 设为 `always_off`。访问与错误日志须省略 query、Cookie、表单与 Referer，防止授权码、state 与续接句柄入日志。
@@ -45,7 +45,7 @@
 
 ## OIDC 入口配置
 
-- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 设置相同的 `IAM_AUTH_API_SSO_ORIGIN` 与 `IAM_AUTH_API_OIDC_NAMESPACE`（与 `IAM_SSO_API_OIDC_NAMESPACE` 一致）。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套独立容器。各容器使用 `IAM_BACKEND_IMAGE` 并分别启动 `dist/auth/index.js` 或 `dist/sso/index.js`。两套入口共享 PostgreSQL 与 Redis，SSO API 副本共享签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
+- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 的 `IAM_AUTH_API_SSO_ORIGIN` 须与之相同。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套独立容器。各容器使用 `IAM_BACKEND_IMAGE` 并分别启动 `dist/auth/index.js` 或 `dist/sso/index.js`。两套入口共享 PostgreSQL 与 Redis，SSO API 副本共享签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
 - **网关与核验**：APISIX 保留 `/oidc` 路径并按 `http_host` 路由到该入口对应的 SSO API 上游（不注入网络入口头）。公共放流前经受限入口在每个受影响入口完整验证 Discovery、授权、兑换、UserInfo、退出、错误 PKCE/重放/错 issuer/未知 host 拒绝，改 hostname 时用真实浏览器验 Cookie 隔离（`/ready` 不可替代功能验证）。
 
 ## OIDC 签名密钥轮换
@@ -94,39 +94,52 @@
 
 4. 全部通过后恢复流量。
 
+## 切换到 PostgreSQL 会话存储
+
+[ADR-0066](../adr/0066-store-sessions-tokens-and-login-restrictions-in-postgres.md) 改变了存储和接口。首次升级安排维护窗口。旧会话、令牌、待兑换的授权码、续接请求、登录失败计数和临时限制不迁移。通知用户重新登录。
+
+1. 关闭登录、协议和管理入口，阻断直连重试。排空所有旧版 API 和 Worker。核对目标 PostgreSQL 18.4 实例、备份和旧版 Redis 实际前缀。
+2. 应用数据库迁移。核对会话、令牌、授权码、协议临时状态和登录限制表已建立。同步更新四个 API、Worker、Admin 和 SSO 前端，刷新前端缓存。切换期间禁止新旧副本混跑。
+3. 在旧 Redis 库中用 `SCAN` 核对下表范围。只对确认归属的旧键分批执行 `UNLINK`，再完整扫描核对残留。保留 BullMQ、读取缓存、扫码、短信、验证码、登录防重放和限流键。切勿清空整库或整个 namespace。
+4. 经受控入口确认旧凭据被拒绝。验证新登录、两种协议兑换与刷新、重放拒绝、单会话下线、临时限制解除和对应审计。确认 Worker 正常清理过期行后放流。回退遵循[部署手册](deployment.md#完成检查与回退)。
+
+| 旧状态         | 待核对的键                                                                     |
+| -------------- | ------------------------------------------------------------------------------ |
+| 会话与索引     | `<旧会话前缀>:unified:v1:*`                                                    |
+| Custom SSO     | `<旧会话前缀>:custom-sso:v1:*`                                                 |
+| OIDC           | `<旧 OIDC 前缀>:oidc:v1:*`                                                     |
+| 账号访问       | `iam:subject-access:v1:*`                                                      |
+| 登录失败和限制 | `login-failures:user:*`、`login-blacklist:user:*`、`login-blacklist:idx:users` |
+
+新版 `IAM_AUTH_API_SESSION_KERNEL_NAMESPACE` 用于微信扫码。SSO API 的 `IAM_SSO_API_SESSION_KERNEL_NAMESPACE` 和 `IAM_SSO_API_OIDC_NAMESPACE` 分别用于 Custom SSO 与 OIDC 客户端认证限流。保留这些前缀下仍在使用的键。
+
 ## 会话清理
 
-单个用户/会话撤销走[管理后台操作](../guides/admin.md)，本节仅用于清空整个 namespace 下所选 owner 的全部在线状态（不能按 Client 筛选，不解析 value，不影响 nonce/Subject Access/Facts/队列/Snapshot）：
+单个用户或会话下线走[管理后台](../guides/admin.md)。以下命令针对 `IAM_OPS_DATABASE_URL` 指向的整个 PostgreSQL 库。执行 `apply` 会清空用户会话、应用会话、令牌、授权码和协议临时状态。登录失败记录和临时限制保留。
 
-| Owner        | 清理前缀                                                     |
-| ------------ | ------------------------------------------------------------ |
-| `kernel`     | `<kernel-namespace>:unified:*`（UserSession/ClientSession）  |
-| `custom-sso` | `<custom-namespace>:custom-sso:*`（Code/Token/续接）         |
-| `oidc`       | `<oidc-namespace>:oidc:*`（Code/Token/续接/退出确认）        |
-| `all`        | 上述全部三类 owner（须与各 API 运行时 namespace 逐字节一致） |
-
-1. 关闭受影响登录、在线协议、个人委托、Admin 会话入口与直连重试并排空（Client Maintenance 或等待 TTL 不能替代停流）。
-2. 同范围依次执行（单 owner 时三命令统一换目标 owner；`inventory`/`verify` 需 `SCAN`，`apply` 另需 `UNLINK`）：
+1. 停止相关写入，排空 API 和 Worker。在维护环境运行 `inventory`，核对目标库与各表行数。
+2. 确认需要全部下线后执行 `apply`，随后运行 `verify`。
 
    ```bash
-   pnpm --filter @iam/backend iam-ops session inventory --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
-   pnpm --filter @iam/backend iam-ops session apply --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
-   pnpm --filter @iam/backend iam-ops session verify --layout unified --owner all --kernel-namespace '<kernel>' --custom-namespace '<custom>' --oidc-namespace '<oidc>' --writers-stopped --drained
+   pnpm --filter @iam/backend iam-ops session inventory --writers-stopped --drained
+   pnpm --filter @iam/backend iam-ops session apply --writers-stopped --drained
+   pnpm --filter @iam/backend iam-ops session verify --writers-stopped --drained
    ```
 
-3. `apply` 退出 0 且 `status=completed` 后，`verify` 须完整扫描退出 0 且 `matching=0` 方可放流。失败、超时或中断时（跨 owner 非原子）须重新 `inventory` 核对残留后再清理与 `verify`。IAM 清理不保证第三方本地会话或离线 ID Token 失效。
+3. 确认 `verify` 退出码为 0、`status=completed` 且 `tables` 各项为 0 后放流。执行中断或结果未知时，保持停流并重新盘点。第三方本地会话和离线 ID Token 仍由接入方处理。
 
 ## 读取缓存异常
 
-账号事实、Client 配置与凭据、Subject Facts 与动态系统配置（`system_config_section`）在 Redis 读取失败或缓存缺失时从 PostgreSQL 加载。提交后失效失败或在途读取回填旧值时，等待缓存到期后经受控入口复核。账号访问缓存默认 15 秒，Client、Subject Facts 与动态系统配置缓存（`system-config:v1:section:*`）为 30 秒。
+Client 配置与凭据、通用 Client 查找、Subject Facts 和动态系统配置使用短 TTL 缓存，默认 30 秒。Redis 读取失败或缓存缺失时从 PostgreSQL 加载。提交后失效失败或在途读取回填旧值时，等待缓存到期后经受控入口复核。
 
 - **升级核对**：原通过环境变量覆写的登录锁定、短信挑战/限流、人机校验阈值与开关、全局会话有效期、随机密码长度及供应商注册参数已迁入 `system_config_section`（迁移自动预置默认值，其中 `human_verification.capEnabled` 默认为 `true`）。升级执行数据库迁移后，由完整管理员在 `/iam-admin/system-config` 核对并同步既有生产自定义值。
 
 - **账号访问**。核对 PostgreSQL 的账号状态和访问版本。旧格式或旧版本会话应重新登录。账号状态正常但仍无法交付资料时，按[数据维护](data-maintenance.md)核验已发布 User Document。
 - **Client 配置或凭据**。核对已提交配置，再经受限协议或 Internal API 入口验证当前配置与凭据。轮换后核对旧凭据已失效。
-- **Redis 恢复**。保持受影响入口停流并排空。旧读取缓存到期后经受控入口核验。会话、协议续接和登录限制属于 Redis 运行状态，按各自生命周期核对。
+- **Redis 恢复**。核对登录前挑战、限流和队列状态，等待旧缓存到期后经受控入口核验。会话、协议状态和登录限制以 PostgreSQL 为准。
 
 ## 恢复边界
 
-- **精确撤销与审计失败**。批量撤销只重试原批次的失败或未知项。Admin 撤销会话或解除登录限制后若审计写入失败，按 `admin.login_state.audit_fallback` 收集操作结果，可用 Request ID 或 Trace ID 关联日志。禁止为补审计而重放操作。
-- **Redis 时钟基准**：主从时钟异常须先修时钟与 failover，禁止靠恢复登录态备份补偿。
+- 管理员撤销会话、重置密码和解除限制与审计在同一事务提交。若响应丢失，先用 Request ID 或 Trace ID 核对审计和当前状态。再次按用户下线也会影响新建的会话。
+- Worker 记录 `session.expiry.completed` 与 `session.expiry.failed`。持续失败时检查数据库连接、锁等待和过期行积压。过期行留存不延长凭据有效期。
+- 恢复 PostgreSQL 备份时，禁止让已撤销的凭据重新生效。无法确认撤销范围时，在停流期间执行[会话清理](#会话清理)。

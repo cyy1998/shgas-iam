@@ -5,11 +5,11 @@ import { createDrizzle } from "./index";
 export function createMaintenancePostgresResources(options: {
   databaseUrl: string;
   deadlineMs: number;
-  scope?: "user" | "organization";
+  scope?: "user" | "organization" | "session";
   invocationId?: string;
 }) {
-  // PostgreSQL truncates application_name to 63 bytes. Both the longest 45-byte name
-  // and its 52-byte cancellation name must retain the full invocation UUID.
+  // PostgreSQL truncates application_name to 63 bytes. Both the longest 48-byte name
+  // and its 55-byte cancellation name must retain the full invocation UUID.
   const applicationName = invocationApplicationName(options.scope, options.invocationId ?? randomUUID());
   const client = postgres(options.databaseUrl, {
     max: 1,
@@ -43,10 +43,10 @@ export async function closeMaintenancePostgresInvocation(options: {
   });
 }
 
-function invocationApplicationName(scope: "user" | "organization" | undefined, invocationId: string) {
+function invocationApplicationName(scope: "user" | "organization" | "session" | undefined, invocationId: string) {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(invocationId))
     throw new Error("A PostgreSQL maintenance invocation requires a UUID");
-  return `iam-${scope === "user" ? "user" : "org"}-${invocationId}`;
+  return `iam-${scope === "session" ? "session" : scope === "user" ? "user" : "org"}-${invocationId}`;
 }
 
 async function closeInvocation(options: {
@@ -100,7 +100,7 @@ async function closeInvocation(options: {
   } catch (error) {
     failures.push(error);
   }
-  if (failures.length) throw new AggregateError(failures, "Document PostgreSQL shutdown failed");
+  if (failures.length) throw new AggregateError(failures, "PostgreSQL maintenance shutdown failed");
 }
 
 async function cancelInvocation(control: ReturnType<typeof postgres>, applicationName: string) {

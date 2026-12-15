@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createOfflineMaintenanceRedis } from "@backend/platform/runtime/maintenance";
 import { redisUrlString } from "@backend/platform/runtime/redis/config";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 
@@ -22,7 +21,7 @@ test("closing an HTTP Redis client leaves another client with the same configura
   }
 });
 
-test("HTTP and maintenance Redis clients authenticate with percent-encoded URL credentials", async () => {
+test("HTTP Redis clients authenticate with percent-encoded URL credentials", async () => {
   const value = process.env.IAM_TEST_REDIS_URL;
   if (!value) throw new Error("Root-managed Redis test resource is required");
   const baseUrl = new URL(value);
@@ -57,12 +56,4 @@ test("HTTP and maintenance Redis clients authenticate with percent-encoded URL c
   expect(identities).toEqual([firstUser, secondUser]);
   expect(alternatePing).toBe("PONG");
   expect(first.options.maxRetriesPerRequest).toBe(20);
-
-  const offline = createOfflineMaintenanceRedis(firstConfig, new AbortController().signal);
-  cleanup.defer(() => offline.close());
-  await offline.connect();
-  const offlineIdentity = await offline.redis.call("ACL", "WHOAMI");
-  expect(offlineIdentity).toBe(firstUser);
-  expect(offline.redis.options.maxRetriesPerRequest).toBe(0);
-  expect(offline.redis.options.enableOfflineQueue).toBe(false);
 });

@@ -20,7 +20,7 @@
 - [ADR-0025](adr/0025-align-admin-mutation-results-with-committed-facts.md) — Admin 同对象写入、引用完整性与 no-op 审计
 - [ADR-0029](adr/0029-check-subject-access-once-per-business-operation.md) — 单次业务操作 Subject Access 许可与在途边界
 - [ADR-0032](adr/0032-consume-published-subject-facts-for-authorization.md) — 共享主体投影、服务端 Catalog 与按声明披露自定义属性
-- [ADR-0035](adr/0035-unify-user-and-client-session-lifecycles.md) — 两类会话模型、Redis 状态与时钟权威及一次消费
+- [ADR-0035](adr/0035-unify-user-and-client-session-lifecycles.md) — 两类会话生命周期、协议边界与授权码一次消费
 - [ADR-0036](adr/0036-bind-oidc-to-internal-and-external-issuers.md) — 单实例固定 origin/issuer、多入口独立容器隔离与域名 Cookie 隔离
 - [ADR-0044](adr/0044-publish-gateway-configurations-through-a-stateless-api.md) — 无状态 Gateway API、单实例串行与有界补偿
 - [ADR-0046](adr/0046-unify-user-and-organization-read-documents.md) — 统一用户/组织文档模型、Internal Filter DSL 与恢复
@@ -32,9 +32,10 @@
 - [ADR-0060](adr/0060-unify-test-architecture-sandbox-and-ci-gate.md) — 纯 Linux 基线、测试分层、单容器沙箱与 `ci-gate`
 - [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
-- [ADR-0063](adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) — PostgreSQL 持久权威、账号访问版本、短 TTL 缓存与审计日志降级
+- [ADR-0063](adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) — 账号访问版本与短 TTL 读取缓存
 - [ADR-0064](adr/0064-unify-custom-sso-callbacks-with-gateway-plugin.md) — Custom SSO 显式回调地址、统一兑换与 APISIX 回调插件
 - [ADR-0065](adr/0065-make-organization-responsibility-types-configurable.md) — 管理员可配置组织责任类型、`open_cardinality` 复合外键级联与类型优先锁序
+- [ADR-0066](adr/0066-store-sessions-tokens-and-login-restrictions-in-postgres.md) — PostgreSQL 会话、令牌、授权码与临时登录限制
 
 ### 工程文档
 
@@ -72,9 +73,9 @@
 ### 模块实现契约
 
 - [Documents](../apps/iam-backend/src/documents/core/README.md) — 目录发布与核验
-- [Subject Access](../apps/iam-backend/src/identity/subject-access/README.md) — 单次操作许可、访问版本与账号事实缓存
+- [Subject Access](../apps/iam-backend/src/identity/subject-access/README.md) — 单次操作许可与账号访问版本
 - [Client Snapshot](../apps/iam-backend/src/identity/client-snapshot/README.md) — 协议配置与凭据快照、通用 Client 缓存和提交后失效
-- [Session Kernel](../apps/iam-backend/src/identity/session-kernel/README.md) — 会话时钟、可信观察、列表与精确撤销
+- [Session Kernel](../apps/iam-backend/src/identity/session-kernel/README.md) — PostgreSQL 会话、可信观察、列表与撤销
 - [Refresh Token Family](../apps/iam-backend/src/identity/refresh-token-family/README.md) — 轮换重试与撤销
 - [Assignment Resolution](../apps/iam-backend/src/directory/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
 - [Worker](../apps/iam-backend/src/surfaces/worker/README.md) — 周期修复和任职有效期任务

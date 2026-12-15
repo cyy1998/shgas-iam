@@ -1,6 +1,10 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import { type SessionKernel, SessionStorageError, type UserSessionObservation } from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
+import {
+  type SessionKernel,
+  SessionStorageError,
+  type UserSessionObservation,
+} from "@backend/identity/session-kernel/core";
+import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
@@ -90,7 +94,7 @@ function sessionLost(accepted: AcceptedAuthorization) {
 }
 
 function mapSessionStorageError(error: unknown): never {
-  if (error instanceof SessionStorageError) throw new CustomSsoStateUnavailableError();
+  if (error instanceof SessionStorageError) throw new CustomSsoStateUnavailableError("unknown", { cause: error });
   throw error;
 }
 
@@ -173,7 +177,6 @@ export function createCustomSsoAuthorizationCore(
         const opened = await sessions
           .openClientSession(observation, { clientId: accepted.clientCode, protocol: "custom_sso" })
           .catch(mapSessionStorageError);
-        if (opened.status === "corrupt") throw new CustomSsoStateUnavailableError("corrupt");
         if (opened.status !== "created" && opened.status !== "reused") return sessionLost(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl).catch(mapSessionStorageError);
         if (lifetime.remainingSeconds <= 0) return sessionLost(accepted);
@@ -188,8 +191,6 @@ export function createCustomSsoAuthorizationCore(
           codeId,
           userSessionId: userSession.userSessionId,
           clientSessionId: clientSession.clientSessionId,
-          userSessionInstance: userSession.instance,
-          clientSessionInstance: clientSession.instance,
           issuedAt: lifetime.issuedAt,
           expiresAt: lifetime.expiresAt,
         });
@@ -230,7 +231,6 @@ export function createCustomSsoAuthorizationCore(
           }
           const reauthFrom = observation && {
             userSessionId: observation.userSession.userSessionId,
-            instance: observation.userSession.instance,
             authTime: observation.userSession.authTime,
           };
           const browserBinding = input.browserBinding || randomHandle();

@@ -3,8 +3,8 @@ import { publishUserDocument } from "@backend/documents/core/testing";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessRuntime,
-  createSubjectAccessStore,
+  createSubjectAccessOperations,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
@@ -30,7 +30,7 @@ type IdentityOptions = {
 };
 
 export async function createOidcRpFixture(
-  apiRedis: ReturnType<ReturnType<typeof useSsoRedis>>,
+  apiRedis: Omit<ReturnType<ReturnType<typeof useSsoRedis>>, "db">,
   redirectUri: string,
   sessionTtlSeconds = 86_400,
 ) {
@@ -46,15 +46,14 @@ export async function createOidcRpFixture(
     const oidcNamespace = `${namespace}:oidc`;
     const secret = "rp-synthetic-secret-for-local-testing";
     const kernel = createSessionKernel<SubjectAccessOperation>({
-      redis,
-      namespace,
+      db: pg.db,
       readSessionTtls: async () => ({
         userSessionTtlSeconds: sessionTtlSeconds,
         clientSessionTtlSeconds: sessionTtlSeconds,
       }),
       assertOperationActive: requireSubjectAccessOperation,
     });
-    const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: pg.db, redis }));
+    const operations = createSubjectAccessOperations({ store: createSubjectAccessReader(pg.db) });
     const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
     await pg.db.insert(customAttributeDefinitions).values({
       entityType: "user",

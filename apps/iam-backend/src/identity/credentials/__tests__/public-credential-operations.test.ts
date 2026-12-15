@@ -19,10 +19,6 @@ const user = {
 const resetInput = { username: user.username, code: "012345", newPassword: "NewPassword123" };
 
 function fixture() {
-  const revokeForPasswordReset = mock(async () => ({
-    status: "completed" as const,
-    batch: { userSessionsTerminated: 0, clientSessionsTerminated: 0, results: [], unfinished: [] },
-  }));
   const deps = {
     auditLogWriter: { recordAuditLog: mock(async () => {}) },
     humanVerification: {
@@ -46,9 +42,7 @@ function fixture() {
       issue: mock(async () => ({ retryAfterSeconds: 1 })),
       consume: mock(async () => "verified" as const),
     },
-    invalidateSubjectAccess: async () => undefined,
-    revokeForPasswordReset,
-    logger: { warn: mock(), error() {} },
+    logger: { warn: mock() },
     uow: {
       transaction: async () => {
         throw new Error("commit failed");
@@ -135,7 +129,6 @@ test.each([undefined, "17721462865", "177****2865"])(
       { purpose: "password_reset", userId: user.id, phone: user.mobile },
       resetInput.code,
     );
-    expect(deps.revokeForPasswordReset).not.toHaveBeenCalled();
   },
 );
 

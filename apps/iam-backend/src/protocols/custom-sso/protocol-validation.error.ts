@@ -1,4 +1,4 @@
-import { IamRootClientUnauthorizedError } from "@backend/identity/subject-access";
+import { IamRootClientUnauthorizedError } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 
 /** A valid object submitted outside its intended request must remain recoverable. */

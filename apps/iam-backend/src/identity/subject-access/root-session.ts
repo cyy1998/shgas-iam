@@ -1,7 +1,11 @@
 import { acquireIamRootClient, type ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { type SessionKernel, SessionStorageError, type UserSessionObservation } from "@backend/identity/session-kernel";
+import {
+  type SessionKernel,
+  SessionStorageError,
+  type UserSessionObservation,
+} from "@backend/identity/session-kernel/core";
 import { AuthzMaintenanceError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
-import { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "./errors";
+import { IamRootClientUnauthorizedError, SubjectAccessUnavailableError } from "./errors";
 import { type SubjectAccessOperation, SubjectAccessOperationDeniedError } from "./operation";
 
 type ScopedSessions = ReturnType<SessionKernel<SubjectAccessOperation>["forOperation"]>;
@@ -9,57 +13,48 @@ type ScopedSessions = ReturnType<SessionKernel<SubjectAccessOperation>["forOpera
 export type OptionalRootSessionOutcome =
   | { readonly status: "resolved"; readonly observation: UserSessionObservation }
   | { readonly status: "absent" }
-  | { readonly status: "corrupt" }
   | { readonly status: "storage_error"; readonly error: SessionStorageError }
-  | { readonly status: "disabled"; readonly error: SubjectAccessDisabledError }
-  | { readonly status: "unauthorized"; readonly error: AuthzUnauthorizedError }
   | { readonly status: "denied"; readonly error: SubjectAccessOperationDeniedError };
 
-function acquireRootPermission(operation: SubjectAccessOperation, { userSession }: UserSessionObservation) {
-  return operation.acquireForSession({
-    principalSessionId: userSession.userSessionId,
-    subjectIdentifier: userSession.subjectIdentifier,
-    subjectContext: userSession.subjectContext,
-  });
+function denied(status: "user_disabled" | "version_stale") {
+  return new SubjectAccessOperationDeniedError(status === "version_stale" ? "session_generation_stale" : status);
 }
-
 export async function resolveOptionalPermittedRootSession(
   sessions: Pick<ScopedSessions, "resolveUserSession">,
   operation: SubjectAccessOperation,
   token: string | undefined,
 ): Promise<OptionalRootSessionOutcome> {
   if (!token) return { status: "absent" };
-  let result: Awaited<ReturnType<ScopedSessions["resolveUserSession"]>>;
   try {
-    result = await sessions.resolveUserSession(token);
+    const result = await sessions.resolveUserSession(token);
+    if (result.status === "user_disabled" || result.status === "version_stale")
+      return { status: "denied", error: denied(result.status) };
+    if (result.status !== "resolved") return { status: "absent" };
+    await operation.acquireForSession(result.value);
+    return { status: "resolved", observation: result.value };
   } catch (error) {
     if (error instanceof SessionStorageError) return { status: "storage_error", error };
-    if (error instanceof AuthzUnauthorizedError) return { status: "unauthorized", error };
-    throw error;
-  }
-  if (result.status === "corrupt") return { status: "corrupt" };
-  if (result.status !== "resolved") return { status: "absent" };
-  try {
-    await acquireRootPermission(operation, result.value);
-  } catch (error) {
     if (error instanceof SubjectAccessOperationDeniedError) return { status: "denied", error };
-    if (error instanceof SubjectAccessDisabledError) return { status: "disabled", error };
-    if (error instanceof AuthzUnauthorizedError) return { status: "unauthorized", error };
     throw error;
   }
-  return { status: "resolved", observation: result.value };
 }
 
-async function readRootSessionForService(sessions: Pick<ScopedSessions, "resolveUserSession">, token: string) {
-  let result: Awaited<ReturnType<ScopedSessions["resolveUserSession"]>>;
-  try {
-    result = await sessions.resolveUserSession(token);
-  } catch (error) {
-    if (error instanceof SessionStorageError) throw new SubjectAccessUnavailableError();
-    throw error;
+export async function resolvePermittedRootSession(
+  sessions: Pick<ScopedSessions, "resolveUserSession">,
+  operation: SubjectAccessOperation,
+  token: string,
+) {
+  const result = await resolveOptionalPermittedRootSession(sessions, operation, token);
+  switch (result.status) {
+    case "resolved":
+      return result.observation;
+    case "absent":
+      return null;
+    case "storage_error":
+      throw new SubjectAccessUnavailableError(result.error);
+    case "denied":
+      throw result.error;
   }
-  if (result.status === "corrupt") throw new SubjectAccessUnavailableError();
-  return result.status === "resolved" ? result.value : null;
 }
 
 interface RootClientOptions {
@@ -76,12 +71,10 @@ export function createIamRootSessionService({
   return {
     forOperation(operation: SubjectAccessOperation) {
       const sessions = kernel.forOperation(operation);
-      const readRoot = (token: string) => readRootSessionForService(sessions, token);
 
       async function resolvePermittedRoot(token: string) {
-        const observation = await readRoot(token);
+        const observation = await resolvePermittedRootSession(sessions, operation, token);
         if (!observation) throw new AuthzUnauthorizedError("未登录");
-        await acquireRootPermission(operation, observation);
         return { observation };
       }
 
@@ -100,13 +93,9 @@ export function createIamRootSessionService({
             case "resolved":
               return outcome.observation;
             case "absent":
-            case "unauthorized":
               return null;
-            case "corrupt":
             case "storage_error":
-              throw new SubjectAccessUnavailableError();
-            case "disabled":
-              throw outcome.error;
+              throw new SubjectAccessUnavailableError(outcome.error);
             case "denied":
               if (outcome.error.reason === "identity_mismatch") throw new SubjectAccessUnavailableError(outcome.error);
               return null;
@@ -120,13 +109,16 @@ export function createIamRootSessionService({
         },
         async logout(token?: string, onMissingRoot?: (token: string) => Promise<unknown>) {
           if (!token) return true;
-          const root = await readRoot(token);
+          const root = await sessions.findLogoutTarget(token, "root").catch((cause: unknown) => {
+            if (cause instanceof SessionStorageError) throw new SubjectAccessUnavailableError(cause);
+            throw cause;
+          });
           if (!root) {
             await onMissingRoot?.(token);
             return true;
           }
-          const result = await sessions.revokeObservedUserSession(root);
-          if (result.status === "failed" || result.status === "unknown") throw new SubjectAccessUnavailableError();
+          const result = await root.revoke();
+          if (result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },
       };

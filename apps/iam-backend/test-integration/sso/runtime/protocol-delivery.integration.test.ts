@@ -4,8 +4,8 @@ import { createSystemConfigCacheInvalidation } from "@backend/directory/system-c
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
-  createSubjectAccessRuntime,
-  createSubjectAccessStore,
+  createSubjectAccessOperations,
+  createSubjectAccessReader,
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
@@ -67,12 +67,11 @@ async function startCustomSso() {
     },
   });
   const kernel = createSessionKernel<SubjectAccessOperation>({
-    redis,
-    ...env.sessionKernel,
+    db: db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
     assertOperationActive: requireSubjectAccessOperation,
   });
-  const { operations } = createSubjectAccessRuntime(kernel, createSubjectAccessStore({ db: db, redis }));
+  const operations = createSubjectAccessOperations({ store: createSubjectAccessReader(db) });
   async function exchange() {
     const root = await createTestUserSession(kernel, operations, subjectIdentifier);
     const authorize = await app.request(`/sso/authorize?${new URLSearchParams({ client: clientCode, redirectUrl })}`, {

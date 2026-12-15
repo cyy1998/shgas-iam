@@ -1,9 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
-import { randomUUID } from "node:crypto";
-import { createMaintenanceInventory, createMaintenanceRemoval } from "@backend/identity/session-kernel/maintenance";
+import { seedUser } from "@backend/platform/db/testing";
 import { createOidcSigningKeys } from "@backend/protocols/oidc/sso";
-import { createOidcRedisTestScope } from "@backend/protocols/oidc/testing";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { createTestUserSession, oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
 
@@ -89,7 +87,7 @@ async function use(f: Fixture, accessToken = f.tokens.access_token) {
   return await f.request("/oidc/me", { headers: { Authorization: `Bearer ${accessToken}` } });
 }
 
-describe("OIDC candidate logout HTTP and real Redis", () => {
+describe("OIDC logout HTTP and PostgreSQL", () => {
   it("returns to the registered Public native URI on logout confirmation", async () => {
     const redirectUri = "com.example.app:/signed-out";
     const f = await setup(redirectUri);
@@ -193,7 +191,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       expect(start.response.headers.getSetCookie().join(";")).toContain("SameSite=Lax");
       expect(start.response.headers.getSetCookie().join(";")).toContain("Path=/oidc/session/end");
       await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
-      f.state.permission = "disabled";
+      await f.scope.setPermission(f.subjectIdentifier, "disabled");
       const before = f.state.reads;
       const response = await confirm(f, start.xsrf);
       expect(response.status).toBe(303);
@@ -204,9 +202,9 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       expect(f.state.reads).toBe(before);
       expect(f.cookies.get("global_session")).toBe("");
       expect(await rootStatus(f)).toBe("terminated");
-      expect(await rootStatus(f, otherRoot)).toBe("resolved");
+      expect(await rootStatus(f, otherRoot)).toBe("user_disabled");
       await f.setClient((value) => ({ ...value, status: ClientStatus.Enable }));
-      f.state.permission = "enabled";
+      await f.scope.setPermission(f.subjectIdentifier, "enabled");
       expect((await use(f)).status).toBe(401);
       expect(f.reports).toContainEqual(
         expect.objectContaining({
@@ -289,7 +287,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       const f = await setup();
       const start = phase === "confirm" ? await begin(f) : null;
       if (start) expect(start.response.status).toBe(200);
-      const otherSubject = randomUUID();
+      const { subjectIdentifier: otherSubject } = await seedUser(f.scope.db);
       const otherRoot = await createTestUserSession(f.kernel, f.operations, otherSubject);
       f.cookies.set("global_session", otherRoot);
       const otherTokens = await issueTokens(f);
@@ -318,11 +316,10 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       }
     },
   );
-  it("allows already observed UserInfo to finish but rejects new derived access after root termination even without child index", async () => {
+  it("allows already observed UserInfo to finish but rejects new derived access after root termination", async () => {
     const f = await setup();
     const start = await begin(f);
-    const token = await f.oidcState.readToken(f.tokens.access_token);
-    await f.scope.forgetChildIndex(token!.userSessionId);
+
     f.scope.afterNext("resolveClient", async () => {
       const response = await confirm(f, start.xsrf);
       expect(response.status).toBe(303);
@@ -403,7 +400,7 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
       const start = await begin(f);
       if (caseName === "root") f.scope.failNext("resolveUser");
       if (caseName === "configuration") f.state.clientFailure = true;
-      if (caseName === "state") f.oidcState.failNext("logout");
+      if (caseName === "state") f.oidcState.failQuery("protocol_transient_state");
       if (caseName === "corrupt") await f.oidcState.patchLogout(f.cookies.get("oidc_logout_request")!, { state: 123 });
       const response = await confirm(f, start.xsrf);
       expect(response.status).toBe(503);
@@ -510,29 +507,5 @@ describe("OIDC candidate logout HTTP and real Redis", () => {
     ]) {
       expect((await begin(f, f.logoutParameters({ id_token_hint: hint }))).response.status).toBe(400);
     }
-  });
-  it("clears logout state without TTL, the used-code marker, a legacy token index and unknown owner keys", async () => {
-    const f = await setup();
-    await begin(f);
-    await f.oidcState.removeLogoutTtl(f.cookies.get("oidc_logout_request")!);
-    await f.oidcState.seedLegacyTokenIndex(f.tokens.access_token);
-    await f.oidcState.addUnknown();
-    const maintenance = createMaintenanceRemoval(f.oidcState.redis, `${f.oidcState.namespace}:oidc:`);
-    const rootBefore = await rootStatus(f);
-    const before = await maintenance.inventory();
-    expect(before).toMatchObject({ matching: 5, unknown: 0 });
-    const applied = await maintenance.apply();
-    expect(applied).toMatchObject({ matching: 5, removed: 5, unknown: 0 });
-    const independent = await createOidcRedisTestScope(redisHarness().url, redisHarness().registerStopExecutor);
-    try {
-      const after = await createMaintenanceInventory(independent.redis, `${f.oidcState.namespace}:oidc:`).inventory();
-      expect(after).toMatchObject({ matching: 0, unknown: 0 });
-    } finally {
-      await independent.close();
-    }
-    const snapshot = await f.oidcState.snapshot();
-    expect(snapshot).toHaveLength(0);
-    const rootAfter = await rootStatus(f);
-    expect(rootAfter).toBe(rootBefore);
   });
 });

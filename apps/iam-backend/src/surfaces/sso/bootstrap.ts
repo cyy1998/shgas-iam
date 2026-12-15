@@ -103,10 +103,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     const systemConfig = createSystemConfigReader({ db, redis, logger });
     const { kernel, operations } = createSubjectAccessSessionStack({
       db,
-      redis,
-      logger,
-      ttlSeconds: env.subjectAccessCacheTtlSeconds,
-      sessionKernel: { ...env.sessionKernel, readSessionTtls: () => systemConfig.readSection("session") },
+      readSessionTtls: () => systemConfig.readSection("session"),
     });
     const subjectFacts = createSubjectFactsReader({
       db,
@@ -118,7 +115,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
     const admission = createApplicationAdmissionEvaluator(db);
     const audit = createAuditLogWriter({ sourceApp: "sso-api", auditRepository: createAuditRepository(db) });
 
-    const shared = { kernel, clients: snapshots.client, admission, redis };
+    const shared = { kernel, clients: snapshots.client, admission, redis, db };
     const transport = {
       operations,
       subjectFacts,
@@ -211,7 +208,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
 }
 
 export interface OidcCompositionOptions {
-  authorization: OidcAuthorizationOptions;
+  authorization: OidcAuthorizationOptions & Pick<OidcTokenOptions, "redis" | "namespace">;
   tokens?: Pick<
     OidcTokenOptions,
     | "credentials"
@@ -299,7 +296,8 @@ export function createOidcComposition(options: OidcCompositionOptions) {
 }
 
 export interface CustomSsoCompositionOptions {
-  authorization: Omit<CustomSsoAuthorizationOptions, "redirectUrls">;
+  authorization: Omit<CustomSsoAuthorizationOptions, "redirectUrls"> &
+    Pick<CustomSsoOperationsOptions, "redis" | "namespace">;
   access: Pick<
     CustomSsoOperationsOptions,
     | "credentials"
@@ -334,6 +332,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   const customSso = createCustomSsoAuthorization({ ...options.authorization, redirectUrls });
   const customAccess = createCustomSsoOperations({
     ...options.access,
+    db: options.authorization.db,
     redis,
     namespace,
     kernel,
@@ -422,8 +421,7 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
           event: "custom_sso_refresh_failed",
           outcome,
           failure: failureCode,
-          effect:
-            effect.kind === "client_session_revoked" ? { kind: effect.kind, status: effect.revocation.status } : effect,
+          effect,
         },
         "Custom SSO refresh failure effect",
       ),

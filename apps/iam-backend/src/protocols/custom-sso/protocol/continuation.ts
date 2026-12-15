@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel } from "@backend/identity/session-kernel";
+import type { SessionKernel } from "@backend/identity/session-kernel/core";
 import {
   requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
   type SubjectAccessOperation,
   SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+} from "@backend/identity/subject-access/core";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
@@ -36,17 +36,12 @@ export const codeRecordSchema = acceptedSchema.safeExtend({
   codeId: ContinuationHandleSchema,
   userSessionId: z.uuid(),
   clientSessionId: z.uuid(),
-  userSessionInstance: z.uuid(),
-  clientSessionInstance: z.uuid(),
   issuedAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().positive(),
 });
 export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
 export const pendingAuthorizationSchema = acceptedSchema.safeExtend({
-  reauthFrom: z
-    .object({ userSessionId: z.uuid(), instance: z.uuid(), authTime: z.number().int().nonnegative() })
-    .strict()
-    .optional(),
+  reauthFrom: z.object({ userSessionId: z.uuid(), authTime: z.number().int().nonnegative() }).strict().optional(),
 });
 export type PendingAuthorization = z.infer<typeof pendingAuthorizationSchema>;
 export const continuationSchema = pendingAuthorizationSchema.safeExtend({
@@ -117,10 +112,7 @@ export function createCustomSsoAuthorizationContext(
           case "resolved":
             return outcome.observation;
           case "absent":
-          case "disabled":
-          case "unauthorized":
             return null;
-          case "corrupt":
           case "storage_error":
             throw new SubjectAccessUnavailableError();
           case "denied":

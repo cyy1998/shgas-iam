@@ -3,7 +3,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
-import { createSubjectAccessStore } from "@backend/identity/subject-access";
+import { revokeClientSession as revokeClient, digest as tokenHash } from "@backend/identity/session-kernel/postgres";
 import {
   clients,
   customAttributeDefinitions,
@@ -11,6 +11,7 @@ import {
   organizationClosures,
   organizations,
   positions,
+  refreshTokenFamilies,
   users,
 } from "@backend/platform/db/schema/public";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
@@ -53,6 +54,7 @@ function createTokenOwner(refreshTokenGraceWindowMs: number) {
   const snapshots = createClientSnapshotRuntime({ db, redis });
   return createOidcTokens({
     kernel,
+    db,
     clients: snapshots.client,
     credentials: createClientSecretAuthenticator(snapshots.credential),
     subjectFacts: createSubjectFactsReader({ db, cache: createSubjectFactsRedisCache(redis) }),
@@ -181,8 +183,8 @@ test.each(Object.values(OidcTokenEndpointAuthMethod))(
     const third = await readTokens(await f.refresh(refreshBearer(second)));
     const latest = await resolve(f.issuer, third.access_token);
     expect(new Set([refreshBearer(first), refreshBearer(second), refreshBearer(third)]).size).toBe(3);
-    expect(renewed.observation.clientSession.instance).toBe(initial.observation.clientSession.instance);
-    expect(latest.observation.clientSession.instance).toBe(initial.observation.clientSession.instance);
+    expect(renewed.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
+    expect(latest.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
     expect(renewed.observation.clientSession.expiresAt).toBeGreaterThanOrEqual(
       initial.observation.clientSession.expiresAt,
     );
@@ -216,8 +218,10 @@ test.each(["next generation used", "grace expired"])(
     if (reason === "next generation used") {
       current = await readTokens(await f.refresh(refreshBearer(second)));
     } else {
-      const digest = createHash("sha256").update(rt1).digest("hex");
-      await expireRedisKey(fixture.redis, `${fixture.oidcNamespace}:oidc:v1:rgrace:${digest}`, 5000);
+      await fixture.db
+        .update(refreshTokenFamilies)
+        .set({ graceUntil: new Date(Date.now() - 1000) })
+        .where(eq(refreshTokenFamilies.previousTokenDigest, tokenHash(rt1)));
     }
     const accessTokens = new Set([first.access_token, second.access_token, current.access_token]);
     for (const token of accessTokens) {
@@ -434,9 +438,9 @@ test.each(["logout", "client session revocation", "disabled user", "access versi
       const owner = createTokenOwner(5000);
       const result = await fixture.operations.run(async (operation) => {
         const { observation } = await owner.forOperation(operation, f.issuer).resolveAccessToken(second.access_token);
-        return fixture.kernel.forOperation(operation).revokeObservedClientSession(observation);
+        return revokeClient(fixture.db, observation.clientSession.clientSessionId);
       });
-      expect(result.status).toBe("terminated");
+      expect(result.clientSessionsTerminated).toBe(1);
     } else {
       await fixture.db
         .update(users)
@@ -446,7 +450,6 @@ test.each(["logout", "client session revocation", "disabled user", "access versi
             : { accessVersion: sql`${users.accessVersion} + 1` },
         )
         .where(eq(users.subjectIdentifier, f.subjectIdentifier));
-      await createSubjectAccessStore(fixture).invalidate(f.subjectIdentifier);
     }
     await expectError(await f.refresh(refreshBearer(first)), 400, "invalid_grant");
     await expectError(await f.refresh(refreshBearer(second)), 400, "invalid_grant");
@@ -563,7 +566,9 @@ test("authorization code delivery failure compensates both issued tokens", async
   }
   if (!prepared) throw new Error("Code exchange did not reach delivery");
   expect(failure).toBeInstanceOf(OidcExchangeFailure);
-  expect(failure).toMatchObject({ effect: { kind: "refresh_family_compensated", familyStatus: "removed" } });
+  expect(failure).toMatchObject({
+    effect: { kind: "refresh_family_compensated", status: "removed", familyStatus: "removed" },
+  });
   await expectError(await f.refresh(refreshBearer(prepared)), 400, "invalid_grant");
   await expectError(await f.userInfo(prepared.access_token), 401, "invalid_token");
 });
@@ -581,15 +586,9 @@ test("refresh preserves original auth_time and amr after in-place root reauthent
   await Bun.sleep(1_100);
   await fixture.operations.run(async (operation) => {
     const sessions = fixture.kernel.forOperation(operation);
-    const listed = await sessions.listSessions({
-      kind: "userSession",
-      subjectIdentifier: f.subjectIdentifier,
-      offset: 0,
-      limit: 10,
-    });
-    const rootRecord = listed.records[0];
-    if (!rootRecord || rootRecord.kind !== "userSession") throw new Error("Expected active userSession");
-    const resolved = await sessions.resolveUserSessionById(rootRecord.userSessionId);
+    const bearer = f.browser.cookies.get("global_session");
+    if (!bearer) throw new Error("Missing root cookie");
+    const resolved = await sessions.resolveUserSession(bearer);
     if (resolved.status !== "resolved") throw new Error("Expected resolved userSession");
     const reauth = await sessions.reauthenticateObservedUserSession(resolved.value, ["sms"]);
     expect(reauth.status).toBe("reauthenticated");
@@ -629,45 +628,6 @@ test("replaying an authorization code at a peer issuer does not revoke the origi
   expect((await f.userInfo(first.access_token)).status).toBe(200);
   const refreshed = await readTokens(await f.refresh(refreshBearer(first)));
   expect((await f.userInfo(refreshed.access_token)).status).toBe(200);
-});
-
-test("legacy code tombstone without issuer still blocks cross-issuer access-token revocation", async () => {
-  const f = await setup();
-  const code = await f.authorize();
-  const first = await readTokens(await f.redeem(code));
-
-  // Simulate a pre-upgrade code-used tombstone that omitted the issuer field.
-  const keys = await fixture.redis.keys(`${fixture.oidcNamespace}:oidc:v1:code-used:*`);
-  expect(keys.length).toBeGreaterThan(0);
-  for (const key of keys) {
-    const raw = await fixture.redis.get(key);
-    if (!raw) continue;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if ("issuer" in parsed || "refreshFamilyId" in parsed) {
-      delete parsed.issuer;
-      delete parsed.refreshFamilyId;
-      const pttl = await fixture.redis.pttl(key);
-      if (pttl > 0) await fixture.redis.set(key, JSON.stringify(parsed), "PX", pttl);
-    }
-  }
-
-  const peerReplay = await fetch(`${f.peerIssuer}/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
-    body: new URLSearchParams({
-      client_id: f.clientId,
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
-      code_verifier: verifier,
-    }),
-  });
-  await expectError(peerReplay, 400, "invalid_grant");
-  expect((await f.userInfo(first.access_token)).status).toBe(200);
-
-  const sameIssuerReplay = await f.redeem(code);
-  await expectError(sameIssuerReplay, 400, "invalid_grant");
-  await expectError(await f.userInfo(first.access_token), 401, "invalid_token");
 });
 
 test("reordered equivalent OIDC scopes converge on the same grace response", async () => {

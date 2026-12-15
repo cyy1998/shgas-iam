@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import type { createAdminAuthorizationPolicy } from "@backend/directory/authorization/admin";
 import { EmploymentAlreadyExistsError, EmploymentNotEditableError } from "@backend/directory/domain/employment/errors";
 import {
   bindEmploymentParticipants,
@@ -113,13 +112,11 @@ function holdEmploymentLock(employmentId: number) {
 }
 
 function commands({
-  revocationError,
   decorateEmployment,
   bindAssignment,
   afterDocumentChange,
   clock = { nowDate: () => now },
 }: {
-  revocationError?: Error;
   decorateEmployment?: (participants: EmploymentParticipants, tx: SourceTx) => Partial<EmploymentParticipants>;
   bindAssignment?: typeof bindManageOrganizationResponsibilityAssignmentLifecycleParticipants;
   afterDocumentChange?: () => void;
@@ -127,9 +124,6 @@ function commands({
 } = {}) {
   const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["employment-job"] }));
   const repositories = createAdminApiRepositories(getHarness().db);
-  const revokeUserSessions = mock(async () => {
-    if (revocationError) throw revocationError;
-  });
   const sourceDependencies = createTestSourceCommandDependencies({
     sourceDb: getHarness().db,
     clock,
@@ -146,8 +140,6 @@ function commands({
     {
       source,
       userReader: repositories.user,
-      sessionRevocation: { revokeUserSessions },
-      invalidateSubjectAccess: async () => {},
     },
     decorateEmployment &&
       ((tx) => {
@@ -157,7 +149,6 @@ function commands({
   );
   const { employment, organizationResponsibility } = useCases;
   return {
-    revokeUserSessions,
     enqueueRebuildJobs,
     availability: employment.changeEmploymentAvailability,
     create: employment.createEmployment,
@@ -1112,7 +1103,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       if (action !== actions[2]) {
         const [user] = await getHarness().db.select().from(users).where(eq(users.id, fixture.user.id));
         expect(user?.status).toBe(UserStatus.Enable);
-        expect(subject.revokeUserSessions).not.toHaveBeenCalled();
       }
       if (action === actions[1]) {
         const [created] = await getHarness()
@@ -1125,7 +1115,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     await expectPeriod(null, today, EmploymentStatus.Disable);
     const after = await facts();
     expect(after.users[0]?.status).toBe(UserStatus.Disable);
-    expect(subject.revokeUserSessions).toHaveBeenCalledTimes(1);
+    expect(after.users[0]?.accessVersion).toBe(2);
     expect(
       after.employments.map(({ status, isPrimary, startTime, endTime }) => ({ status, isPrimary, startTime, endTime })),
     ).toEqual(
@@ -1734,9 +1724,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             await seedHrActor(getHarness().db, [fixture.org.id]),
           )
         : undefined;
-      const subject = commands({
-        revocationError: new Error("session failure"),
-      });
+      const subject = commands({});
       expect(await subject.resign.execute({ username: "holder" }, { authorization })).toEqual({
         changed: true,
         result: null,
@@ -1759,7 +1747,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         action: "admin.employment.resign_user",
         details: { changed: false },
       });
-      expect(subject.revokeUserSessions).toHaveBeenCalledTimes(2);
+      expect(repeated.users[0]?.accessVersion).toBe(committed.users[0]?.accessVersion);
       expect(subject.enqueueRebuildJobs).toHaveBeenCalledTimes(enqueuedBeforeRetry);
     });
   }
@@ -1781,7 +1769,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const before = await facts();
       expect(await captureRejection(subject.resign.execute({ username: "holder" }))).toBe(sentinel);
       expect(await facts()).toEqual(before);
-      expect(subject.revokeUserSessions).not.toHaveBeenCalled();
       expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });

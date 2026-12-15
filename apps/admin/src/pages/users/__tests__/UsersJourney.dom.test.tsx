@@ -273,9 +273,7 @@ it("delivers a generated password after a rejected reset is retried", async () =
   let resets = 0;
   const { calls, user } = renderUsers({
     "admin.user.resetPassword": () =>
-      ++resets === 1
-        ? rpcFailure(500, undefined, "重置密码失败")
-        : { changed: true, result: "Reset123!", sessions: null },
+      ++resets === 1 ? rpcFailure(500, undefined, "重置密码失败") : { changed: true, result: "Reset123!" },
   });
   const row = within(await screen.findByRole("row", { name: new RegExp(adminUserDetail.name) }));
   await user.click(row.getByRole("button", { name: "查看" }));
@@ -289,7 +287,7 @@ it("delivers a generated password after a rejected reset is retried", async () =
   expect(screen.queryByText("新密码已生成")).not.toBeInTheDocument();
   expect(calls("admin.user.resetPassword")).toHaveLength(1);
   await reset();
-  expect(await screen.findByText("会话撤销结果未确认，请查看登录会话。")).toBeVisible();
+  expect(await screen.findByText("原有 IAM 会话已失效。重置本人密码时，仅保留当前管理会话。")).toBeVisible();
   await copyPassword(user, "Reset123!");
   await waitFor(() => expect(calls("admin.user.detail")).toHaveLength(2));
   expect(calls("admin.user.resetPassword")).toHaveLength(2);

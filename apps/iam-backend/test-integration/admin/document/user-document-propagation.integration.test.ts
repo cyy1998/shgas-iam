@@ -121,12 +121,6 @@ function runtime(
   const { employment, organizationResponsibility } = createAdminApiCommands({
     source,
     userReader: repositories.user,
-    invalidateSubjectAccess: async () => {},
-    sessionRevocation: {
-      revokeUserSessions: async () => {
-        throw new Error("Unexpected session revocation");
-      },
-    },
   });
   const organization = createOrganizationCommands({
     organizationRepository: repositories.organization,

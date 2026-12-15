@@ -19,7 +19,6 @@ describe("Integration API environment", () => {
       http: { retryAfterSeconds: 3, drainTimeoutMs: 5000 },
       dbPool: { max: 10, idleTimeoutSeconds: 30, connectTimeoutSeconds: 5 },
       internal: { poolMax: 5, statementTimeoutMs: 2000, handlerTimeoutMs: 5000 },
-      sessionKernel: { namespace: "iam:session" },
     });
   });
 
@@ -131,7 +130,6 @@ describe("Integration API environment", () => {
     ["IAM_INTEGRATION_API_LOG_LEVEL", "verbose"],
     ["IAM_INTEGRATION_API_LOG_FORMAT", "text"],
     ["IAM_INTEGRATION_API_HOSTNAME", "bad/hostname"],
-    ["IAM_INTEGRATION_API_SESSION_KERNEL_NAMESPACE", "invalid namespace"],
     ["IAM_INTEGRATION_API_SMS_TIMEOUT_MS", "0"],
   ])("rejects an invalid %s", (key, value) => {
     expect(() => parseIntegrationApiEnv({ ...baseEnv, [key]: value })).toThrow(key);

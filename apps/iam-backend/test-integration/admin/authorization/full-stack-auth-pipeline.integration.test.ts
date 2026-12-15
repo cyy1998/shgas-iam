@@ -236,7 +236,8 @@ describe("Admin API authentication and request-time scope", () => {
     expect(countMatching(capHr.sql, /from "user" left join "employment"/iu)).toBe(1);
     expect(countMatching(capHr.sql, /with recursive target_employments as materialized/iu)).toBe(1);
     expect(countMatching(capHr.sql, /with carrier_roots as materialized/iu)).toBe(1);
-    expect(capHr.sql).toHaveLength(3);
+    expect(countMatching(capHr.sql, /from "user_session"/iu)).toBe(1);
+    expect(capHr.sql).toHaveLength(4);
 
     const orgDetailHr = await record(() =>
       requestAdminQuery(app, "admin.organization.detail", { orgCode: child.orgCode }, hrHeaders),
