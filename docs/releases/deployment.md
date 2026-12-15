@@ -13,21 +13,26 @@
 | [compose.prod.gateway.yaml](../../docker/compose.prod.gateway.yaml) | APISIX、etcd 与初始化服务                                                                                                                       |
 | [compose.prod.ops.yaml](../../docker/compose.prod.ops.yaml)         | 独立一次性 Ops CLI（使用 `docker/.env.ops`，不启动业务或数据服务）                                                                              |
 
-- **连接与密钥核对**：Redis 客户端使用 `IAM_<APP>_REDIS_URL`（应用共享 `IAM_REDIS_URL`，Ops 独立 `IAM_OPS_REDIS_URL`），格式 `redis://[user:pass@]host[:port][/db]`（凭据特殊字符须百分号编码，且密码与服务端 `REDIS_PASSWORD` 匹配）。Auth API 与 SSO 前端的 SM2 公私钥及 `kid` 须配对；每个入口的 Auth API（`IAM_AUTH_API_SSO_ORIGIN`）与 SSO API（`IAM_SSO_API_SSO_ORIGIN`）仅配置单一 origin，须与 APISIX `http_host` 路由及 OIDC Client 一致（多入口部署为每个入口运行同镜像独立容器实例）；Gateway 须独立只读 PG 账号与 APISIX Admin 凭据（见[网关管理](apisix-gateway-release.md)）。
+- Redis 客户端使用 `IAM_<APP>_REDIS_URL`。应用共享 `IAM_REDIS_URL`，Ops 独立使用 `IAM_OPS_REDIS_URL`。格式为 `redis://[user:pass@]host[:port][/db]`，凭据特殊字符须百分号编码，密码须与服务端 `REDIS_PASSWORD` 匹配。
+- 每个入口的 Auth API 与 SSO API 分别配置单一 `IAM_AUTH_API_SSO_ORIGIN` 和 `IAM_SSO_API_SSO_ORIGIN`，与 APISIX `http_host` 路由及 OIDC Client 保持一致。多入口部署为每个入口运行同镜像独立容器实例。
+- Gateway 使用独立只读 PG 账号与 APISIX Admin 凭据。将 `IAM_GATEWAY_ENV` 设为目标环境标识，见[网关管理](apisix-gateway-release.md)。
+- Auth API 通过 `GET /auth/login-credential-key` 发布现役 SM2 公钥。先逐入口核验 `GET /api/iam/auth/login-credential-key`，再上线按需取钥的 SSO。后续执行 [SM2 双槽轮换](authentication-and-session.md#sm2-双槽轮换)时无需重建 SSO。
 - **生产 APISIX 配置文件**须先在网关宿主机准备好，并在 `docker/.env` 中显式填写 `APISIX_CONFIG_PATH`（建议使用绝对路径）。缺少此变量时 Compose 解析失败。挂载源须是已存在的文件，Compose 不会为错误路径创建目录。配置要求见[网关管理](apisix-gateway-release.md#服务与首次配置)。
 - **前端构建输入**：Admin 使用 `IAM_ADMIN_WEB_*`，SSO 使用 `IAM_SSO_WEB_*`（构建时写入静态资源，变更须重建对应镜像；代理构建按需传 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`，容器访问宿主代理用 `host.docker.internal`）。
 - **短信挑战配置**：首次部署和升级均须为全部 Auth API 副本预先配置同一份独立 `IAM_AUTH_API_SMS_OTP_PEPPERS_JSON`。策略参数、密钥轮换与 SSO 协同切换见[短信挑战配置](authentication-and-session.md#短信挑战配置)。
 
 ### 生产镜像
 
-| 镜像变量            | Dockerfile                    | 运行入口                                                                                           |
-| ------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------- |
-| `IAM_BACKEND_IMAGE` | `apps/iam-backend/Dockerfile` | 各服务选择 `dist/<role>/index.js`，角色为 `auth`、`sso`、`integration`、`admin`、`worker` 或 `ops` |
-| `IAM_GATEWAY_IMAGE` | `apps/gateway/Dockerfile`     | Gateway API                                                                                        |
-| `IAM_SSO_IMAGE`     | `apps/sso/Dockerfile`         | SSO 静态站点                                                                                       |
-| `IAM_ADMIN_IMAGE`   | `apps/admin/Dockerfile`       | Admin 静态站点                                                                                     |
+| 镜像变量            | Dockerfile                    | 运行入口                                                                                     |
+| ------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `IAM_BACKEND_IMAGE` | `apps/iam-backend/Dockerfile` | 用 `command: ["auth"]` 选择角色，可选 `auth`、`sso`、`integration`、`admin`、`worker`、`ops` |
+| `IAM_GATEWAY_IMAGE` | `apps/gateway/Dockerfile`     | 入口固定为 `gateway`，无需指定 `command`                                                     |
+| `IAM_SSO_IMAGE`     | `apps/sso/Dockerfile`         | SSO 静态站点                                                                                 |
+| `IAM_ADMIN_IMAGE`   | `apps/admin/Dockerfile`       | Admin 静态站点                                                                               |
 
 同一版本的后端服务统一配置 `IAM_BACKEND_IMAGE`。每台宿主机只需拉取一次该镜像。源码发布时选择任一后端服务构建一次，其余后端服务直接使用同一镜像。各服务在启动时注入自身配置。
+
+升级时同步替换 Compose 覆盖文件中的旧命令。后端只接受角色名，省略命令会显示 Ops 帮助。回退时配套恢复同版本的镜像和编排。SSO 与 Admin 默认构建 `runner`，由 Nginx 提供站点。[SHRQ 离线 CI](shrq-ci-and-ops.md) 选择 `--target asset`，产物交给外部网关发布，不能直接替换此处的常驻站点。
 
 ### Compose 覆盖配置
 
@@ -41,7 +46,7 @@ IAM 后端 API、Worker 与 Ops CLI 将脱敏结构化 JSON 日志写入 stdout/
 
 ## 一次性 Ops 维护环境
 
-从 [Ops 模板](../../docker/.env.ops.example) 准备私有 `docker/.env.ops`，将 `IAM_BACKEND_IMAGE` 设为目标应用正在运行的发布镜像。仅填本次命令所需的 `IAM_OPS_*` 变量。Compose 启动 `dist/ops/index.js`。
+从 [Ops 模板](../../docker/.env.ops.example) 准备私有 `docker/.env.ops`，将 `IAM_BACKEND_IMAGE` 设为目标应用正在运行的发布镜像。仅填本次命令所需的 `IAM_OPS_*` 变量。Compose 通过 `/opt/shgas-iam/ops` 启动 `ops` 角色，服务名后直接填写子命令。
 
 ```bash
 docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml config --quiet

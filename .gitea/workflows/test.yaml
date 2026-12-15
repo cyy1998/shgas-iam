@@ -1,0 +1,42 @@
+name: test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  REGISTRY: ${{ vars.SHRQ_REGISTRY || '176.169.99.124:16030' }}
+  IMAGE_NAMESPACE: ${{ vars.SHRQ_IMAGE_NAMESPACE || 'xxzx' }}
+
+jobs:
+  offline-test:
+    runs-on: ci-build
+    steps:
+      - name: Checkout
+        uses: http://176.169.99.124:16030/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Log in to the registry
+        env:
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_TOKEN: ${{ secrets.OCI_TOKEN }}
+        run: |
+          set -eu
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/iam-docker-config.XXXXXX")"
+          export DOCKER_CONFIG
+          printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          printf '%s\n' "$OCI_TOKEN" | docker login "$REGISTRY" -u "$OCI_USER" --password-stdin
+
+      - name: Verify offline in the Stage 1 image
+        run: scripts/offline-ci-verify.sh
+
+      - name: Remove registry credentials
+        if: always()
+        run: |
+          case "${DOCKER_CONFIG:-}" in
+            "${RUNNER_TEMP:-/tmp}"/iam-docker-config.??????)
+              docker logout "$REGISTRY" || true
+              rm -rf "$DOCKER_CONFIG"
+              ;;
+          esac

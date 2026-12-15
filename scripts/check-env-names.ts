@@ -299,15 +299,14 @@ function checkToolchainVersions(root: string, add: Report) {
   const files = new Map<string, Tool[]>([
     [".github/actions/setup-workspace/action.yml", ["node", "bun"]],
     [".github/workflows/ci.yml", ["node", "bun"]],
+    ["Dockerfile.deps", ["node", "bun", "pnpm"]],
+    [".gitea/workflows/ci.yaml", ["bun"]],
     ["docker/compose.dev.yaml", ["node", "bun", "nginx"]],
     ["docker/compose.prod.apps.yaml", ["node", "bun", "nginx"]],
     ["e2e/system/docker-compose.e2e.yml", ["bun"]],
     ["e2e/system/docker-compose.e2e.gha-cache.yml", ["node", "bun", "nginx"]],
   ]);
-  for (const path of globSync(
-    ["apps/*/Dockerfile", "e2e/system/docker-compose.e2e*.yml", "Dockerfile.deps", ".gitea/workflows/ci.yaml"],
-    { cwd: root },
-  )) {
+  for (const path of globSync(["apps/*/Dockerfile", "e2e/system/docker-compose.e2e*.yml"], { cwd: root })) {
     const file = path.split(sep).join("/");
     if (file.endsWith("/Dockerfile")) {
       files.set(file, ["node", "pnpm", /apps\/(?:admin|sso)\//u.test(file) ? "nginx" : "bun"]);

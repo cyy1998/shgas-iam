@@ -11,7 +11,7 @@ import { resetTestAccess } from "./render";
 
 const nativeSetImmediate = globalThis.setImmediate;
 const nativeSetTimeout = globalThis.setTimeout;
-configure({ asyncUtilTimeout: 3000 });
+configure({ asyncUtilTimeout: process.env.CI ? 10_000 : 3000 });
 
 ConfigProvider.config({ holderRender: (children) => createElement(ConfigProvider, domConfig, children) });
 

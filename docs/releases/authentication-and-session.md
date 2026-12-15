@@ -7,13 +7,19 @@
 | 位置         | 核对项                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Auth API     | `IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID` 存在于 `IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON`（缺私钥须启动失败）              |
-| SSO 构建     | `IAM_SSO_WEB_LOGIN_CREDENTIAL_KID` 与 `IAM_SSO_WEB_LOGIN_CREDENTIAL_PUBLIC_KEY` 与 Auth API 配对                                     |
+| SSO 登录页   | 登录和企微扫码绑定使用密码前，按需从同源 `GET /api/iam/auth/login-credential-key` 获取当前公钥，页面内存复用成功结果                 |
 | 时间与防重放 | `IAM_AUTH_API_LOGIN_CREDENTIAL_MAX_SKEW_MS`（毫秒）与 `IAM_AUTH_API_LOGIN_CREDENTIAL_NONCE_TTL_SECONDS`（秒）逐副本核对及 Redis 校时 |
 | Cap          | SSO 的 `IAM_SSO_WEB_CAP_ENDPOINT`、`SITE_KEY`、`WASM_URL`、`PAKO_URL`                                                                |
 
 > **防重放与升级注意**：时间窗口检查（`abs(now - ts) <= MAX_SKEW_MS`）与 `nonce` 占用在 Redis 端以 `TIME` 为单一权威时钟原子执行，单次写入的 TTL 至少覆盖凭证剩余可接受期（含绑定截止时间）+ 1 秒，且不低于配置的 `NONCE_TTL_SECONDS`。应用默认与开发/生产 Compose 均使用 `300000ms / 660s`；启动校验强制要求 `NONCE_TTL_SECONDS * 1000 > 2 × MAX_SKEW_MS`。升级前核对已有部署覆写值满足该不等式（调大 `MAX_SKEW_MS` 时同步调大 `NONCE_TTL_SECONDS` 并留出安全余量），升级过程保持 `login-credential-nonce:<digest>` 键兼容且禁止清空。
 
-更新顺序：停流排空密码登录 → 全量更新 Auth API 副本并核验启动 → 部署匹配公钥构建的 SSO 前端并刷新 CDN → 受控验证有效密码登录、错密+Cap 触发、无效/过期/重放凭证拒绝及时间边界 → 放流。回退须配对恢复 Auth API 与 SSO 前端并清 CDN；严禁批量清空 `login-credential-nonce:<digest>`。
+Auth API 启动时从现役 SM2 私钥派生公钥。首次升级先更新全部 Auth API 副本，确认匿名 `GET /auth/login-credential-key` 经各入口可达，再发布 SSO。核对响应头 `Cache-Control: no-store`，以及响应 `data` 中的 `kid`、`alg: "SM2-SM4-CBC"` 和以 `04` 开头的 130 位十六进制 `publicKey`。取钥或校验失败时页面停止提交密码，下次尝试重新取钥。
+
+### SM2 双槽轮换
+
+1. 先让所有 Auth API 副本同时接受旧、新两把私钥。将新私钥加入 `IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON`，保留旧的 `IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID`。使用[文件机密](shrq-ci-and-ops.md#轮换密钥)时，先将新密钥放入备用槽。
+2. 确认所有副本均能解密两种凭证后，切换现役 `kid`。使用文件时对调两槽的私钥与标识。逐副本核验接口返回新 `kid`，用已打开的页面和刷新后的页面分别登录。验证错密触发 Cap、无效凭证、过期凭证和重放拒绝。
+3. 旧页面会复用旧公钥。待旧页面刷新或退出，再留足凭证有效窗口后移除旧私钥。回退时将旧密钥切回现役，保留新密钥以兼容已打开的页面。轮换无需重建前端或清理 CDN，保留 Redis 防重放键。
 
 ## 图片验证码
 
@@ -45,7 +51,7 @@
 
 ## OIDC 入口配置
 
-- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 的 `IAM_AUTH_API_SSO_ORIGIN` 须与之相同。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套独立容器。各容器使用 `IAM_BACKEND_IMAGE` 并分别启动 `dist/auth/index.js` 或 `dist/sso/index.js`。两套入口共享 PostgreSQL 与 Redis，SSO API 副本共享签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
+- **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 的 `IAM_AUTH_API_SSO_ORIGIN` 须与之相同。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套独立容器。各容器使用 `IAM_BACKEND_IMAGE`，分别用 `command: ["auth"]` 和 `command: ["sso"]` 启动。两套入口共享 PostgreSQL 与 Redis，SSO API 副本共享签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
 - **网关与核验**：APISIX 保留 `/oidc` 路径并按 `http_host` 路由到该入口对应的 SSO API 上游（不注入网络入口头）。公共放流前经受限入口在每个受影响入口完整验证 Discovery、授权、兑换、UserInfo、退出、错误 PKCE/重放/错 issuer/未知 host 拒绝，改 hostname 时用真实浏览器验 Cookie 隔离（`/ready` 不可替代功能验证）。
 
 ## OIDC 签名密钥轮换

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { analyzeRepositoryEnvNames } from "../check-env-names.ts";
 
 const repository = join(import.meta.dirname, "../..");
@@ -23,6 +23,8 @@ const files = globSync(
     "e2e/system/docker-compose.e2e*.yml",
     ".github/actions/setup-workspace/action.yml",
     ".github/workflows/ci.yml",
+    "Dockerfile.deps",
+    ".gitea/workflows/ci.yaml",
   ],
   { cwd: repository },
 );
@@ -118,7 +120,7 @@ test("blocks legacy paths, wrong roles, missing commands and loss of the ops shi
   expect(errors).toContain("ops must use /opt/shgas-iam/ops");
 });
 
-test("checks toolchain pins in manifests, both sides of image translations and optional offline CI files", () => {
+test("checks toolchain pins in manifests, both sides of image translations and offline CI files", () => {
   replace("package.json", /pnpm@[\d.]+/u, "pnpm@1.0.0");
   replace(
     "apps/iam-backend/package.json",
@@ -131,10 +133,8 @@ test("checks toolchain pins in manifests, both sides of image translations and o
   replace("e2e/system/docker-compose.e2e.gha-cache.yml", /library\/node:[\d.]+/u, "library/node:0.0.5");
   replace("docker/compose.prod.apps.yaml", /oven\/bun:[\d.]+/u, "oven/bun:0.0.6");
   replace("docker/compose.dev.yaml", /node:[\d.]+/u, "node:0.0.7");
-  writeFileSync(join(root, "Dockerfile.deps"), "RUN corepack prepare pnpm@0.0.8 --activate");
-  const ci = join(root, ".gitea/workflows/ci.yaml");
-  mkdirSync(dirname(ci), { recursive: true });
-  writeFileSync(ci, "env:\n  BUN_RUNTIME_IMAGE: registry/xxzx/upstream-bun-alpine:0.0.9-alpine");
+  replace("Dockerfile.deps", /pnpm@[\d.]+/u, "pnpm@0.0.8");
+  replace(".gitea/workflows/ci.yaml", /upstream-bun-alpine:[\d.]+/u, "upstream-bun-alpine:0.0.9");
   const errors = messages();
   expect(errors).toContain("package.json expected pnpm");
   expect(errors).toContain("apps/iam-backend/package.json expected bun");
@@ -146,4 +146,12 @@ test("checks toolchain pins in manifests, both sides of image translations and o
   expect(errors).toContain("docker/compose.dev.yaml expected node");
   expect(errors).toContain("Dockerfile.deps expected pnpm");
   expect(errors).toContain(".gitea/workflows/ci.yaml expected bun");
+});
+
+test("requires all offline toolchain pins even when a version or workflow disappears", () => {
+  writeFileSync(join(root, "Dockerfile.deps"), "FROM node\n");
+  rmSync(join(root, ".gitea/workflows/ci.yaml"));
+  const errors = messages();
+  for (const tool of ["node", "bun", "pnpm"]) expect(errors).toContain(`Dockerfile.deps expected ${tool}`);
+  expect(errors).toContain(".gitea/workflows/ci.yaml required toolchain file was not found");
 });

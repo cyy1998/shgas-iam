@@ -66,6 +66,7 @@
 
 - [运维通用约定](releases/ops-conventions.md) — 环境与秘密、停流排空、核验与恢复
 - [部署与发布](releases/deployment.md) — 首次部署与空库初始化、常规更新、前端回退与定向停止
+- [SHRQ 离线 CI 与运维](releases/shrq-ci-and-ops.md) — 依赖底座、镜像发布、容器入口、机密轮换与 Ops 命令
 - [数据维护](releases/data-maintenance.md) — Document 修复、全量重建、PostgreSQL 核验与周期监控
 - [登录与会话](releases/authentication-and-session.md) — 密码凭证、企微扫码、OIDC 密钥、会话清理与缓存异常核验
 - [网关管理](releases/apisix-gateway-release.md) — APISIX 路由与代理配置、HTTP 发布、数据面检查与恢复
