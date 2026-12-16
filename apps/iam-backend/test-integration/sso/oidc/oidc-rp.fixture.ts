@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { expect } from "bun:test";
+import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSessionKernel } from "@backend/identity/session-kernel";
@@ -219,4 +220,37 @@ export function createBrowserRequest() {
     return response;
   }
   return { cookies, request };
+}
+
+export async function verifyLogoutToken(
+  token: string,
+  expected: { issuer: string; clientId: string; subject: string; sid?: string },
+) {
+  const parts = token.split(".");
+  expect(parts).toHaveLength(3);
+  const [header = "", payload = "", signature = ""] = parts;
+  const meta = JSON.parse(Buffer.from(header, "base64url").toString());
+  expect(meta).toMatchObject({ typ: "logout+jwt", alg: "RS256" });
+  const jwks = await (await fetch(`${expected.issuer}/jwks`)).json();
+  const key = jwks.keys.find((jwk: { kid: string }) => jwk.kid === meta.kid);
+  expect(
+    verify(
+      "RSA-SHA256",
+      Buffer.from(`${header}.${payload}`),
+      createPublicKey({ key, format: "jwk" }),
+      Buffer.from(signature, "base64url"),
+    ),
+  ).toBe(true);
+  const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
+  expect(claims).toEqual({
+    iss: expected.issuer,
+    aud: expected.clientId,
+    sub: expected.subject,
+    ...(expected.sid ? { sid: expected.sid } : {}),
+    iat: expect.any(Number),
+    jti: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+    events: { "http://schemas.openid.net/event/backchannel-logout": {} },
+  });
+  expect(Math.abs(claims.iat - Date.now() / 1000)).toBeLessThan(30);
+  expect(claims).not.toHaveProperty("nonce");
 }

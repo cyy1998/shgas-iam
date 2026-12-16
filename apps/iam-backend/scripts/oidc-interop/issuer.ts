@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import {
+  type BackchannelLogoutDispatcherConfig,
+  createBackchannelLogoutDispatcher,
+} from "@backend/identity/backchannel-logout";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import {
   createSubjectAccessOperations,
@@ -11,6 +15,7 @@ import {
 } from "@backend/identity/subject-access";
 import { createDrizzle } from "@backend/platform/db";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
+import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
 import { signingKeys } from "@backend/protocols/oidc/testing/signing";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
@@ -28,7 +33,13 @@ export const root = resolve(import.meta.dir, "../../../..");
 export const loginPath = "/__conformance/login";
 
 type IssuerOptions = {
-  clients: { client_id: string; client_secret: string }[];
+  clients: {
+    client_id: string;
+    client_secret: string;
+    backchannel_logout_uri?: string;
+    backchannel_logout_session_required?: boolean;
+  }[];
+  logoutTransport?: BackchannelLogoutDispatcherConfig["transport"];
   redirectUri: string;
   pkceRequired: boolean;
   postLogoutRedirectUri?: string;
@@ -146,6 +157,8 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
         ],
         allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.Phone],
         refreshToken: { enabled: true },
+        backchannelLogoutUri: client.backchannel_logout_uri,
+        backchannelLogoutSessionRequired: client.backchannel_logout_session_required,
         redirectUris: [options.redirectUri],
         postLogoutRedirectUris: options.postLogoutRedirectUri ? [options.postLogoutRedirectUri] : [],
       },
@@ -153,5 +166,25 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
   }
 
   runtime = await createSsoApiApp({ env });
-  return { issuer: `${origin}/oidc`, login, username: user.username, password, redis, namespace: env.oidc.namespace };
+  if (options.logoutTransport) {
+    const dispatcher = createBackchannelLogoutDispatcher({
+      db,
+      sql: pg.sql,
+      signer: createOidcSigningKeys(env.oidc),
+      pollIntervalMs: 200,
+      transport: options.logoutTransport,
+    });
+    registerCleanup(dispatcher.stop);
+    await dispatcher.start();
+  }
+  return {
+    db,
+    clientSsoSecretPeppers: env.clientSsoSecretPeppers,
+    issuer: `${origin}/oidc`,
+    login,
+    username: user.username,
+    password,
+    redis,
+    namespace: env.oidc.namespace,
+  };
 }

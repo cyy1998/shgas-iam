@@ -1,9 +1,9 @@
 import { Buffer } from "node:buffer";
-import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { auditLogs, clientSsoSecrets, clients } from "@iam/backend/platform/db/schema/public";
 import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
 import { type APIResponse, expect, type Page } from "@playwright/test";
-import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../../src/journeys/oidc-rp.ts";
+import { createPkceS256Pair, receiveOidcAuthorizationCallback, verifySignedJwt } from "../../src/journeys/oidc-rp.ts";
 import { createE2eDatabase } from "../../src/runtime/database.ts";
 import type { E2ERunContext } from "../../src/runtime/e2e-context.ts";
 import { test as base } from "../../src/runtime/e2e-test.ts";
@@ -300,18 +300,7 @@ function readToken(value: unknown, prefix = "") {
 }
 
 function verifyIdToken(token: string, keys: (JsonWebKey & { kid: string })[], issuer: string, clientId: string) {
-  const parts = token.split(".");
-  const [header, payload, signature] = parts;
-  if (parts.length !== 3 || !header || !payload || !signature) throw new Error("Expected a signed ID Token");
-  const { alg, kid } = JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
-  expect(alg).toBe("RS256");
-  const jwk = keys.find((key) => key.kid === kid);
-  if (jwk === undefined) throw new Error("ID Token signing key was absent from JWKS");
-  const key = createPublicKey({ key: jwk, format: "jwk" });
-  expect(verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), key, Buffer.from(signature, "base64url"))).toBe(
-    true,
-  );
-  const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  const { claims } = verifySignedJwt(token, keys);
   expect(claims).toMatchObject({ iss: issuer, aud: clientId });
   expect(claims.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
   return claims;

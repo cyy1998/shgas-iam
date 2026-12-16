@@ -1,10 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
+import { createBackchannelLogoutDispatcher } from "@backend/identity/backchannel-logout";
+import { createClientCacheInvalidationRuntime } from "@backend/identity/client-snapshot";
+import { createSourceUnitOfWork } from "@backend/platform/db";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
+import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
 import { OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { createExclusiveRedisTestHarness, waitForCondition } from "@iam/test-support/external-test-resources";
 import * as rp from "openid-client";
-import { createBrowserRequest, createOidcRpFixture } from "./oidc-rp.fixture";
+import { ssoSigningKeyJson } from "../support/sso-testkit";
+import { createBrowserRequest, createOidcRpFixture, verifyLogoutToken } from "./oidc-rp.fixture";
 
 const redisHarness = createExclusiveRedisTestHarness();
 
@@ -390,8 +397,13 @@ test.each(["internal", "external"] as const)(
 async function authorizeConfidential(
   method: "confidential" | "default-post",
   responseMode: "query" | "form_post" = "query",
+  backchannelLogoutUri?: string,
 ) {
-  const identity = await candidate.createIdentity({ refreshToken: { enabled: true } });
+  const identity = await candidate.createIdentity({
+    refreshToken: { enabled: true },
+    backchannelLogoutUri,
+    backchannelLogoutSessionRequired: backchannelLogoutUri ? true : undefined,
+  });
   const origin = candidate.origins.internal;
   const issuer = new URL(`${origin}/oidc`);
   const config = await discover(issuer, identity.clientId, identity.secret, method);
@@ -415,11 +427,15 @@ async function authorizeConfidential(
   });
   const redirect = await request(authorization);
   const checks = { pkceCodeVerifier: verifier, expectedState, expectedNonce, idTokenExpected: true };
-  return { config, identity, issuer, checks, redirect };
+  return { config, identity, issuer, checks, redirect, request };
 }
 
-async function startCodeGrant(method: "confidential" | "default-post" = "default-post") {
-  const { config, identity, issuer, checks, redirect } = await authorizeConfidential(method);
+async function startCodeGrant(method: "confidential" | "default-post" = "default-post", backchannelLogoutUri?: string) {
+  const { config, identity, issuer, checks, redirect, request } = await authorizeConfidential(
+    method,
+    "query",
+    backchannelLogoutUri,
+  );
   expect(redirect.status).toBe(303);
   const location = redirect.headers.get("Location");
   if (!location) throw new Error("Expected OIDC callback redirect");
@@ -427,7 +443,7 @@ async function startCodeGrant(method: "confidential" | "default-post" = "default
   expect(callback.searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
   expect(callback.searchParams.get("iss")).toBe(issuer.href);
   expect(callback.searchParams.get("state")).toBe(checks.expectedState);
-  return { config, identity, issuer, callback, checks };
+  return { config, identity, issuer, callback, checks, request };
 }
 
 test.each(["confidential", "default-post"] as const)(
@@ -571,5 +587,104 @@ test("UserInfo challenges missing credentials without an error and both discover
     expect(response.status).toBe(200);
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(response.headers.get("Vary") ?? "").not.toMatch(/origin/iu);
+  }
+});
+
+test("openid-client refreshes with either slot until the corresponding secret is revoked", async () => {
+  const { config: original, identity, issuer, callback, checks } = await startCodeGrant("confidential");
+  const tokens = await rp.authorizationCodeGrant(original, callback, checks);
+  const { db, redis } = candidate;
+  const { sso } = createClientAdmin({
+    clientRepository: createClientRepository(db),
+    clientSsoSecretPeppers: testSsoPeppers,
+    uow: createSourceUnitOfWork(db, console),
+    clientCache: createClientCacheInvalidationRuntime({ redis }),
+  });
+  const target = { clientCode: identity.clientId };
+  const rotated = await sso.rotateSecret({ ...target, overlapHours: 24 });
+  const current = await discover(issuer, identity.clientId, rotated.secret, "confidential");
+  const previous = async () => (await sso.detail(identity.clientId)).ssoSecretState.previous;
+  expect(await previous()).toMatchObject({
+    expiresAt: new Date(Date.parse(rotated.createdAt) + 86_400_000).toISOString(),
+    lastUsedAt: null,
+  });
+
+  async function refresh(config: rp.Configuration, token?: string) {
+    if (!token) throw new Error("Expected refresh token");
+    const result = await rp.refreshTokenGrant(config, token);
+    expect(result.access_token).toBeTruthy();
+    return result.refresh_token;
+  }
+  async function rejected(config: rp.Configuration, token?: string) {
+    const error = await captureRejection(refresh(config, token));
+    if (!(error instanceof rp.WWWAuthenticateChallengeError)) throw error;
+    expect(error.status).toBe(401);
+    expect(await error.response.json()).toMatchObject({ error: "invalid_client" });
+  }
+  const first = await refresh(current, tokens.refresh_token);
+  expect((await previous())?.lastUsedAt).toBeNull();
+  const second = await refresh(original, first);
+  await waitForCondition(async () => !!(await previous())?.lastUsedAt, {
+    timeoutMs: 2000,
+    description: "previous secret usage",
+  });
+  await sso.revokePreviousSecret(target);
+  await rejected(original, second);
+  const third = await refresh(current, second);
+  await sso.revokeAllSecrets(target);
+  await rejected(current, third);
+  await rejected(original, third);
+});
+
+test("openid-client discovers back-channel logout and the RP verifies a session-bound Logout Token", async () => {
+  const received: string[] = [];
+  const listener = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.method !== "POST" || new URL(request.url).pathname !== "/logout")
+        return new Response(null, { status: 404 });
+      const token = (await request.formData()).get("logout_token");
+      if (typeof token !== "string") return new Response(null, { status: 400 });
+      received.push(token);
+      return new Response(null, { status: 200 });
+    },
+  });
+  try {
+    const { config, identity, issuer, callback, checks, request } = await startCodeGrant(
+      "confidential",
+      new URL("/logout", listener.url).href,
+    );
+    expect(config.serverMetadata()).toMatchObject({
+      backchannel_logout_supported: true,
+      backchannel_logout_session_supported: true,
+      jwks_uri: `${issuer}/jwks`,
+    });
+    const tokens = await rp.authorizationCodeGrant(config, callback, checks);
+    const sid = tokens.claims()?.sid;
+    if (!tokens.id_token || typeof sid !== "string" || !sid) throw new Error("Missing ID Token or sid");
+    const logout = (hint: string) => request(rp.buildEndSessionUrl(config, { id_token_hint: hint }));
+    expect((await logout(tokens.id_token)).status).toBe(303);
+    const dispatcher = createBackchannelLogoutDispatcher({
+      db: candidate.db,
+      sql: candidate.db.$client,
+      signer: createOidcSigningKeys(ssoSigningKeyJson()),
+      allowLoopback: true,
+    });
+    expect(await dispatcher.processBatchOnce()).toBe(1);
+    expect(received).toHaveLength(1);
+    const [token] = received;
+    if (!token) throw new Error("Missing logout_token");
+    await verifyLogoutToken(token, {
+      issuer: issuer.href,
+      clientId: identity.clientId,
+      subject: identity.subjectIdentifier,
+      sid,
+    });
+    const rejected = await logout(token);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.text()).toContain("Invalid id_token_hint");
+  } finally {
+    await listener.stop(true);
   }
 });

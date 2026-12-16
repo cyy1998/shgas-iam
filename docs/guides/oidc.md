@@ -8,7 +8,7 @@ Issuer 是以 `/oidc` 结尾的完整 URL，例如 `https://iam.example.com/oidc
 
 - **固定入口与 issuer**。内外网可能对应不同 issuer。RP 须按完整 issuer 缓存 Discovery，并校验响应中的 `iss`。即使公钥与 `sub` 相同，两个 issuer 的身份仍各自独立。登录续接、Code 兑换、刷新、UserInfo、撤销、内省与退出均须回到原 issuer。
 - **Discovery 与 JWKS**。从 Discovery 读取 `authorization_endpoint`、`token_endpoint`、`jwks_uri`、`userinfo_endpoint`、`revocation_endpoint`、`introspection_endpoint` 与 `end_session_endpoint`。`grant_types_supported` 为 `["authorization_code", "refresh_token"]`，`claims_supported` 包含 `amr` 和 `sid`。Discovery 和 JWKS 均返回 `Cache-Control: public, max-age=300`。
-- **能力范围**。IAM 支持授权码流程、在线刷新、public `sub`、RS256 ID Token、不透明 Access Token、PKCE S256、JSON UserInfo 和 RP-Initiated Logout。未实现的能力包括 `offline_access`、consent、pairwise `sub`、`claims`、MFA、`request`、`request_uri` 和动态注册。`client_id` 是应用不可变的 `clientCode`。
+- **能力范围**。IAM 支持授权码流程、在线刷新、public `sub`、RS256 ID Token、不透明 Access Token、PKCE S256、JSON UserInfo、RP-Initiated Logout 和 Back-Channel Logout。未实现的能力包括 `offline_access`、consent、pairwise `sub`、`claims`、MFA、`request`、`request_uri` 和动态注册。`client_id` 是应用不可变的 `clientCode`。
 
 | Client 类型  | 令牌端点认证                                                                  | PKCE                                                   |
 | ------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -145,3 +145,23 @@ grant_type=refresh_token&client_id={client_id}&refresh_token={refresh_token}&sco
 退出完成后，IAM 跳转到已验证的 `post_logout_redirect_uri`，并原样回传提供的 `state`。未指定回跳地址时跳转 `/oidc/session/end/success`。终止根会话会使其派生的 Access Token 和 Refresh Token 失效，同一用户的其他根会话不受影响。遇到依赖故障时，IAM 保留原 Cookie，接入方应按退出未确认处理。
 
 参见 [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) 和 [OIDC 签名密钥轮换](../releases/authentication-and-session.md#oidc-签名密钥轮换)。
+
+## Back-Channel Logout 1.0
+
+Discovery 的 `backchannel_logout_supported` 和 `backchannel_logout_session_supported` 均为 `true`。接入 [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html) 时，在管理后台的 OIDC 配置中登记服务端回调 `backchannelLogoutUri`。生产环境请使用 HTTPS。地址不能包含用户凭据、通配符或片段。浏览器退出回跳仍使用 `postLogoutRedirectUris`。
+
+如需精确退出单次会话，将 `backchannelLogoutSessionRequired` 设为 `true`，在登录时保存 ID Token 中的 `iss`、`aud`、`sub` 和 `sid` 与本地会话的对应关系。IAM 有会话标识时会发送 `sid`。没有标识的旧会话在要求 `sid` 时跳过投递，否则可仅凭 `sub` 通知。
+
+### 接收与校验
+
+Worker 向回调地址发送 `POST`，正文为 `application/x-www-form-urlencoded` 表单，字段为 `logout_token`。接收端无需浏览器 Cookie。
+
+1. 只信任已配置的 issuer。从对应 Discovery 的 `jwks_uri` 获取公钥，按 `kid` 选取密钥，校验 RS256 签名及头部 `typ` 为 `logout+jwt`。
+2. 核对 `iss`、本应用的 `aud`、`sub`、签发时间 `iat` 和唯一标识 `jti`。要求 `events` 包含 `"http://schemas.openid.net/event/backchannel-logout": {}`，拒绝带 `nonce` 的令牌。不要将 Logout Token 用作 `id_token_hint`。
+3. 有 `sid` 时，仅清除该 issuer 和应用下与主体、会话均匹配的本地登录。允许缺少 `sid` 时，按该 issuer、应用与 `sub` 清除会话。重复通知或会话已清除时也返回 `200` 或 `204`。无效令牌返回 `400`。
+
+### 触发与重试
+
+OIDC 或 Custom SSO 退出根会话、切换账号、管理员强制下线、停用或删除用户、重置密码和删除应用时，IAM 会为受影响的有效 OIDC 会话按 issuer 登记通知。撤销会话与写入投递记录在同一事务内完成。浏览器退出无需等待 RP 响应。自然过期或单独撤销令牌不会触发通知。
+
+Worker 每次发送前检查目标地址和全部 DNS 解析结果，固定连接地址，不跟随重定向。默认禁止回环和私网，始终拒绝链路本地等受限地址。目标被策略拒绝或 RP 返回 `400` 时停止投递。超时、网络错误和其他非成功响应会依次等待 1、5、15、60、300 秒，最多尝试 6 次。每次尝试重新签发令牌，接收端应按会话幂等处理。部署参数见 [Worker 配置](../releases/authentication-and-session.md#退出通知-worker)。

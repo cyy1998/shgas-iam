@@ -256,6 +256,7 @@ export async function withE2ERuntime<T>(
         internalOrigin,
         wecomMobileOrigin,
         stubsOrigin: `http://${stubs.host}:${stubs.port}`,
+        backchannelLogoutUri: `http://e2e-stubs:${e2eStubsHttpPort}/e2e/oidc/backchannel-logout`,
         stubsToken,
         ssoPepperHex,
         databaseUrl,

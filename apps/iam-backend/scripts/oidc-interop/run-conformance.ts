@@ -7,6 +7,7 @@ import { z } from "zod";
 import { loginPath, root, startIssuer } from "./issuer";
 
 type PlanSpec = { name: string; variant: Record<string, string> };
+const backchannelPlan = "oidcc-backchannel-rp-initiated-logout-certification-test-plan";
 const plans: PlanSpec[] = [
   { name: "oidcc-config-certification-test-plan", variant: {} },
   {
@@ -17,6 +18,7 @@ const plans: PlanSpec[] = [
     name: "oidcc-rp-initiated-logout-certification-test-plan",
     variant: { client_registration: "static_client", response_type: "code" },
   },
+  { name: backchannelPlan, variant: { client_registration: "static_client", response_type: "code" } },
 ];
 const resultSchema = z.enum(["PASSED", "WARNING", "SKIPPED", "REVIEW", "FAILED", "INTERRUPTED"]);
 const moduleSpec = z.object({ testModule: z.string(), variant: z.record(z.string(), z.string()).optional() });
@@ -25,7 +27,7 @@ const moduleInfo = z.object({ status: z.string(), result: z.string().nullish() }
 type ModuleReport = z.infer<typeof moduleSpec> & { id: string; status: string; result: z.infer<typeof resultSchema> };
 type PlanReport = PlanSpec & { id: string; modules: ModuleReport[]; counts: Record<ModuleReport["result"], number> };
 
-const alias = "iam-wave-a";
+const alias = "iam-oidc";
 const port = z.coerce
   .number()
   .int()
@@ -33,8 +35,34 @@ const port = z.coerce
   .max(65535)
   .parse(process.env.OIDC_CONFORMANCE_PORT || "8443");
 const callbackBase = `https://localhost.emobix.co.uk:${port}/test/a/${alias}`;
+const backchannelClient = {
+  client_id: "backchannel",
+  client_secret: randomUUID(),
+  backchannel_logout_uri: `${callbackBase}/backchannel_logout`,
+  backchannel_logout_session_required: true,
+};
+
 const runId = `${new Date().toISOString().replaceAll(":", "-")}-${randomUUID().slice(0, 8)}`;
 const directory = join(root, "test-results/oidc-conformance", runId);
+
+const suiteCertificate = join(directory, "nginx-selfsigned.crt");
+const suiteTls = { ca: Bun.file(suiteCertificate), serverName: "localhost", rejectUnauthorized: true };
+
+async function logoutTransport(uri: string, jwt: string) {
+  if (uri !== backchannelClient.backchannel_logout_uri) throw new Error("Unexpected conformance callback");
+  const url = new URL(uri);
+  const host = url.host;
+  url.hostname = "127.0.0.1";
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { Host: host, "Cache-Control": "no-store" },
+    body: new URLSearchParams({ logout_token: jwt }),
+    tls: suiteTls,
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
+  });
+  return response.status;
+}
 
 function browserConfig({ issuer, username, password }: Awaited<ReturnType<typeof startIssuer>>) {
   const auth = `${issuer}/auth*`;
@@ -126,7 +154,7 @@ async function api(path: string, post?: { params: Record<string, string>; body?:
     method: post ? "POST" : "GET",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(post?.body),
-    tls: { rejectUnauthorized: false },
+    tls: suiteTls,
     redirect: "error",
     signal: AbortSignal.timeout(30000),
   });
@@ -164,7 +192,8 @@ async function runPlans(config: object) {
   const reports: PlanReport[] = [];
   for (const plan of plans) {
     const params = { planName: plan.name, variant: JSON.stringify(plan.variant) };
-    const { id, modules } = planSchema.parse(await (await api("plan", { params, body: config })).json());
+    const body = plan.name === backchannelPlan ? { ...config, client: backchannelClient } : config;
+    const { id, modules } = planSchema.parse(await (await api("plan", { params, body })).json());
     const report: PlanReport = {
       ...plan,
       id,
@@ -204,7 +233,8 @@ await runWithOwnedTestResources(async (life) => {
     ]),
   );
   const iam = await startIssuer(life, {
-    clients: Object.values(clients),
+    clients: [...Object.values(clients), backchannelClient],
+    logoutTransport,
     pkceRequired: false,
     redirectUri: `${callbackBase}/callback`,
     postLogoutRedirectUri: `${callbackBase}/post_logout_redirect`,
@@ -212,6 +242,7 @@ await runWithOwnedTestResources(async (life) => {
   });
   life.registerCleanup(() => compose("down", "-v", "--remove-orphans"));
   await compose("up", "-d", "--remove-orphans");
+  await compose("cp", "nginx:/etc/ssl/certs/nginx-selfsigned.crt", suiteCertificate);
   await waitForCondition(
     async () => {
       try {

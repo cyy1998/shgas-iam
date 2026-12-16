@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
+import { createClientCacheInvalidationRuntime } from "@backend/identity/client-snapshot";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { generateClientSsoSecret } from "@backend/platform/runtime/client-sso-secret";
 import { createOidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
 import { runWithOwnedTestResources, waitForCondition } from "@iam/test-support/external-test-resources";
@@ -16,6 +19,7 @@ const binary: Oauth2ProxyBinarySpec = {
 type Oauth2ProxyVerificationReport = {
   version: string;
   codeChallengeMethod: string;
+  rotation: { auth: number; refresh: number[]; previousLastUsedAt: string; revoked: number; error: string };
   auth: { initial: number; limited: number; recovered: number };
   refresh: { limited: number[]; error: string; recovered: number[] };
 };
@@ -70,7 +74,7 @@ const report = await runWithOwnedTestResources<Oauth2ProxyVerificationReport>(as
   const redirectUri = `${proxy.origin}/oauth2/callback`;
   const client = { client_id: "proxy", client_secret: generateClientSsoSecret() };
   const statuses: number[] = [];
-  const { issuer, login, redis, namespace } = await startIssuer(life, {
+  const { db, clientSsoSecretPeppers, issuer, login, redis, namespace } = await startIssuer(life, {
     clients: [client],
     pkceRequired: true,
     redirectUri,
@@ -147,14 +151,14 @@ const report = await runWithOwnedTestResources<Oauth2ProxyVerificationReport>(as
   const initial = (await get("/oauth2/auth")).status;
   assert.equal(initial, 202);
 
-  const badAuth = () =>
+  const probe = (secret: string) =>
     fetch(`${issuer}/token`, {
       method: "POST",
-      headers: { Authorization: `Basic ${Buffer.from(`${client.client_id}:wrong`).toString("base64")}` },
+      headers: { Authorization: `Basic ${Buffer.from(`${client.client_id}:${secret}`).toString("base64")}` },
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: "unused" }),
     });
-  for (let attempt = 0; attempt < 5; attempt++) assert.equal((await badAuth()).status, 401);
-  const blocked = await badAuth();
+  for (let attempt = 0; attempt < 5; attempt++) assert.equal((await probe("wrong")).status, 401);
+  const blocked = await probe("wrong");
   assert.equal(blocked.status, 429);
   const { error } = await blocked.json();
   assert.equal(error, "temporarily_unavailable");
@@ -177,7 +181,32 @@ const report = await runWithOwnedTestResources<Oauth2ProxyVerificationReport>(as
   await limiter.clear(client.client_id, "127.0.0.1");
   const recovered = await verifyRefresh(200);
   assert.notEqual(cookies.get("_oauth2_proxy"), before);
+  const { sso } = createClientAdmin({
+    clientRepository: createClientRepository(db),
+    clientSsoSecretPeppers,
+    uow: createSourceUnitOfWork(db, console),
+    clientCache: createClientCacheInvalidationRuntime({ redis: scope.clients.control }),
+  });
+  const target = { clientCode: client.client_id };
+  const issued = await sso.rotateSecret({ ...target, overlapHours: 24 });
+  assert(issued.previousCredential);
+  assert.equal(Date.parse(issued.previousCredential.expiresAt) - Date.parse(issued.createdAt), 24 * 3600_000);
+  const previous = async () => (await sso.detail(client.client_id)).ssoSecretState.previous;
+  assert.equal((await previous())?.lastUsedAt, null);
+  const overlap = await verifyRefresh(200);
+  await waitForCondition(async () => !!(await previous())?.lastUsedAt, {
+    timeoutMs: 2000,
+    description: "previous secret used by oauth2-proxy",
+  });
+  const previousLastUsedAt = (await previous())?.lastUsedAt;
+  assert(previousLastUsedAt);
+  assert.equal((await sso.revokePreviousSecret(target)).credentialId, issued.previousCredential.credentialId);
+  const revoked = await probe(client.client_secret);
+  assert.equal(revoked.status, 401);
+  const rejection = await revoked.json();
+  assert.equal(rejection.error, "invalid_client");
   return {
+    rotation: { ...overlap, previousLastUsedAt, revoked: revoked.status, error: rejection.error },
     version,
     codeChallengeMethod,
     auth: { initial, limited: limited.auth, recovered: recovered.auth },

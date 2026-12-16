@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
 import { createAdminUserCommands } from "@backend/directory/user/admin";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
@@ -33,7 +33,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { createTestSourceCommandDependencies } from "../../admin/support/admin-harness";
 import { startWorker } from "../../worker/support/worker-composition.fixture";
 import { ssoSigningKeyJson } from "../support/sso-testkit";
-import { createBrowserRequest, createOidcRpFixture } from "./oidc-rp.fixture";
+import { createBrowserRequest, createOidcRpFixture, verifyLogoutToken } from "./oidc-rp.fixture";
 
 const redisHarness = createExclusiveRedisTestHarness();
 const redirectUri = "https://rp.example/callback";
@@ -165,31 +165,7 @@ async function verifyDelivery(expected: Login["issued"], index = 0) {
   const token = new URLSearchParams(request.body).get("logout_token");
   if (!token) throw new Error("Missing logout token");
   expect(request.body).toBe(`logout_token=${encodeURIComponent(token)}`);
-  const [header = "", payload = "", signature = ""] = token.split(".");
-  const meta = JSON.parse(Buffer.from(header, "base64url").toString());
-  expect(meta).toMatchObject({ typ: "logout+jwt", alg: "RS256" });
-  const jwks = await (await fetch(`${expected.issuer}/jwks`)).json();
-  const key = jwks.keys.find((jwk: { kid: string }) => jwk.kid === meta.kid);
-  expect(
-    verify(
-      "RSA-SHA256",
-      Buffer.from(`${header}.${payload}`),
-      createPublicKey({ key, format: "jwk" }),
-      Buffer.from(signature, "base64url"),
-    ),
-  ).toBe(true);
-  const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
-  expect(claims).toEqual({
-    iss: expected.issuer,
-    aud: expected.clientId,
-    sub: expected.subject,
-    ...(expected.sid ? { sid: expected.sid } : {}),
-    iat: expect.any(Number),
-    jti: expect.stringMatching(/^[0-9a-f-]{36}$/u),
-    events: { "http://schemas.openid.net/event/backchannel-logout": {} },
-  });
-  expect(Math.abs(claims.iat - Date.now() / 1000)).toBeLessThan(30);
-  expect(claims).not.toHaveProperty("nonce");
+  await verifyLogoutToken(token, expected);
   return token;
 }
 async function assertDelivered(f: Login, reason: string) {
