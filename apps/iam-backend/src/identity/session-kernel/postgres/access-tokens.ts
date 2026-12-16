@@ -148,7 +148,9 @@ function accessTokenRecord([row]: Awaited<ReturnType<typeof accessTokenQuery>>) 
 }
 
 function prepareOidcAccessTokenQuery(db: SessionDb) {
-  return accessTokenQuery(db, oidcTokenScope).prepare("session_kernel_verify_oidc_access_token_for_client");
+  const name = "session_kernel_verify_oidc_access_token_for_client";
+  // postgres.js generates its own statement names. Keep the operation visible in pg_prepared_statements.
+  return accessTokenQuery(db, sql`/* ${sql.raw(name)} */ ${oidcTokenScope}`).prepare(name);
 }
 
 const oidcAccessTokenQueries = new WeakMap<SessionDb, ReturnType<typeof prepareOidcAccessTokenQuery>>();

@@ -20,6 +20,7 @@ import {
   OidcAuthorizationResponseSchema,
   OidcErrorSchema,
   OidcExchangeFailure,
+  OidcIntrospectionResponseSchema,
   OidcLoginGuardSchema,
   OidcLogoutFailure,
   OidcProtocolError,
@@ -304,7 +305,10 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
         c.header("Retry-After", String(error.retryAfterSeconds));
       if (c.req.path.endsWith("/me") && (error.status === 400 || error.status === 401 || error.status === 403)) {
         c.header("WWW-Authenticate", `Bearer realm="${issuer}", error="${error.errorCode}"`);
-      } else if (error.status === 401 && c.req.path.endsWith("/token")) {
+      } else if (
+        error.status === 401 &&
+        ["/token", "/revoke", "/introspect"].some((path) => c.req.path.endsWith(path))
+      ) {
         c.header("WWW-Authenticate", 'Basic realm="oidc"');
       }
       return renderLocalError(c, error);
@@ -435,16 +439,19 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     router.on(["GET", "OPTIONS"], "/jwks", (c) => {
       return publicDocumentPreflight(c) ?? c.json(tokens.jwks());
     });
-    router.options("/token", (c) => endpointPreflight(c, "POST"));
-    router.post("/token", async (c) => {
-      if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") {
-        throw new OidcProtocolError("invalid_request", "Token POST requires form encoding");
+    async function parseClientForm(c: Context, endpoint: "token" | "revoke" | "introspect") {
+      if (endpoint !== "introspect") c.header("Vary", "Origin");
+      const authorization = c.req.header("Authorization");
+      const formEncoded =
+        c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() === "application/x-www-form-urlencoded";
+      const parameters = formEncoded ? new URLSearchParams(await c.req.text()) : undefined;
+      if (endpoint === "introspect" && authorization === undefined && !parameters?.has("client_secret")) {
+        throw new OidcProtocolError("invalid_client", "Client authentication is required", 401);
       }
-      const parameters = new URLSearchParams(await c.req.text());
+      if (!parameters) throw new OidcProtocolError("invalid_request", "Token POST requires form encoding");
       let clientId = parameters.get("client_id") ?? "";
       let clientSecret: string | undefined;
       let authentication = OidcTokenEndpointAuthMethod.None;
-      const authorization = c.req.header("Authorization");
       const formSecrets = parameters.getAll("client_secret");
       if (authorization !== undefined && formSecrets.length > 0) {
         throw new OidcProtocolError("invalid_request", "Multiple client authentication methods are not allowed");
@@ -461,36 +468,70 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
         authentication = OidcTokenEndpointAuthMethod.ClientSecretBasic;
       } else if (formSecrets.length === 1) {
         clientSecret = formSecrets[0];
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters in credentials.
-        if (!clientSecret || /[\x00-\x1F\x7F]/u.test(clientSecret)) {
-          throw new OidcProtocolError("invalid_request", "Invalid client authentication");
-        }
+        if (!clientSecret) throw new OidcProtocolError("invalid_request", "Invalid client authentication");
         authentication = OidcTokenEndpointAuthMethod.ClientSecretPost;
       }
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII control characters in credentials.
+      const control = /[\x00-\x1F\x7F]/u;
+      if (control.test(clientId) || (clientSecret && control.test(clientSecret))) {
+        throw new OidcProtocolError("invalid_request", "Invalid client authentication");
+      }
       if (!clientId) throw new OidcProtocolError("invalid_request", "client_id is required");
-      const grantType = parameters.get("grant_type") ?? "";
-      const known = ["client_id", "code", "grant_type", "redirect_uri", "code_verifier", "refresh_token", "scope"];
+      const known =
+        endpoint === "token"
+          ? ["client_id", "code", "grant_type", "redirect_uri", "code_verifier", "refresh_token", "scope"]
+          : ["client_id", "token", "token_type_hint"];
       const invalidParameters = known.some((key) => parameters.getAll(key).length > 1);
-      const origin = c.req.header("Origin");
-      c.header("Vary", "Origin");
+      const origin = endpoint === "introspect" ? undefined : c.req.header("Origin");
       const clientAuthentication: OidcTokenClientAuthentication =
         authentication === OidcTokenEndpointAuthMethod.None
           ? { authentication }
           : { authentication, clientSecret, clientIp: requireClientIp(c, options.trustProxy ?? true) };
+      return {
+        parameters,
+        client: {
+          ...clientAuthentication,
+          clientId,
+          invalidParameters,
+          origin,
+          allowOrigin: () => c.header("Access-Control-Allow-Origin", origin),
+        },
+      };
+    }
+    async function tokenTarget(c: Context, endpoint: "revoke" | "introspect") {
+      const { parameters, client } = await parseClientForm(c, endpoint);
+      return {
+        ...client,
+        token: parameters.get("token") ?? undefined,
+        tokenTypeHint: parameters.get("token_type_hint") ?? undefined,
+      };
+    }
+    router.options("/revoke", (c) => endpointPreflight(c, "POST"));
+    router.post("/revoke", async (c) => {
+      const input = await tokenTarget(c, "revoke");
+      await options.operations.run((operation) => tokens.forOperation(operation, issuer).revoke(input));
+      return c.body(null, HttpStatusCodes.OK);
+    });
+    router.post("/introspect", async (c) => {
+      const input = await tokenTarget(c, "introspect");
+      const response = await options.operations.run((operation) =>
+        tokens.forOperation(operation, issuer).introspect(input),
+      );
+      return c.json(OidcIntrospectionResponseSchema.parse(response));
+    });
+    router.options("/token", (c) => endpointPreflight(c, "POST"));
+    router.post("/token", async (c) => {
+      const { parameters, client } = await parseClientForm(c, "token");
       return await options.operations.run((operation) =>
         tokens.forOperation(operation, issuer).exchange(
           {
-            ...clientAuthentication,
-            clientId,
+            ...client,
             code: parameters.get("code") ?? undefined,
-            grantType,
+            grantType: parameters.get("grant_type") ?? "",
             refreshToken: parameters.get("refresh_token") ?? undefined,
             scope: parameters.get("scope") ?? undefined,
             redirectUri: parameters.get("redirect_uri") ?? undefined,
             codeVerifier: parameters.get("code_verifier") ?? undefined,
-            invalidParameters,
-            origin,
-            allowOrigin: () => c.header("Access-Control-Allow-Origin", origin),
           },
           (value) => c.json(OidcTokenResponseSchema.parse(value)),
         ),

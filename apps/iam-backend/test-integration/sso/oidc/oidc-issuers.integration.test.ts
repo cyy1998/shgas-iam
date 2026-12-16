@@ -133,6 +133,8 @@ for (const entry of entries) {
           issuer: f.instances[entry].issuer,
           authorization_endpoint: `${f.instances[entry].issuer}/auth`,
           token_endpoint: `${f.instances[entry].issuer}/token`,
+          revocation_endpoint: `${f.instances[entry].issuer}/revoke`,
+          introspection_endpoint: `${f.instances[entry].issuer}/introspect`,
           userinfo_endpoint: `${f.instances[entry].issuer}/me`,
           end_session_endpoint: `${f.instances[entry].issuer}/session/end`,
           jwks_uri: `${f.instances[entry].issuer}/jwks`,
@@ -452,9 +454,14 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
     expect(response.headers.getSetCookie()).toEqual([]);
     expect(f.state.signatures).toBe(signatures);
     const inspected = await f.scope.inspect(issued.target);
-    const gateFailure = ["secret", "format", "owner"].includes(failure);
-    if (gateFailure) {
-      expect(f.reports).toEqual([]);
+    if (["secret", "format", "owner"].includes(failure)) {
+      if (failure === "owner") {
+        expect(f.reports).toMatchObject([
+          { failure: "invalid_grant", consumption: "missing", effect: { kind: "none" } },
+        ]);
+      } else {
+        expect(f.reports).toEqual([]);
+      }
       const record = await f.oidcState.readCode(f.clientId, issued.code);
       expect(record).toEqual(issued.record);
       expect(inspected.record?.state).toBe("active");

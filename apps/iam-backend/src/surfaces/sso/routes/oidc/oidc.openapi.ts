@@ -1,10 +1,16 @@
 import type { createRouter } from "@backend/platform/http/core/create-router";
 import jsonContent from "@backend/platform/http/core/openapi/helpers/json-content";
-import { OidcErrorSchema, OidcLoginGuardSchema, OidcTokenResponseSchema } from "@backend/protocols/oidc/sso";
+import {
+  OidcErrorSchema,
+  OidcIntrospectionResponseSchema,
+  OidcLoginGuardSchema,
+  OidcTokenResponseSchema,
+} from "@backend/protocols/oidc/sso";
 import { createRoute, type RouteConfig, z } from "@hono/zod-openapi";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import {
   ClientCodeSchema,
+  DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS,
   OIDC_FIXED_PROTOCOL_CAPABILITIES,
   OidcScope,
   OidcTokenEndpointAuthMethod,
@@ -67,7 +73,21 @@ const tokenRequest = z.object({
   code_verifier: z.string().optional().describe("仅绑定了 PKCE 的 Code 接受此字段，且兑换时必填。"),
 });
 
-function formBody(schema: typeof authorizationRequest | typeof logoutRequest | typeof tokenRequest) {
+const revocationRequest = tokenRequest.pick({ client_id: true, client_secret: true }).extend({
+  token: z.string().min(1).describe("当前客户端在此 issuer 取得的 Access Token 或 Refresh Token。"),
+  token_type_hint: z
+    .string()
+    .optional()
+    .describe("可提示 access_token 或 refresh_token。忽略未知值和与令牌不符的提示。"),
+});
+
+const introspectionRequest = revocationRequest.extend({
+  client_id: ClientCodeSchema.optional().describe(
+    "仅允许机密客户端使用 HTTP Basic 或 client_secret_post 认证。后者必填 client_id。",
+  ),
+});
+
+function formBody(schema: z.ZodObject) {
   return { required: true, content: { "application/x-www-form-urlencoded": { schema } } };
 }
 
@@ -79,6 +99,21 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
   const protocolError = jsonContent(OidcErrorSchema, "OIDC 协议拒绝");
   const retryAfter = z.object({ "Retry-After": z.string().describe("等待重试的秒数。") });
   const unavailable = { ...jsonContent(OidcErrorSchema, "协议依赖暂不可用"), headers: retryAfter };
+  const clientAuthErrors = {
+    [BAD_REQUEST]: jsonContent(OidcErrorSchema, "请求无效或表单客户端认证失败"),
+    [UNAUTHORIZED]: {
+      ...jsonContent(OidcErrorSchema, "HTTP Basic 客户端认证失败、Authorization 请求头无效或内省缺少客户端认证"),
+      headers: z.object({ "WWW-Authenticate": z.literal('Basic realm="oidc"') }),
+    },
+    [TOO_MANY_REQUESTS]: {
+      ...jsonContent(
+        OidcErrorSchema,
+        "同一客户端和 IP 的认证失败次数已达限制。令牌兑换、撤销和内省共用配额，请按 Retry-After 重试。",
+      ),
+      headers: retryAfter,
+    },
+    [SERVICE_UNAVAILABLE]: unavailable,
+  };
   function withHtml<T extends typeof protocolError>(error: T) {
     return { ...error, content: { ...error.content, "text/html": { schema: z.string() } } };
   }
@@ -99,6 +134,10 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
     end_session_endpoint: z.url(),
     ...(hasTokens && {
       token_endpoint: z.url(),
+      revocation_endpoint: z.url(),
+      revocation_endpoint_auth_methods_supported: z.array(z.enum(OidcTokenEndpointAuthMethod)),
+      introspection_endpoint: z.url(),
+      introspection_endpoint_auth_methods_supported: z.array(z.enum(DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS)),
       jwks_uri: z.url(),
       userinfo_endpoint: z.url(),
       token_endpoint_auth_methods_supported: z.array(z.enum(OidcTokenEndpointAuthMethod)),
@@ -169,19 +208,31 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
                 OidcTokenResponseSchema,
                 "授权码兑换始终返回 ID Token。刷新时仅在 scope 包含 openid 时返回 ID Token。启用刷新时返回 Refresh Token。根会话有认证方式时，ID Token 包含 amr。",
               ),
-              [BAD_REQUEST]: jsonContent(OidcErrorSchema, "请求无效或 client_secret_post、none 客户端认证失败"),
-              [UNAUTHORIZED]: {
-                ...jsonContent(OidcErrorSchema, "HTTP Basic 客户端认证失败或 Authorization 请求头无效"),
-                headers: z.object({ "WWW-Authenticate": z.literal('Basic realm="oidc"') }),
+              ...clientAuthErrors,
+            },
+          },
+          {
+            method: "post",
+            path: "/revoke",
+            request: { body: formBody(revocationRequest) },
+            responses: {
+              [OK]: {
+                description:
+                  "撤销单个 Access Token 或整个 Refresh Token 家族及其派生的 Access Token。未知令牌也返回空响应。",
               },
-              [TOO_MANY_REQUESTS]: {
-                ...jsonContent(
-                  OidcErrorSchema,
-                  "Client/IP 认证失败次数已达限制，两种 grant 共用配额。返回 temporarily_unavailable，请按 Retry-After 重试。",
-                ),
-                headers: retryAfter,
-              },
-              [SERVICE_UNAVAILABLE]: unavailable,
+              ...clientAuthErrors,
+            },
+          },
+          {
+            method: "post",
+            path: "/introspect",
+            request: { body: formBody(introspectionRequest) },
+            responses: {
+              [OK]: jsonContent(
+                OidcIntrospectionResponseSchema,
+                "返回当前客户端的有效令牌信息。其他情况仅返回 active 为 false。",
+              ),
+              ...clientAuthErrors,
             },
           },
           ...(["get", "post"] as const).map((method) => ({

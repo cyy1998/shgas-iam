@@ -13,7 +13,10 @@ import type {
   SessionKernel,
 } from "@backend/identity/session-kernel/core";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
-import { requireSubjectAccessOperation } from "@backend/identity/subject-access/core";
+import {
+  requireSubjectAccessOperation,
+  SubjectAccessOperationDeniedError,
+} from "@backend/identity/subject-access/core";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import {
   ClientCodeSchema,
@@ -41,7 +44,7 @@ import type { OidcProtocolStores } from "./ports";
 import { executeOidcRefreshToken } from "./refresh";
 import type { OidcSigningPort } from "./signing";
 
-import type { OidcTokenResponse } from "./wire";
+import type { OidcIntrospectionResponse, OidcTokenResponse } from "./wire";
 import { codeDigest, codeRecordSchema, parseOidcCode, randomHandle } from "./wire";
 
 export interface OidcTokenCoreOptions {
@@ -85,6 +88,17 @@ export type OidcTokenInput = ClientAuthenticationInput & {
   codeVerifier?: string;
   invalidParameters?: boolean;
 };
+
+type TokenTargetInput = ClientAuthenticationInput & {
+  token?: string;
+  tokenTypeHint?: string;
+  invalidParameters?: boolean;
+};
+export type OidcTokenRevocationInput = TokenTargetInput;
+export type OidcTokenIntrospectionInput = TokenTargetInput;
+
+const accessBearer = /^oa_[\w-]{43}$/u;
+const refreshBearer = /^or_[\w-]{43}$/u;
 
 function invalidGrant() {
   return new OidcProtocolError("invalid_grant", "Authorization grant is invalid");
@@ -145,6 +159,10 @@ export function createOidcTokensCore(
       token_endpoint: `${issuer}/token`,
       jwks_uri: `${issuer}/jwks`,
       token_endpoint_auth_methods_supported: Object.values(OidcTokenEndpointAuthMethod),
+      revocation_endpoint: `${issuer}/revoke`,
+      revocation_endpoint_auth_methods_supported: Object.values(OidcTokenEndpointAuthMethod),
+      introspection_endpoint: `${issuer}/introspect`,
+      introspection_endpoint_auth_methods_supported: [...DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS],
       id_token_signing_alg_values_supported: ["RS256"],
     }),
     forOperation(operation: SubjectAccessOperation, issuer: string) {
@@ -405,7 +423,75 @@ export function createOidcTokensCore(
         }
       }
 
+      async function authenticateTokenRequest(input: TokenTargetInput, action: "revocation" | "introspection") {
+        if (action === "introspection" && input.authentication === OidcTokenEndpointAuthMethod.None) {
+          throw new OidcProtocolError("invalid_client", "Client authentication is required", 401);
+        }
+        accept(await authenticateClient(input));
+        if (input.invalidParameters) throw new OidcProtocolError("invalid_request", `Invalid ${action} parameters`);
+        if (!input.token) throw new OidcProtocolError("invalid_request", "token is required");
+        if (input.authentication !== OidcTokenEndpointAuthMethod.None) {
+          await clientAuthRateLimiter.clear(input.clientId, input.clientIp);
+        }
+        return input.token;
+      }
+
+      async function canIntrospect(observation: ClientSessionObservation) {
+        try {
+          await operation.acquireForSession(observation);
+          return true;
+        } catch (error) {
+          if (error instanceof SubjectAccessOperationDeniedError) return false;
+          throw error;
+        }
+      }
+
       return {
+        async revoke(input: OidcTokenRevocationInput): Promise<void> {
+          const bearer = await authenticateTokenRequest(input, "revocation");
+          if (refreshBearer.test(bearer)) {
+            await refreshTokens.revokeByBearer(bearer, input.clientId, issuer);
+          } else if (accessBearer.test(bearer)) {
+            await sessions.revokeOidcAccessToken({ bearer, clientCode: input.clientId, issuer });
+          }
+        },
+        async introspect(input: OidcTokenIntrospectionInput): Promise<OidcIntrospectionResponse> {
+          const bearer = await authenticateTokenRequest(input, "introspection");
+          const { clientId } = input;
+          const claims = { active: true, client_id: clientId, aud: clientId, iss: issuer } as const;
+          if (accessBearer.test(bearer)) {
+            const verified = await sessions.verifyOidcAccessTokenForClient({ bearer, clientCode: clientId, issuer });
+            if (!verified?.token.scope || !(await canIntrospect(verified.observation))) return { active: false };
+            return {
+              ...claims,
+              sub: verified.observation.userSession.subjectIdentifier,
+              scope: verified.token.scope,
+              exp: Math.floor(verified.token.expiresAt.getTime() / 1000),
+              iat: Math.floor(verified.token.issuedAt.getTime() / 1000),
+              token_type: "Bearer",
+              jti: verified.token.tokenId,
+            };
+          }
+          if (!refreshBearer.test(bearer)) return { active: false };
+          const inspected = await refreshTokens.inspect(bearer, clientId);
+          if (inspected.kind !== "active" || inspected.family.metadata.issuer !== issuer) return { active: false };
+          const { family } = inspected;
+          const resolved = await sessions.resolveClientSessionForUse({
+            userSessionId: family.userSessionId,
+            clientSessionId: family.clientSessionId,
+            clientId,
+          });
+          if (resolved.status !== "resolved" || !(await canIntrospect(resolved.value))) return { active: false };
+          return {
+            ...claims,
+            sub: resolved.value.userSession.subjectIdentifier,
+            scope: family.metadata.scope,
+            exp: Math.floor(family.expiresAt.getTime() / 1000),
+            iat: Math.floor(family.createdAt.getTime() / 1000),
+            token_type: "refresh_token",
+            jti: family.familyId,
+          };
+        },
         async exchange<T>(input: OidcTokenInput, deliver: Deliver<T>): Promise<T> {
           const client = await authenticateClient(input);
           const config = accept(client);

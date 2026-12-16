@@ -132,22 +132,35 @@ test.each([
 });
 
 type TokenPorts = NonNullable<Parameters<typeof createOidcHttpRouter>[0]["tokens"]>;
-type TokenInput = Parameters<ReturnType<TokenPorts["forOperation"]>["exchange"]>[0];
+type TokenOperations = ReturnType<TokenPorts["forOperation"]>;
+type TokenInput = Parameters<TokenOperations["exchange"]>[0];
 
-function tokenRoute(exchange: ReturnType<TokenPorts["forOperation"]>["exchange"]) {
+async function unexpected(): Promise<never> {
+  throw new Error("Unexpected token operation");
+}
+
+function tokenRoute(
+  exchange: TokenOperations["exchange"] = unexpected,
+  actions: Partial<Pick<TokenOperations, "revoke" | "introspect">> = {},
+) {
   return {
     jwks: () => ({ keys: [] }),
     discovery: () => ({
       token_endpoint: `${options.issuer}/token`,
       jwks_uri: `${options.issuer}/jwks`,
       token_endpoint_auth_methods_supported: [],
+      revocation_endpoint: `${options.issuer}/revoke`,
+      revocation_endpoint_auth_methods_supported: [],
+      introspection_endpoint: `${options.issuer}/introspect`,
+      introspection_endpoint_auth_methods_supported: [],
       id_token_signing_alg_values_supported: ["RS256"],
     }),
     forOperation: () => ({
       exchange,
-      async resolveAccessToken(): Promise<never> {
-        throw new Error("Unexpected access token read");
-      },
+      resolveAccessToken: unexpected,
+      revoke: unexpected,
+      introspect: unexpected,
+      ...actions,
     }),
   } satisfies TokenPorts;
 }
@@ -475,4 +488,120 @@ test("OIDC login guard returns JSON for browser Accept", async () => {
   const response = await router.request("/login-guard", { headers: { Accept: "text/html" } });
   expect(response.status).toBe(503);
   expect(await response.json()).toMatchObject({ error: "temporarily_unavailable" });
+});
+
+const basicHeaders = { Authorization: `Basic ${btoa("rp:secret")}`, "X-Forwarded-For": "192.0.2.10" };
+
+test.each(["/revoke", "/introspect"])("OIDC %s parses token parameters and client credentials", async (path) => {
+  const calls: Parameters<TokenOperations["revoke"]>[0][] = [];
+  const router = createOidcHttpRouter({
+    ...options,
+    tokens: tokenRoute(unexpected, {
+      async revoke(input) {
+        calls.push(input);
+      },
+      async introspect(input) {
+        calls.push(input);
+        return { active: false };
+      },
+    }),
+  });
+  const body = new URLSearchParams({ token: "opaque", token_type_hint: "unknown" });
+  const response = await router.request(path, { method: "POST", headers: basicHeaders, body });
+  expect(response.status).toBe(200);
+  if (path === "/revoke") expect(await response.text()).toBe("");
+  else expect(await response.json()).toEqual({ active: false });
+  const expected = {
+    clientId: "rp",
+    clientSecret: "secret",
+    clientIp: "192.0.2.10",
+    token: "opaque",
+    tokenTypeHint: "unknown",
+  };
+  expect(calls.shift()).toMatchObject({ ...expected, authentication: "client_secret_basic", invalidParameters: false });
+  body.set("client_id", "rp");
+  body.set("client_secret", "secret");
+  for (const key of ["client_id", "token", "token_type_hint"]) {
+    const duplicate = new URLSearchParams(body);
+    duplicate.append(key, "extra");
+    await router.request(path, { method: "POST", headers: { "X-Forwarded-For": "192.0.2.10" }, body: duplicate });
+    expect(calls.shift()).toMatchObject({ ...expected, authentication: "client_secret_post", invalidParameters: true });
+  }
+});
+
+test.each(["/revoke", "/introspect"])("OIDC %s rejects malformed or conflicting credentials", async (path) => {
+  const router = createOidcHttpRouter({ ...options, tokens: tokenRoute() });
+  for (const [headers, body] of [
+    [basicHeaders, "client_secret=secret"],
+    [basicHeaders, "client_id=different"],
+    [{}, "client_id=rp&client_secret=first&client_secret=second"],
+    [{}, "client_id=rp&client_secret=control%00"],
+    [{}, "client_id=rp%00&client_secret=secret"],
+    [{}, "client_secret=secret"],
+  ] as const) {
+    const response = await router.request(path, { method: "POST", headers, body: new URLSearchParams(body) });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_request" });
+  }
+  const wrongType = await router.request(path, { method: "POST", headers: basicHeaders, body: "{}" });
+  expect(wrongType.status).toBe(400);
+  const malformed = await router.request(path, {
+    method: "POST",
+    headers: { Authorization: "Basic !!!" },
+    body: new URLSearchParams({ token: "opaque" }),
+  });
+  expect(malformed.status).toBe(401);
+  expect(malformed.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+  expect(await malformed.json()).toMatchObject({ error: "invalid_client" });
+});
+
+test.each(["token=opaque", "client_id=spa&token=opaque", "", undefined])(
+  "OIDC introspection challenges missing authentication for %j",
+  async (form) => {
+    const router = createOidcHttpRouter({ ...options, tokens: tokenRoute() });
+    const response = await router.request("/introspect", {
+      method: "POST",
+      body: form === undefined ? undefined : new URLSearchParams(form),
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+    expect(await response.json()).toMatchObject({ error: "invalid_client" });
+  },
+);
+
+test.each(["/revoke", "/introspect"])("OIDC %s preserves rate limit and dependency retry delays", async (path) => {
+  for (const [error, status, delay] of [
+    [
+      new OidcProtocolError(
+        "temporarily_unavailable",
+        "Rate limited",
+        429,
+        undefined,
+        false,
+        "client_auth_rate_limited",
+        19,
+      ),
+      429,
+      "19",
+    ],
+    [new OidcStateUnavailableError(), 503, "11"],
+  ] as const) {
+    const fail = async () => {
+      throw error;
+    };
+    const router = createOidcHttpRouter({
+      ...options,
+      retryAfterSeconds: 11,
+      tokens: tokenRoute(unexpected, { revoke: fail, introspect: fail }),
+    });
+    const response = await router.request(path, {
+      method: "POST",
+      headers: basicHeaders,
+      body: new URLSearchParams({ token: "opaque" }),
+    });
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Retry-After")).toBe(delay);
+    expect(response.headers.has("WWW-Authenticate")).toBe(false);
+    expect(await response.json()).toMatchObject({ error: "temporarily_unavailable" });
+  }
 });

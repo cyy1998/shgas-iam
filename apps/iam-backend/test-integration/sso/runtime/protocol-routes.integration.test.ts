@@ -70,6 +70,8 @@ test.each(["production", "development"])("SSO API protocol route surface in %s",
     }
     expect(discovery).toMatchObject({
       issuer: `${origin}/oidc`,
+      revocation_endpoint: `${origin}/oidc/revoke`,
+      introspection_endpoint: `${origin}/oidc/introspect`,
       grant_types_supported: ["authorization_code", "refresh_token"],
     });
     const configuration = await request("/sso/.well-known/authentication-configuration");
@@ -106,6 +108,8 @@ test.each(["production", "development"])("SSO API protocol route surface in %s",
         "/oidc/.well-known/openid-configuration": { get: expect.any(Object) },
         "/oidc/.well-known/oauth-authorization-server": { get: expect.any(Object) },
         "/oidc/token": { post: expect.any(Object) },
+        "/oidc/revoke": { post: expect.any(Object) },
+        "/oidc/introspect": { post: expect.any(Object) },
         "/oidc/session/end": { get: expect.any(Object), post: expect.any(Object) },
       },
     });

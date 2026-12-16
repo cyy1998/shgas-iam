@@ -29,6 +29,23 @@ export const OidcTokenResponseSchema = z
   .strict();
 export type OidcTokenResponse = z.infer<typeof OidcTokenResponseSchema>;
 
+export const OidcIntrospectionResponseSchema = z.discriminatedUnion("active", [
+  z.strictObject({ active: z.literal(false) }),
+  z.strictObject({
+    active: z.literal(true),
+    sub: z.string().min(1),
+    client_id: z.string().min(1),
+    aud: z.string().min(1),
+    scope: z.string().min(1),
+    iss: z.url(),
+    exp: z.number().int(),
+    iat: z.number().int(),
+    token_type: z.enum(["Bearer", "refresh_token"]),
+    jti: z.string().min(1),
+  }),
+]);
+export type OidcIntrospectionResponse = z.infer<typeof OidcIntrospectionResponseSchema>;
+
 export const OidcAuthorizationResponseSchema = z
   .object({
     redirectUri: z.url(),

@@ -517,6 +517,8 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
       code_challenge_methods_supported: ["S256"],
     });
     expect(discovery).not.toHaveProperty("token_endpoint");
+    expect(discovery).not.toHaveProperty("revocation_endpoint");
+    expect(discovery).not.toHaveProperty("introspection_endpoint");
     const cors = await f.request("/oidc/.well-known/openid-configuration", {
       method: "OPTIONS",
       headers: { Origin: "https://rp.example", "Access-Control-Request-Method": "GET" },

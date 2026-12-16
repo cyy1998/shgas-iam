@@ -106,6 +106,8 @@ test.each(scenarios)(
       for (const endpoint of [
         "authorization_endpoint",
         "token_endpoint",
+        "revocation_endpoint",
+        "introspection_endpoint",
         "userinfo_endpoint",
         "jwks_uri",
         "end_session_endpoint",
@@ -367,6 +369,56 @@ test.each(["internal", "external"] as const)(
         silent ? null : `${origin}/portal/application-access-denied?client=${identity.publicClientId}`,
       );
     }
+  },
+  45_000,
+);
+
+test.each(["confidential", "default-post"] as const)(
+  "independent openid-client introspects and revokes tokens with %s",
+  async (method) => {
+    const identity = await candidate.createIdentity({ refreshToken: { enabled: true } });
+    const origin = candidate.origins.internal;
+    const issuer = new URL(`${origin}/oidc`);
+    const config = await discover(issuer, identity.clientId, identity.secret, method);
+    const { request } = createBrowserRequest();
+    const login = await request(`${origin}/__fixture/login`, {
+      method: "POST",
+      headers: { "X-Fixture-Login-Key": identity.fixtureLoginKey },
+    });
+    expect(login.status).toBe(200);
+    const verifier = rp.randomPKCECodeVerifier();
+    const authorization = rp.buildAuthorizationUrl(config, {
+      redirect_uri: redirectUri,
+      scope: "openid profile",
+      code_challenge: await rp.calculatePKCECodeChallenge(verifier),
+      code_challenge_method: "S256",
+    });
+    const redirect = await request(authorization);
+    expect(redirect.status).toBe(303);
+    const location = redirect.headers.get("Location");
+    if (!location) throw new Error("Expected OIDC callback redirect");
+    const tokens = await rp.authorizationCodeGrant(config, new URL(location), {
+      pkceCodeVerifier: verifier,
+      idTokenExpected: true,
+    });
+    if (!tokens.refresh_token) throw new Error("Expected refresh token");
+    const claims = {
+      active: true,
+      client_id: identity.clientId,
+      aud: identity.clientId,
+      iss: issuer.href,
+      sub: identity.subjectIdentifier,
+      scope: "openid profile",
+    };
+    expect(await rp.tokenIntrospection(config, tokens.access_token)).toMatchObject({ ...claims, token_type: "Bearer" });
+    await rp.tokenRevocation(config, tokens.access_token, { token_type_hint: "access_token" });
+    expect((await rp.tokenIntrospection(config, tokens.access_token)).active).toBe(false);
+    expect(await rp.tokenIntrospection(config, tokens.refresh_token)).toMatchObject({
+      ...claims,
+      token_type: "refresh_token",
+    });
+    await rp.tokenRevocation(config, tokens.refresh_token);
+    expect((await rp.tokenIntrospection(config, tokens.refresh_token)).active).toBe(false);
   },
   45_000,
 );
