@@ -1,4 +1,5 @@
 import ClientSsoPage from "@admin/pages/clients/ClientSsoPage";
+import { ClientSsoSettings } from "@admin/pages/clients/components/ClientSsoSettings";
 import type { ClientSsoDetail } from "@admin/services/client-sso";
 import { ClientSsoProtocol, OidcClientType, OidcScope, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
 
@@ -561,4 +562,22 @@ it("configures, reloads, validates, and disables Refresh Token settings from the
   expect(screen.queryByLabelText("Access Token 有效期（秒）")).not.toBeInTheDocument();
   await user.click(saveButton());
   await waitFor(() => expect(current.ssoConfig?.refreshToken).toBeUndefined());
+});
+
+it("clears a revealed one-time Secret when clientCode changes without remounting", async () => {
+  const otherClient: ClientSsoDetail = { ...configured, clientCode: "billing" };
+  const rpc = mockAdminRpc({
+    "admin.clientSso.detail": ({ clientCode: requested }) => (requested === "billing" ? otherClient : configured),
+    "admin.clientSso.rotateSecret": () => ({
+      ...issuedSecret,
+      previousCredential: null,
+    }),
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const view = render(<ClientSsoSettings clientCode={clientCode} onDirtyChange={() => {}} />);
+  await view.user.click(await screen.findByRole("button", { name: "轮换 SSO Secret" }));
+  await confirmModal(rotationTitle, "确认轮换");
+  expect(await screen.findByText(issuedSecret.secret)).toBeVisible();
+  view.rerender(<ClientSsoSettings clientCode="billing" onDirtyChange={() => {}} />);
+  await waitFor(() => expect(screen.queryByText(issuedSecret.secret)).not.toBeInTheDocument());
 });

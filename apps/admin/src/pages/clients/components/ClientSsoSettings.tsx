@@ -56,6 +56,7 @@ export function ClientSsoSettings({
   const { active: busy, tryAcquire } = useSingleFlight();
   const [refreshing, setRefreshing] = useState(false);
   const [secret, setSecret] = useState<ClientSsoSecret>();
+  const previousClientCodeRef = useRef(clientCode);
   const [overlapHours, setOverlapHours] = useState<number | null>(24);
   const detailRequests = useRequestSequence();
   const mounted = useRef(false);
@@ -102,6 +103,11 @@ export function ClientSsoSettings({
   }, [refresh, detailRequests]);
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (previousClientCodeRef.current === clientCode) return;
+    previousClientCodeRef.current = clientCode;
+    setSecret(undefined);
+  }, [clientCode]);
 
   async function run(
     operation: () => Promise<{ changed: boolean; issuedSecret?: ClientSsoSecret | null }>,

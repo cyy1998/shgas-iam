@@ -208,7 +208,7 @@ export function createAdminUserCommands(deps: AdminUserCommandDeps, bind = bindA
         }
         throw new Error("Locked User update returned no row");
       }
-      if (current.status === UserStatus.Enable && changes.status === UserStatus.Disable)
+      if (changes.status !== undefined && changes.status !== UserStatus.Enable)
         await deps.revokeAllUserSessions(db, current.id, "user_disabled");
       if (changed || data.status !== undefined) {
         await tx.auditService.recordAuditLog(

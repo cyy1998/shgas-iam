@@ -438,18 +438,22 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
       (repository) => repository.lockClient(clientCode),
       context,
       async ({ clientRepository, auditService }, client) => {
-        const revoked = await clientRepository.revokeSsoSecrets(clientCode, new Date().toISOString(), "all");
+        const now = new Date();
+        const revoked = await clientRepository.revokeSsoSecrets(clientCode, now.toISOString(), "all");
+        const activeRevoked = revoked.filter(
+          (row) => row.expiresAt === null || Date.parse(row.expiresAt) > now.getTime(),
+        );
         await auditService.recordAuditLog(
           buildAdminResourceAudit(
             "admin.client.sso_secret_revoke_all",
             clientAuditTarget(client),
             {
-              revokedCredentialIds: revoked.map((row) => row.credentialId),
+              revokedCredentialIds: activeRevoked.map((row) => row.credentialId),
             },
             context,
           ),
         );
-        return { result: { revokedCount: revoked.length } };
+        return { result: { revokedCount: activeRevoked.length } };
       },
     );
   }

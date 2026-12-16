@@ -9,7 +9,7 @@ import {
   userSessions,
   users,
 } from "@backend/platform/db/schema/public";
-import { and, eq, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, type SQL, sql } from "drizzle-orm";
 import type { SessionRevocationReason } from "../kernel/model";
 import { deriveOidcExternalSid } from "../sid";
 import { inTransaction, type SessionDb } from "./shared";
@@ -29,34 +29,36 @@ async function enqueueLogout(tx: SqlSession, ids: string[], triggerReason: Sessi
       clientCode: clientSessions.clientCode,
       sidSeed: userSessions.sidSeed,
       subjectIdentifier: users.subjectIdentifier,
-      uri: sql<string | null>`${clients.ssoConfig}->>'backchannelLogoutUri'`,
-      requiresSid: sql<boolean>`${clients.ssoConfig}->>'backchannelLogoutSessionRequired' = 'true'`,
+      uri: sql<string>`btrim(${clients.ssoConfig}->>'backchannelLogoutUri')`,
     })
     .from(issuers)
     .innerJoin(clientSessions, eq(issuers.clientSessionId, clientSessions.id))
     .innerJoin(userSessions, eq(clientSessions.userSessionId, userSessions.id))
     .innerJoin(users, eq(userSessions.userId, users.id))
     .innerJoin(clients, eq(clientSessions.clientCode, clients.clientCode))
-    .where(inArray(issuers.clientSessionId, ids));
+    .where(
+      and(
+        sql`${issuers.clientSessionId} = ANY(${sql.param(ids)}::uuid[])`,
+        sql`nullif(btrim(${clients.ssoConfig}->>'backchannelLogoutUri'), '') IS NOT NULL`,
+        sql`(${clients.ssoConfig}->>'backchannelLogoutSessionRequired' IS DISTINCT FROM 'true' OR ${userSessions.sidSeed} IS NOT NULL)`,
+      ),
+    );
 
-  const rows = [];
-  for (const { issuer, clientCode, sidSeed, subjectIdentifier, uri, requiresSid } of bindings) {
-    if (!uri?.trim() || (requiresSid && !sidSeed)) continue;
-    rows.push({
-      id: randomUUID(),
-      clientCode,
-      issuer,
-      subjectIdentifier,
-      sid: sidSeed ? deriveOidcExternalSid(sidSeed, issuer, clientCode) : null,
-      backchannelLogoutUri: uri,
-      triggerReason,
-      status: "pending" as const,
-      attempts: 0,
-      maxAttempts: 6,
-      createdAt: sql`now()`,
-      nextAttemptAt: sql`now()`,
-    });
-  }
+  if (bindings.length === 0) return 0;
+  const rows = bindings.map(({ issuer, clientCode, sidSeed, subjectIdentifier, uri }) => ({
+    id: randomUUID(),
+    clientCode,
+    issuer,
+    subjectIdentifier,
+    sid: sidSeed ? deriveOidcExternalSid(sidSeed, issuer, clientCode) : null,
+    backchannelLogoutUri: uri,
+    triggerReason,
+    status: "pending" as const,
+    attempts: 0,
+    maxAttempts: 6,
+    createdAt: sql`now()`,
+    nextAttemptAt: sql`now()`,
+  }));
   for (let i = 0; i < rows.length; i += enqueueBatchSize)
     await tx.insert(deliveries).values(rows.slice(i, i + enqueueBatchSize));
   return rows.length;
@@ -69,9 +71,7 @@ async function revokeClients(tx: SqlSession, where: SQL, reason: SessionRevocati
     .where(sql`${clientSessions.id} IN (${lockedIds(clientSessions, where)})`)
     .returning({ id: clientSessions.id, protocol: clientSessions.protocol });
   const ids = rows.filter((row) => row.protocol === "oidc").map((row) => row.id);
-  let inserted = 0;
-  for (let i = 0; i < ids.length; i += enqueueBatchSize)
-    inserted += await enqueueLogout(tx, ids.slice(i, i + enqueueBatchSize), reason);
+  const inserted = ids.length > 0 ? await enqueueLogout(tx, ids, reason) : 0;
   if (inserted) await tx.execute(sql`SELECT pg_notify('oidc_bcl_wakeup', '')`);
   return { clientSessionsTerminated: rows.length };
 }

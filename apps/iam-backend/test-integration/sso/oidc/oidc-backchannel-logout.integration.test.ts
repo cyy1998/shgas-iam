@@ -271,6 +271,7 @@ test.each(["session", "clientSession", "user"] as const)("admin force logout by 
 });
 
 test.each([
+  ["pause", "user_disabled"],
   ["disable", "user_disabled"],
   ["resign", "user_disabled"],
   ["delete", "user_deleted"],
@@ -291,6 +292,7 @@ test.each([
   });
   const { username } = f.identity;
   const audit = { actorType: "admin" as const, actorUserId: f.identity.userId + 1000 };
+  if (command === "pause") await user.updateUserStatus(username, UserStatus.Pause, audit);
   if (command === "disable") await user.updateUserStatus(username, UserStatus.Disable, audit);
   if (command === "delete") await user.deleteUser(username, audit);
   if (command === "password") await user.resetPasswordByUsername(username, audit);
@@ -300,6 +302,10 @@ test.each([
       { auditContext: audit },
     );
   await assertDelivered(f, reason);
+  if (command === "pause") {
+    await user.updateUserStatus(username, UserStatus.Disable, audit);
+    expect(await fixture.db.$count(deliveries)).toBe(1);
+  }
 });
 
 test("public SMS recovery commits password and session revocation together", async () => {

@@ -424,6 +424,15 @@ test("rotation requires explicit overlap replacement, protects mutations and aud
   const enabled = await service.setEnabled("portal", true);
   expect(enabled.issuedSecret?.secret).toBeString();
   expect((await service.setEnabled("portal", true)).issuedSecret).toBeNull();
+  const afterEnableRotate = await service.rotateSecret(target);
+  await getPg()
+    .sql`update client_sso_secret set created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' where client_code = 'portal' and slot = 'previous' and revoked_at is null`;
+  expect(await service.revokeAllSecrets(target)).toEqual({ revokedCount: 1 });
+  const finalFacts = await facts();
+  expect(finalFacts.audits.at(-1)?.details).toMatchObject({
+    revokedCredentialIds: [afterEnableRotate.credentialId],
+  });
+  expect(finalFacts.slots.filter((row) => row.revokedAt === null)).toEqual([]);
 });
 
 test("Secret rotation and profile save serialize on the same row without overwriting credentials; rotation audit rollback preserves old current", async () => {
