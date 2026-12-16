@@ -27,14 +27,14 @@ function invalidGrant() {
   return new OidcProtocolError("invalid_grant", "Authorization grant is invalid");
 }
 
-function refreshScope(grantedScope: string, allowedScopes: readonly string[], requestedScope?: string) {
+export function refreshScope(grantedScope: string, allowedScopes: readonly string[], requestedScope?: string) {
   const granted = new Set(grantedScope.split(" ").filter(Boolean));
   const allowed = new Set(allowedScopes);
   const scopes =
     requestedScope === undefined
       ? [...granted].filter((scope) => allowed.has(scope))
       : [...new Set(requestedScope.split(" ").filter(Boolean))];
-  if (!scopes.includes("openid") || scopes.some((scope) => !granted.has(scope) || !allowed.has(scope))) {
+  if (scopes.length === 0 || scopes.some((scope) => !granted.has(scope) || !allowed.has(scope))) {
     throw new OidcProtocolError("invalid_scope", "Requested scope is not permitted for this grant");
   }
   return scopes.join(" ");

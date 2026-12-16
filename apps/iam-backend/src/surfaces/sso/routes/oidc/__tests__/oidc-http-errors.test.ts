@@ -50,6 +50,8 @@ test("OIDC HTTP uses the normalized configured issuer as the UserInfo realm", as
   const headers = { Host: "another.example" };
   const missing = await router.request("/me", { headers });
   expect(missing.status).toBe(401);
+  expect(await missing.text()).toBe("");
+  expect(missing.headers.get("Access-Control-Expose-Headers")).toBe("Retry-After, WWW-Authenticate");
   expect(missing.headers.get("WWW-Authenticate")).toBe('Bearer realm="https://iam.example/oidc"');
   const invalid = await router.request("/me?access_token=unused", { headers });
   expect(invalid.status).toBe(400);
@@ -78,6 +80,7 @@ test("OIDC HTTP reports safe protocol and dependency failure classifications wit
   expect(protocol.headers.get("X-Request-Id")).toBe("oidc-error-request");
   const unavailable = await router.request("/auth?client_id=secret-client&state=secret-state", { headers });
   expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get("Access-Control-Expose-Headers")).toBe("Retry-After, WWW-Authenticate");
   expect(unavailable.headers.get("Retry-After")).toBe("3");
   const app = new Hono().route("/oidc", router);
   const retiredQr = await app.request(
@@ -157,8 +160,8 @@ test.each(["authorization_code", "refresh_token"])(
       ...options,
       tokens: tokenRoute(async () => {
         throw new OidcProtocolError(
-          "invalid_client",
-          "Client authentication failed",
+          "temporarily_unavailable",
+          "Client authentication rate limit exceeded; retry after indicated delay",
           429,
           undefined,
           false,
@@ -174,15 +177,16 @@ test.each(["authorization_code", "refresh_token"])(
       body: new URLSearchParams({ grant_type: grantType }),
     });
     expect(response.status).toBe(429);
+    expect(response.headers.get("Access-Control-Expose-Headers")).toBe("Retry-After, WWW-Authenticate");
     expect(response.headers.get("Retry-After")).toBe("19");
     expect(response.headers.get("WWW-Authenticate")).toBeNull();
     expect(await response.json()).toEqual({
-      error: "invalid_client",
-      error_description: "Client authentication failed",
+      error: "temporarily_unavailable",
+      error_description: "Client authentication rate limit exceeded; retry after indicated delay",
     });
     expect(reports).toEqual([
       expect.objectContaining({
-        errorCode: "invalid_client",
+        errorCode: "temporarily_unavailable",
         reason: "client_auth_rate_limited",
         outcome: "protocol",
         statusCode: 429,

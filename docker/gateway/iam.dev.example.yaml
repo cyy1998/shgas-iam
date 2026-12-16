@@ -150,7 +150,7 @@ routes:
     plugin_config: api
     plugins: *forwarded-proto-plugins
   - key: oidc-internal
-    uris: [/oidc, /oidc/*]
+    uris: [/oidc, /oidc/*, /.well-known/oauth-authorization-server/oidc]
     vars: [[http_host, "==", "${IAM_SSO_INTERNAL_HOST}"]]
     upstream: sso-api-internal
     plugin_config: api
@@ -161,7 +161,7 @@ routes:
             X-Forwarded-Host: $http_host
             X-Forwarded-Proto: $scheme
   - key: oidc-external
-    uris: [/oidc, /oidc/*]
+    uris: [/oidc, /oidc/*, /.well-known/oauth-authorization-server/oidc]
     vars: [[http_host, "==", "${IAM_SSO_EXTERNAL_HOST}"]]
     upstream: sso-api-external
     plugin_config: api

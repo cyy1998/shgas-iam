@@ -102,9 +102,7 @@ function setCorsPreflightHeaders(c: Context, methods: string) {
 function publicDocumentPreflight(c: Context) {
   c.header("Cache-Control", "public, max-age=300");
   c.header("Pragma", undefined);
-  c.header("Vary", "Origin");
-  const origin = c.req.header("Origin");
-  if (origin) c.header("Access-Control-Allow-Origin", origin);
+  c.header("Access-Control-Allow-Origin", "*");
   if (c.req.method === "OPTIONS") {
     setCorsPreflightHeaders(c, "GET");
     return c.body(null, HttpStatusCodes.NO_CONTENT);
@@ -123,12 +121,59 @@ function endpointPreflight(c: Context, methods: string) {
   return c.body(null, HttpStatusCodes.NO_CONTENT);
 }
 
-/** Formal candidate transport. It consumes protocol results and owns all HTTP/Cookie rendering. */
-export function createOidcHttpRouter(options: {
+interface OidcDiscoveryOptions {
+  issuer: string;
   authorization: OidcAuthorization;
   tokens?: OidcTokens;
   userInfo?: OidcUserInfo;
   logout?: OidcLogout;
+}
+
+function parseIssuer(value: string) {
+  const issuerUrl = URL.parse(value);
+  if (
+    issuerUrl === null ||
+    (issuerUrl.protocol !== "http:" && issuerUrl.protocol !== "https:") ||
+    issuerUrl.href !== `${issuerUrl.origin}/oidc`
+  ) {
+    throw new Error("OIDC issuer must be an HTTP(S) URL with path /oidc and no credentials, query, or fragment");
+  }
+  return issuerUrl;
+}
+
+function oidcRequestId(c: Context) {
+  return getRequestId(c) ?? c.req.header("x-request-id") ?? crypto.randomUUID();
+}
+
+function setOidcHeaders(c: Context, requestId: string) {
+  c.header("X-Request-Id", requestId);
+  c.header("Referrer-Policy", "no-referrer");
+  c.header("Access-Control-Expose-Headers", "Retry-After, WWW-Authenticate");
+}
+
+function discoveryDocument(c: Context, options: OidcDiscoveryOptions, issuer: string) {
+  return (
+    publicDocumentPreflight(c) ??
+    c.json({
+      ...options.authorization.discovery(issuer),
+      ...options.tokens?.discovery(issuer),
+      ...options.logout?.discovery(issuer),
+      ...(options.userInfo ? { userinfo_endpoint: `${issuer}/me` } : {}),
+    })
+  );
+}
+
+export function createOidcWellKnownRouter(options: OidcDiscoveryOptions) {
+  const issuer = parseIssuer(options.issuer).href;
+  const router = new Hono();
+  router.on(["GET", "OPTIONS"], "/.well-known/oauth-authorization-server/oidc", (c) => {
+    setOidcHeaders(c, oidcRequestId(c));
+    return discoveryDocument(c, options, issuer);
+  });
+  return router;
+}
+
+interface OidcHttpOptions extends OidcDiscoveryOptions {
   trustProxy?: boolean;
   reportProtocolFailure?: (
     failure: OidcRequestContext & {
@@ -143,21 +188,15 @@ export function createOidcHttpRouter(options: {
   reportExchangeFailure?: (failure: OidcExchangeFailure, request: OidcRequestContext) => void;
   reportAdmissionDenied?: (clientCode: string, request: OidcRequestContext) => void;
   operations: ReturnType<typeof createSubjectAccessOperations>;
-  issuer: string;
   loginEndpoint: string;
   secureCookies: boolean;
   rootSessionCookieSecure?: boolean;
   retryAfterSeconds?: number;
-}) {
+}
+
+export function createOidcHttpRouter(options: OidcHttpOptions) {
   const { retryAfterSeconds = 3, rootSessionCookieSecure = options.secureCookies } = options;
-  const issuerUrl = URL.parse(options.issuer);
-  if (
-    issuerUrl === null ||
-    (issuerUrl.protocol !== "http:" && issuerUrl.protocol !== "https:") ||
-    issuerUrl.href !== `${issuerUrl.origin}/oidc`
-  ) {
-    throw new Error("OIDC issuer must be an HTTP(S) URL with path /oidc and no credentials, query, or fragment");
-  }
+  const issuerUrl = parseIssuer(options.issuer);
   const issuer = issuerUrl.href;
   const router = new Hono();
   const requestContexts = new WeakMap<Request, OidcRequestContext>();
@@ -165,7 +204,7 @@ export function createOidcHttpRouter(options: {
     let value = requestContexts.get(c.req.raw);
     if (!value) {
       value = {
-        requestId: getRequestId(c) ?? c.req.header("x-request-id") ?? crypto.randomUUID(),
+        requestId: oidcRequestId(c),
         traceId: getTraceId(c),
       };
       requestContexts.set(c.req.raw, value);
@@ -235,10 +274,9 @@ export function createOidcHttpRouter(options: {
     );
   }
   router.use("*", async (c, next) => {
-    c.header("X-Request-Id", requestContext(c).requestId);
+    setOidcHeaders(c, requestContext(c).requestId);
     c.header("Cache-Control", "no-store");
     c.header("Pragma", "no-cache");
-    c.header("Referrer-Policy", "no-referrer");
     await next();
   });
   router.onError((error, c) => {
@@ -285,17 +323,9 @@ export function createOidcHttpRouter(options: {
       new OidcProtocolError("temporarily_unavailable", "OIDC service unavailable", HttpStatusCodes.SERVICE_UNAVAILABLE),
     );
   });
-  router.on(["GET", "OPTIONS"], "/.well-known/openid-configuration", (c) => {
-    return (
-      publicDocumentPreflight(c) ??
-      c.json({
-        ...options.authorization.discovery(issuer),
-        ...options.tokens?.discovery(issuer),
-        ...options.logout?.discovery(issuer),
-        ...(options.userInfo ? { userinfo_endpoint: `${issuer}/me` } : {}),
-      })
-    );
-  });
+  router.on(["GET", "OPTIONS"], ["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"], (c) =>
+    discoveryDocument(c, options, issuer),
+  );
   if (options.logout) {
     const logout = options.logout;
     const logoutCookies = { ...cookieOptions, path: "/oidc/session/end" };
@@ -388,10 +418,7 @@ export function createOidcHttpRouter(options: {
       }
       if (!bearer) {
         c.header("WWW-Authenticate", `Bearer realm="${issuer}"`);
-        return c.json(
-          OidcErrorSchema.parse({ error: "invalid_token", error_description: "Access Token is required" }),
-          HttpStatusCodes.UNAUTHORIZED,
-        );
+        return c.body(null, HttpStatusCodes.UNAUTHORIZED);
       }
       const origin = c.req.header("Origin");
       return await options.operations.run(async (operation) =>

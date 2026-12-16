@@ -22,7 +22,7 @@ export const OidcTokenResponseSchema = z
     access_token: z.string(),
     token_type: z.literal("Bearer"),
     expires_in: z.number().int().positive(),
-    id_token: z.string(),
+    id_token: z.string().optional(),
     scope: z.string(),
     refresh_token: z.string().optional(),
   })

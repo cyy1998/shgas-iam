@@ -58,7 +58,10 @@ const tokenRequest = z.object({
   code: z.string().optional().describe("授权码兑换必填。"),
   redirect_uri: z.url().optional().describe("授权码兑换必填，须与授权时的 URI 一致，包括环回端口。"),
   refresh_token: z.string().optional().describe("刷新兑换必填，使用上次签发的 Refresh Token。"),
-  scope: z.string().optional().describe("刷新时可缩小授权范围，须保留 openid。"),
+  scope: z
+    .string()
+    .optional()
+    .describe("刷新时可将 scope 缩小到原授权与当前允许范围的非空子集。生效的 scope 不含 openid 时不返回 ID Token。"),
   client_id: ClientCodeSchema.optional().describe("Public Client 和 client_secret_post 必填。"),
   client_secret: z.string().optional().describe("仅 client_secret_post 使用。该认证方式须省略 Authorization。"),
   code_verifier: z.string().optional().describe("仅绑定了 PKCE 的 Code 接受此字段，且兑换时必填。"),
@@ -104,11 +107,11 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
   });
   const continuationRequest = { query: z.object({ oidcReturn: ContinuationHandleSchema }) };
   const routes: OidcRoute[] = [
-    {
+    ...["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"].map<OidcRoute>((path) => ({
       method: "get",
-      path: "/.well-known/openid-configuration",
+      path,
       responses: { [OK]: { ...jsonContent(discovery, "当前 issuer 的发现文档"), headers: publicCacheHeaders } },
-    },
+    })),
     ...(["get", "post"] as const).map<OidcRoute>((method) => ({
       method,
       path: "/auth",
@@ -164,7 +167,7 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
             responses: {
               [OK]: jsonContent(
                 OidcTokenResponseSchema,
-                "授权码或 Refresh Token 兑换结果。启用刷新时返回 Refresh Token。根会话有认证方式时，ID Token 包含 amr。",
+                "授权码兑换始终返回 ID Token。刷新时仅在 scope 包含 openid 时返回 ID Token。启用刷新时返回 Refresh Token。根会话有认证方式时，ID Token 包含 amr。",
               ),
               [BAD_REQUEST]: jsonContent(OidcErrorSchema, "请求无效或 client_secret_post、none 客户端认证失败"),
               [UNAUTHORIZED]: {
@@ -172,7 +175,10 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
                 headers: z.object({ "WWW-Authenticate": z.literal('Basic realm="oidc"') }),
               },
               [TOO_MANY_REQUESTS]: {
-                ...jsonContent(OidcErrorSchema, "Client/IP 认证失败次数已达限制，两种 grant 共用配额"),
+                ...jsonContent(
+                  OidcErrorSchema,
+                  "Client/IP 认证失败次数已达限制，两种 grant 共用配额。返回 temporarily_unavailable，请按 Retry-After 重试。",
+                ),
                 headers: retryAfter,
               },
               [SERVICE_UNAVAILABLE]: unavailable,
@@ -186,7 +192,12 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
                 description:
                   "按已签发 Access Token 的 scope 披露。Client 当前 allowedScopes 在新授权和刷新时生效。仅有 openid 时返回 sub。profile 仅提供 name 和 preferred_username。iam:custom_attributes scope 控制同名用户属性。iam:employments 独立提供任职及其组织、岗位和责任目标组织的 customAttributes。",
               },
-              [UNAUTHORIZED]: protocolError,
+              [UNAUTHORIZED]: {
+                ...jsonContent(OidcErrorSchema, "缺少 Access Token 时响应体为空。令牌无效时返回 invalid_token。"),
+                headers: z.object({
+                  "WWW-Authenticate": z.string().describe("Bearer 认证质询。缺少令牌时仅包含 realm。"),
+                }),
+              },
             },
           })),
         ] as const)

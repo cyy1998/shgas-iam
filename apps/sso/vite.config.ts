@@ -79,6 +79,7 @@ export default defineConfig(({ mode }) => {
         "/sso/wechat-qr/mobile/": authApi,
         ...apiRoutes,
         "/oidc": ssoApi,
+        "/.well-known/oauth-authorization-server/oidc": ssoApi,
       },
     },
   };

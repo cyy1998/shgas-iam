@@ -18,6 +18,7 @@ test("routes development requests to the first matching proxy and preserves call
     ["/sso/wechat-qr/mobile/confirm/fixture", 30000],
     ["/sso/authorize?client=fixture", 30002],
     ["/oidc/authorize?client=fixture", 30002],
+    ["/.well-known/oauth-authorization-server/oidc", 30002],
     ["/api/iam/auth/capabilities", 30000, "/auth/capabilities"],
     ["/api/iam/sso/user-info", 30002, "/sso/user-info"],
     ["/api/iam/delegations/search", 30005, "/delegations/search"],

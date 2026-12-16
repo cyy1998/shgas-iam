@@ -507,7 +507,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
     expect(record?.nonce).toBeUndefined();
     expect(record?.scope).toBe("openid profile");
     const plain = await f.request("/oidc/.well-known/openid-configuration");
-    expect(plain.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(plain.headers.get("Access-Control-Allow-Origin")).toBe("*");
     const discovery = await plain.json();
     expect(discovery).toMatchObject({
       issuer: "https://iam.example/oidc",
@@ -522,7 +522,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
       headers: { Origin: "https://rp.example", "Access-Control-Request-Method": "GET" },
     });
     expect(cors.status).toBe(204);
-    expect(cors.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
+    expect(cors.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(cors.headers.get("Access-Control-Allow-Credentials")).toBeNull();
     expect(cors.headers.get("Access-Control-Allow-Methods")).toBe("GET");
     const authCors = await f.authorize();
@@ -541,11 +541,12 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
       const metadata = await f.operations.run((operation) =>
         f.oidc!.forOperation(operation, f.issuer).clientMetadata(f.clientId),
       );
-      expect(metadata.token_endpoint_auth_method).toBe(
+      const methods =
         clientType === OidcClientType.Public
-          ? OidcTokenEndpointAuthMethod.None
-          : OidcTokenEndpointAuthMethod.ClientSecretBasic,
-      );
+          ? [OidcTokenEndpointAuthMethod.None]
+          : [OidcTokenEndpointAuthMethod.ClientSecretBasic, OidcTokenEndpointAuthMethod.ClientSecretPost];
+      expect(metadata.token_endpoint_auth_methods).toEqual(methods);
+      expect(metadata.token_endpoint_auth_method).toBe(methods[0]);
       const authorization = await f.authorize({ scope: "openid" });
       expect(responseCode(authorization)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
     }

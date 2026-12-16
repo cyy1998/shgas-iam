@@ -22,7 +22,37 @@ const scenarios = [
   ["external confidential with a logout hint", "external", "confidential", "hint-only"],
   ["external public with client_id and logout state", "external", "public", "client-id"],
   ["external Confidential Post without PKCE", "external", "confidential-post", "normal"],
+  ["default client_secret_post with OIDC discovery", "internal", "default-post", "normal"],
+  ["default client_secret_post with RFC 8414 discovery", "external", "default-post-oauth2", "normal"],
 ] as const;
+
+function discover(issuer: URL, clientId: string, secret: string, clientType: (typeof scenarios)[number][2]) {
+  const execute = [rp.allowInsecureRequests, rp.enableNonRepudiationChecks];
+  switch (clientType) {
+    case "default-post":
+      return rp.discovery(issuer, clientId, secret, undefined, { execute });
+    case "default-post-oauth2":
+      return rp.discovery(issuer, clientId, secret, undefined, { execute, algorithm: "oauth2" });
+    case "public":
+      return rp.discovery(issuer, clientId, { token_endpoint_auth_method: "none" }, rp.None(), { execute });
+    case "confidential-post":
+      return rp.discovery(
+        issuer,
+        clientId,
+        { token_endpoint_auth_method: "client_secret_post" },
+        rp.ClientSecretPost(secret),
+        { execute },
+      );
+    case "confidential":
+      return rp.discovery(
+        issuer,
+        clientId,
+        { token_endpoint_auth_method: "client_secret_basic" },
+        rp.ClientSecretBasic(secret),
+        { execute },
+      );
+  }
+}
 
 test.each(scenarios)(
   "independent openid-client validates %s",
@@ -95,8 +125,8 @@ test.each(scenarios)(
         expect(preflight.status).toBe(204);
         expect(preflight.headers.get("Cache-Control")).toBe("public, max-age=300");
         expect(preflight.headers.has("Pragma")).toBe(false);
-        expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
-        expect(preflight.headers.get("Vary")).toBe("Origin");
+        expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("*");
+        expect(preflight.headers.get("Vary") ?? "").not.toMatch(/origin/iu);
       }
       const jwks = await jwksResponse.json();
       expect(jwks.keys.length).toBeGreaterThan(0);
@@ -108,20 +138,7 @@ test.each(scenarios)(
     // Each scenario owns a fresh browser, user and Client; previous authentication
     // must not satisfy the initial authorization request or influence the ID Token.
     const { cookies, request: browserRequest } = createBrowserRequest();
-    const config = await rp.discovery(
-      new URL(`${origin}/oidc`),
-      clientId,
-      {
-        token_endpoint_auth_method:
-          clientType === "public" ? "none" : post ? "client_secret_post" : "client_secret_basic",
-      },
-      clientType === "public"
-        ? rp.None()
-        : post
-          ? rp.ClientSecretPost(identity.secret)
-          : rp.ClientSecretBasic(identity.secret),
-      { execute: [rp.allowInsecureRequests, rp.enableNonRepudiationChecks] },
-    );
+    const config = await discover(new URL(`${origin}/oidc`), clientId, identity.secret, clientType);
     const verifier = rp.randomPKCECodeVerifier();
     const nonce = rp.randomNonce();
     const state = clientType === "public" ? undefined : rp.randomState();

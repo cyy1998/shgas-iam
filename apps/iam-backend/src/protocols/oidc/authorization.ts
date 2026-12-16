@@ -7,7 +7,7 @@ import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import {
   ClientCodeSchema,
-  getClientSsoTokenEndpointAuthMethod,
+  getClientSsoTokenEndpointAuthMethods,
   isClientSsoPkceRequired,
   matchesRegisteredOidcRedirectUri,
   OIDC_FIXED_PROTOCOL_CAPABILITIES,
@@ -397,9 +397,11 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
         },
         async clientMetadata(clientId: string) {
           const { ssoConfig: config } = await client(clientId);
+          const methods = getClientSsoTokenEndpointAuthMethods(config);
           return {
             client_id: clientId,
-            token_endpoint_auth_method: getClientSsoTokenEndpointAuthMethod(config),
+            token_endpoint_auth_methods: [...methods],
+            token_endpoint_auth_method: methods[0],
             redirect_uris: [...config.redirectUris],
             scope: config.allowedScopes.join(" "),
           };

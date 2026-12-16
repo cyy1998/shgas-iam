@@ -79,8 +79,14 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
     expect(preflight.headers.get("Access-Control-Allow-Methods")).toBe("GET, POST");
     const discovery = await (await f.request("/oidc/.well-known/openid-configuration")).json();
     expect(discovery.userinfo_endpoint).toBe("https://iam.example/oidc/me");
+    for (const method of ["GET", "POST"]) {
+      const missing = await f.request("/oidc/me", { method });
+      expect(missing.status).toBe(401);
+      expect(missing.headers.get("WWW-Authenticate")).toBe(`Bearer realm="${f.issuer}"`);
+      expect(missing.headers.get("Access-Control-Expose-Headers")).toBe("Retry-After, WWW-Authenticate");
+      expect(await missing.text()).toBe("");
+    }
     const invalidRequests: Array<{ path: string; options: RequestInit; status: number; code: string }> = [
-      { path: "/oidc/me", options: {}, status: 401, code: "invalid_token" },
       {
         path: "/oidc/me",
         options: { headers: { Authorization: "Bearer unknown" } },
@@ -129,6 +135,39 @@ test("UserInfo real GET/POST and form Bearer transport retain standard errors an
       expect(await response.json()).toMatchObject({ error: input.code });
       expect(response.headers.get("WWW-Authenticate")).toStartWith("Bearer ");
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("UserInfo discloses only profile after refresh without openid or phone", async () => {
+  const f = await userInfoFixture(redisHarness());
+  try {
+    await f.setClient((value) => {
+      if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+      return { ...value, ssoConfig: { ...value.ssoConfig, refreshToken: { enabled: true } } };
+    });
+    const issued = await f.issue("openid profile phone");
+    if (!issued.refresh_token) throw new Error("Expected Refresh Token");
+    f.state.factFailure = true;
+    f.state.signFailure = true;
+    const response = await f.request("/oidc/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: f.clientId,
+        refresh_token: issued.refresh_token,
+        scope: "profile",
+      }),
+    });
+    expect(response.status).toBe(200);
+    const tokens = await response.json();
+    expect(tokens.scope).toBe("profile");
+    expect(tokens).not.toHaveProperty("id_token");
+    f.state.factFailure = false;
+    const info = await f.me(tokens.access_token);
+    expect(info.status).toBe(200);
+    expect(await info.json()).toEqual({ sub: f.subjectIdentifier, preferred_username: "test", name: "测试" });
   } finally {
     await f.close();
   }

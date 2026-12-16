@@ -122,10 +122,12 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirm
     name: "梅",
   });
 
+  const hint = rotated.id_token;
+  if (!hint) throw new Error("Expected ID Token for openid");
   const confirmation = await run((op) =>
     logout
       .forOperation(op, issuer)
-      .begin(new URLSearchParams({ id_token_hint: rotated.id_token, client_id: "rp" }), { globalSessionToken }),
+      .begin(new URLSearchParams({ id_token_hint: hint, client_id: "rp" }), { globalSessionToken }),
   );
   if (confirmation.kind !== "confirm") throw new Error("Expected logout confirmation");
   const { handle, binding, xsrf } = confirmation;
