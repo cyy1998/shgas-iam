@@ -35,6 +35,7 @@ beforeEach(async () => {
 function seedEnv() {
   return {
     ...process.env,
+    IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
     IAM_OPS_DATABASE_URL: harness.databaseUrl,
     IAM_OPS_REDIS_URL: redis.url,
     IAM_OPS_PASSWORD_HASH_ROUNDS: "4",

@@ -87,6 +87,12 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_WORKER_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
     IAM_WORKER_ENABLED_MODULES: moduleSelection("all"),
+    IAM_WORKER_OIDC_CURRENT_JWK_JSON: optionalNonEmptyString(),
+    IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: optionalNonEmptyString(),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS: intString({ default: 1_000, min: 1, max: 2_147_483_647 }),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS: intString({ default: 5_000, min: 1, max: 2_147_483_647 }),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS: booleanString(false),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK: booleanString(false),
     IAM_WORKER_JOB_ATTEMPTS: intString({ default: DEFAULT_JOB_OPTIONS.attempts, min: 1 }),
     IAM_WORKER_JOB_BACKOFF_DELAY_MS: intString({ default: DEFAULT_JOB_OPTIONS.backoff.delay, min: 1 }),
     IAM_WORKER_JOB_REMOVE_ON_COMPLETE: intString({ default: DEFAULT_JOB_OPTIONS.removeOnComplete, min: 0 }),
@@ -163,6 +169,13 @@ export interface WorkerEnv {
     format: "auto" | "json" | "pretty";
     extraRedactPaths?: string[];
   };
+  oidc: { currentJwkJson?: string; previousJwkJson?: string };
+  backchannelLogout: {
+    pollIntervalMs: number;
+    requestTimeoutMs: number;
+    allowPrivateNetworks: boolean;
+    allowLoopback: boolean;
+  };
   employmentSweepEnabled: boolean;
   bullMqLockDurationMs: number;
   jobOptions: {
@@ -231,6 +244,16 @@ function toWorkerEnv(raw: RawWorkerEnv): WorkerEnv {
       level: raw.IAM_WORKER_LOG_LEVEL,
       format: raw.IAM_WORKER_LOG_FORMAT,
       extraRedactPaths: raw.IAM_WORKER_LOG_EXTRA_REDACT_PATHS,
+    },
+    oidc: {
+      currentJwkJson: raw.IAM_WORKER_OIDC_CURRENT_JWK_JSON,
+      previousJwkJson: raw.IAM_WORKER_OIDC_PREVIOUS_JWK_JSON,
+    },
+    backchannelLogout: {
+      pollIntervalMs: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS,
+      requestTimeoutMs: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS,
+      allowPrivateNetworks: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS,
+      allowLoopback: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK,
     },
     employmentSweepEnabled: raw.IAM_WORKER_EMPLOYMENT_SWEEP_ENABLED,
     bullMqLockDurationMs: raw.IAM_WORKER_BULLMQ_LOCK_DURATION_MS,

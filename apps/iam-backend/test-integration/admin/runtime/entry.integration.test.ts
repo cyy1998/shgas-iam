@@ -31,6 +31,7 @@ function createEntryEnvironment(context: ProcessContext, nodeEnv: "development" 
     temporaryDirectory: context.temporaryDirectory,
     overrides: {
       NODE_ENV: nodeEnv,
+      IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
       IAM_ADMIN_API_DATABASE_URL: "postgresql://iam:password@127.0.0.1:1/iam",
       IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: "4",
       IAM_ADMIN_API_PORT: String(context.port),
@@ -95,6 +96,7 @@ test(
                   source: process.env,
                   temporaryDirectory,
                   overrides: {
+                    IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
                     IAM_ADMIN_API_DATABASE_URL: "postgresql://iam:password@127.0.0.1:1/iam",
                     IAM_ADMIN_API_REDIS_URL: "redis://127.0.0.1:1/15",
                     IAM_ADMIN_API_LOG_LEVEL: "silent",

@@ -167,6 +167,7 @@ export function useFullStackAdminHarness() {
     const wrapped = options?.wrapDatabaseUrl ? await options.wrapDatabaseUrl(pg.databaseUrl) : undefined;
     if (wrapped) redisHarness.registerStopExecutor(wrapped.close);
     const overrides = {
+      IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
       IAM_ADMIN_API_DATABASE_URL: wrapped?.url ?? pg.databaseUrl,
       IAM_ADMIN_API_REDIS_URL: redisHarness.url,
       IAM_ADMIN_API_ADMIN_CLIENT_CODES: "iam-admin",

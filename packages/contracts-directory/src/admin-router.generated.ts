@@ -1334,6 +1334,8 @@ type Shape208 = {
     | OidcScope.IamEmployments
     | OidcScope.IamAuthorization
   >;
+  backchannelLogoutUri?: undefined | string;
+  backchannelLogoutSessionRequired?: undefined | false | true;
   tokenEndpointAuthMethod?:
     | undefined
     | OidcTokenEndpointAuthMethod.None
@@ -2056,6 +2058,8 @@ type Shape308 = {
     | OidcScope.IamEmployments
     | OidcScope.IamAuthorization
   >;
+  backchannelLogoutUri?: undefined | string;
+  backchannelLogoutSessionRequired?: undefined | false | true;
   tokenEndpointAuthMethod?:
     | undefined
     | OidcTokenEndpointAuthMethod.None

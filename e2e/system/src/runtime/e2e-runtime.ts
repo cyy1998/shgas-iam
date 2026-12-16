@@ -182,6 +182,7 @@ export async function withE2ERuntime<T>(
         E2E_RUN_ID: runId,
         E2E_STUBS_TOKEN: stubsToken,
         E2E_OIDC_JWK_JSON: JSON.stringify(jwk),
+        E2E_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: randomBytes(32).toString("hex") }),
       },
     });
     console.log(`[e2e] Project ${project}; diagnostics ${artifacts}`);

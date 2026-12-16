@@ -142,6 +142,7 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
   const env = parseSsoApiEnv({
     NODE_ENV: "production",
     IAM_SSO_API_SSO_ORIGIN: origin,
+    IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
     IAM_SSO_API_DATABASE_URL: pg.databaseUrl,
     IAM_SSO_API_REDIS_URL: redis.url,
     IAM_SSO_API_SESSION_KERNEL_NAMESPACE: namespace,

@@ -21,4 +21,16 @@ export * from "./core/user-documents";
 export * from "./core/user-wechat-external-bindings";
 export * from "./core/users";
 export * from "./log";
-export * from "./session";
+export {
+  accessTokens,
+  authorizationCodes,
+  clientSessions,
+  loginFailureEvents,
+  loginRestrictions,
+  oidcBackchannelLogoutDeliveries,
+  oidcClientSessionIssuers,
+  protocolTransientStates,
+  refreshTokenFamilies,
+  refreshTokens,
+  userSessions,
+} from "./session";

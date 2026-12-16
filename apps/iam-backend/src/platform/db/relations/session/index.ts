@@ -16,11 +16,20 @@ export function sessionRelations(r: RelationsHelper) {
         optional: false,
       }),
       user: r.one.users({ from: r.clientSessions.userId, to: r.users.id, optional: false }),
+      oidcClientSessionIssuers: r.many.oidcClientSessionIssuers(),
       client: r.one.clients({ from: r.clientSessions.clientCode, to: r.clients.clientCode }),
       refreshTokenFamilies: r.many.refreshTokenFamilies(),
       accessTokens: r.many.accessTokens(),
       authorizationCodes: r.many.authorizationCodes(),
     },
+    oidcClientSessionIssuers: {
+      clientSession: r.one.clientSessions({
+        from: r.oidcClientSessionIssuers.clientSessionId,
+        to: r.clientSessions.id,
+        optional: false,
+      }),
+    },
+    oidcBackchannelLogoutDeliveries: {},
     refreshTokenFamilies: {
       userSession: r.one.userSessions({
         from: r.refreshTokenFamilies.userSessionId,

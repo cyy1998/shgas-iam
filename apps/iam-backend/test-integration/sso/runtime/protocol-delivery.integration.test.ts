@@ -28,6 +28,7 @@ async function startCustomSso() {
   const { databaseUrl, db } = getDatabase();
   const env = parseSsoApiEnv({
     NODE_ENV: "production",
+    IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
     IAM_SSO_API_DATABASE_URL: databaseUrl,
     IAM_SSO_API_REDIS_URL: redisHarness().url,
     IAM_SSO_API_SSO_ORIGIN: "https://iam.example",

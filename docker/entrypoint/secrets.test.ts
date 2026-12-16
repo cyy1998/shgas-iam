@@ -62,7 +62,18 @@ for (const [role, prefix] of Object.entries(roles)) {
       IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON: "keys",
       IAM_SSO_API_OIDC_CURRENT_JWK_JSON: "current",
       IAM_SSO_API_OIDC_PREVIOUS_JWK_JSON: "previous",
-      ...(role === "sso"
+      IAM_WORKER_OIDC_CURRENT_JWK_JSON: "worker-current",
+      IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: "worker-previous",
+      IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON: "direct-sso",
+      IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON: "direct-admin",
+      IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: "direct-ops",
+      ...(["sso", "admin", "ops"].includes(role)
+        ? {}
+        : {
+            IAM_CLIENT_SSO_SECRET_PEPPER_FILE: "missing",
+            IAM_CLIENT_SSO_SECRET_PREVIOUS_PEPPER_FILE: "missing",
+          }),
+      ...(role === "sso" || role === "worker"
         ? {}
         : { IAM_OIDC_PRIVATE_KEY_FILE: "missing", IAM_OIDC_PREVIOUS_PRIVATE_KEY_FILE: "missing" }),
       ...(role === "auth"
@@ -247,6 +258,34 @@ describe("OIDC signing keys", () => {
     }
   });
 
+  test("worker keys use the worker kid pair independently of SSO", () => {
+    const input = {
+      ...current,
+      ...previous,
+      IAM_WORKER_OIDC_CURRENT_KID: "worker",
+      IAM_WORKER_OIDC_PREVIOUS_KID: current.IAM_SSO_API_OIDC_CURRENT_KID,
+    };
+    const env = assembled("worker", input);
+    expect(env.IAM_SSO_API_OIDC_CURRENT_JWK_JSON).toBeUndefined();
+    expect(env.IAM_SSO_API_OIDC_PREVIOUS_JWK_JSON).toBeUndefined();
+    for (const [value, kid, original] of [
+      [env.IAM_WORKER_OIDC_CURRENT_JWK_JSON, "worker", rsa],
+      [env.IAM_WORKER_OIDC_PREVIOUS_JWK_JSON, "new", oldRsa],
+    ] as const) {
+      const key = JSON.parse(value ?? "{}");
+      expect(key).toMatchObject({ kty: "RSA", kid, use: "sig", alg: "RS256" });
+      expect(createPrivateKey({ key, format: "jwk" }).equals(original)).toBe(true);
+    }
+    for (const invalid of [
+      { IAM_WORKER_OIDC_PREVIOUS_KID: "worker" },
+      { IAM_WORKER_OIDC_CURRENT_KID: "" },
+      { IAM_OIDC_PREVIOUS_PRIVATE_KEY_FILE: "" },
+      { IAM_WORKER_OIDC_CURRENT_JWK_JSON: "direct" },
+      { IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: "direct" },
+    ])
+      expect(() => assembled("worker", { ...input, ...invalid })).toThrow(SecretEnvError);
+  });
+
   test("rejects unpaired, duplicate, conflicting, malformed and non-RSA inputs", () => {
     const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
     const ecFile = file("ec.pem", ec.export({ type: "pkcs8", format: "pem" }).toString());
@@ -272,8 +311,9 @@ describe("OIDC signing keys", () => {
   });
 });
 
-for (const [name, activeFile, version, previousFile, previousVersion, target] of [
+for (const [role, name, activeFile, version, previousFile, previousVersion, target] of [
   [
+    "auth",
     "SM2",
     "IAM_LOGIN_SM2_PRIVATE_KEY_FILE",
     "IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID",
@@ -282,6 +322,7 @@ for (const [name, activeFile, version, previousFile, previousVersion, target] of
     "IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON",
   ],
   [
+    "auth",
     "SMS",
     "IAM_SMS_OTP_PEPPER_FILE",
     "IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION",
@@ -289,12 +330,24 @@ for (const [name, activeFile, version, previousFile, previousVersion, target] of
     "IAM_SMS_OTP_PREVIOUS_KEY_VERSION",
     "IAM_AUTH_API_SMS_OTP_PEPPERS_JSON",
   ],
+  ...(["sso", "admin", "ops"] as const).map(
+    (role) =>
+      [
+        role,
+        `${role} client SSO`,
+        "IAM_CLIENT_SSO_SECRET_PEPPER_FILE",
+        `${roles[role]}CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION`,
+        "IAM_CLIENT_SSO_SECRET_PREVIOUS_PEPPER_FILE",
+        "IAM_CLIENT_SSO_SECRET_PREVIOUS_KEY_VERSION",
+        `${roles[role]}CLIENT_SSO_SECRET_PEPPERS_JSON`,
+      ] as const,
+  ),
 ] as const) {
   const active = { [activeFile]: file(`${name}.active`, `${"A".repeat(64)}\n`), [version]: "v2" };
   const both = { ...active, [previousFile]: file(`${name}.previous`, "B".repeat(64)), [previousVersion]: "v1" };
   test(`${name} validates and rotates two hex secrets`, () => {
-    expect(JSON.parse(assembled("auth", active)[target] ?? "{}")).toEqual({ v2: "a".repeat(64) });
-    expect(JSON.parse(assembled("auth", both)[target] ?? "{}")).toEqual({ v2: "a".repeat(64), v1: "b".repeat(64) });
+    expect(JSON.parse(assembled(role, active)[target] ?? "{}")).toEqual({ v2: "a".repeat(64) });
+    expect(JSON.parse(assembled(role, both)[target] ?? "{}")).toEqual({ v2: "a".repeat(64), v1: "b".repeat(64) });
     for (const invalid of [
       { [activeFile]: "" },
       { [previousFile]: "" },
@@ -306,15 +359,15 @@ for (const [name, activeFile, version, previousFile, previousVersion, target] of
       { [activeFile.slice(0, -5)]: "plain" },
       { [previousFile.slice(0, -5)]: "plain" },
     ])
-      expect(() => assembled("auth", { ...both, ...invalid })).toThrow(SecretEnvError);
+      expect(() => assembled(role, { ...both, ...invalid })).toThrow(SecretEnvError);
   });
 
-  test(`${name} active version defaults only for SMS`, () => {
+  test(`${name} applies its active version policy`, () => {
     for (const value of [undefined, ""]) {
       const input = { ...active, [version]: value };
-      if (name === "SM2") expect(() => assembled("auth", input)).toThrow(SecretEnvError);
+      if (name === "SM2") expect(() => assembled(role, input)).toThrow(SecretEnvError);
       else {
-        const env = assembled("auth", input);
+        const env = assembled(role, input);
         expect(env[version]).toBe("v1");
         expect(JSON.parse(env[target] ?? "{}")).toEqual({ v1: "a".repeat(64) });
       }

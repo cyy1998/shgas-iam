@@ -1,10 +1,12 @@
 import type { HttpServerConfig } from "@backend/platform/http/server-lifecycle";
+import type { ClientSsoSecretPepperConfig } from "@backend/platform/runtime/client-sso-secret";
 import {
   backendEnvFields,
   type DatabasePoolConfig,
   optionalHostnameString,
   parseEnvSchema,
   portString,
+  validateActivePepperVersion,
 } from "@backend/platform/runtime/env-schema";
 import type { RedisClientConfig } from "@backend/platform/runtime/redis/connection";
 import { z } from "zod";
@@ -21,32 +23,44 @@ function listString(defaultValue: string) {
     );
 }
 
-const RawEnvSchema = z.object({
-  IAM_ADMIN_API_DATABASE_URL: backendEnvFields.databaseUrl,
-  IAM_ADMIN_API_DB_POOL_MAX: backendEnvFields.dbPoolMax,
-  IAM_ADMIN_API_DB_IDLE_TIMEOUT_SECONDS: backendEnvFields.dbIdleTimeoutSeconds,
-  IAM_ADMIN_API_DB_CONNECT_TIMEOUT_SECONDS: backendEnvFields.dbConnectTimeoutSeconds,
-  IAM_ADMIN_API_DB_STATEMENT_TIMEOUT_MS: backendEnvFields.dbStatementTimeoutMs,
-  IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: backendEnvFields.passwordHashRounds,
-  IAM_ADMIN_API_HOSTNAME: optionalHostnameString(),
-  IAM_ADMIN_API_PORT: portString(30001),
-  IAM_ADMIN_API_HTTP_DRAIN_TIMEOUT_MS: backendEnvFields.httpDrainTimeoutMs,
-  IAM_ADMIN_API_HTTP_IDLE_TIMEOUT_SECONDS: backendEnvFields.httpIdleTimeoutSeconds,
-  IAM_ADMIN_API_HTTP_MAX_REQUEST_BODY_BYTES: backendEnvFields.httpMaxRequestBodyBytes,
-  NODE_ENV: backendEnvFields.nodeEnv,
-  IAM_ADMIN_API_REDIS_URL: backendEnvFields.redisUrl,
-  IAM_ADMIN_API_REDIS_COMMAND_TIMEOUT_MS: backendEnvFields.redisCommandTimeoutMs,
-  IAM_ADMIN_API_REDIS_MAX_RETRIES_PER_REQUEST: backendEnvFields.redisMaxRetriesPerRequest,
-  IAM_ADMIN_API_CLIENT_CACHE_TTL_SECONDS: backendEnvFields.clientCacheTtlSeconds,
-  IAM_ADMIN_API_LOG_LEVEL: backendEnvFields.logLevel,
-  IAM_ADMIN_API_LOG_FORMAT: backendEnvFields.logFormat,
-  IAM_ADMIN_API_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
-  IAM_ADMIN_API_ADMIN_CLIENT_CODES: listString("iam-admin"),
-});
+const RawEnvSchema = z
+  .object({
+    IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON: backendEnvFields.clientSsoSecretPeppers,
+    IAM_ADMIN_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: backendEnvFields.clientSsoSecretActiveKeyVersion,
+    IAM_ADMIN_API_DATABASE_URL: backendEnvFields.databaseUrl,
+    IAM_ADMIN_API_DB_POOL_MAX: backendEnvFields.dbPoolMax,
+    IAM_ADMIN_API_DB_IDLE_TIMEOUT_SECONDS: backendEnvFields.dbIdleTimeoutSeconds,
+    IAM_ADMIN_API_DB_CONNECT_TIMEOUT_SECONDS: backendEnvFields.dbConnectTimeoutSeconds,
+    IAM_ADMIN_API_DB_STATEMENT_TIMEOUT_MS: backendEnvFields.dbStatementTimeoutMs,
+    IAM_ADMIN_API_PASSWORD_HASH_ROUNDS: backendEnvFields.passwordHashRounds,
+    IAM_ADMIN_API_HOSTNAME: optionalHostnameString(),
+    IAM_ADMIN_API_PORT: portString(30001),
+    IAM_ADMIN_API_HTTP_DRAIN_TIMEOUT_MS: backendEnvFields.httpDrainTimeoutMs,
+    IAM_ADMIN_API_HTTP_IDLE_TIMEOUT_SECONDS: backendEnvFields.httpIdleTimeoutSeconds,
+    IAM_ADMIN_API_HTTP_MAX_REQUEST_BODY_BYTES: backendEnvFields.httpMaxRequestBodyBytes,
+    NODE_ENV: backendEnvFields.nodeEnv,
+    IAM_ADMIN_API_REDIS_URL: backendEnvFields.redisUrl,
+    IAM_ADMIN_API_REDIS_COMMAND_TIMEOUT_MS: backendEnvFields.redisCommandTimeoutMs,
+    IAM_ADMIN_API_REDIS_MAX_RETRIES_PER_REQUEST: backendEnvFields.redisMaxRetriesPerRequest,
+    IAM_ADMIN_API_CLIENT_CACHE_TTL_SECONDS: backendEnvFields.clientCacheTtlSeconds,
+    IAM_ADMIN_API_LOG_LEVEL: backendEnvFields.logLevel,
+    IAM_ADMIN_API_LOG_FORMAT: backendEnvFields.logFormat,
+    IAM_ADMIN_API_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
+    IAM_ADMIN_API_ADMIN_CLIENT_CODES: listString("iam-admin"),
+  })
+  .superRefine((raw, ctx) => {
+    validateActivePepperVersion(
+      raw.IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON,
+      raw.IAM_ADMIN_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
+      ctx,
+      "IAM_ADMIN_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION",
+    );
+  });
 
 type RawEnv = z.infer<typeof RawEnvSchema>;
 
 export interface Env extends Record<string, unknown> {
+  clientSsoSecret: ClientSsoSecretPepperConfig;
   databaseUrl: string;
   dbPool: DatabasePoolConfig;
   http: HttpServerConfig;
@@ -68,6 +82,10 @@ export interface Env extends Record<string, unknown> {
 
 function toAdminApiEnv(raw: RawEnv): Env {
   return {
+    clientSsoSecret: {
+      peppers: raw.IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON,
+      activeKeyVersion: raw.IAM_ADMIN_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
+    },
     databaseUrl: raw.IAM_ADMIN_API_DATABASE_URL,
     dbPool: {
       max: raw.IAM_ADMIN_API_DB_POOL_MAX,

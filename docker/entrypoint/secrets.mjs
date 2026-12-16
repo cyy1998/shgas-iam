@@ -26,6 +26,7 @@ export const ENTRY_DEFINITIONS = freeze({
 
 const allRoles = Object.keys(ENTRY_DEFINITIONS);
 const activeKid = "IAM_AUTH_API_LOGIN_CREDENTIAL_ACTIVE_KID";
+const clientSsoVersionSuffix = "CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION";
 const activeVersion = "IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION";
 
 export const STRUCTURAL_CONTRACTS = freeze({
@@ -67,6 +68,32 @@ export const STRUCTURAL_CONTRACTS = freeze({
     fileInputs: ["IAM_OIDC_PREVIOUS_PRIVATE_KEY_FILE"],
     plainInputs: ["IAM_SSO_API_OIDC_PREVIOUS_KID"],
     assemble: assembleOidcJwk,
+  },
+  workerOidcCurrentJwk: {
+    roles: ["worker"],
+    targetEnv: "IAM_WORKER_OIDC_CURRENT_JWK_JSON",
+    companionSchemaEnvs: [],
+    fileInputs: ["IAM_OIDC_PRIVATE_KEY_FILE"],
+    plainInputs: ["IAM_WORKER_OIDC_CURRENT_KID"],
+    assemble: assembleOidcJwk,
+  },
+  workerOidcPreviousJwk: {
+    roles: ["worker"],
+    targetEnv: "IAM_WORKER_OIDC_PREVIOUS_JWK_JSON",
+    companionSchemaEnvs: [],
+    fileInputs: ["IAM_OIDC_PREVIOUS_PRIVATE_KEY_FILE"],
+    plainInputs: ["IAM_WORKER_OIDC_PREVIOUS_KID"],
+    assemble: assembleOidcJwk,
+  },
+  clientSsoSecretPeppers: {
+    roles: ["sso", "admin", "ops"],
+    targetEnvSuffix: "CLIENT_SSO_SECRET_PEPPERS_JSON",
+    companionSchemaEnvSuffixes: [clientSsoVersionSuffix],
+    activeVersionSuffix: clientSsoVersionSuffix,
+    fileInputs: ["IAM_CLIENT_SSO_SECRET_PEPPER_FILE", "IAM_CLIENT_SSO_SECRET_PREVIOUS_PEPPER_FILE"],
+    plainInputs: ["IAM_CLIENT_SSO_SECRET_PREVIOUS_KEY_VERSION"],
+    defaultVersion: "v1",
+    assemble: assembleHexKeys,
   },
   sm2PrivateKeys: {
     roles: ["auth"],
@@ -199,14 +226,14 @@ function assembleRedisUrl(contract, target, env, readFile) {
     `${protocol}://${credentials}${requireHost(env, host)}:${requirePort(env, port)}/${requireNonNegativeInt(env, db)}`;
 }
 
-function assembleOidcJwk(contract, target, env, readFile) {
+function assembleOidcJwk(contract, target, env, readFile, definition) {
   const [file] = contract.fileInputs;
   const [kidName] = contract.plainInputs;
   if (!env[file] && !env[kidName]) return;
   forbidConflict(env, target, env[file] ? file : kidName);
   const kid = requireNonBlank(env, kidName);
-  const current = STRUCTURAL_CONTRACTS.oidcCurrentJwk;
-  if (contract !== current && kid === requireNonBlank(env, current.plainInputs[0])) {
+  const currentKidName = `${definition.envPrefix}OIDC_CURRENT_KID`;
+  if (kidName !== currentKidName && kid === requireNonBlank(env, currentKidName)) {
     throw new SecretEnvError(`${kidName} 不得与现役 kid 相同`);
   }
   const pem = readSecret(env, file, readFile);
@@ -220,20 +247,23 @@ function assembleOidcJwk(contract, target, env, readFile) {
   env[target] = JSON.stringify({ ...jwk, kid, alg: "RS256", use: "sig" });
 }
 
-function assembleHexKeys(contract, target, env, readFile) {
+function assembleHexKeys(contract, target, env, readFile, definition) {
   const [file, previousFile] = contract.fileInputs;
-  const [version, previousVersion] = contract.plainInputs;
+  const activeVersionEnv = contract.activeVersionSuffix
+    ? definition.envPrefix + contract.activeVersionSuffix
+    : contract.plainInputs[0];
+  const previousVersion = contract.plainInputs.at(-1);
   if (!env[file] && !env[previousFile] && !env[previousVersion]) return;
   requireInput(env, file);
   forbidConflict(env, target, file);
-  const active = env[version]
-    ? requireNonBlank(env, version)
-    : contract.defaultVersion || requireNonBlank(env, version);
+  const active = env[activeVersionEnv]
+    ? requireNonBlank(env, activeVersionEnv)
+    : contract.defaultVersion || requireNonBlank(env, activeVersionEnv);
   const previous = env[previousVersion] ? requireNonBlank(env, previousVersion) : undefined;
   if (Boolean(env[previousFile]) !== Boolean(previous)) {
     throw new SecretEnvError(`${previousFile} 与 ${previousVersion} 必须成对提供`);
   }
-  if (previous === active) throw new SecretEnvError(`${previousVersion} 不得与 ${version} 相同`);
+  if (previous === active) throw new SecretEnvError(`${previousVersion} 不得与 ${activeVersionEnv} 相同`);
 
   function hex(name) {
     const value = readSecret(env, name, readFile);
@@ -241,7 +271,7 @@ function assembleHexKeys(contract, target, env, readFile) {
     return value.toLowerCase();
   }
   const keys = { [active]: hex(file), ...(previous ? { [previous]: hex(previousFile) } : {}) };
-  env[version] = active;
+  env[activeVersionEnv] = active;
   env[target] = JSON.stringify(keys);
 }
 
@@ -264,7 +294,7 @@ export function assembleEntryEnv(role, env = process.env, readFile = readFileSyn
   for (const contract of contracts) {
     if (!contract.roles.includes(role)) continue;
     const target = contract.targetEnv ?? definition.envPrefix + contract.targetEnvSuffix;
-    contract.assemble(contract, target, env, readFile);
+    contract.assemble(contract, target, env, readFile, definition);
   }
   const allowedPrefixes = role === "ops" ? [definition.envPrefix, "IAM_INITIAL_"] : [definition.envPrefix];
   applyFileBackedEnv(env, readFile, allowedPrefixes);

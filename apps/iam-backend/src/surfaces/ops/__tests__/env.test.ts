@@ -4,6 +4,7 @@ import {
   parseDocumentRedisEnv,
   parseEmploymentCommandEnv,
   parseInitializationCommandEnv,
+  parseMigrationCommandEnv,
   parseOrganizationDocumentBackfillCommandEnv,
   parseOrganizationDocumentVerifyCommandEnv,
   parsePostgresMaintenanceEnv,
@@ -12,7 +13,10 @@ import {
 } from "../env";
 
 test("initialization configures bcrypt cost independently of document maintenance", () => {
-  const source = { IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam" };
+  const source = {
+    IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
+    IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam",
+  };
   expect(parseInitializationCommandEnv(source).passwordHashRounds).toBe(12);
   expect(parseInitializationCommandEnv({ ...source, IAM_OPS_PASSWORD_HASH_ROUNDS: "4" }).passwordHashRounds).toBe(4);
   for (const rounds of ["3", "32"]) {
@@ -214,4 +218,21 @@ test("Redis test resources remain separate from the normalized runtime database"
       },
     }),
   ).toThrow("IAM_OPS_REDIS_URL must contain a valid Redis database number");
+});
+
+test("only initialization requires an active client SSO pepper", () => {
+  const source = { IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam" };
+  expect(parseMigrationCommandEnv({ ...source, IAM_OPS_MIGRATIONS_FOLDER: "migrations" }).databaseUrl).toBe(
+    source.IAM_OPS_DATABASE_URL,
+  );
+  const configured = { ...source, IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v2: "ab".repeat(32) }) };
+  for (const env of [source, configured, { ...source, IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: "{}" }]) {
+    expect(() => parseInitializationCommandEnv(env, { write() {} })).toThrow("Invalid Ops configuration");
+  }
+  const { clientSsoSecret } = parseInitializationCommandEnv({
+    ...configured,
+    IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: "v2",
+  });
+  expect(clientSsoSecret.activeKeyVersion).toBe("v2");
+  expect(clientSsoSecret.peppers.get("v2")).toEqual(Buffer.alloc(32, 0xab));
 });

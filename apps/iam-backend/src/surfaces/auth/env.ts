@@ -3,6 +3,7 @@ import type { HttpServerConfig } from "@backend/platform/http/server-lifecycle";
 import {
   backendEnvFields,
   type DatabasePoolConfig,
+  hexPeppersJson,
   httpOriginString,
   httpUrlString,
   intString,
@@ -14,6 +15,7 @@ import {
   optionalNonEmptyString,
   parseEnvSchema,
   portString,
+  validateActivePepperVersion,
 } from "@backend/platform/runtime/env-schema";
 import type { RedisClientConfig } from "@backend/platform/runtime/redis/connection";
 import { z } from "zod";
@@ -32,23 +34,6 @@ const smsActiveKeyRule = "must exist in IAM_AUTH_API_SMS_OTP_PEPPERS_JSON";
 const smsPepperIndependenceRule = "peppers must be distinct from each other, the SMS signature key and the Cap secret";
 const developmentCapSecret = "dev-cap-secret-change-me";
 const productionCapSecretRule = "is required and must not use the development default in production";
-const smsKeyVersion = z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/u);
-const smsPepperRecord = z.record(smsKeyVersion, z.string().regex(/^[a-fA-F0-9]{64}$/u));
-
-function smsPeppers() {
-  return nonEmptyString().transform((value, ctx) => {
-    try {
-      const parsed = smsPepperRecord.safeParse(JSON.parse(value));
-      if (parsed.success && Object.keys(parsed.data).length > 0) {
-        return new Map(Object.entries(parsed.data).map(([version, pepper]) => [version, Buffer.from(pepper, "hex")]));
-      }
-    } catch {
-      // Report only the fixed format rule below.
-    }
-    ctx.addIssue({ code: "custom", message: smsPepperFormatRule });
-    return z.NEVER;
-  });
-}
 
 function jsonRecordString() {
   return z.string().transform((value, ctx) => {
@@ -88,7 +73,7 @@ const RawEnvSchema = z
     IAM_AUTH_API_SMS_ORIGIN: nonEmptyStringWithDefault("SHGAS"),
     IAM_AUTH_API_SMS_TIMEOUT_MS: intString({ default: 10_000, min: 1 }),
     IAM_AUTH_API_SMS_SUCCESS_CODE: nonEmptyStringWithDefault("0000"),
-    IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: smsPeppers(),
+    IAM_AUTH_API_SMS_OTP_PEPPERS_JSON: hexPeppersJson(smsPepperFormatRule),
     IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION: nonEmptyStringWithDefault("v1"),
     IAM_AUTH_API_SMS_OTP_MAX_CONCURRENT_SENDS: intString({ default: 32, min: 1 }),
     IAM_AUTH_API_PORT: portString(30000),
@@ -150,13 +135,13 @@ const RawEnvSchema = z
       ctx.addIssue({ code: "custom", path: ["IAM_AUTH_API_CAP_SECRET"], message: productionCapSecretRule });
     }
     const peppers = raw.IAM_AUTH_API_SMS_OTP_PEPPERS_JSON;
-    if (!peppers.has(raw.IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION"],
-        message: smsActiveKeyRule,
-      });
-    }
+    validateActivePepperVersion(
+      peppers,
+      raw.IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION,
+      ctx,
+      "IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION",
+      smsActiveKeyRule,
+    );
     const encodedPeppers = Array.from(peppers.values(), (pepper) => pepper.toString("hex"));
     const otherSecrets = [raw.IAM_AUTH_API_SMS_SIGNATURE_KEY, capSecret];
     if (

@@ -399,3 +399,37 @@ test("enables the employment sweep by default and accepts BullMQ overrides", () 
     },
   });
 });
+
+test("back-channel logout keeps signing keys optional and private network access disabled by default", () => {
+  const env = parseWorkerEnv(validEnv());
+  expect(env.oidc.currentJwkJson).toBeUndefined();
+  expect(env.oidc.previousJwkJson).toBeUndefined();
+  expect(env.backchannelLogout).toEqual({
+    pollIntervalMs: 1000,
+    requestTimeoutMs: 5000,
+    allowPrivateNetworks: false,
+    allowLoopback: false,
+  });
+  const configured = parseWorkerEnv({
+    ...validEnv(),
+    IAM_WORKER_OIDC_CURRENT_JWK_JSON: " current ",
+    IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: "previous",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS: "50",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS: "2000",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS: "true",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK: "true",
+  });
+  expect(configured.oidc).toEqual({ currentJwkJson: "current", previousJwkJson: "previous" });
+  expect(configured.backchannelLogout).toEqual({
+    pollIntervalMs: 50,
+    requestTimeoutMs: 2000,
+    allowPrivateNetworks: true,
+    allowLoopback: true,
+  });
+  for (const key of [
+    "IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS",
+    "IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS",
+  ]) {
+    expect(() => parseWorkerEnv({ ...validEnv(), [key]: "0" })).toThrow(key);
+  }
+});

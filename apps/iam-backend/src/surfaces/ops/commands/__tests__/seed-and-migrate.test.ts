@@ -9,6 +9,7 @@ import { run as runSeedReset } from "../seed/seed-reset";
 import { createRecordingContext } from "./recording-context";
 
 const baseEnv = {
+  IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
   IAM_OPS_DATABASE_URL: "postgresql://iam:iam@127.0.0.1:5432/iam",
   IAM_OPS_REDIS_URL: "redis://127.0.0.1:6379/0",
   IAM_OPS_MIGRATIONS_FOLDER: "/opt/shgas-iam/migrations",

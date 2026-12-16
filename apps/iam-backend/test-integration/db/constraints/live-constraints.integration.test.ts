@@ -338,3 +338,103 @@ test("responsibility indexes cover every target organization", async () => {
     },
   ]);
 });
+
+test("OIDC back-channel session requirements depend on an HTTP(S) logout URI", async () => {
+  const { sql } = harness();
+  const config = {
+    protocol: "oidc",
+    clientType: "confidential",
+    redirectUris: ["https://rp.example/callback"],
+    postLogoutRedirectUris: [],
+    allowedScopes: ["openid"],
+  };
+  const backchannelLogoutUri = "https://rp.example/logout";
+  await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_config)
+    VALUES ('rp', 'Portal', 'fixture-secret', '{}', ${JSON.stringify({ ...config, backchannelLogoutUri })}::text::jsonb)`;
+  const update = (fields: Record<string, unknown>) =>
+    sql`UPDATE client SET sso_config = ${JSON.stringify({ ...config, ...fields })}::text::jsonb WHERE client_code = 'rp'`;
+  for (const backchannelLogoutSessionRequired of [true, false]) {
+    await update({ backchannelLogoutUri, backchannelLogoutSessionRequired });
+  }
+  for (const invalid of [
+    { backchannelLogoutSessionRequired: true },
+    { backchannelLogoutSessionRequired: false },
+    { backchannelLogoutUri, backchannelLogoutSessionRequired: "true" },
+    { backchannelLogoutUri, backchannelLogoutSessionRequired: null },
+    ...[
+      null,
+      42,
+      "",
+      "ftp://rp.example/logout",
+      "https://rp.example/*",
+      "https://rp.example/a b",
+      "https://rp.example/#",
+    ].map((uri) => ({ backchannelLogoutUri: uri })),
+  ]) {
+    expect(extractPostgresError(await captureRejection(update(invalid)))).toEqual({
+      code: "23514",
+      constraint: "client_sso_config_check",
+    });
+  }
+});
+
+test("back-channel deliveries retain independent snapshots and enforce processing and completion states", async () => {
+  const { sql } = harness();
+  const [row] = await sql`
+    INSERT INTO oidc_backchannel_logout_delivery
+      (id, client_code, issuer, subject_identifier, backchannel_logout_uri, trigger_reason, status, next_attempt_at, created_at)
+    VALUES (gen_random_uuid(), 'removed', 'https://iam.example', 'subject', 'https://rp.example/logout', 'logout', 'pending', now(), now())
+    RETURNING attempts, max_attempts, sid
+  `;
+  expect(row).toEqual({ attempts: 0, max_attempts: 6, sid: null });
+  const processing = { processing_token: crypto.randomUUID(), processing_started_at: new Date().toISOString() };
+  const delivered_at = new Date().toISOString();
+  for (const [check, invalid] of [
+    ["status", { status: "unknown" }],
+    ["processing", { status: "processing" }],
+    ["processing", { status: "processing", processing_token: processing.processing_token }],
+    ["processing", { status: "processing", processing_started_at: processing.processing_started_at }],
+    ["processing", processing],
+    ["processing", { processing_token: processing.processing_token }],
+    ["processing", { processing_started_at: processing.processing_started_at }],
+    ["delivered", { status: "delivered" }],
+    ["delivered", { delivered_at }],
+    ["attempts", { attempts: -1 }],
+    ["attempts", { max_attempts: 0 }],
+    ["non_empty", { issuer: "" }],
+    ["non_empty", { subject_identifier: "" }],
+    ["non_empty", { backchannel_logout_uri: "" }],
+  ] as const) {
+    const failure = await captureRejection(sql`UPDATE oidc_backchannel_logout_delivery SET ${sql(invalid)}`);
+    expect(extractPostgresError(failure)).toEqual({ code: "23514", constraint: `oidc_bcl_delivery_${check}_check` });
+  }
+  await sql`UPDATE oidc_backchannel_logout_delivery SET status = 'processing', ${sql(processing)}`;
+  await sql`UPDATE oidc_backchannel_logout_delivery SET status = 'failed', processing_token = NULL, processing_started_at = NULL`;
+  await sql`UPDATE oidc_backchannel_logout_delivery SET status = 'delivered', delivered_at = ${delivered_at}`;
+});
+
+test("a client session tracks distinct non-empty issuers until the session is removed", async () => {
+  const { db, sql } = harness();
+  const user = await seedUser(db);
+  const root = crypto.randomUUID();
+  const session = crypto.randomUUID();
+  await sql`INSERT INTO user_session (id, user_id, token_digest, access_version, auth_time, amr, expires_at)
+    VALUES (${root}, ${user.id}, decode(repeat('ab', 32), 'hex'), 1, now(), ARRAY['pwd'], now() + interval '1 hour')`;
+  await sql`INSERT INTO client_session (id, user_session_id, client_code, protocol, user_id, expires_at)
+    VALUES (${session}, ${root}, 'rp', 'oidc', ${user.id}, now() + interval '1 hour')`;
+  const record = (issuer: string) =>
+    sql`INSERT INTO oidc_client_session_issuer (client_session_id, issuer, created_at, last_issued_at)
+      VALUES (${session}, ${issuer}, now(), now())`;
+  await record("https://iam.example");
+  await record("https://internal.example");
+  expect(extractPostgresError(await captureRejection(record("https://iam.example")))).toEqual({
+    code: "23505",
+    constraint: "oidc_client_session_issuer_pkey",
+  });
+  expect(extractPostgresError(await captureRejection(record("")))).toEqual({
+    code: "23514",
+    constraint: "oidc_client_session_issuer_non_empty_check",
+  });
+  await sql`DELETE FROM user_session WHERE id = ${root}`;
+  expect(await sql`SELECT issuer FROM oidc_client_session_issuer WHERE client_session_id = ${session}`).toHaveLength(0);
+});

@@ -56,7 +56,7 @@ export const clients = snakeCase.table(
       sql`(${table.ssoConfig} IS NULL OR (
     jsonb_typeof(${table.ssoConfig}) = 'object' AND (
       (${table.ssoConfig}->>'protocol' = 'oidc'
-        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes','tokenEndpointAuthMethod','tokenEndpointAuthMethods','pkceRequired','refreshToken']) = '{}'::jsonb
+        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','backchannelLogoutUri','backchannelLogoutSessionRequired','allowedScopes','tokenEndpointAuthMethod','tokenEndpointAuthMethods','pkceRequired','refreshToken']) = '{}'::jsonb
         AND ${table.ssoConfig}->>'clientType' IN ('public','confidential')
         AND NOT (${table.ssoConfig} ? 'tokenEndpointAuthMethod' AND ${table.ssoConfig} ? 'tokenEndpointAuthMethods')
         AND (NOT (${table.ssoConfig} ? 'tokenEndpointAuthMethods')
@@ -79,6 +79,12 @@ export const clients = snakeCase.table(
         AND jsonb_typeof(${table.ssoConfig}->'redirectUris') = 'array'
         AND jsonb_array_length(${table.ssoConfig}->'redirectUris') > 0
         AND jsonb_typeof(${table.ssoConfig}->'postLogoutRedirectUris') = 'array'
+        AND (NOT (${table.ssoConfig} ? 'backchannelLogoutUri')
+          OR (jsonb_typeof(${table.ssoConfig}->'backchannelLogoutUri') = 'string'
+            AND ${table.ssoConfig}->>'backchannelLogoutUri' ~ '^https?://[^[:space:]#*]+$'))
+        AND (NOT (${table.ssoConfig} ? 'backchannelLogoutSessionRequired')
+          OR (jsonb_typeof(${table.ssoConfig}->'backchannelLogoutSessionRequired') = 'boolean'
+            AND ${table.ssoConfig} ? 'backchannelLogoutUri'))
         AND jsonb_typeof(${table.ssoConfig}->'allowedScopes') = 'array'
         AND ${table.ssoConfig}->'allowedScopes' @> '["openid"]'::jsonb)
       OR (${table.ssoConfig}->>'protocol' = 'custom-sso'
