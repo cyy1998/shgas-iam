@@ -134,7 +134,7 @@ test("OIDC rotates online refresh tokens, narrows disclosure and ends refresh at
     const { tokens } = await loginAndExchange(newPage);
     expect((await userInfo(tokens.access_token)).status()).toBe(200);
     await newPage.goto(`${issuer}/session/end`);
-    await newPage.getByRole("button", { name: "Yes, sign me out" }).click();
+    await newPage.locator('form[id="op.logoutForm"] button[name="logout"][value="yes"]').click();
     await expect(newPage).toHaveURL(`${issuer}/session/end/success`);
     const signedOut = await refresh(tokens.refresh_token);
     expect(signedOut.status()).toBe(400);

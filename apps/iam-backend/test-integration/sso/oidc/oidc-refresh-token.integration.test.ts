@@ -187,6 +187,13 @@ test.each(Object.values(OidcTokenEndpointAuthMethod))(
     const renewed = await resolve(f.issuer, second.access_token);
     const third = await readTokens(await f.refresh(refreshBearer(second)));
     const latest = await resolve(f.issuer, third.access_token);
+    const keys = createOidcSigningKeys(ssoSigningKeyJson());
+    const hints = await Promise.all(
+      [first, second, third].map((tokens) => keys.verifyLogoutHint(idToken(tokens), f.issuer)),
+    );
+    expect(hints[0]?.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+    expect(hints[1]).toEqual(hints[0]);
+    expect(hints[2]).toEqual(hints[0]);
     expect(new Set([refreshBearer(first), refreshBearer(second), refreshBearer(third)]).size).toBe(3);
     expect(renewed.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
     expect(latest.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
@@ -427,6 +434,7 @@ test("refreshed ID token is signed by the issuer and retains authentication clai
     iss: f.issuer,
     aud: f.clientId,
     sub: f.subjectIdentifier,
+    sid: firstClaims.sid,
     auth_time: firstClaims.auth_time,
     amr: firstClaims.amr,
     iat: Math.floor(token.issuedAt / 1000),

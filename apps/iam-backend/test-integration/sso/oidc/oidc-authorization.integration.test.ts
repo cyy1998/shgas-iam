@@ -54,6 +54,7 @@ test.each([
       {
         response_mode: mode,
         nonce: "nonce-1",
+        ui_locales: "en-GB zh",
         state: 'state<&"',
         scope: "openid profile phone iam:employments iam:authorization",
       },
@@ -80,6 +81,11 @@ test.each([
     const other = await f.oidcState.readCode("other-client", code!);
     expect(other).toBeNull();
     if (mode === "form_post") {
+      const csp = response.headers.get("Content-Security-Policy");
+      expect(csp).toContain("script-src 'sha256-");
+      expect(csp).toContain("style-src 'sha256-");
+      expect(csp).not.toContain("unsafe-inline");
+      expect(body).toContain('<html lang="en">');
       expect(body).toContain(`name="iss" value="${issuer}"`);
       expect(body).toContain('method="post" action="https://rp.example/callback"');
       expect(body).toContain("state&lt;&amp;&quot;");
@@ -88,6 +94,25 @@ test.each([
       const params = mode === "query" ? location.searchParams : new URLSearchParams(location.hash.slice(1));
       expect(params.get("iss")).toBe(issuer);
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("OIDC form_post preserves ui_locales through interactive login without sending it to the RP", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    const first = await f.authorize({ response_mode: "form_post", ui_locales: "fr en" }, "POST");
+    expect(first.status).toBe(302);
+    const search = redirectLocation(first, f.issuer).search;
+    expect(search).not.toContain("ui_locales");
+    await f.login();
+    const resumed = await f.request(`/oidc/resume${search}`, { headers: { "Accept-Language": "zh" } });
+    expect(resumed.status).toBe(200);
+    const html = await resumed.text();
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('name="code"');
+    expect(html).not.toContain("ui_locales");
   } finally {
     await f.close();
   }
@@ -463,6 +488,12 @@ test("OIDC only redirects duplicate parameter errors to a verified destination",
     expect(stateError.searchParams.get("error")).toBe("invalid_request");
     expect(stateError.searchParams.has("state")).toBe(false);
 
+    const duplicatedLocale = await f.request(`/oidc/auth?${f.parameters({ ui_locales: "zh" })}&ui_locales=en`);
+    expect(duplicatedLocale.status).toBe(303);
+    const localeError = redirectLocation(duplicatedLocale);
+    expect(localeError.searchParams.get("error")).toBe("invalid_request");
+    expect(localeError.searchParams.get("error_description")).toBe("Duplicate parameter: ui_locales");
+
     const duplicatedMode = await f.request(
       `/oidc/auth?${f.parameters({ response_mode: "fragment", state: "first" })}&response_mode=form_post`,
     );
@@ -514,6 +545,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
       authorization_endpoint: "https://iam.example/oidc/auth",
       response_modes_supported: ["query", "fragment", "form_post"],
       claims_parameter_supported: false,
+      claims_supported: expect.arrayContaining(["sid"]),
       code_challenge_methods_supported: ["S256"],
     });
     expect(discovery).not.toHaveProperty("token_endpoint");

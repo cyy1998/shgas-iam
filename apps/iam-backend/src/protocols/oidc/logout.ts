@@ -93,18 +93,16 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
           const redirectUri = parameters.get("post_logout_redirect_uri");
           const state = parameters.get("state");
           let clientId = parameters.get("client_id");
-          let hint = null;
+          let hint: Awaited<ReturnType<typeof options.verification.verifyLogoutHint>> | null = null;
           if (token !== null) {
             if (!token) invalid("Invalid id_token_hint");
-            let claims: Awaited<ReturnType<typeof options.verification.verifyLogoutHint>>;
             try {
-              claims = await options.verification.verifyLogoutHint(token, issuer);
+              hint = await options.verification.verifyLogoutHint(token, issuer);
             } catch {
               invalid("Invalid id_token_hint");
             }
-            if (clientId !== null && clientId !== claims.clientId) invalid("client_id does not match id_token_hint");
-            clientId = claims.clientId;
-            hint = { digest: digest(token), subjectIdentifier: claims.subjectIdentifier };
+            if (clientId !== null && clientId !== hint.clientId) invalid("client_id does not match id_token_hint");
+            clientId = hint.clientId;
           }
           if (redirectUri !== null && !clientId)
             invalid("id_token_hint or client_id is required for post_logout_redirect_uri");
@@ -112,19 +110,32 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
           if (redirectUri !== null && !loadedClient?.ssoConfig.postLogoutRedirectUris.includes(redirectUri))
             invalid("post_logout_redirect_uri must exactly match a registered URI");
           const observed = await root(browser.globalSessionToken);
-          if (!observed) {
+          if (observed && hint && hint.subjectIdentifier !== observed.subjectIdentifier)
+            invalid("id_token_hint does not match the current session");
+
+          if (!observed || (hint?.sid !== undefined && observed.matchesExternalSid(issuer, hint.clientId, hint.sid))) {
+            const revocation = observed ? await observed.revoke() : null;
+            if (revocation?.status === "unknown") throw new OidcLogoutFailure(revocation);
             return {
               kind: "redirect",
               redirectUri: logoutRedirect(redirectUri, state),
               clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
-              effect: { choice: "confirm", revocation: null },
+              effect: { choice: "confirm", revocation },
             };
           }
-          if (hint && hint.subjectIdentifier !== observed.subjectIdentifier)
-            invalid("id_token_hint does not match the current session");
 
           const binding = randomHandle();
-          const saved = await store.save({ issuer, clientId, hint, redirectUri, state }, binding, ttl);
+          const saved = await store.save(
+            {
+              issuer,
+              clientId,
+              hint: hint && token ? { digest: digest(token), subjectIdentifier: hint.subjectIdentifier } : null,
+              redirectUri,
+              state,
+            },
+            binding,
+            ttl,
+          );
           return {
             kind: "confirm",
             ...saved,

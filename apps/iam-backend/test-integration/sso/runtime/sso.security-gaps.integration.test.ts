@@ -14,7 +14,8 @@ test("OIDC form_post confines the form to the registered origin and escapes resp
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(response.headers.get("Content-Security-Policy")?.split("; ")).toEqual([
     "default-src 'none'",
-    "script-src 'unsafe-inline'",
+    expect.stringMatching(/^script-src 'sha256-[A-Za-z0-9+/]{43}='$/u),
+    expect.stringMatching(/^style-src 'sha256-[A-Za-z0-9+/]{43}='$/u),
     "form-action https://rp.example",
     "base-uri 'none'",
     "frame-ancestors 'none'",

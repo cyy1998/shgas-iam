@@ -38,7 +38,7 @@ const clients: ClientSnapshotReader = {
   },
 };
 
-test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirms logout once", async () => {
+test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs out with a refreshed ID Token", async () => {
   const { db, kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
   const stores: OidcProtocolStores = {
     codes: createOidcState(db),
@@ -126,23 +126,16 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirm
 
   const hint = rotated.id_token;
   if (!hint) throw new Error("Expected ID Token for openid");
-  const confirmation = await run((op) =>
+  const result = await run((op) =>
     logout
       .forOperation(op, issuer)
       .begin(new URLSearchParams({ id_token_hint: hint, client_id: "rp" }), { globalSessionToken }),
   );
-  if (confirmation.kind !== "confirm") throw new Error("Expected logout confirmation");
-  const { handle, binding, xsrf } = confirmation;
-  const confirm = () =>
-    run((op) =>
-      logout
-        .forOperation(op, issuer)
-        .confirm(new URLSearchParams({ xsrf, logout: "yes" }), { handle, binding, globalSessionToken }),
-    );
-  expect(await confirm()).toMatchObject({
+  expect(result).toMatchObject({
+    kind: "redirect",
+    redirectUri: "/oidc/session/end/success",
     clearGlobalSessionCookie: true,
     effect: { choice: "confirm", revocation: { status: "terminated" } },
   });
-  expect(await captureRejection(confirm())).toMatchObject({ errorCode: "invalid_request" });
   expect(await captureRejection(read(rotated.access_token))).toMatchObject({ errorCode: "invalid_token" });
 });

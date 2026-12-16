@@ -204,8 +204,10 @@ export function createOidcTokensCore(
           },
           operation,
         );
+        const sid = sessions.deriveExternalSid(observed, issuer);
         response.id_token = await options.signing.sign({
           sub: subject.subjectIdentifier,
+          ...(sid === null ? {} : { sid }),
           iss: issuer,
           aud: observed.clientSession.clientId,
           iat: Math.floor(lifetime.issuedAt / 1000),

@@ -442,11 +442,48 @@ test.each([
   const response = await router.request(path, { method, body, headers: { Accept: "text/html, application/json" } });
   expect(response.status).toBe(400);
   expect(response.headers.get("Content-Type")).toStartWith("text/html");
-  expect(response.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  expect(response.headers.get("Content-Security-Policy")).toMatch(
+    /^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/]{43}='; base-uri 'none'; frame-ancestors 'none'$/u,
   );
+  expect(response.headers.get("Vary")).toContain("Accept");
   expect(response.headers.get("Location")).toBeNull();
-  expect(await response.text()).toContain("Invalid value &quot;&lt;example&gt;&amp;&quot;");
+  const html = await response.text();
+  expect(html).toContain('<html lang="zh-CN">');
+  expect(html).toContain("身份认证请求失败");
+  expect(html).toContain("错误码：invalid_request");
+  expect(html).toContain("Invalid value &quot;&lt;example&gt;&amp;&quot;");
+});
+
+test.each(["/auth", "/session/end", "/session/end/confirm"])(
+  "OIDC %s honors form ui_locales on local errors",
+  async (path) => {
+    const router = createOidcHttpRouter({
+      ...options,
+      logout: {
+        discovery: () => ({ end_session_endpoint: `${options.issuer}/session/end` }),
+        forOperation: options.authorization.forOperation,
+      },
+    });
+    const response = await router.request(`${path}?ui_locales=zh`, {
+      method: "POST",
+      headers: { Accept: "text/html", "Accept-Language": "zh" },
+      body: new URLSearchParams({ ui_locales: "fr en-US" }),
+    });
+    expect(response.status).toBe(503);
+    const html = await response.text();
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain("Authentication request failed");
+    expect(html).toContain("Error code: temporarily_unavailable");
+  },
+);
+
+test("OIDC browser errors prefer query ui_locales over weighted Accept-Language", async () => {
+  const router = createOidcHttpRouter(options);
+  const headers = { Accept: "text/html", "Accept-Language": "zh;q=0.5, en;q=0.7" };
+  const zh = await router.request("/auth?ui_locales=zh-CN", { headers });
+  const en = await router.request("/auth", { headers });
+  expect(await zh.text()).toContain('<html lang="zh-CN">');
+  expect(await en.text()).toContain('<html lang="en">');
 });
 
 test.each([

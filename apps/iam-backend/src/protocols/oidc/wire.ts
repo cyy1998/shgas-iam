@@ -105,6 +105,7 @@ export const continuationSchema = z
   .object({
     version: z.literal(1),
     authorization: acceptedAuthorizationSchema,
+    uiLocales: z.string().optional(),
     browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     completionDigest: completionDigestSchema.nullable(),
     reauthFrom: z

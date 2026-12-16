@@ -139,6 +139,7 @@ for (const entry of entries) {
           end_session_endpoint: `${f.instances[entry].issuer}/session/end`,
           jwks_uri: `${f.instances[entry].issuer}/jwks`,
           authorization_response_iss_parameter_supported: true,
+          claims_supported: expect.arrayContaining(["sid"]),
         });
         const jwks = await f.instances[entry].request("/oidc/jwks");
         expect(jwks.headers.get("Access-Control-Allow-Origin")).toBe("*");
@@ -184,6 +185,10 @@ for (const entry of entries) {
         const response = await f.instances[entry].authorize({ response_mode: mode, response_type: "token" });
         if (mode === "form_post") {
           expect(response.status).toBe(200);
+          const csp = response.headers.get("Content-Security-Policy");
+          expect(csp).toContain("script-src 'sha256-");
+          expect(csp).toContain("style-src 'sha256-");
+          expect(csp).not.toContain("unsafe-inline");
           const html = await response.text();
           expect(html).toContain(`name="iss" value="${f.instances[entry].issuer}"`);
           expect(html).toContain('name="error" value="unsupported_response_type"');
@@ -338,7 +343,9 @@ for (const entry of entries) {
       const valid = await use(f, entry, issued.value.access_token);
       expect(valid.status).toBe(200);
       const acceptedHint = await beginLogout(f, entry, issued.value.id_token);
-      expect(acceptedHint.response.status).toBe(200);
+      expect(acceptedHint.response.status).toBe(303);
+      expect(acceptedHint.response.headers.get("Location")).toBe("/oidc/session/end/success");
+      expect((await use(f, entry, issued.value.access_token)).status).toBe(401);
     } finally {
       await f.close();
     }
@@ -350,7 +357,7 @@ for (const entry of entries) {
       try {
         await f.login();
         const issued = await token(f, entry);
-        const start = await beginLogout(f, entry, issued.value.id_token);
+        const start = await beginLogout(f, entry);
         expect(start.response.status).toBe(200);
         const before = await f.oidcState.snapshot();
         const cookies = [...f.cookies];
@@ -377,6 +384,23 @@ for (const entry of entries) {
   }
 }
 
+test("OIDC issuers receive distinct sids for the same root and client", async () => {
+  const f = await multiIssuerFixture();
+  try {
+    await f.login();
+    const internal = await token(f, "internal");
+    const external = await token(f, "external");
+    expect(internal.record.userSessionId).toBe(external.record.userSessionId);
+    const a = await f.signing.verifyLogoutHint(internal.value.id_token, f.instances.internal.issuer);
+    const b = await f.signing.verifyLogoutHint(external.value.id_token, f.instances.external.issuer);
+    expect(a.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+    expect(b.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+    expect(a.sid).not.toBe(b.sid);
+  } finally {
+    await f.close();
+  }
+});
+
 test("instances with the same issuer share continuation, Token, UserInfo and logout", async () => {
   const f = await multiIssuerFixture({ peerIssuer: "https://iam.example/oidc" });
   try {
@@ -393,11 +417,11 @@ test("instances with the same issuer share continuation, Token, UserInfo and log
     const value = OidcCodeTokenResponseSchema.parse(await response.json());
     const info = await use(f, "external", value.access_token);
     expect(info.status).toBe(200);
-    const logout = await beginLogout(f, "external", value.id_token);
+    const logout = await beginLogout(f, "external");
     const cancelled = await confirm(f, "internal", logout.xsrf, false);
     expect(cancelled.status).toBe(303);
     expect(cancelled.headers.get("Location")).toBe("/oidc/session/end/cancelled");
-    const second = await beginLogout(f, "internal", value.id_token);
+    const second = await beginLogout(f, "internal");
     const finished = await confirm(f, "external", second.xsrf, true);
     expect(finished.status).toBe(303);
     const denied = await use(f, "internal", value.access_token);

@@ -33,27 +33,39 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { ClientIpUnavailableError, requireClientIp } from "../client-ip";
 import { redactRetiredLoginPath } from "../retired-login-path";
+import {
+  oidcFormPostCsp,
+  oidcLogoutConfirmCsp,
+  oidcPageCsp,
+  parseAcceptQuality,
+  renderOidcErrorPage,
+  renderOidcFormPostPage,
+  renderOidcLogoutCancelledPage,
+  renderOidcLogoutConfirmPage,
+  renderOidcLogoutSuccessPage,
+  resolveOidcLocale,
+} from "./oidc-pages";
 
 export interface OidcRequestContext {
   requestId: string;
   traceId: string | null;
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+const requestLocales = new WeakMap<Request, string>();
+
+function pageLocale(c: Context) {
+  const locales = requestLocales.get(c.req.raw) ?? c.req.query("ui_locales");
+  return resolveOidcLocale(locales, c.req.header("Accept-Language"));
 }
 
-function parseAcceptQuality(parameters: readonly string[]) {
-  for (const parameter of parameters) {
-    const match = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/iu.exec(parameter.trim());
-    if (match?.[1] !== undefined) return Number(match[1]);
+async function browserParameters(c: Context, action: "Authorization" | "Logout") {
+  if (c.req.method === "GET") return new URL(c.req.url).searchParams;
+  if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") {
+    throw new OidcProtocolError("invalid_request", `${action} POST requires form encoding`);
   }
-  return 1;
+  const parameters = new URLSearchParams(await c.req.text());
+  requestLocales.set(c.req.raw, parameters.get("ui_locales") ?? "");
+  return parameters;
 }
 
 function prefersHtmlError(acceptHeader: string | undefined) {
@@ -81,11 +93,8 @@ function renderLocalError(c: Context, error: OidcProtocolError) {
   if (["/auth", "/resume", "/session/end", "/session/end/confirm"].some((path) => c.req.path.endsWith(path))) {
     c.header("Vary", "Accept", { append: true });
     if (prefersHtmlError(c.req.header("Accept"))) {
-      c.header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-      return c.html(
-        `<!doctype html><html><head><meta charset="utf-8"><title>OIDC request failed</title></head><body><h1>OIDC request failed</h1><p>${escapeHtml(description)}</p></body></html>`,
-        status,
-      );
+      c.header("Content-Security-Policy", oidcPageCsp());
+      return c.html(renderOidcErrorPage({ locale: pageLocale(c), errorCode, description }), status);
     }
   }
   return c.json(OidcErrorSchema.parse({ error: errorCode, error_description: description }), status);
@@ -232,15 +241,13 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     const result = OidcAuthorizationResponseSchema.parse(response);
     const target = new URL(result.redirectUri);
     if (result.responseMode === "form_post") {
-      const fields = Object.entries(result.parameters)
-        .map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`)
-        .join("");
-      c.header(
-        "Content-Security-Policy",
-        `default-src 'none'; script-src 'unsafe-inline'; form-action ${formActionSource(target)}; base-uri 'none'; frame-ancestors 'none'`,
-      );
+      c.header("Content-Security-Policy", oidcFormPostCsp(formActionSource(target)));
       return c.html(
-        `<!doctype html><html><head><meta charset="utf-8"><title>Continue</title></head><body><form method="post" action="${escapeHtml(result.redirectUri)}">${fields}<noscript><button type="submit">Continue</button></noscript></form><script>document.forms[0].submit()</script></body></html>`,
+        renderOidcFormPostPage({
+          locale: pageLocale(c),
+          redirectUri: result.redirectUri,
+          parameters: result.parameters,
+        }),
       );
     }
     const parameters = new URLSearchParams(result.parameters);
@@ -338,15 +345,8 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
       binding: getCookie(c, "oidc_logout_binding"),
       handle: getCookie(c, "oidc_logout_request"),
     });
-    async function logoutParameters(c: Context) {
-      if (c.req.method === "GET") return new URL(c.req.url).searchParams;
-      if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") {
-        throw new OidcProtocolError("invalid_request", "Logout POST requires form encoding");
-      }
-      return new URLSearchParams(await c.req.text());
-    }
     router.on(["GET", "POST"], "/session/end", async (c) => {
-      const parameters = await logoutParameters(c);
+      const parameters = await browserParameters(c, "Logout");
       const value = await options.operations.run((operation) =>
         logout.forOperation(operation, issuer).begin(parameters, logoutBrowser(c)),
       );
@@ -358,20 +358,13 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
       const formAction = value.redirectUri === null ? issuerUrl.origin : formActionSource(new URL(value.redirectUri));
-      c.header(
-        "Content-Security-Policy",
-        `default-src 'none'; form-action 'self' ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
-      );
-      const prompt =
-        value.clientName === null
-          ? "Do you want to sign out of IAM?"
-          : `${escapeHtml(value.clientName)} requested to sign you out of IAM. Do you want to sign out?`;
+      c.header("Content-Security-Policy", oidcLogoutConfirmCsp(formAction));
       return c.html(
-        `<!doctype html><html><head><meta charset="utf-8"><title>Sign out</title></head><body><h1>Sign out</h1><p>${prompt}</p><form id="op.logoutForm" method="post" action="/oidc/session/end/confirm"><input type="hidden" name="xsrf" value="${escapeHtml(value.xsrf)}"><button type="submit" name="logout" value="yes">Yes, sign me out</button><button type="submit">No, stay signed in</button></form></body></html>`,
+        renderOidcLogoutConfirmPage({ locale: pageLocale(c), clientName: value.clientName, xsrf: value.xsrf }),
       );
     });
     router.post("/session/end/confirm", async (c) => {
-      const parameters = await logoutParameters(c);
+      const parameters = await browserParameters(c, "Logout");
       const value = await options.operations.run((operation) =>
         logout.forOperation(operation, issuer).confirm(parameters, logoutBrowser(c)),
       );
@@ -381,16 +374,14 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
       deleteCookie(c, "oidc_logout_request", logoutCookies);
       return c.redirect(value.redirectUri, HttpStatusCodes.SEE_OTHER);
     });
-    router.get("/session/end/success", (c) =>
-      c.html(
-        '<!doctype html><html><head><meta charset="utf-8"><title>IAM</title></head><body><p>The request is complete. You may close this window.</p></body></html>',
-      ),
-    );
-    router.get("/session/end/cancelled", (c) =>
-      c.html(
-        '<!doctype html><html><head><meta charset="utf-8"><title>Sign out cancelled</title></head><body><h1>Sign out cancelled</h1><p>You are still signed in to IAM. You may close this window.</p></body></html>',
-      ),
-    );
+    router.get("/session/end/success", (c) => {
+      c.header("Content-Security-Policy", oidcPageCsp());
+      return c.html(renderOidcLogoutSuccessPage(pageLocale(c)));
+    });
+    router.get("/session/end/cancelled", (c) => {
+      c.header("Content-Security-Policy", oidcPageCsp());
+      return c.html(renderOidcLogoutCancelledPage(pageLocale(c)));
+    });
   }
   if (options.userInfo) {
     const userInfo = options.userInfo;
@@ -539,13 +530,7 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     });
   }
   router.on(["GET", "POST"], "/auth", async (c) => {
-    let parameters = new URL(c.req.url).searchParams;
-    if (c.req.method === "POST") {
-      if (c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") {
-        throw new OidcProtocolError("invalid_request", "Authorization POST requires form encoding");
-      }
-      parameters = new URLSearchParams(await c.req.text());
-    }
+    const parameters = await browserParameters(c, "Authorization");
     return result(
       c,
       await options.operations.run((operation) =>
@@ -573,7 +558,11 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
   });
   router.get("/resume", async (c) => {
     const value = await options.operations.run((operation) =>
-      options.authorization.forOperation(operation, issuer).resume(c.req.query("oidcReturn") ?? "", browser(c)),
+      options.authorization
+        .forOperation(operation, issuer)
+        .resume(c.req.query("oidcReturn") ?? "", browser(c), (value) => {
+          requestLocales.set(c.req.raw, value);
+        }),
     );
     if (value.kind === "denied" || (value.kind === "response" && "code" in value.response.parameters))
       deleteCookie(c, "oidc_login_completion", cookieOptions);

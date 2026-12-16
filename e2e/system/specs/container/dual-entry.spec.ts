@@ -49,6 +49,9 @@ for (const entry of ["internal", "external"] as const) {
       issuer: `${entryOrigin}/oidc`,
       authorization_endpoint: `${entryOrigin}/oidc/auth`,
       token_endpoint: `${entryOrigin}/oidc/token`,
+      revocation_endpoint: `${entryOrigin}/oidc/revoke`,
+      introspection_endpoint: `${entryOrigin}/oidc/introspect`,
+      claims_supported: expect.arrayContaining(["sid"]),
       userinfo_endpoint: `${entryOrigin}/oidc/me`,
       jwks_uri: `${entryOrigin}/oidc/jwks`,
       end_session_endpoint: `${entryOrigin}/oidc/session/end`,
@@ -154,9 +157,10 @@ for (const entry of ["internal", "external"] as const) {
           target.pathname === "/oidc/session/end/confirm"
         );
       });
-      await page
-        .getByRole("button", { name: logoutMode === "cancel" ? "No, stay signed in" : "Yes, sign me out" })
-        .click();
+      const form = page.locator('form[id="op.logoutForm"]');
+      const action =
+        logoutMode === "cancel" ? 'button[type="submit"]:not([name])' : 'button[name="logout"][value="yes"]';
+      await form.locator(action).click();
       expect([302, 303]).toContain((await confirmation).status());
       await expect(page).toHaveURL(
         `${entryOrigin}/oidc/session/end/${logoutMode === "cancel" ? "cancelled" : "success"}`,

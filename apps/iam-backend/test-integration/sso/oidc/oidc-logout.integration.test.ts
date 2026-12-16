@@ -60,10 +60,12 @@ async function setup(redirectUri = postLogoutRedirectUri) {
       state: logoutState,
       ...extra,
     });
-  return Object.assign(f, { tokens, rootToken, logoutParameters: parameters });
+  const confirmationParameters = parameters();
+  confirmationParameters.delete("id_token_hint");
+  return Object.assign(f, { tokens, rootToken, logoutParameters: parameters, confirmationParameters });
 }
 type Fixture = Awaited<ReturnType<typeof setup>>;
-async function begin(f: Fixture, parameters = f.logoutParameters(), post = false) {
+async function begin(f: Fixture, parameters = f.confirmationParameters, post = false) {
   const response = await f.request(
     post ? "/oidc/session/end" : `/oidc/session/end?${parameters}`,
     post ? { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: parameters } : {},
@@ -87,19 +89,78 @@ async function use(f: Fixture, accessToken = f.tokens.access_token) {
   return await f.request("/oidc/me", { headers: { Authorization: `Bearer ${accessToken}` } });
 }
 
+async function legacyParameters(f: Fixture) {
+  const hint = await f.signing.sign({ iss: f.issuer, aud: f.clientId, sub: f.subjectIdentifier, exp: 1, iat: 0 });
+  return f.logoutParameters({ id_token_hint: hint });
+}
+
 describe("OIDC logout HTTP and PostgreSQL", () => {
-  it("returns to the registered Public native URI on logout confirmation", async () => {
+  it.each(["legacy", "different root"])("requires confirmation for a %s hint with the same subject", async (kind) => {
+    const f = await setup();
+    const legacy = kind === "legacy";
+    const current = legacy ? f.rootToken : await f.login();
+    const parameters = legacy ? await legacyParameters(f) : f.logoutParameters();
+    const response = await f.request("/oidc/session/end", {
+      method: "POST",
+      headers: { "Accept-Language": "en" },
+      body: parameters,
+    });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<form id="op.logoutForm" method="post" action="/oidc/session/end/confirm">');
+    expect(html).toContain("No, stay signed in");
+    expect(html).not.toContain(parameters.get("id_token_hint") ?? "");
+    expect(response.headers.get("Content-Security-Policy")).toMatch(
+      /^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/]{43}='; form-action 'self' https:\/\/rp\.example; base-uri 'none'; frame-ancestors 'none'$/u,
+    );
+    for (const cookie of ["oidc_logout_binding", "oidc_logout_request"]) {
+      const header = response.headers.getSetCookie().find((value) => value.startsWith(`${cookie}=`));
+      expect(header).toContain("HttpOnly");
+      expect(header).toContain("SameSite=Lax");
+      expect(header).toContain("Path=/oidc/session/end");
+    }
+    expect(await rootStatus(f, current)).toBe("resolved");
+    expect((await use(f)).status).toBe(200);
+    const xsrf = /name="xsrf" value="([^"]+)"/u.exec(html)?.[1];
+    if (!xsrf) throw new Error("Expected a logout confirmation token");
+    expect((await confirm(f, xsrf)).status).toBe(303);
+    expect(await rootStatus(f, current)).toBe("terminated");
+    expect((await use(f)).status).toBe(legacy ? 401 : 200);
+  });
+
+  it("preserves the cookie when immediate logout cannot confirm revocation", async () => {
+    const f = await setup();
+    f.scope.failNext("revoke");
+    const { response } = await begin(f, f.logoutParameters());
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(await rootStatus(f)).toBe("resolved");
+    expect(f.reports).toContainEqual(
+      expect.objectContaining({
+        event: "oidc_logout_effect",
+        revocation: expect.objectContaining({ status: "unknown" }),
+      }),
+    );
+  });
+
+  it("skips confirmation for a matching hint and a registered Public native URI", async () => {
     const redirectUri = "com.example.app:/signed-out";
     const f = await setup(redirectUri);
-    const start = await begin(f);
-    expect(start.response.status).toBe(200);
-    expect(start.response.headers.get("Content-Security-Policy")).toContain("form-action 'self' com.example.app:;");
-    const response = await confirm(f, start.xsrf);
+    const { response } = await begin(f, f.logoutParameters());
     expect(response.status).toBe(303);
     const target = new URL(redirectUri);
     target.searchParams.set("state", logoutState);
     expect(response.headers.get("Location")).toBe(target.href);
     expect((await use(f)).status).toBe(401);
+  });
+
+  it("allows the registered native scheme in the confirmation CSP without a hint", async () => {
+    const f = await setup("com.example.app:/signed-out");
+    const start = await begin(f);
+    expect(start.response.status).toBe(200);
+    expect(start.response.headers.get("Content-Security-Policy")).toContain("form-action 'self' com.example.app:;");
   });
 
   it.each(["127.0.0.1", "[::1]"])(
@@ -113,9 +174,7 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
       );
       expect(unregisteredPort.response.status).toBe(400);
       expect(JSON.parse(unregisteredPort.html)).toMatchObject({ error: "invalid_request" });
-      const exact = await begin(f, f.logoutParameters({ post_logout_redirect_uri: registered }));
-      expect(exact.response.status).toBe(200);
-      const response = await confirm(f, exact.xsrf);
+      const { response } = await begin(f, f.logoutParameters({ post_logout_redirect_uri: registered }));
       expect(response.status).toBe(303);
       const target = new URL(registered);
       target.searchParams.set("state", logoutState);
@@ -138,7 +197,12 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
     const f = await setup();
     const start = await begin(f, new URLSearchParams());
     expect(start.response.status).toBe(200);
-    expect(start.html).toContain("<p>Do you want to sign out of IAM?</p>");
+    expect(start.html).toContain('<html lang="zh-CN">');
+    expect(start.html).toContain("<p>确认要退出统一身份认证登录状态吗？</p>");
+    expect(start.html).toContain("保持登录");
+    expect(start.response.headers.get("Content-Security-Policy")).toMatch(
+      /^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/]{43}='; form-action 'self' https:\/\/iam\.example; base-uri 'none'; frame-ancestors 'none'$/u,
+    );
     expect(start.html).toContain('<form id="op.logoutForm" method="post" action="/oidc/session/end/confirm">');
     const response = await confirm(f, start.xsrf, yes);
     expect(response.status).toBe(303);
@@ -147,6 +211,14 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
     expect(status).toBe(yes ? "terminated" : "resolved");
     const landing = await f.request(response.headers.get("Location")!);
     expect(landing.status).toBe(200);
+    expect(await landing.text()).toContain(yes ? "<h1>已退出登录</h1>" : "<h1>已取消退出</h1>");
+    const en = await f.request(response.headers.get("Location")!, { headers: { "Accept-Language": "en-US" } });
+    expect(await en.text()).toContain(yes ? "<h1>Signed out</h1>" : "<h1>Sign out cancelled</h1>");
+    for (const page of [landing, en]) {
+      expect(page.headers.get("Content-Security-Policy")).toMatch(
+        /^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/]{43}='; base-uri 'none'; frame-ancestors 'none'$/u,
+      );
+    }
   });
   it.each([null, logoutState])(
     "accepts client_id without a hint and returns state=%s on confirmation",
@@ -155,6 +227,7 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
       await f.setClient((value) => ({ ...value, clientName: `Reports <Q&A> "daily" 'draft'` }));
       const parameters = new URLSearchParams({
         client_id: f.clientId,
+        ui_locales: "en",
         post_logout_redirect_uri: postLogoutRedirectUri,
       });
       if (state !== null) parameters.set("state", state);
@@ -164,8 +237,8 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
       expect(start.html).toContain(
         "<p>Reports &lt;Q&amp;A&gt; &quot;daily&quot; &#39;draft&#39; requested to sign you out of IAM. Do you want to sign out?</p>",
       );
-      expect(start.response.headers.get("Content-Security-Policy")).toBe(
-        "default-src 'none'; form-action 'self' https://rp.example; base-uri 'none'; frame-ancestors 'none'",
+      expect(start.response.headers.get("Content-Security-Policy")).toMatch(
+        /^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/]{43}='; form-action 'self' https:\/\/rp\.example; base-uri 'none'; frame-ancestors 'none'$/u,
       );
 
       const response = await confirm(f, start.xsrf);
@@ -177,23 +250,22 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
     },
   );
   it.each([false, true])(
-    "accepts GET/form POST=%s, confirms with safe state redirect during Maintenance and terminates only request root",
+    "matching hint via GET/form POST=%s immediately terminates only the request root during Maintenance",
     async (post) => {
       const f = await setup();
       const otherRoot = await f.login();
+      const otherTokens = await issueTokens(f);
       f.cookies.set("global_session", f.rootToken);
-      const start = await begin(f, f.logoutParameters(), post);
-      expect(start.response.status).toBe(200);
-      expect(start.html).toContain("No, stay signed in");
-      expect(start.html).not.toContain(f.tokens.id_token);
-      expect(start.response.headers.get("Cache-Control")).toBe("no-store");
-      expect(start.response.headers.getSetCookie().join(";")).toContain("HttpOnly");
-      expect(start.response.headers.getSetCookie().join(";")).toContain("SameSite=Lax");
-      expect(start.response.headers.getSetCookie().join(";")).toContain("Path=/oidc/session/end");
       await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
-      await f.scope.setPermission(f.subjectIdentifier, "disabled");
       const before = f.state.reads;
-      const response = await confirm(f, start.xsrf);
+      const inventory = await f.oidcState.snapshot();
+      const parameters = f.logoutParameters();
+      parameters.delete("client_id");
+      const { response, html } = await begin(f, parameters, post);
+      expect(html).toBe("");
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.getSetCookie()).toEqual([expect.stringMatching(/^global_session=;.*Max-Age=0/iu)]);
+      expect(await f.oidcState.snapshot()).toEqual(inventory);
       expect(response.status).toBe(303);
       const target = new URL(response.headers.get("Location")!);
       expect(target.origin).toBe("https://rp.example");
@@ -202,9 +274,9 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
       expect(f.state.reads).toBe(before);
       expect(f.cookies.get("global_session")).toBe("");
       expect(await rootStatus(f)).toBe("terminated");
-      expect(await rootStatus(f, otherRoot)).toBe("user_disabled");
+      expect(await rootStatus(f, otherRoot)).toBe("resolved");
       await f.setClient((value) => ({ ...value, status: ClientStatus.Enable }));
-      await f.scope.setPermission(f.subjectIdentifier, "enabled");
+      expect((await use(f, otherTokens.access_token)).status).toBe(200);
       expect((await use(f)).status).toBe(401);
       expect(f.reports).toContainEqual(
         expect.objectContaining({
@@ -214,6 +286,19 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
       );
     },
   );
+  it("keeps confirmation available when the user is disabled and the client enters Maintenance", async () => {
+    const f = await setup();
+    const start = await begin(f, await legacyParameters(f));
+    expect(start.response.status).toBe(200);
+    await f.setClient((value) => ({ ...value, status: ClientStatus.Maintenance }));
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
+    const before = f.state.reads;
+    expect((await confirm(f, start.xsrf)).status).toBe(303);
+    expect(f.state.reads).toBe(before);
+    expect(await rootStatus(f)).toBe("terminated");
+    expect(f.cookies.get("global_session")).toBe("");
+  });
+
   it("cancel consumes the confirmation, stays on IAM, and preserves the root and access token", async () => {
     const f = await setup();
     const before = await f.oidcState.snapshot();
@@ -222,7 +307,7 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
     const response = await confirm(f, start.xsrf, false);
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe("/oidc/session/end/cancelled");
-    const page = await f.request("/oidc/session/end/cancelled");
+    const page = await f.request("/oidc/session/end/cancelled?ui_locales=en");
     expect(page.status).toBe(200);
     expect(await page.text()).toContain(
       "<h1>Sign out cancelled</h1><p>You are still signed in to IAM. You may close this window.</p>",
@@ -245,7 +330,7 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
   it("rejects tampered forms and unsafe destinations, then supports cancel and confirm in the same session", async () => {
     const f = await setup();
     const start = await begin(f);
-    expect(start.html).toContain("Yes, sign me out");
+    expect(start.html).toContain("确认退出");
     const tampered = await confirm(f, "invalid");
     expect(tampered.status).toBe(400);
     expect((await tampered.json()).error).toBe("invalid_request");
@@ -285,7 +370,7 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
     "rejects a hint for a different subject at %s and preserves both sessions",
     async (phase) => {
       const f = await setup();
-      const start = phase === "confirm" ? await begin(f) : null;
+      const start = phase === "confirm" ? await begin(f, await legacyParameters(f)) : null;
       if (start) expect(start.response.status).toBe(200);
       const { subjectIdentifier: otherSubject } = await seedUser(f.scope.db);
       const otherRoot = await createTestUserSession(f.kernel, f.operations, otherSubject);
@@ -335,7 +420,15 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
   });
   it("rejects unsafe logout parameters locally and preserves the root", async () => {
     const f = await setup();
-    for (const caseName of ["hint", "client", "redirect", "no-client-or-hint", "no-hint-unregistered", "duplicate"]) {
+    for (const caseName of [
+      "hint",
+      "client",
+      "redirect",
+      "no-client-or-hint",
+      "no-hint-unregistered",
+      "duplicate",
+      "locales",
+    ]) {
       const params = f.logoutParameters();
       if (caseName === "hint") params.set("id_token_hint", "invalid");
       if (caseName === "client") params.set("client_id", "other-client");
@@ -349,6 +442,10 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
         params.set("post_logout_redirect_uri", "https://evil.example");
       }
       if (caseName === "duplicate") params.append("state", "other");
+      if (caseName === "locales") {
+        params.append("ui_locales", "zh");
+        params.append("ui_locales", "en");
+      }
       const start = await begin(f, params);
       expect(start.response.status).toBe(400);
       expect(start.response.headers.get("Location")).toBeNull();

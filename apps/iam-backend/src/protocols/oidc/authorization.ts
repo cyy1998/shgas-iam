@@ -96,6 +96,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           "code_challenge",
           "code_challenge_method",
           "prompt",
+          "ui_locales",
           "max_age",
           "id_token_hint",
           "request",
@@ -327,8 +328,14 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
             authTime: parent.userSession.authTime,
           };
           const browserBinding = browser.browserBinding || randomHandle();
+          const uiLocales = parameters.get("ui_locales");
           const handle = await state.saveContinuation(
-            { authorization: accepted, completionDigest: null, ...(reauthFrom ? { reauthFrom } : {}) },
+            {
+              authorization: accepted,
+              completionDigest: null,
+              ...(uiLocales ? { uiLocales } : {}),
+              ...(reauthFrom ? { reauthFrom } : {}),
+            },
             browserBinding,
             continuationTtl,
           );
@@ -370,8 +377,13 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           };
         },
         prepareWechatQrCompletion,
-        async resume(handle: string, browser: OidcBrowserInput): Promise<OidcAuthorizationResult> {
+        async resume(
+          handle: string,
+          browser: OidcBrowserInput,
+          restoreUiLocales?: (value: string) => void,
+        ): Promise<OidcAuthorizationResult> {
           const { saved, observedClient } = await continuation(handle, browser);
+          if (saved.uiLocales) restoreUiLocales?.(saved.uiLocales);
           const parent = await root(browser.globalSessionToken);
           if (!parent) {
             throw new OidcProtocolError(
@@ -420,6 +432,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
         scopes_supported: [...OIDC_SUPPORTED_SCOPES],
         claims_supported: [
           "sub",
+          "sid",
           "iss",
           "aud",
           "exp",

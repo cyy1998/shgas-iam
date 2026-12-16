@@ -88,6 +88,7 @@ test.each(scenarios)(
         ],
         claims_supported: [
           "sub",
+          "sid",
           "iss",
           "aud",
           "exp",
@@ -180,6 +181,7 @@ test.each(scenarios)(
     const claims = tokens.claims();
     expect(claims).toMatchObject({
       sub: identity.subjectIdentifier,
+      sid: expect.stringMatching(/^sid_[A-Za-z0-9_-]{43}$/u),
       iss: `${origin}/oidc`,
       aud: clientId,
       nonce,
@@ -213,16 +215,19 @@ test.each(scenarios)(
     if (redirectsToRp) logoutParameters.post_logout_redirect_uri = redirectUri;
     if (redirectsToRp || logoutMode === "state-only") logoutParameters.state = logoutState;
     const logoutUrl = rp.buildEndSessionUrl(config, logoutParameters);
-    const confirmation = await browserRequest(logoutUrl);
-    expect(confirmation.status).toBe(200);
-    const html = await confirmation.text();
-    const xsrf = /name="xsrf" value="([^"]+)"/u.exec(html)?.[1];
-    expect(xsrf).toMatch(/^[\w-]{43}$/u);
-    const logout = await browserRequest(`${origin}/oidc/session/end/confirm`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ xsrf: xsrf!, logout: "yes" }),
-    });
+    let logout = await browserRequest(logoutUrl);
+    if (!logoutParameters.id_token_hint) {
+      expect(logout.status).toBe(200);
+      const html = await logout.text();
+      const xsrf = /name="xsrf" value="([^"]+)"/u.exec(html)?.[1];
+      if (!xsrf) throw new Error("Expected a logout confirmation token");
+      expect(xsrf).toMatch(/^[\w-]{43}$/u);
+      logout = await browserRequest(`${origin}/oidc/session/end/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ xsrf, logout: "yes" }),
+      });
+    }
     expect(logout.status).toBe(303);
     if (!redirectsToRp) expect(logout.headers.get("location")).toBe("/oidc/session/end/success");
     const postLogout = new URL(logout.headers.get("location")!, origin);

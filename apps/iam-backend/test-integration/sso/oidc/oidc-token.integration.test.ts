@@ -45,7 +45,7 @@ async function setup({
       const response = await f.authorize(extra);
       expect(response.status).toBe(303);
       const code = new URL(response.headers.get("Location")!).searchParams.get("code")!;
-      const record = await f.oidcState.readCode(f.clientId, code);
+      const record = await f.oidcState.readCode(extra.client_id ?? f.clientId, code);
       if (!record) throw new Error("Expected issued Code");
       return {
         code,
@@ -55,7 +55,7 @@ async function setup({
           id: record.clientSessionId,
           userSessionId: record.userSessionId,
           subjectIdentifier: f.subjectIdentifier,
-          clientId: f.clientId,
+          clientId: record.clientId,
         },
       };
     }
@@ -94,6 +94,35 @@ async function setup({
     return await resources.cleanupAfterFailure(failure);
   }
 }
+
+test("OIDC sid is stable per root and client and cannot link different clients or logins", async () => {
+  const f = await setup();
+  try {
+    const other = `other-${randomUUID()}`;
+    f.addClient(other);
+    async function issue(clientId: string) {
+      const { code, record } = await f.authorizeCode({ client_id: clientId });
+      const response = await f.exchange(code, { client_id: clientId });
+      expect(response.status).toBe(200);
+      const tokens = OidcCodeTokenResponseSchema.parse(await response.json());
+      const claims = await f.signing.verifyLogoutHint(tokens.id_token, f.issuer);
+      expect(claims).toMatchObject({ clientId, subjectIdentifier: f.subjectIdentifier });
+      expect(claims.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+      return { sid: claims.sid, root: record.userSessionId };
+    }
+    const first = await issue(f.clientId);
+    expect(await issue(f.clientId)).toEqual(first);
+    const otherClient = await issue(other);
+    expect(otherClient.root).toBe(first.root);
+    expect(otherClient.sid).not.toBe(first.sid);
+    await f.login();
+    const otherRoot = await issue(f.clientId);
+    expect(otherRoot.root).not.toBe(first.root);
+    expect(otherRoot.sid).not.toBe(first.sid);
+  } finally {
+    await f.close();
+  }
+});
 
 for (const confidential of [false, true]) {
   test(`OIDC real token HTTP ${confidential ? "Basic" : "Public"} signs current RSA and stores fixed original identity`, async () => {
@@ -135,8 +164,12 @@ for (const confidential of [false, true]) {
       const record = await f.oidcState.readToken(value.access_token);
       if (!record) throw new Error("Expected issued OIDC Token");
       const resolved = await f.resolve(value.access_token);
-      expect(JSON.parse(Buffer.from(payload!, "base64url").toString())).toEqual({
+      const claims = JSON.parse(Buffer.from(payload!, "base64url").toString());
+      expect(claims.sid).not.toContain(issued.record.userSessionId);
+      expect(claims.sid).not.toContain(issued.record.clientSessionId);
+      expect(claims).toEqual({
         sub: f.subjectIdentifier,
+        sid: expect.stringMatching(/^sid_[A-Za-z0-9_-]{43}$/u),
         iss: "https://iam.example/oidc",
         aud: f.clientId,
         iat: Math.floor(record.issuedAt / 1000),

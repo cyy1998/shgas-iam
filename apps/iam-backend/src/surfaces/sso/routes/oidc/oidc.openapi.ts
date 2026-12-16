@@ -25,7 +25,13 @@ import {
   UNAUTHORIZED,
 } from "@iam/contracts-core/http";
 
+const uiLocales = z
+  .string()
+  .optional()
+  .describe("空格分隔的语言标签。依次匹配中文或英文，再按 Accept-Language 选择，默认简体中文。");
+
 const authorizationRequest = z.object({
+  ui_locales: uiLocales,
   response_type: z.literal("code"),
   client_id: ClientCodeSchema,
   redirect_uri: z.url().describe("已登记的回调地址。Public Client 支持环回动态端口及反向域名私有 Scheme。"),
@@ -53,6 +59,7 @@ const authorizationRequest = z.object({
 });
 
 const logoutRequest = z.object({
+  ui_locales: uiLocales,
   client_id: ClientCodeSchema.optional().describe("若同时提供 id_token_hint，须与其 Client 一致。"),
   id_token_hint: z.string().optional().describe("原 issuer 签发的 ID Token，允许过期。当前登录主体须与 hint 一致。"),
   post_logout_redirect_uri: z.url().optional().describe("须精确匹配登记地址，并提供 client_id 或 id_token_hint。"),
@@ -125,7 +132,9 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
     response_modes_supported: z.array(z.enum(["query", "fragment", "form_post"])),
     grant_types_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.grantTypes)),
     scopes_supported: z.array(z.enum(OidcScope)),
-    claims_supported: z.array(z.string()).describe("ID Token 和 UserInfo 支持的声明，包含 amr。"),
+    claims_supported: z
+      .array(z.string())
+      .describe("ID Token 和 UserInfo 支持的声明，包含 amr 和 ID Token 中按根会话、issuer、Client 隔离的 sid。"),
     code_challenge_methods_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.codeChallengeMethods)),
     subject_types_supported: z.array(z.enum(OIDC_FIXED_PROTOCOL_CAPABILITIES.subjectTypes)),
     claims_parameter_supported: z.literal(false),
@@ -181,8 +190,11 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
       path: "/session/end",
       request: method === "get" ? { query: logoutRequest } : { body: formBody(logoutRequest) },
       responses: {
-        [OK]: { description: "当前有有效根会话时显示退出确认页" },
-        [SEE_OTHER]: { description: "无有效根会话时直接跳转已登记的退出地址或退出完成页" },
+        [OK]: { description: "当前有根会话且未提供 hint、hint 缺少 sid 或同一主体的 sid 不匹配时显示退出确认页" },
+        [SEE_OTHER]: {
+          description:
+            "无有效根会话，或 id_token_hint 的 sub 和 sid 匹配当前根会话并已退出时，直接跳转已登记的退出地址或退出完成页",
+        },
       },
     })),
     {
@@ -206,7 +218,7 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
             responses: {
               [OK]: jsonContent(
                 OidcTokenResponseSchema,
-                "授权码兑换始终返回 ID Token。刷新时仅在 scope 包含 openid 时返回 ID Token。启用刷新时返回 Refresh Token。根会话有认证方式时，ID Token 包含 amr。",
+                "授权码兑换始终返回 ID Token。刷新时仅在 scope 包含 openid 时返回 ID Token。启用刷新时返回 Refresh Token。根会话有认证方式时，ID Token 包含 amr。具备会话种子时还包含 sid，同一根会话、issuer 和 Client 下刷新时保持不变。",
               ),
               ...clientAuthErrors,
             },
