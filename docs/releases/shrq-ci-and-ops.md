@@ -6,7 +6,18 @@
 
 为 `ci-build` Runner 准备 Git、Node.js 24、Docker 和 Buildx。Runner 必须能访问内网的 checkout 镜像仓库与 OCI Registry。以 UID/GID `1000:1000` 运行作业，使容器能写入检出目录和离线缓存。为发布任务预建可访问内网仓库的 Buildx builder。
 
-在 Gitea Secrets 中设置 `OCI_USER` 和 `OCI_TOKEN`。PR 验证只需拉取权限，发布还需要推送权限。每次作业用 `mktemp` 创建独立的 `DOCKER_CONFIG`，结束时退出登录并删除目录。Buildx 通过独立的 `BUILDX_CONFIG` 查找已注册的 builder。
+Runner 容器统一在 `/srv/gitea-runner/.docker/config.json` 持久化登录内网 OCI Registry（`0600`、属主 `1000:1000`，容器环境变量 `DOCKER_CONFIG=/srv/gitea-runner/.docker`）。两个工作流直接继承该登录态，不再引用 `OCI_USER` / `OCI_TOKEN`，也不创建临时 `DOCKER_CONFIG` 或执行登录登出与清理。已运行节点补登或轮换 Token 时在宿主机执行：
+
+```sh
+OCI_USER="<内网制品库账号>"
+printf 'Enter OCI_TOKEN: ' >&2
+stty -echo; read -r OCI_TOKEN; stty echo; printf '\n' >&2
+printf '%s\n' "${OCI_TOKEN}" | docker exec -i gitea-runner docker login 176.169.99.124:16030 -u "${OCI_USER}" --password-stdin
+unset OCI_TOKEN
+chmod 0600 /srv/gitea-runner/.docker/config.json
+```
+
+Buildx 通过独立的 `BUILDX_CONFIG` 查找已注册的 builder。
 
 在仓库或组织 Variables 中用下表变量覆盖工作流默认值。切换 Registry 或命名空间时，也要更新两个完整的基础镜像引用。
 
@@ -46,13 +57,13 @@ docker manifest inspect --insecure "$base" >/dev/null
 
 [PR 验证](../../.gitea/workflows/test.yaml) 在 pull request 或手动触发时执行。[镜像发布](../../.gitea/workflows/ci.yaml) 在推送到 `main` 或手动触发时执行。手动运行发布工作流也会推送镜像。只需检查代码时运行 PR 验证。
 
-两个工作流都先用 [offline-ci-verify.sh](../../scripts/offline-ci-verify.sh) 检查底座清单。若失败，核对仓库地址、权限与依赖哈希，缺少对应标签时执行 Stage 1。脚本使用 Runner 的 UID/GID，在 `--network=none`、`HOME=/tmp`、`CI=true` 的容器内执行与 GitHub `fast` 任务一致的检查、单测和构建。
+PR 验证在 [offline-ci-verify.sh](../../scripts/offline-ci-verify.sh) 中先检查底座清单。若失败，核对仓库地址、权限与依赖哈希，缺少对应标签时执行 Stage 1。脚本使用 Runner 的 UID/GID，在 `--network=none`、`HOME=/tmp`、`CI=true` 的容器内执行与 GitHub `fast` 任务一致的检查、单测和构建。
 
 ```sh
 pnpm install --offline --frozen-lockfile && pnpm check && pnpm test:unit && pnpm build
 ```
 
-任一步失败即停止，发布工作流到此为止不会构建或推送应用镜像。验证通过后，发布任务用同一 `BUILD_BASE` 和 `--network=none` 构建四个 `linux/amd64` 镜像。制品标签取检出提交 SHA 的前 12 位。确认四个同标签制品均已推送后再部署。
+任一步失败即停止，PR 验证不会推送制品。镜像发布不执行离线检查与单测，先由 `prepare` 作业计算依赖哈希与提交短 SHA，校验 `shgas-iam-build`、`BUN_RUNTIME_IMAGE` 和 `ASSET_BASE_IMAGE` 清单，并输出 `build_base` 与 `git_sha`；随后 `build-iam-backend`、`build-iam-gateway`、`build-iam-sso`、`build-iam-admin` 四个并行作业在各自独立工作区检出提交，使用同一 `BUILD_BASE` 和 `--network=none` 分别构建并推送 `linux/amd64` 镜像。制品标签取检出提交 SHA 的前 12 位。确认四个同标签制品均已推送后再部署。
 
 | 制品          | Dockerfile                                | 发布目标和参数                                               |
 | ------------- | ----------------------------------------- | ------------------------------------------------------------ |
