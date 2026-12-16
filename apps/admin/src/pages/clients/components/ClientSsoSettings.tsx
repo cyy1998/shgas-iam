@@ -25,6 +25,7 @@ import {
   Button,
   Card,
   Form,
+  Input,
   InputNumber,
   Modal,
   message,
@@ -62,6 +63,10 @@ export function ClientSsoSettings({
   const protocol = Form.useWatch("protocol", { form, preserve: true });
   const clientType = Form.useWatch("clientType", { form, preserve: true });
   const pkceRequired = Form.useWatch("pkceRequired", { form, preserve: true });
+  const hasBackchannelLogoutUri = Form.useWatch(
+    (values: ClientSsoFormValues) => Boolean(values.backchannelLogoutUri?.trim()),
+    { form, preserve: true },
+  );
   const refreshTokenEnabled = Form.useWatch("refreshTokenEnabled", { form, preserve: true });
 
   const refresh = useCallback(
@@ -193,6 +198,8 @@ export function ClientSsoSettings({
         "clientType",
         "redirectUris",
         "postLogoutRedirectUris",
+        "backchannelLogoutUri",
+        "backchannelLogoutSessionRequired",
         "allowedScopes",
         "tokenEndpointAuthMethods",
         "pkceRequired",
@@ -258,6 +265,13 @@ export function ClientSsoSettings({
               disabled={busy || error || !client.allowedActions.selectProtocol}
               onValuesChange={(changed: Partial<ClientSsoFormValues>) => {
                 for (const field of Object.keys(changed) as (keyof ClientSsoFormValues)[]) dirtyFields.add(field);
+                if ("backchannelLogoutUri" in changed || "backchannelLogoutSessionRequired" in changed) {
+                  dirtyFields.add("backchannelLogoutUri");
+                  dirtyFields.add("backchannelLogoutSessionRequired");
+                }
+                if (changed.backchannelLogoutUri?.trim() === "") {
+                  form.setFieldValue("backchannelLogoutSessionRequired", false);
+                }
                 setDirty(true);
               }}
             >
@@ -333,6 +347,20 @@ export function ClientSsoSettings({
                   </Form.Item>
                   <Form.Item name="postLogoutRedirectUris" label="登出Redirect URIs">
                     <Select mode="tags" open={false} suffixIcon={null} />
+                  </Form.Item>
+                  <Form.Item
+                    name="backchannelLogoutUri"
+                    label="Back-Channel Logout 回调地址"
+                    extra="可选。用户退出登录或管理员撤销会话时，IAM 会通过异步 POST 请求向此地址发送已签名的 logout+jwt 通知。"
+                  >
+                    <Input type="url" allowClear placeholder="https://app.example/logout" />
+                  </Form.Item>
+                  <Form.Item
+                    name="backchannelLogoutSessionRequired"
+                    label="要求携带会话标识 sid"
+                    valuePropName="checked"
+                  >
+                    <Switch disabled={hasBackchannelLogoutUri ? undefined : true} />
                   </Form.Item>
                   <Form.Item name="allowedScopes" label="披露 scope">
                     <Select

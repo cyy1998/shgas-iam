@@ -27,6 +27,13 @@ const initial: ClientSsoDetail = {
   clientCode,
   ssoConfig: null,
 };
+const publicOidc = {
+  protocol: ClientSsoProtocol.Oidc,
+  clientType: OidcClientType.Public,
+  redirectUris: ["https://rp.example/cb"],
+  postLogoutRedirectUris: [],
+  allowedScopes: [OidcScope.OpenId],
+} satisfies NonNullable<ClientSsoDetail["ssoConfig"]>;
 const configured: ClientSsoDetail = {
   ...initial,
   ssoConfig: {
@@ -43,6 +50,15 @@ const rotationTitle = `轮换应用 ${clientCode} 的 SSO Secret？`;
 
 const issuedSecret = { secret: "ONLY-ONCE", credentialId: "new-id", createdAt: "2026-09-14T00:00:00Z" };
 
+function readyRefreshButton() {
+  return waitFor(() => {
+    const button = screen.getByRole("button", { name: "刷新详情" });
+    expect(button).toBeEnabled();
+    expect(within(button).queryByLabelText("loading")).not.toBeInTheDocument();
+    return button;
+  });
+}
+
 it("preserves issuance through automatic refresh and only clears on explicit dismissal or refresh", async () => {
   let current = configured;
   const rpc = mockAdminRpc({
@@ -56,8 +72,7 @@ it("preserves issuance through automatic refresh and only clears on explicit dis
   server.use(mockCurrentAdminUser(), rpc.handler);
   const { user } = openSso();
   await user.click(await screen.findByRole("button", { name: "保存协议及配置" }));
-  const refresh = screen.getByRole("button", { name: "刷新详情" });
-  await waitFor(() => expect(refresh).toBeEnabled());
+  await readyRefreshButton();
   expect(await screen.findByText(issuedSecret.secret)).toBeVisible();
   expect(screen.getByText(/只显示一次/)).toBeVisible();
   expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(issuedSecret.secret);
@@ -73,8 +88,7 @@ it("preserves issuance through automatic refresh and only clears on explicit dis
     overlapHours: 24,
     forceReplacePrevious: false,
   });
-  await waitFor(() => expect(refresh).toBeEnabled());
-  await user.click(refresh);
+  await user.click(await readyRefreshButton());
   expect(screen.queryByText("ROTATED")).not.toBeInTheDocument();
 });
 
@@ -278,6 +292,64 @@ it("saves and reloads Confidential OIDC settings, then omits them when switching
   );
 });
 
+it("loads, updates and clears the OIDC back-channel URL and sid requirement together", async () => {
+  const saved = {
+    ...publicOidc,
+    backchannelLogoutUri: "https://rp.example/logout",
+    backchannelLogoutSessionRequired: true,
+  };
+  let current: ClientSsoDetail = { ...initial, ssoConfig: saved };
+  const rpc = mockAdminRpc({
+    "admin.clientSso.detail": () => current,
+    "admin.clientSso.selectProtocol": ({ data }) => {
+      current = { ...current, ssoConfig: data.config };
+      return { ...current, changed: true, issuedSecret: null };
+    },
+  });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const { user } = openSso();
+  const uri = await screen.findByLabelText("Back-Channel Logout 回调地址");
+  const sid = screen.getByRole("switch", { name: "要求携带会话标识 sid" });
+  const enable = screen.getByRole("button", { name: "启用 SSO" });
+  expect(uri).toHaveValue(saved.backchannelLogoutUri);
+  expect(sid).toBeChecked();
+
+  await user.clear(uri);
+  expect(sid).toBeDisabled();
+  expect(sid).not.toBeChecked();
+  expect(enable).toBeDisabled();
+  await user.click(await readyRefreshButton());
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(uri).toHaveValue("");
+  expect(sid).not.toBeChecked();
+
+  const backchannelLogoutUri = "https://rp.example/new-logout";
+  await user.type(uri, backchannelLogoutUri);
+  expect(sid).toBeEnabled();
+  expect(sid).not.toBeChecked();
+  await user.click(sid);
+  await user.click(saveButton());
+  await waitFor(() => expect(enable).toBeEnabled());
+  expect(current.ssoConfig).toEqual({ ...saved, backchannelLogoutUri });
+
+  await user.clear(uri);
+  await user.click(saveButton());
+  await waitFor(() => expect(enable).toBeEnabled());
+  expect(current.ssoConfig).toStrictEqual(publicOidc);
+  expect(sid).toBeDisabled();
+  expect(sid).not.toBeChecked();
+});
+
+it("rejects a back-channel URL with a fragment before submitting OIDC settings", async () => {
+  const rpc = mockAdminRpc({ "admin.clientSso.detail": () => ({ ...initial, ssoConfig: publicOidc }) });
+  server.use(mockCurrentAdminUser(), rpc.handler);
+  const { user } = openSso();
+  await user.type(await screen.findByLabelText("Back-Channel Logout 回调地址"), "https://rp.example/logout#fragment");
+  await user.click(saveButton());
+  expect(await screen.findByText("必须是无 fragment、通配符或凭据的完整 HTTP/HTTPS 地址")).toBeVisible();
+  expect(rpc.collectMutationRequests()).toEqual([]);
+});
+
 it("refreshes committed protocol facts and honors withdrawn actions without replay", async () => {
   let current = configured;
   const rpc = mockAdminRpc({
@@ -297,7 +369,7 @@ it("refreshes committed protocol facts and honors withdrawn actions without repl
   await app.user.click(saveButton());
   expect(await screen.findByText(unknownResult)).toBeVisible();
   await waitFor(() => expect(saveButton()).toBeDisabled());
-  await app.user.click(screen.getByRole("button", { name: "刷新详情" }));
+  await app.user.click(await readyRefreshButton());
   app.unmount();
   openSso();
   expect(await screen.findByTitle("https://business.example/new")).toBeVisible();
@@ -360,11 +432,10 @@ it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
     await user.type(callback, "https://business.example/draft{Enter}");
     const rotate = screen.getByRole("button", { name: "轮换 SSO Secret" });
     const enable = screen.getByRole("button", { name: "启用 SSO" });
-    const refresh = screen.getByRole("button", { name: "刷新详情" });
     expect(rotate).toBeDisabled();
     expect(enable).toBeDisabled();
     current = { ...current, allowedActions: { ...current.allowedActions, selectProtocol: false } };
-    await user.click(refresh);
+    await user.click(await readyRefreshButton());
     await waitFor(() => expect(saveButton()).toBeDisabled());
     expect(screen.getByTitle("https://business.example/draft")).toBeVisible();
     expect(screen.getByTitle("https://business.example/cb")).toBeVisible();
@@ -402,9 +473,7 @@ it("refreshes permissions after an unknown Secret rotation without replay", asyn
   await confirmModal(rotationTitle, "确认轮换");
   expect(await screen.findByText(/操作未确认成功，可能已经生效/)).toBeVisible();
   await waitFor(() => expect(rotate).toBeDisabled());
-  const refresh = screen.getByRole("button", { name: "刷新详情" });
-  await waitFor(() => expect(refresh).toBeEnabled());
-  await user.click(refresh);
+  await user.click(await readyRefreshButton());
   await waitFor(() =>
     expect(rpc.requests.filter(({ procedure }) => procedure === "admin.clientSso.detail")).toHaveLength(3),
   );
@@ -437,16 +506,7 @@ it("allows changing SSO state with read-only protocol configuration", async () =
 });
 
 it("configures, reloads, validates, and disables Refresh Token settings from the Admin UI", async () => {
-  let current: ClientSsoDetail = {
-    ...initial,
-    ssoConfig: {
-      protocol: ClientSsoProtocol.Oidc,
-      clientType: OidcClientType.Public,
-      redirectUris: ["https://rp.example/cb"],
-      postLogoutRedirectUris: [],
-      allowedScopes: [OidcScope.OpenId],
-    },
-  };
+  let current: ClientSsoDetail = { ...initial, ssoConfig: publicOidc };
   const rpc = mockAdminRpc({
     "admin.clientSso.detail": () => current,
     "admin.clientSso.selectProtocol": ({ data }) => {
