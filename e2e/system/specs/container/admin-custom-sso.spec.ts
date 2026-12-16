@@ -2,16 +2,18 @@ import { Buffer } from "node:buffer";
 import { expect } from "@playwright/test";
 import { callAdminTrpcMutation, callAdminTrpcQuery } from "../../src/admin-rpc";
 import {
-  expectRpcMutationResult,
   isSuccessfulRpcResponse,
   loginToAdmin,
   openClientSection,
   readClientSsoDetail,
+  readRpcData,
   runClientProtocolLifecycleAction,
   saveUnchangedClientProtocolConfiguration,
   updateClientStatus,
 } from "../../src/journeys/admin-client-journey.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
+
+test.use({ trace: "off" });
 
 test("Admin prepares Custom SSO in Maintenance and existing access resumes after recovery", async ({
   runtime,
@@ -47,23 +49,21 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     isSuccessfulRpcResponse(response, "admin.clientSso.selectProtocol"),
   );
   await page.getByRole("button", { name: "保存协议及配置", exact: true }).click();
-  await expectRpcMutationResult(
-    await configureResponse,
-    "admin.clientSso.selectProtocol",
-    true,
-    expect.objectContaining({
-      ssoConfig: expect.objectContaining({ callbackEndpoints: [callbackEndpoint] }),
-    }),
-  );
+  const configured = await readRpcData(await configureResponse, "admin.clientSso.selectProtocol");
+  expect(configured).toMatchObject({ changed: true, ssoConfig: { callbackEndpoints: [callbackEndpoint] } });
+  if (!configured || typeof configured !== "object" || !("issuedSecret" in configured))
+    throw new Error("Missing SSO issuance result");
+  const credential = configured.issuedSecret;
+  if (
+    !credential ||
+    typeof credential !== "object" ||
+    !("secret" in credential) ||
+    typeof credential.secret !== "string"
+  )
+    throw new Error("Custom SSO configuration did not provision a Secret");
+  await expect(page.getByText(credential.secret, { exact: true })).toBeVisible();
   await saveUnchangedClientProtocolConfiguration(page, customSsoClientCode, "custom-sso", false);
   await runClientProtocolLifecycleAction(page, "启用");
-  const credential = await callAdminTrpcMutation(
-    context.request,
-    "admin.clientSso.readSecret",
-    { clientCode: customSsoClientCode },
-    adminRpcOptions,
-  );
-  if (!credential?.secret) throw new Error("Custom SSO configuration did not provision a Secret");
   const transportClientCode = encodeURIComponent(customSsoClientCode);
   const basic = Buffer.from(`${transportClientCode}:${credential.secret}`).toString("base64");
   const authorize = new URL("/sso/authorize", origin);

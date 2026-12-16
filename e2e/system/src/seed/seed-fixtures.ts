@@ -1,4 +1,6 @@
-import type { clients } from "@iam/backend/platform/db/schema/public";
+import { Buffer } from "node:buffer";
+import type { clientSsoSecrets, clients } from "@iam/backend/platform/db/schema/public";
+import { hashClientSsoSecret } from "@iam/backend/platform/runtime/client-sso-secret";
 import {
   ClientSsoProtocol,
   ClientStatus,
@@ -14,28 +16,51 @@ import type { CreateProductionE2EScenarioOwnerInput } from "./seed-owner.ts";
 
 type SeedClient = typeof clients.$inferInsert;
 
+export function createE2ESsoSlot(
+  clientCode: string,
+  secret: string,
+  pepperHex: string,
+  credentialId: string,
+  createdAt: Date,
+): typeof clientSsoSecrets.$inferInsert {
+  const peppers = { activeKeyVersion: "v1", peppers: new Map([["v1", Buffer.from(pepperHex, "hex")]]) };
+  return {
+    clientCode,
+    credentialId,
+    createdAt: createdAt.toISOString(),
+    slot: "current",
+    ...hashClientSsoSecret(peppers, clientCode, secret),
+  };
+}
+
 export function createSeedClients(
   scenario: Parameters<E2EScenarioOwner["establish"]>[0],
-  input: Pick<CreateProductionE2EScenarioOwnerInput, "clock" | "random">,
+  input: Pick<CreateProductionE2EScenarioOwnerInput, "clock" | "random" | "ssoPepperHex">,
 ) {
   const entryOrigins = [...new Set([scenario.canonicalOrigin, scenario.internalOrigin ?? scenario.canonicalOrigin])];
   const ssoSecrets = createE2ESsoSecrets(scenario.runId);
+  const slots: (typeof clientSsoSecrets.$inferInsert)[] = [];
   const withClientDefaults = ({
     clientSecret,
-    ssoSecret = null,
-    ...client
-  }: Omit<SeedClient, "clientSecret" | "extAttributes"> & { clientSecret?: string }): SeedClient => ({
-    status: ClientStatus.Enable,
-    extAttributes: {},
-    clientSecret: clientSecret ?? input.random.uuid(),
     ssoSecret,
-    ...(ssoSecret === null
-      ? {}
-      : { ssoCredentialId: input.random.uuid(), ssoSecretUpdatedAt: input.clock.nowDate().toISOString() }),
-    ...client,
-  });
+    ...client
+  }: Omit<SeedClient, "clientSecret" | "extAttributes"> & {
+    clientSecret?: string;
+    ssoSecret?: string;
+  }): SeedClient => {
+    if (ssoSecret !== undefined)
+      slots.push(
+        createE2ESsoSlot(client.clientCode, ssoSecret, input.ssoPepperHex, input.random.uuid(), input.clock.nowDate()),
+      );
+    return {
+      status: ClientStatus.Enable,
+      extAttributes: {},
+      clientSecret: clientSecret ?? input.random.uuid(),
+      ...client,
+    };
+  };
 
-  return [
+  const rows = [
     withClientDefaults({
       clientCode: "iam",
       clientName: `E2E IAM Gateway ${scenario.runId}`,
@@ -146,6 +171,7 @@ export function createSeedClients(
       ssoSecret: "e2e-business-secret-local-only",
     }),
   ];
+  return { rows, slots };
 }
 
 export function createSeedUsers(scenario: E2EScenarioReferences, passwordHash: string) {

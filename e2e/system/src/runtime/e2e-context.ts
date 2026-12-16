@@ -21,6 +21,7 @@ export interface E2ERunContext {
   wecomMobileOrigin: string;
   stubsOrigin: string;
   stubsToken: string;
+  ssoPepperHex: string;
   databaseUrl: string;
   redisUrl: string;
   redisSnapshotPath: string;

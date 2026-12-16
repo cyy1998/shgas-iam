@@ -1,6 +1,6 @@
 import { ClientCodeSchema, ClientSsoConfigSchema, ClientStatus } from "@iam/contracts-core";
 import { type Json, sql } from "drizzle-orm";
-import { boolean, check, integer, jsonb, snakeCase, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, integer, jsonb, snakeCase, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
 import { baseColumns } from "../_shared/base-columns";
@@ -25,9 +25,6 @@ export const clients = snakeCase.table(
     admissionFilter: jsonb().$type<Json>(),
     ssoEnabled: boolean().notNull().default(false),
     ssoConfig: jsonb().$type<z.infer<typeof ClientSsoConfigSchema>>(),
-    ssoSecret: varchar({ length: 255 }),
-    ssoCredentialId: uuid(),
-    ssoSecretUpdatedAt: timestamp({ withTimezone: true, mode: "string" }),
   },
   (table) => [
     check(
@@ -43,14 +40,6 @@ export const clients = snakeCase.table(
       sql`${table.admissionFilter} IS NULL OR jsonb_typeof(${table.admissionFilter}) = 'object'`,
     ),
     check("client_sso_enabled_config_check", sql`NOT ${table.ssoEnabled} OR ${table.ssoConfig} IS NOT NULL`),
-    check(
-      "client_sso_credential_check",
-      sql`(
-    (${table.ssoSecret} IS NULL AND ${table.ssoCredentialId} IS NULL AND ${table.ssoSecretUpdatedAt} IS NULL)
-    OR (${table.ssoSecret} IS NOT NULL AND length(${table.ssoSecret}) > 0
-      AND ${table.ssoCredentialId} IS NOT NULL AND ${table.ssoSecretUpdatedAt} IS NOT NULL)
-  )`,
-    ),
     check(
       "client_sso_config_check",
       sql`(${table.ssoConfig} IS NULL OR (

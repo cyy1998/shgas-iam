@@ -4,6 +4,7 @@ import { createClientSecretAuthenticator, createClientSnapshots } from "@backend
 import { digest as tokenHash } from "@backend/identity/session-kernel/postgres";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { protocolTransientStates, userSessions } from "@backend/platform/db/schema/public";
+import { testSsoPeppers, testSsoSlot } from "@backend/platform/db/testing/seed";
 import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@backend/platform/http/http";
 import { computePkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { createTrustedSsoResumeStore } from "@backend/protocols/custom-sso/sso";
@@ -742,18 +743,23 @@ async function warmCustomSsoFixture() {
           },
         };
       },
-      async loadCredential(clientCode) {
-        sourceReads.credential++;
-        if (clientCode !== businessClientCode) throw new Error("Unexpected warm-cache SSO Client Secret");
-        return { secret: "business-secret", credentialId: randomUUID(), updatedAt: new Date().toISOString() };
-      },
     },
   });
   const f = await businessFixture(redisHarness(), {
     ...warm.subject,
     businessClientCode,
     clients: snapshots.client,
-    credentials: createClientSecretAuthenticator(snapshots.credential),
+    credentials: createClientSecretAuthenticator(
+      {
+        async loadActiveSlots(code) {
+          sourceReads.credential++;
+          if (code !== businessClientCode) throw new Error("Unexpected SSO Client Secret");
+          return [testSsoSlot(code, "business-secret")];
+        },
+        async recordPreviousSlotUsed() {},
+      },
+      testSsoPeppers,
+    ),
   });
   return { ...f, observations: warm.observations, sourceReads };
 }
@@ -1346,7 +1352,7 @@ test("Custom SSO business HTTP flows reuse cached subject facts", async () => {
       await authorized.text();
     }
 
-    expect(f.sourceReads).toEqual({ client: 0, credential: 0 });
+    expect(f.sourceReads).toEqual({ client: 0, credential: 3 });
     expect(f.observations.factsHits).toBeGreaterThan(before.factsHits);
     expect(f.observations).toMatchObject({ factsSourceReads: 0, factsSql: 0 });
   } finally {

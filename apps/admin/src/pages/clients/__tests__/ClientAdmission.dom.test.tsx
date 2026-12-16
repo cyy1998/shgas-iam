@@ -3,7 +3,7 @@ import type { ClientSsoDetail } from "@admin/services/client-sso";
 import { UserType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { expect, it } from "vitest";
-import { adminClientDetail, adminUsers, supervisingResponsibilityType } from "~admin/test/mocks/fixtures";
+import { adminClientSsoDetail, adminUsers, supervisingResponsibilityType } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { fireEvent, render, screen, waitFor } from "~admin/test/render";
@@ -16,10 +16,9 @@ registerAdminAppLifecycle();
 const path = "/clients/expense/edit";
 const allowedActions = { save: true, preview: true, setEnabled: true };
 const sso: ClientSsoDetail = {
-  ...adminClientDetail,
+  ...adminClientSsoDetail,
   clientCode: "expense",
   ssoConfig: null,
-  allowedActions: { save: true, selectProtocol: true, setEnabled: true, rotateSecret: true, readSecret: true },
 };
 
 function open(section = "admission") {

@@ -19,7 +19,7 @@ ops client add-callback --client gds --callback https://gateway.example.test/sso
 ops client remove-callback --client gds --callback https://gateway.example.test/sso/callback --redirect 'https://gateway.example.test/*'
 ```
 
-回调使用精确的 HTTP(S) 地址。回调和重定向模式各须至少保留一条。命令需要 PostgreSQL 和 Redis。每次提交后都会清除四个 Client 缓存键。若缓存驱逐失败，修复 Redis 后用同样的参数重跑即可。
+回调使用精确的 HTTP(S) 地址。回调和重定向模式各须至少保留一条。命令需要 PostgreSQL 和 Redis。每次提交后都会清除三个 Client 缓存键。若缓存驱逐失败，修复 Redis 后用同样的参数重跑即可。
 
 以上命令接受 `--deadline-ms`，范围为 1 到 300000。回调默认 60000 毫秒，迁移和种子命令默认 300000 毫秒。种子的清空、初始化和等待共用一次期限，两次核验各自使用同样的期限。参数错误和重置前校验失败返回 2，执行失败返回 1。
 

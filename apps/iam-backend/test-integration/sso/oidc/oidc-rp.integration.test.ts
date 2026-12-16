@@ -70,6 +70,11 @@ test.each(scenarios)(
           }
         : {},
     );
+    const slots = await candidate.db.query.clientSsoSecrets.findMany({
+      columns: { slot: true, clientCode: true, pepperVersion: true },
+      where: { clientCode: { in: [identity.publicClientId, identity.clientId] } },
+    });
+    expect(slots).toEqual([{ clientCode: identity.clientId, slot: "current", pepperVersion: "v1" }]);
     let sharedJwks: unknown;
     for (const origin of new Set(Object.values(candidate.origins))) {
       const discoveryUrl = `${origin}/oidc/.well-known/openid-configuration`;

@@ -17,6 +17,7 @@ export { createClientRepository } from "./internal/postgres";
 export {
   ClientSsoDetailSchema,
   ClientSsoEnabledSchema,
+  ClientSsoRotateSchema,
   ClientSsoSaveSchema,
   ClientSsoSelectSchema,
   ClientSsoTargetSchema,

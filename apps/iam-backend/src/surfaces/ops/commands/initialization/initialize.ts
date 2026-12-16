@@ -10,6 +10,7 @@ import {
   createOrganizationDocumentCommandComposition,
   createUserDocumentCommandComposition,
 } from "@backend/documents/jobs/documents/command";
+import type { ClientSsoSecretPepperConfig } from "@backend/platform/runtime/client-sso-secret";
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
 import {
@@ -19,7 +20,12 @@ import {
 } from "@backend/surfaces/ops/env";
 import { parseCommandDeadline } from "../deadline-option";
 
-type CreateComposition = (options: { databaseUrl: string; deadlineMs: number; passwordHashRounds: number }) => {
+type CreateComposition = (options: {
+  databaseUrl: string;
+  deadlineMs: number;
+  passwordHashRounds: number;
+  clientSsoSecretPeppers: ClientSsoSecretPepperConfig;
+}) => {
   initializeSource: (
     input: InitializationInput,
     secrets: InitializationSecrets,
@@ -80,6 +86,7 @@ export async function initializePrepared(
     databaseUrl: env.databaseUrl,
     deadlineMs,
     passwordHashRounds: env.passwordHashRounds,
+    clientSsoSecretPeppers: env.clientSsoSecretPeppers,
   });
   shutdowns.push(initialization.close);
   const user = createUserDocumentCommandComposition({

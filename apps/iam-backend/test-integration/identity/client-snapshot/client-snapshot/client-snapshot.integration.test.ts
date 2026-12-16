@@ -1,10 +1,10 @@
 import { beforeEach, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import {
   ClientSnapshotUnavailableError,
   createClientSecretAuthenticator,
   createClientSnapshots,
 } from "@backend/identity/client-snapshot";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { ClientStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
@@ -21,7 +21,6 @@ beforeEach(async () => {
 
 const code = "portal";
 const clientKey = "client-cache:v1:client:portal";
-const credentialKey = "client-cache:v1:credential:portal";
 const client = {
   clientCode: code,
   clientName: "Application",
@@ -31,70 +30,48 @@ const client = {
   admissionEnabled: false,
   admissionFilter: null,
 };
-const credential = { secret: "current", credentialId: randomUUID(), updatedAt: new Date().toISOString() };
 
 function fixture() {
   let clientRow: unknown = { ...client, secret: "internal-secret" };
-  let credentialRow: unknown = { ...credential, admissionEnabled: true };
   const source = {
     loadClient: async () => clientRow,
-    loadCredential: async () => credentialRow,
   };
   return {
     source,
     setClient(value: unknown) {
       clientRow = value;
     },
-    setCredential(value: unknown) {
-      credentialRow = value;
-    },
   };
 }
 
-test("ordinary and credential cache hits preserve the projected values and both have a 30s TTL", async () => {
+test("public configuration snapshots retain a 30s TTL", async () => {
   const f = fixture();
-  const { client: reader, credential: credentials, gate } = createClientSnapshots({ redis, source: f.source });
+  const { client: reader, gate } = createClientSnapshots({ redis, source: f.source });
   expect(await reader.acquire(code)).toEqual({ kind: "present", value: client });
-  expect(await credentials.acquire(code)).toEqual({ kind: "present", value: credential });
   f.setClient(null);
-  f.setCredential(null);
   expect(await reader.acquire(code)).toEqual({ kind: "present", value: client });
   expect(await gate.acquire(code)).toEqual({
     kind: "present",
     value: { clientCode: code, status: ClientStatus.Enable },
   });
-  const auth = createClientSecretAuthenticator(credentials);
-  expect(await auth.authenticate(code, "current")).toEqual({
-    clientCode: code,
-    credentialId: credential.credentialId,
-    updatedAt: credential.updatedAt,
-  });
-  expect(await auth.authenticate(code, "wrong")).toBeNull();
-  for (const key of [clientKey, credentialKey]) {
-    const ttl = await observer.pttl(key);
-    expect(ttl).toBeGreaterThan(28_000);
-    expect(ttl).toBeLessThanOrEqual(30_000);
-  }
+  const ttl = await observer.pttl(clientKey);
+  expect(ttl).toBeGreaterThan(28_000);
+  expect(ttl).toBeLessThanOrEqual(30_000);
 });
 
 test("an absent entry is cached and gives way to a new source row at expiration", async () => {
   const f = fixture();
   f.setClient(null);
-  f.setCredential(null);
   const snapshots = createClientSnapshots({ redis, source: f.source, ttlSeconds: 1 });
   expect(await snapshots.client.acquire(code)).toEqual({ kind: "absent" });
-  expect(await snapshots.credential.acquire(code)).toEqual({ kind: "absent" });
   f.setClient(client);
-  f.setCredential(credential);
   expect(await snapshots.client.acquire(code)).toEqual({ kind: "absent" });
-  expect(await snapshots.credential.acquire(code)).toEqual({ kind: "absent" });
 
-  await waitForCondition(async () => (await observer.exists(clientKey, credentialKey)) === 0, {
+  await waitForCondition(async () => (await observer.exists(clientKey)) === 0, {
     timeoutMs: 3_000,
-    description: "both absent Snapshot entries to expire",
+    description: "absent Snapshot entry to expire",
   });
   expect(await snapshots.client.acquire(code)).toEqual({ kind: "present", value: client });
-  expect(await snapshots.credential.acquire(code)).toEqual({ kind: "present", value: credential });
 });
 
 test.each([
@@ -110,17 +87,14 @@ test.each([
   expect(await reader.acquire(code)).toEqual({ kind: "present", value: client });
 });
 
-test("invalidation removes both ordinary and credential entries before the next read", async () => {
+test("invalidation removes the public snapshot before the next read", async () => {
   const f = fixture();
   const snapshots = createClientSnapshots({ redis, source: f.source });
   await snapshots.client.acquire(code);
-  await snapshots.credential.acquire(code);
   f.setClient(null);
-  f.setCredential(null);
 
   await createClientSnapshots({ redis: observer, source: f.source }).invalidateClient(code);
   expect(await snapshots.client.acquire(code)).toEqual({ kind: "absent" });
-  expect(await snapshots.credential.acquire(code)).toEqual({ kind: "absent" });
 });
 
 test("a closed Redis connection falls back to the source and invalidation reports a safe warning", async () => {
@@ -142,7 +116,6 @@ test("a closed Redis connection falls back to the source and invalidation report
     kind: "present",
     value: { status: ClientStatus.Maintenance },
   });
-  expect(await snapshots.credential.acquire(code)).toEqual({ kind: "present", value: credential });
   expect(await live.client.acquire(code)).toEqual({ kind: "present", value: client });
 });
 
@@ -153,26 +126,18 @@ test("invalid or failed source reads surface the retryable Snapshot error", asyn
       async loadClient() {
         throw new Error("database unavailable");
       },
-      async loadCredential() {
-        return { secret: "incomplete" };
-      },
     },
   });
   expect(await captureRejection(snapshots.client.acquire(code))).toBeInstanceOf(ClientSnapshotUnavailableError);
-  expect(await captureRejection(snapshots.credential.acquire(code))).toBeInstanceOf(ClientSnapshotUnavailableError);
-  expect(await observer.exists(clientKey, credentialKey)).toBe(0);
-});
-
-test("a credential cache entry bound to another clientCode is ignored and reloaded from source", async () => {
-  await redis.set(
-    credentialKey,
-    JSON.stringify({ kind: "present", clientCode: "other-client", value: { ...credential, secret: "wrong-secret" } }),
-    "EX",
-    30,
+  const auth = createClientSecretAuthenticator(
+    {
+      async loadActiveSlots() {
+        throw new Error("database unavailable");
+      },
+      async recordPreviousSlotUsed() {},
+    },
+    testSsoPeppers,
   );
-  const f = fixture();
-  const { credential: reader } = createClientSnapshots({ redis, source: f.source });
-  expect(await reader.acquire(code)).toEqual({ kind: "present", value: credential });
-  f.setCredential(null);
-  expect(await reader.acquire(code)).toEqual({ kind: "present", value: credential });
+  expect(await captureRejection(auth.authenticate(code, "secret"))).toBeInstanceOf(ClientSnapshotUnavailableError);
+  expect(await observer.exists(clientKey)).toBe(0);
 });

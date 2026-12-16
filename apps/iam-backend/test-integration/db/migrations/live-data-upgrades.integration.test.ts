@@ -490,7 +490,7 @@ test("the fixed 95dc4871 inventory upgrades through the complete chain without c
   const assignments = await harness.sql`SELECT * FROM role_assignment`;
   const organizations = await harness.sql`SELECT * FROM organization ORDER BY id`;
   const journal = await migrationJournal(harness.sql);
-  await migrateThrough(harness.sql);
+  await migrateThrough(harness.sql, beforeDualSlot);
   const usersAfter = await harness.sql`SELECT * FROM "user" ORDER BY id`;
   const organizationsAfter = await harness.sql`SELECT * FROM organization ORDER BY id`;
   const journalAfter = await migrationJournal(harness.sql);
@@ -535,9 +535,25 @@ test("the fixed 95dc4871 inventory upgrades through the complete chain without c
     { rebuild_requests: [], status: "processing", processing_token: "00000000-0000-4000-8000-000000000004" },
   ]);
   expect([...documents]).toEqual([]);
+  await assertDualSlotUpgrade();
+  const latest = await migrationJournal(harness.sql);
   await migrateThrough(harness.sql);
-  expect(await migrationJournal(harness.sql)).toEqual(journalAfter);
+  expect(await migrationJournal(harness.sql)).toEqual(latest);
 });
+
+const beforeDualSlot = "20261216074222_oidc_backchannel_logout_foundations";
+async function assertDualSlotUpgrade() {
+  await migrateThrough(harness.sql);
+  const columns =
+    await harness.sql`select column_name from information_schema.columns where table_schema=current_schema() and table_name='client'
+    and column_name in ('sso_secret','sso_credential_id','sso_secret_updated_at')`;
+  expect([...columns]).toEqual([]);
+  expect(await harness.sql`select * from client_sso_secret`).toHaveLength(0);
+  const [created] =
+    await harness.sql`insert into client_sso_secret(credential_id,client_code,slot,digest,pepper_version,created_at)
+    select gen_random_uuid(),client_code,'current',decode(repeat('ab',32),'hex'),'v1',now() from client limit 1 returning octet_length(digest) as size`;
+  expect(created?.size).toBe(32);
+}
 
 const beforeUnifiedCallbacks = "20261205022923_simplify_subject_access_and_post_publication";
 
@@ -576,7 +592,7 @@ test("existing Custom SSO clients migrate to concrete, ordered callbacks and ret
     WHERE client_code = 'external'
   `;
 
-  await migrateThrough(harness.sql);
+  await migrateThrough(harness.sql, beforeDualSlot);
 
   const clients = await harness.sql`
     SELECT client_code, sso_config, sso_secret, sso_credential_id, sso_secret_updated_at
@@ -634,6 +650,7 @@ test("existing Custom SSO clients migrate to concrete, ordered callbacks and ret
     expect(client.sso_credential_id).toBeString();
     expect(Date.parse(client.sso_secret_updated_at)).toBeGreaterThan(0);
   }
+  await assertDualSlotUpgrade();
 });
 
 test.each(["*.example.com", "%2a.example.com", "nested.%2A.example.com"])(

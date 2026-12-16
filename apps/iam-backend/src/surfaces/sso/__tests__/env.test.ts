@@ -302,9 +302,9 @@ test("accepts overrides for cache expiry, client authentication and failure effe
 
 test("client SSO peppers use the selected 32-byte key and reject invalid or unknown versions", () => {
   const base = minimum;
-  const { clientSsoSecret } = parseSsoApiEnv(base);
-  expect(clientSsoSecret.activeKeyVersion).toBe("v1");
-  expect(clientSsoSecret.peppers.get("v1")).toEqual(Buffer.alloc(32, 0xab));
+  const { clientSsoSecretPeppers } = parseSsoApiEnv(base);
+  expect(clientSsoSecretPeppers.activeKeyVersion).toBe("v1");
+  expect(clientSsoSecretPeppers.peppers.get("v1")).toEqual(Buffer.alloc(32, 0xab));
   for (const value of [undefined, "", "not-json", "{}", '{"v1":"aabb"}', JSON.stringify({ v1: "zz".repeat(32) })]) {
     expect(() => parseSsoApiEnv({ ...base, IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON: value })).toThrow(
       "IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON",
@@ -318,6 +318,6 @@ test("client SSO peppers use the selected 32-byte key and reject invalid or unkn
     IAM_SSO_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: "v2",
     IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32), v2: "cd".repeat(32) }),
   });
-  expect(rotated.clientSsoSecret.activeKeyVersion).toBe("v2");
-  expect(rotated.clientSsoSecret.peppers.get("v2")).toEqual(Buffer.alloc(32, 0xcd));
+  expect(rotated.clientSsoSecretPeppers.activeKeyVersion).toBe("v2");
+  expect(rotated.clientSsoSecretPeppers.peppers.get("v2")).toEqual(Buffer.alloc(32, 0xcd));
 });

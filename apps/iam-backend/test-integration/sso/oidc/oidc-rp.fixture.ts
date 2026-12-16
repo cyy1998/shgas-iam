@@ -10,9 +10,16 @@ import {
 } from "@backend/identity/subject-access";
 import { clients, customAttributeDefinitions } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { seedClient } from "@backend/platform/db/testing/seed";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
-import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
+import {
+  type ClientSsoConfig,
+  ClientSsoConfigSchema,
+  ClientSsoProtocol,
+  OidcClientType,
+  OidcScope,
+} from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { createEntryEnvironment } from "../support/api-env.fixture";
@@ -92,7 +99,14 @@ export async function createOidcRpFixture(
           refreshToken,
           ...(code === publicClientId ? {} : confidentialSettings),
         };
-        await sql`INSERT INTO client (client_code, client_name, client_secret, status, is_delete, ext_attributes, sso_enabled, sso_config, sso_secret, sso_credential_id, sso_secret_updated_at) VALUES (${code}, 'Conformance synthetic client', ${`internal-${code}`}, 1, FALSE, '{}'::jsonb, TRUE, ${JSON.stringify(config)}::text::jsonb, ${code === publicClientId ? null : secret}, ${code === publicClientId ? null : randomUUID()}, ${code === publicClientId ? null : new Date().toISOString()})`;
+        await seedClient(pg.db, {
+          clientCode: code,
+          clientName: "Conformance synthetic client",
+          clientSecret: `internal-${code}`,
+          ssoEnabled: true,
+          ssoConfig: ClientSsoConfigSchema.parse(config),
+          ssoSecret: code === publicClientId ? undefined : secret,
+        });
       }
       const fixtureLoginKey = randomUUID();
       fixtureIdentities.set(fixtureLoginKey, subjectIdentifier);

@@ -60,7 +60,7 @@ const RawEnvSchema = z
 type RawEnv = z.infer<typeof RawEnvSchema>;
 
 export interface Env extends Record<string, unknown> {
-  clientSsoSecret: ClientSsoSecretPepperConfig;
+  clientSsoSecretPeppers: ClientSsoSecretPepperConfig;
   databaseUrl: string;
   dbPool: DatabasePoolConfig;
   http: HttpServerConfig;
@@ -82,7 +82,7 @@ export interface Env extends Record<string, unknown> {
 
 function toAdminApiEnv(raw: RawEnv): Env {
   return {
-    clientSsoSecret: {
+    clientSsoSecretPeppers: {
       peppers: raw.IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON,
       activeKeyVersion: raw.IAM_ADMIN_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
     },

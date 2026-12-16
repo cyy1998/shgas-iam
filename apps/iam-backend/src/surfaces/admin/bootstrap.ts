@@ -458,6 +458,7 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
   });
 
   const clientAdmin = createClientAdmin({
+    clientSsoSecretPeppers: runtime.config.clientSsoSecretPeppers,
     clientRepository: repositories.client,
     uow: source.uow,
     clientCache: runtime.clientCache,

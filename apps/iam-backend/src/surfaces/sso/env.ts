@@ -82,7 +82,7 @@ export type Env = ReturnType<typeof parseSsoApiEnv>;
 export function parseSsoApiEnv(source: NodeJS.ProcessEnv = process.env) {
   const raw = parseEnvSchema(RawEnvSchema, source, { label: "SSO API" });
   return {
-    clientSsoSecret: {
+    clientSsoSecretPeppers: {
       peppers: raw.IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON,
       activeKeyVersion: raw.IAM_SSO_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
     },

@@ -21,7 +21,7 @@ import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db
 import { relations } from "@backend/platform/db/relations";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
+import { seedClient, seedUser, testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
@@ -38,7 +38,11 @@ import {
 import type { ClientSsoConfig } from "@iam/contracts-core";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope, UserType } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
-import { type OwnedTestResourceLifecycle, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  type OwnedTestResourceLifecycle,
+  runWithOwnedTestResources,
+  waitForCondition,
+} from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
@@ -64,6 +68,7 @@ function snapshotManagement(scope: Awaited<ReturnType<typeof openSnapshotRedis>>
   const { db } = getPg();
   const { redis } = scope.clients;
   const clientAdmin = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(db),
     uow: createSourceUnitOfWork(db, logger),
     clientCache: createClientCacheInvalidationRuntime({ redis, logger }),
@@ -104,8 +109,6 @@ async function seed(code: string) {
     clientName: "Snapshot candidate",
     clientSecret: `INTERNAL-SENTINEL-${code}`,
     ssoSecret: "SSO-SENTINEL",
-    ssoCredentialId: randomUUID(),
-    ssoSecretUpdatedAt: new Date().toISOString(),
   });
 }
 
@@ -131,11 +134,15 @@ test("Custom SSO configuration persists, rejects invalid changes, preserves cred
     const stored = () => db.select().from(clients).where(eq(clients.clientCode, code));
 
     await candidate.snapshots.client.acquire(code);
-    const originalSecret = await candidate.clientAdmin.sso.readSecret(code);
+    const originalSecret = (await candidate.clientAdmin.sso.detail(code)).ssoSecretState.current;
     const response = await save(custom);
     expect(response.status).toBe(200);
     const body = await readAdminResult(response);
-    expect(body).toMatchObject({ result: { ssoConfig: custom } });
+    expect(body).toMatchObject({
+      ssoConfig: custom,
+      issuedSecret: null,
+      ssoSecretState: { current: originalSecret, previous: null },
+    });
     expect(JSON.stringify(body)).not.toContain("SENTINEL");
     const detail = await requestAdminQuery(app, "admin.clientSso.detail", { clientCode: code });
     expect(await readAdminResult(detail)).toMatchObject({ ssoConfig: custom });
@@ -162,7 +169,7 @@ test("Custom SSO configuration persists, rejects invalid changes, preserves cred
       const saved = await save(config);
       expect(saved.status).toBe(200);
     }
-    expect(await candidate.clientAdmin.sso.readSecret(code)).toEqual(originalSecret);
+    expect((await candidate.clientAdmin.sso.detail(code)).ssoSecretState.current).toEqual(originalSecret);
     expect((await stored())[0]?.ssoConfig).toEqual(custom);
 
     const acquired = await readSnapshots(scope.clients.observer).client.acquire(code);
@@ -172,7 +179,7 @@ test("Custom SSO configuration persists, rejects invalid changes, preserves cred
   });
 });
 
-test("rotation authentication uses cached current credentials, retains accepted in-flight authentication", async () => {
+test("rotation authentication reads both slots directly, retains accepted in-flight authentication", async () => {
   await withSnapshotRedis(async (scope) => {
     const code = scope.clientCode("secret");
     await seed(code);
@@ -190,26 +197,64 @@ test("rotation authentication uses cached current credentials, retains accepted 
     if (!child.value) throw new Error("Expected ClientSession");
     const candidate = snapshotManagement(scope);
     const { snapshots: observer, queries } = observeSnapshotQueries(scope.clients.observer);
-    const authentication = createClientSecretAuthenticator(observer.credential);
+    const authentication = createClientSecretAuthenticator(observer.credentials, testSsoPeppers);
     const accepted = await authentication.authenticate(code, "SSO-SENTINEL");
+    if (!accepted) throw new Error("Expected initial credential");
     const warm = await authentication.authenticate(code, "SSO-SENTINEL");
     expect(warm).toEqual(accepted);
-    expect(queries).toHaveLength(1);
+    expect(queries).toHaveLength(2);
     expect(JSON.stringify(accepted)).not.toContain("SENTINEL");
     const wrong = await authentication.authenticate(code, "wrong");
     expect(wrong).toBeNull();
-    await candidate.clientAdmin.sso.rotateSecret(code);
-    const current = await candidate.clientAdmin.sso.readSecret(code);
-    if (!current) throw new Error("Expected the rotated SSO credential");
-    const oldRejected = await authentication.authenticate(code, "SSO-SENTINEL");
-    expect(oldRejected).toBeNull();
+    const service = candidate.clientAdmin.sso;
+    const target = { clientCode: code };
+    const current = await service.rotateSecret(target);
+    const old = await authentication.authenticate(code, "SSO-SENTINEL");
+    expect(old).toMatchObject({ slot: "previous", credentialId: accepted.credentialId });
+    const state = async () => (await service.detail(code)).ssoSecretState;
+    await waitForCondition(async () => !!(await state()).previous?.lastUsedAt, {
+      timeoutMs: 1000,
+      description: "record previous credential usage",
+    });
+    const used = (await state()).previous?.lastUsedAt;
+    const writes = () => queries.filter((query) => query.startsWith('update "client_sso_secret"'));
+    expect(writes()).toHaveLength(1);
+    await authentication.authenticate(code, "SSO-SENTINEL");
+    expect((await state()).previous?.lastUsedAt).toBe(used);
+    expect(writes()).toHaveLength(1);
+    expect(await scope.clients.observer.keys("*client-cache:v1:credential:*")).toEqual([]);
     const newAccepted = await authentication.authenticate(code, current.secret);
     expect(newAccepted?.credentialId).toBe(current.credentialId);
-    expect(accepted?.credentialId).not.toBe(current.credentialId);
+    expect(accepted.credentialId).not.toBe(current.credentialId);
     // Authentication already accepted by the caller remains usable without another acquisition.
-    expect(accepted).toEqual(warm);
+    expect(accepted).toMatchObject({ slot: "current", credentialId: old?.credentialId });
     const audits = await getPg().db.query.auditLogs.findMany();
     expect(JSON.stringify(audits)).not.toContain(current.secret);
+    expect(await service.revokePreviousSecret(target)).toEqual({ revoked: true, credentialId: accepted.credentialId });
+    let start = performance.now();
+    expect(await authentication.authenticate(code, "SSO-SENTINEL")).toBeNull();
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(await service.revokePreviousSecret(target)).toEqual({ revoked: false, credentialId: null });
+    const next = await service.rotateSecret(target);
+    await getPg()
+      .sql`update client_sso_secret set created_at=now()-interval '2 hours', expires_at=now()-interval '1 hour' where credential_id=${current.credentialId}`;
+    expect((await state()).previous).toBeNull();
+    expect(await authentication.authenticate(code, current.secret)).toBeNull();
+    const last = await service.rotateSecret(target);
+    expect(await service.revokeAllSecrets(target)).toEqual({ revokedCount: 2 });
+    start = performance.now();
+    expect(await authentication.authenticate(code, next.secret)).toBeNull();
+    expect(await authentication.authenticate(code, last.secret)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(await state()).toEqual({ current: null, previous: null });
+    const events = await getPg().db.query.auditLogs.findMany({ where: { targetCode: code } });
+    expect(events.filter((event) => event.action === "admin.client.sso_secret_revoke_previous")).toMatchObject([
+      { details: { credentialId: accepted.credentialId } },
+    ]);
+    expect(events.find((event) => event.action === "admin.client.sso_secret_revoke_all")?.details).toEqual({
+      targetName: "Snapshot candidate",
+      revokedCredentialIds: expect.arrayContaining([next.credentialId, last.credentialId]),
+    });
     const rootAfter = await sessions.resolveUserSession(root.bearer);
     const childAfter = await sessions.resolveClientSessionForUse({
       clientId: code,
@@ -223,14 +268,13 @@ test("rotation authentication uses cached current credentials, retains accepted 
   });
 });
 
-test("actual PG projection and candidate Admin mutation invalidate ordinary and credential observations", async () => {
+test("actual PG projection and candidate Admin mutation invalidate public observations", async () => {
   await withSnapshotRedis(async (scope) => {
     const code = scope.clientCode("sso");
     await seed(code);
     const candidate = snapshotManagement(scope);
     const cold = await candidate.snapshots.client.acquire(code);
     const warm = await candidate.snapshots.client.acquire(code);
-    const credential = await candidate.snapshots.credential.acquire(code);
     expect(cold).toEqual({
       kind: "present",
       value: {
@@ -245,13 +289,8 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     });
     expect(warm).toEqual(cold);
     expect(JSON.stringify([cold, warm])).not.toContain("SENTINEL");
-    expect(credential).toMatchObject({
-      kind: "present",
-      value: { secret: "SSO-SENTINEL" },
-    });
     const { snapshots: probe, queries } = observeSnapshotQueries(scope.clients.observer);
     await probe.client.acquire(code);
-    await probe.credential.acquire(code);
     expect(queries).toHaveLength(0);
     const genericCodeKey = `client-cache:v1:code:${code}`;
     const genericSecretKey = `client-cache:v1:secret:INTERNAL-SENTINEL-${code}`;
@@ -264,8 +303,7 @@ test("actual PG projection and candidate Admin mutation invalidate ordinary and 
     expect(genericCached).toEqual([null, null]);
     await probe.client.acquire(code);
     expect(queries).toHaveLength(1);
-    await probe.credential.acquire(code);
-    expect(queries).toHaveLength(2);
+
     await candidate.clientAdmin.sso.selectProtocol(code, {
       ...oidc,
       redirectUris: [...oidc.redirectUris],
@@ -305,7 +343,6 @@ test("Client writes clear both Redis caches without selecting from PostgreSQL af
     const { redis, observer } = scope.clients;
     const keys = [
       `client-cache:v1:client:${code}`,
-      `client-cache:v1:credential:${code}`,
       `client-cache:v1:code:${code}`,
       `client-cache:v1:secret:${client.clientSecret}`,
     ];
@@ -328,6 +365,7 @@ test("Client writes clear both Redis caches without selecting from PostgreSQL af
     });
     let cachedDuringTermination: Array<string | null> | undefined;
     const admin = createClientAdmin({
+      clientSsoSecretPeppers: testSsoPeppers,
       clientRepository: createClientRepository(db),
       clientCache: createClientCacheInvalidationRuntime({ redis, logger }),
       uow,
@@ -346,30 +384,31 @@ test("Client writes clear both Redis caches without selecting from PostgreSQL af
       save: () => admin.sso.save(code, { clientName: "Renamed application" }),
       selectProtocol: () => admin.sso.selectProtocol(code, custom),
       setEnabled: () => admin.sso.setEnabled(code, true),
-      rotateSecret: () => admin.sso.rotateSecret(code),
+      rotateSecret: () => admin.sso.rotateSecret({ clientCode: code }),
       saveAdmission: () => admin.admission.save(code, { field: "username", op: "eq", value: "allowed" }),
       setAdmissionEnabled: () => admin.admission.setEnabled(code, true),
       deleteClient: () => admin.deleteClient(code),
     };
     for (const [operation, mutate] of Object.entries(writes)) {
       await snapshots.client.acquire(code);
-      await snapshots.credential.acquire(code);
       await generic.getClientByCode(code);
       expect(await observer.mget(...keys), operation).toEqual(keys.map(() => expect.any(String)));
 
       queries.length = 0;
-      expect(await mutate(), operation).toMatchObject({ changed: true });
+      expect(await mutate(), operation).toMatchObject(
+        operation === "rotateSecret" ? { secret: expect.any(String) } : { changed: true },
+      );
 
       const commitIndex = queries.indexOf("COMMIT");
       expect(commitIndex, operation).toBeGreaterThan(0);
       const lock = queries.find((query) => /^select\b.*\bfor update$/i.test(query));
       expect(lock, operation).toBeDefined();
-      expect(lock?.replace(/"sso_secret" is not null/gi, ""), operation).not.toContain('"sso_secret"');
+      expect(lock, operation).not.toMatch(/"(sso_secret|digest|pepper_version)"/i);
       expect(
         queries.slice(commitIndex + 1).filter((query) => /^\s*select\b/i.test(query)),
         operation,
       ).toEqual([]);
-      expect(await observer.mget(...keys), operation).toEqual([null, null, null, null]);
+      expect(await observer.mget(...keys), operation).toEqual([null, null, null]);
     }
     expect(cachedDuringTermination?.every((value) => value !== null)).toBe(true);
   });

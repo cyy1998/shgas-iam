@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { adminAuditTransactionOptions } from "@backend/directory/admin/mutation";
 import {
   ClientCodeExistsError,
@@ -14,6 +14,11 @@ import {
   buildAdminResourceAudit,
   createAdminAuditWriter,
 } from "@backend/platform/runtime/audit";
+import {
+  type ClientSsoSecretPepperConfig,
+  generateClientSsoSecret,
+  hashClientSsoSecret,
+} from "@backend/platform/runtime/client-sso-secret";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { createPageResult } from "@backend/platform/runtime/pagination";
 import type { AfterCommitRegistrationPort } from "@backend/platform/unit-of-work";
@@ -27,8 +32,9 @@ import {
   GLOBAL_ROLE_PREFIX,
   OidcClientType,
 } from "@iam/contracts-core";
-import { INTERNAL_SERVER_ERROR } from "@iam/contracts-core/http";
-import { type AdminMutationResult, DirectoryErrorCode } from "@iam/contracts-directory";
+import { CONFLICT } from "@iam/contracts-core/http";
+import { DirectoryErrorCode } from "@iam/contracts-directory";
+import type { z } from "zod";
 import { toClientAdminDetailDto, toClientAdminListDto } from "./admin-schema";
 import type {
   AdminClientRecord,
@@ -41,7 +47,14 @@ import type {
 } from "./internal/admin-types";
 import { buildAdminClientAudit, clientAuditTarget } from "./internal/audit";
 import { type ClientRepository, createClientRepository } from "./internal/postgres";
-import { ClientSsoSaveSchema, ClientSsoSelectSchema, toClientSsoAdminDto } from "./sso-schema";
+import {
+  ClientSsoRotateSchema,
+  ClientSsoSaveSchema,
+  ClientSsoSelectSchema,
+  IssuedClientSsoSecretSchema,
+  toClientSsoAdminDto,
+  toClientSsoSecretState,
+} from "./sso-schema";
 
 export interface ClientCacheInvalidationTarget {
   readonly clientCode: string;
@@ -69,7 +82,7 @@ export interface ClientAdminDeps<Filter extends ClientAdmissionFilter = ClientAd
   clientCache: ClientCacheInvalidation;
   revokeClientSessionsByClientCode?: (tx: SourceTx["db"], clientCode: string) => Promise<unknown>;
   admission?: ClientAdminAdmissionDeps<Filter>;
-  createCredential?: typeof createClientSsoCredential;
+  clientSsoSecretPeppers: ClientSsoSecretPepperConfig;
 }
 
 export function bindClientAdminTransaction(tx: SourceTx) {
@@ -97,21 +110,26 @@ function registerClientCacheInvalidation(
   });
 }
 
-function createClientSsoCredential(): { secret: string; id: string; updatedAt: string } {
-  return {
-    secret: randomBytes(32).toString("base64url"),
-    id: randomUUID(),
-    updatedAt: new Date().toISOString(),
-  };
-}
-
 type ClientAdminTransaction = ReturnType<typeof bindClientAdminTransaction>;
 
 export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientAdmissionFilter>(
   deps: ClientAdminDeps<Filter>,
   bind = bindClientAdminTransaction,
 ) {
-  const createCredential = deps.createCredential ?? createClientSsoCredential;
+  async function issueSecret(repository: ClientRepository, clientCode: string, createdAt: string) {
+    const issued = IssuedClientSsoSecretSchema.parse({
+      secret: generateClientSsoSecret(),
+      credentialId: randomUUID(),
+      createdAt,
+    });
+    await repository.insertSsoSecret({
+      clientCode,
+      credentialId: issued.credentialId,
+      createdAt,
+      ...hashClientSsoSecret(deps.clientSsoSecretPeppers, clientCode, issued.secret),
+    });
+    return issued;
+  }
 
   function runLocked<T, Locked extends ClientCacheInvalidationTarget>(
     lock: (clientRepository: ClientRepository) => Promise<Locked | null>,
@@ -121,7 +139,7 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
       client: Locked,
       db: SourceTx["db"],
     ) => Promise<{
-      result: AdminMutationResult<T>;
+      result: T;
       updated?: ClientCacheInvalidationTarget;
     }>,
   ) {
@@ -261,15 +279,28 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
       auditContext,
       async ({ clientRepository, auditService }, client) => {
         const patch = patchFor(client);
-        const changed = Object.entries(patch).some(([key, value]) => {
-          if (key === "ssoSecret" || key === "ssoCredentialId" || key === "ssoSecretUpdatedAt") return true;
+        const fieldsChanged = Object.entries(patch).some(([key, value]) => {
           const current =
             key === "ssoConfig" && client.ssoConfig !== null
               ? normalizeClientSsoConfig(client.ssoConfig)
               : client[key as keyof AdminClientRecord];
           return JSON.stringify(current) !== JSON.stringify(value);
         });
-        const result = changed ? await clientRepository.updateSsoFields(client.clientCode, patch) : client;
+        const protocolMutation = patch.ssoConfig !== undefined || patch.ssoEnabled !== undefined;
+        const slots = protocolMutation ? await clientRepository.listActiveSsoSlots(clientCode) : [];
+        const ssoSecretState = toClientSsoSecretState(slots);
+        const config = patch.ssoConfig ?? (patch.ssoEnabled ? client.ssoConfig : null);
+        const requiresSecret =
+          config &&
+          (config.protocol === ClientSsoProtocol.CustomSso || config.clientType === OidcClientType.Confidential);
+        const issuedSecret =
+          requiresSecret && !ssoSecretState.current
+            ? await issueSecret(clientRepository, clientCode, new Date().toISOString())
+            : null;
+        if (issuedSecret)
+          ssoSecretState.current = { credentialId: issuedSecret.credentialId, createdAt: issuedSecret.createdAt };
+        const changed = fieldsChanged || issuedSecret !== null;
+        const result = fieldsChanged ? await clientRepository.updateSsoFields(client.clientCode, patch) : client;
         if (result === null) throw new Error("Locked Client disappeared during update");
         if (changed || intentAudit) {
           await auditService.recordAuditLog(
@@ -281,28 +312,25 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
                 protocol: result.ssoConfig?.protocol ?? null,
                 ssoEnabled: result.ssoEnabled,
                 ...(patch.status !== undefined ? { status: patch.status } : {}),
-                changedFields: Object.keys(patch).filter((key) => !key.startsWith("ssoSecret")),
-                ...(patch.ssoCredentialId !== undefined ? { credentialId: patch.ssoCredentialId } : {}),
+                changedFields: Object.keys(patch),
+                ...(issuedSecret ? { credentialId: issuedSecret.credentialId } : {}),
               },
               auditContext,
             ),
           );
         }
-        return { result: { changed, result: toClientSsoAdminDto(result) }, updated: result };
+        return {
+          result: {
+            changed,
+            ...toClientSsoAdminDto(result),
+            hasSsoSecret: protocolMutation ? ssoSecretState.current !== null : result.hasSsoSecret,
+            ssoSecretState,
+            issuedSecret,
+          },
+          updated: result,
+        };
       },
     );
-  }
-
-  function credentialPatch(): ClientSsoStorageUpdate {
-    const credential = createCredential();
-    return { ssoSecret: credential.secret, ssoCredentialId: credential.id, ssoSecretUpdatedAt: credential.updatedAt };
-  }
-
-  function secretIfRequired(client: AdminClientRecord, config: ClientSsoConfig | null): ClientSsoStorageUpdate {
-    if (client.hasSsoSecret || config === null) return {};
-    const required =
-      config.protocol === ClientSsoProtocol.CustomSso || config.clientType === OidcClientType.Confidential;
-    return required ? credentialPatch() : {};
   }
 
   function selectProtocol(clientCode: string, config: ClientSsoConfig | null, context?: AdminAuditContext) {
@@ -312,10 +340,9 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
       clientCode,
       "admin.client.sso_select",
       true,
-      (client) => ({
+      () => ({
         ssoConfig: normalized,
         ...(normalized === null ? { ssoEnabled: false } : {}),
-        ...secretIfRequired(client, normalized),
       }),
       context,
     );
@@ -328,7 +355,7 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
       true,
       (client) => {
         if (enabled && client.ssoConfig === null) throw new BadRequestError("未配置 SSO，不能启用");
-        return { ssoEnabled: enabled, ...(enabled ? secretIfRequired(client, client.ssoConfig) : {}) };
+        return { ssoEnabled: enabled };
       },
       context,
     );
@@ -336,45 +363,95 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
 
   function saveSso(clientCode: string, input: ClientSsoSave, context?: AdminAuditContext) {
     const patch = ClientSsoSaveSchema.parse(input);
-    return writeSso(clientCode, "admin.client.update", patch.status !== undefined, () => patch, context);
+    return writeSso(clientCode, "admin.client.update", patch.status !== undefined, () => patch, context).then(
+      (detail) => ({ changed: detail.changed, result: toClientSsoAdminDto(detail) }),
+    );
   }
 
-  function rotateSecret(clientCode: string, context?: AdminAuditContext) {
-    return writeSso(clientCode, "admin.client.sso_secret_rotate", true, credentialPatch, context);
-  }
-
-  async function readSecret(clientCode: string, context?: AdminAuditContext) {
-    try {
-      return await deps.uow.transaction(async (tx) => {
-        const { clientRepository, auditService } = bind(tx);
-        const client = await clientRepository.getSsoCredential(clientCode);
-        if (client === null) throw new ClientNotFoundError();
+  function rotateSecret(input: z.input<typeof ClientSsoRotateSchema>, context?: AdminAuditContext) {
+    const { clientCode, overlapHours, forceReplacePrevious } = ClientSsoRotateSchema.parse(input);
+    return runLocked(
+      (repository) => repository.lockClient(clientCode),
+      context,
+      async ({ clientRepository, auditService }, client) => {
+        const slots = await clientRepository.listActiveSsoSlots(clientCode);
+        const current = slots.find((row) => row.slot === "current");
+        const previous = slots.find((row) => row.slot === "previous");
+        const now = new Date();
+        const createdAt = now.toISOString();
+        const forcedOverlapReplace = !!previous?.expiresAt && Date.parse(previous.expiresAt) > now.getTime();
+        if (forcedOverlapReplace && !forceReplacePrevious) {
+          throw new CustomError("旧密钥仍在重叠期内，请确认是否立即撤销并替换", {
+            code: DirectoryErrorCode.AdminClientSsoSecretOverlapActive,
+            httpStatus: CONFLICT,
+          });
+        }
+        if (previous) await clientRepository.revokeSsoSecrets(clientCode, createdAt, "previous");
+        const expiresAt = new Date(now.getTime() + overlapHours * 3600_000).toISOString();
+        if (current) await clientRepository.demoteSsoSecret(current.credentialId, expiresAt);
+        const issued = await issueSecret(clientRepository, clientCode, createdAt);
         await auditService.recordAuditLog(
           buildAdminResourceAudit(
-            "admin.client.sso_secret_read",
+            "admin.client.sso_secret_rotate",
             clientAuditTarget(client),
-            { credentialId: client.ssoCredentialId },
+            {
+              credentialId: issued.credentialId,
+              previousCredentialId: current?.credentialId ?? null,
+              overlapHours,
+              forcedOverlapReplace,
+            },
             context,
           ),
         );
-        const { ssoSecret, ssoCredentialId, ssoSecretUpdatedAt } = client;
-        if (ssoSecret === null) return null;
-        if (ssoCredentialId === null || ssoSecretUpdatedAt === null) {
-          throw new Error("Stored Client SSO credential metadata is missing");
-        }
         return {
-          secret: ssoSecret,
-          credentialId: ssoCredentialId,
-          updatedAt: new Date(ssoSecretUpdatedAt).toISOString(),
+          result: { ...issued, previousCredential: current ? { credentialId: current.credentialId, expiresAt } : null },
         };
-      }, adminAuditTransactionOptions(context));
-    } catch (error) {
-      if (error instanceof ClientNotFoundError) throw error;
-      throw new CustomError("当前 Secret 读取审计未确认，未交付凭据；可主动重新读取", {
-        code: DirectoryErrorCode.AdminClientSecretReadAuditFailed,
-        httpStatus: INTERNAL_SERVER_ERROR,
-      });
-    }
+      },
+    );
+  }
+
+  function revokePreviousSecret({ clientCode }: { clientCode: string }, context?: AdminAuditContext) {
+    return runLocked(
+      (repository) => repository.lockClient(clientCode),
+      context,
+      async ({ clientRepository, auditService }, client) => {
+        const now = new Date();
+        const [previous] = await clientRepository.revokeSsoSecrets(clientCode, now.toISOString(), "previous");
+        const credentialId =
+          previous?.expiresAt && Date.parse(previous.expiresAt) > now.getTime() ? previous.credentialId : null;
+        if (credentialId)
+          await auditService.recordAuditLog(
+            buildAdminResourceAudit(
+              "admin.client.sso_secret_revoke_previous",
+              clientAuditTarget(client),
+              { credentialId },
+              context,
+            ),
+          );
+        return { result: { revoked: credentialId !== null, credentialId } };
+      },
+    );
+  }
+
+  function revokeAllSecrets({ clientCode }: { clientCode: string }, context?: AdminAuditContext) {
+    return runLocked(
+      (repository) => repository.lockClient(clientCode),
+      context,
+      async ({ clientRepository, auditService }, client) => {
+        const revoked = await clientRepository.revokeSsoSecrets(clientCode, new Date().toISOString(), "all");
+        await auditService.recordAuditLog(
+          buildAdminResourceAudit(
+            "admin.client.sso_secret_revoke_all",
+            clientAuditTarget(client),
+            {
+              revokedCredentialIds: revoked.map((row) => row.credentialId),
+            },
+            context,
+          ),
+        );
+        return { result: { revokedCount: revoked.length } };
+      },
+    );
   }
 
   function requireBusinessClient(clientCode: string) {
@@ -479,7 +556,8 @@ export function createClientAdmin<Filter extends ClientAdmissionFilter = ClientA
       selectProtocol,
       setEnabled: setSsoEnabled,
       rotateSecret,
-      readSecret,
+      revokePreviousSecret,
+      revokeAllSecrets,
       deleteClient,
     },
     admission: {

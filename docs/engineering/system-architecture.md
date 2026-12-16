@@ -21,7 +21,8 @@
 | 会话、令牌、授权码与协议临时状态        | PostgreSQL 会话与协议表                      | 业务请求校验有效期和撤销状态，Worker 清理过期行                 |
 | 登录失败与临时登录限制                  | PostgreSQL 登录失败与限制表                  | 登录时检查，管理员可解除，Worker 清理过期行                     |
 | Subject Access                          | PostgreSQL 账号状态、删除标记与访问版本      | 登录时查询，已有会话在解析时关联账号核验                        |
-| Client Snapshot 与通用 Client 缓存      | PostgreSQL Client 配置与凭据                 | 写入提交后尽力失效，未命中或 Redis 读取故障时回源               |
+| SSO 客户端密钥                          | PostgreSQL `client_sso_secret`               | 每次认证直接读取摘要，撤销提交后对新认证立即生效                |
+| Client Snapshot 与通用 Client 缓存      | PostgreSQL Client 配置与 Internal API 凭据   | 写入提交后尽力失效，未命中或 Redis 读取故障时回源               |
 | 动态系统配置（`system_config_section`） | PostgreSQL 系统配置区段表                    | 写入提交后尽力失效（默认 30 秒 TTL），未命中或 Redis 故障时回源 |
 | 重建队列                                | PostgreSQL 持久待处理事实                    | 队列仅负责唤醒，repair 补偿丢失唤醒                             |
 | 业务审计                                | PostgreSQL 审计表                            | 各业务入口按审计契约写入                                        |

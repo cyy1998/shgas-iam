@@ -26,7 +26,7 @@
 
 ## 认证、会话与访问控制
 
-同一次独立操作使用一次[账号访问判断](../../apps/iam-backend/src/identity/subject-access/README.md)。应用配置与凭据各有[缓存窗口](../../apps/iam-backend/src/identity/client-snapshot/README.md)。资料披露依赖已发布事实，不能据此推断账号此刻可用。
+同一次独立操作使用一次[账号访问判断](../../apps/iam-backend/src/identity/subject-access/README.md)。应用配置使用[短期缓存](../../apps/iam-backend/src/identity/client-snapshot/README.md)，SSO 客户端凭据逐次查询 PostgreSQL。资料披露依赖已发布事实，不能据此推断账号此刻可用。
 
 ### Custom SSO、OIDC 与企微扫码续接
 

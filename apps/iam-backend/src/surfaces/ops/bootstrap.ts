@@ -14,6 +14,7 @@ import { type AuditActionMaintenanceMode, runAuditActionMaintenance } from "@bac
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
 import { runDatabaseMigrations } from "@backend/platform/db/migrate";
 import { truncateApplicationData } from "@backend/platform/db/reset";
+import type { ClientSsoSecretPepperConfig } from "@backend/platform/runtime/client-sso-secret";
 import { closeMaintenanceResources, createMaintenanceRedis } from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import type { Logger } from "pino";
@@ -254,6 +255,7 @@ export function createInitializationCommandComposition(options: {
   databaseUrl: string;
   deadlineMs: number;
   passwordHashRounds: number;
+  clientSsoSecretPeppers: ClientSsoSecretPepperConfig;
 }) {
   const postgres = createMaintenancePostgresResources({
     databaseUrl: options.databaseUrl,
@@ -262,7 +264,9 @@ export function createInitializationCommandComposition(options: {
   });
   return {
     initializeSource: (input: InitializationInput, secrets: InitializationSecrets) =>
-      initializeSourceFacts(postgres.db, input, secrets, { passwordHashRounds: options.passwordHashRounds }),
+      initializeSourceFacts(postgres.db, input, secrets, options.clientSsoSecretPeppers, {
+        passwordHashRounds: options.passwordHashRounds,
+      }),
     close: postgres.close,
   };
 }

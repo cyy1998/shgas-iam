@@ -24,7 +24,7 @@
 | `/api/iam/sso/authz`     | `GET`，反向代理鉴权与最小用户 Header。                                   |
 | `/sso/logout`            | `GET`，退出 IAM 登录及其关联在线访问。                                   |
 
-管理员为已启用且未删除的 Client 保存 `callbackEndpoints`、`validRedirectUrls` 和 `subjectClaims`，然后开启 Custom SSO。披露字段须包含 `subjectIdentifier`。通过[管理后台](admin.md#凭据获取与轮换)读取该 Client 的 SSO Secret，仅交付实际调用兑换端点的服务。
+管理员为已启用且未删除的 Client 保存 `callbackEndpoints`、`validRedirectUrls` 和 `subjectClaims`，然后开启 Custom SSO。披露字段须包含 `subjectIdentifier`。在[管理后台](admin.md#凭据获取与轮换)签发时保存该 Client 的 SSO Secret，仅交付实际调用兑换端点的服务。
 
 ## Client Code 与地址编码
 

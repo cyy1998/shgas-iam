@@ -241,7 +241,10 @@ for (const failure of [
       const headers: Record<string, string> = {};
       const extra: Record<string, string> = {};
       if (failure === "wrong-secret") headers.Authorization = f.basic("wrong");
-      if (failure === "unknown-secret") f.state.secretFailure = true;
+      if (failure === "unknown-secret") {
+        f.state.secretFailure = true;
+        headers["X-Forwarded-For"] = "192.0.2.10";
+      }
       if (failure === "malformed") code = "broken";
       if (failure === "missing-root") code = `${issued.record.codeId}.${randomUUID()}.${issued.record.clientSessionId}`;
       if (failure === "missing-session")
@@ -249,6 +252,14 @@ for (const failure of [
       if (failure === "wrong-client") extra.client_id = "another-client";
       const response = await f.exchange(code, extra, headers);
       expect(response.status).toBeGreaterThanOrEqual(400);
+      if (failure === "unknown-secret") {
+        expect(response.status).toBe(503);
+        expect(response.headers.get("Retry-After")).toBe("3");
+        const key = `${f.oidcState.namespace}:client-auth-failures:${createHash("sha256")
+          .update(JSON.stringify([f.clientId, headers["X-Forwarded-For"]]))
+          .digest("base64url")}`;
+        expect(await f.oidcState.redis.exists(key)).toBe(0);
+      }
       expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
       expect(await f.scope.inspect(issued.target)).toEqual(before);
       expect(await f.oidcState.tokens()).toEqual([]);

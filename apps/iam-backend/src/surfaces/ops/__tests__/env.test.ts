@@ -229,10 +229,10 @@ test("only initialization requires an active client SSO pepper", () => {
   for (const env of [source, configured, { ...source, IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: "{}" }]) {
     expect(() => parseInitializationCommandEnv(env, { write() {} })).toThrow("Invalid Ops configuration");
   }
-  const { clientSsoSecret } = parseInitializationCommandEnv({
+  const { clientSsoSecretPeppers } = parseInitializationCommandEnv({
     ...configured,
     IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: "v2",
   });
-  expect(clientSsoSecret.activeKeyVersion).toBe("v2");
-  expect(clientSsoSecret.peppers.get("v2")).toEqual(Buffer.alloc(32, 0xab));
+  expect(clientSsoSecretPeppers.activeKeyVersion).toBe("v2");
+  expect(clientSsoSecretPeppers.peppers.get("v2")).toEqual(Buffer.alloc(32, 0xab));
 });

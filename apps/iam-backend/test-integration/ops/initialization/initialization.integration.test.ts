@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { initializeSourceFacts, verifyInitializationSource } from "@backend/directory/initialization/source";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
+import { captureRejection } from "@iam/test-support/assertions";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
 import { fixtureInput } from "./fixtures";
 
@@ -16,7 +18,7 @@ afterAll(async () => {
 
 test("空库迁移后建立最小真实授权事实，重复初始化不重置账号/凭据/关系", async () => {
   const { input, secrets } = fixtureInput();
-  const first = await initializeSourceFacts(pg.db, input, secrets);
+  const first = await initializeSourceFacts(pg.db, input, secrets, testSsoPeppers);
   expect(first.created).toBe(true);
   const before = [
     ...(await pg.sql`select jsonb_build_object('user',to_jsonb(u),'employment',to_jsonb(e),'role',to_jsonb(r),'assignment',to_jsonb(a)) as record
@@ -28,12 +30,12 @@ test("空库迁移后建立最小真实授权事实，重复初始化不重置�
   expect(before[0]!.record.assignment.include_descendants).toBe(false);
   expect(before[0]!.record.employment.is_primary).toBe(true);
   const credentials = [
-    ...(await pg.sql`select client_code,client_secret,sso_secret,sso_credential_id,sso_secret_updated_at from client order by client_code`),
+    ...(await pg.sql`select client_code,client_secret,digest,credential_id,created_at,pepper_version from client join client_sso_secret using(client_code) order by client_code`),
   ];
   expect(credentials.map((row) => row.client_code)).toEqual(["gds", "iam", "iam-admin"]);
-  const repeated = await initializeSourceFacts(pg.db, input, secrets);
+  const repeated = await initializeSourceFacts(pg.db, input, secrets, testSsoPeppers);
   expect(repeated).toEqual({ ...first, created: false });
-  const verified = await verifyInitializationSource(pg.db, input, secrets);
+  const verified = await verifyInitializationSource(pg.db, input, secrets, testSsoPeppers);
   expect(verified).toEqual({ userId: first.userId, subjectIdentifier: first.subjectIdentifier });
   const after = [
     ...(await pg.sql`select jsonb_build_object('user',to_jsonb(u),'employment',to_jsonb(e),'role',to_jsonb(r),'assignment',to_jsonb(a)) as record
@@ -42,7 +44,7 @@ test("空库迁移后建立最小真实授权事实，重复初始化不重置�
   ];
   expect(after).toEqual(before);
   const credentialsAfter = [
-    ...(await pg.sql`select client_code,client_secret,sso_secret,sso_credential_id,sso_secret_updated_at from client order by client_code`),
+    ...(await pg.sql`select client_code,client_secret,digest,credential_id,created_at,pepper_version from client join client_sso_secret using(client_code) order by client_code`),
   ];
   expect(credentialsAfter).toEqual(credentials);
   const [closure] =
@@ -50,6 +52,17 @@ test("空库迁移后建立最小真实授权事实，重复初始化不重置�
   expect(closure!.depth).toBe(0);
   expect(closure!.path).toBe(`/${closure!.id}`);
 }, 30_000);
+
+test("初始化拒绝仅匹配重叠期旧密钥的输入", async () => {
+  const { input, secrets } = fixtureInput();
+  await initializeSourceFacts(pg.db, input, secrets, testSsoPeppers, { passwordHashRounds: 4 });
+  await pg.sql`update client_sso_secret set slot='previous',expires_at=now()+interval '24 hours' where client_code='iam'`;
+  const verification = await captureRejection(verifyInitializationSource(pg.db, input, secrets, testSsoPeppers));
+  const retry = await captureRejection(
+    initializeSourceFacts(pg.db, input, secrets, testSsoPeppers, { passwordHashRounds: 4 }),
+  );
+  for (const error of [verification, retry]) expect(error).toMatchObject({ message: "initialization-source-conflict" });
+});
 
 test("授权登记的原生 PG 失败回滚所有源事实，可沿正常入口重试", async () => {
   const { input, secrets } = fixtureInput();
@@ -61,7 +74,7 @@ test("授权登记的原生 PG 失败回滚所有源事实，可沿正常入口�
   );
   let failure: unknown;
   try {
-    await initializeSourceFacts(pg.db, input, secrets);
+    await initializeSourceFacts(pg.db, input, secrets, testSsoPeppers);
   } catch (error) {
     failure = error;
   }
@@ -77,7 +90,7 @@ test("授权登记的原生 PG 失败回滚所有源事实，可沿正常入口�
   ]);
   await pg.sql.unsafe("drop trigger reject_initial_assignment on role_assignment");
   await pg.sql.unsafe("drop function reject_initial_assignment()");
-  const retried = await initializeSourceFacts(pg.db, input, secrets);
+  const retried = await initializeSourceFacts(pg.db, input, secrets, testSsoPeppers);
   expect(retried.created).toBe(true);
 }, 30_000);
 
@@ -86,7 +99,7 @@ test("未知已有 Client 不是空库，初始化不会接管或补出半套管
   await pg.sql`insert into client(client_code,client_name,client_secret,ext_attributes) values ('unrelated','已有 Client','controlled-unchanged','{}')`;
   let failure: unknown;
   try {
-    await initializeSourceFacts(pg.db, input, secrets);
+    await initializeSourceFacts(pg.db, input, secrets, testSsoPeppers);
   } catch (error) {
     failure = error;
   }
@@ -104,14 +117,14 @@ test("未知已有 Client 不是空库，初始化不会接管或补出半套管
 test("并发首次初始化只产生一套事实，失败调用可以同输入重试", async () => {
   const { input, secrets } = fixtureInput();
   const attempts = await Promise.allSettled([
-    initializeSourceFacts(pg.db, input, secrets),
-    initializeSourceFacts(pg.db, input, secrets),
+    initializeSourceFacts(pg.db, input, secrets, testSsoPeppers),
+    initializeSourceFacts(pg.db, input, secrets, testSsoPeppers),
   ]);
   expect(attempts.some((item) => item.status === "fulfilled")).toBe(true);
   const counts = [
     ...(await pg.sql`select (select count(*)::int from "user") as users,(select count(*)::int from client) as clients,(select count(*)::int from role_assignment) as assignments`),
   ];
   expect(counts).toEqual([{ users: 1, clients: 3, assignments: 1 }]);
-  const retried = await initializeSourceFacts(pg.db, input, secrets);
+  const retried = await initializeSourceFacts(pg.db, input, secrets, testSsoPeppers);
   expect(retried.created).toBe(false);
 }, 30_000);

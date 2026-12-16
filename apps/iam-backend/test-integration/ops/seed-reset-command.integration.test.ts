@@ -52,6 +52,7 @@ async function seedApplicationRows() {
 
 async function applicationTableCounts() {
   const [row] = await harness.sql`select (select count(*)::int from client) as clients,
+      (select count(*)::int from client_sso_secret where slot='current' and revoked_at is null and pepper_version='v1' and octet_length(digest)=32) as credentials,
       (select count(*)::int from position) as positions,
       (select count(*)::int from organization) as organizations,
       (select count(*)::int from "user") as users`;
@@ -154,7 +155,13 @@ test("在生产镜像默认 NODE_ENV 下重置、恢复迁移预置数据并等�
     expect(result.output).toContain("User Document PostgreSQL gate completed");
     expect(result.output).toContain("Organization document full verification completed");
     expect(result.output).toContain("IAM seed initialization completed");
-    expect(await applicationTableCounts()).toEqual({ clients: 3, positions: 1, organizations: 1, users: 1 });
+    expect(await applicationTableCounts()).toEqual({
+      clients: 3,
+      credentials: 3,
+      positions: 1,
+      organizations: 1,
+      users: 1,
+    });
     expect(await responsibilityTypes()).toEqual([
       { code: "head", assignment_cardinality: "single" },
       { code: "supervising", assignment_cardinality: "multiple" },
@@ -172,7 +179,13 @@ test("在生产镜像默认 NODE_ENV 下重置、恢复迁移预置数据并等�
       env: seedEnv(),
     });
     expect(repeated.output).toContain("IAM seed initialization completed");
-    expect(await applicationTableCounts()).toEqual({ clients: 3, positions: 1, organizations: 1, users: 1 });
+    expect(await applicationTableCounts()).toEqual({
+      clients: 3,
+      credentials: 3,
+      positions: 1,
+      organizations: 1,
+      users: 1,
+    });
   } finally {
     await worker.stop();
   }

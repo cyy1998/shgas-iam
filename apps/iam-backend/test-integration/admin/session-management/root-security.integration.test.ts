@@ -22,7 +22,7 @@ import { createSourceUnitOfWork, type Database } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { clientDelegations, users } from "@backend/platform/db/schema/public";
 import { seedClient, seedEmployment, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedOrganization, seedPosition, seedRole } from "@backend/platform/db/testing/seed";
+import { seedOrganization, seedPosition, seedRole, testSsoPeppers } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
@@ -236,6 +236,7 @@ function clientSsoManagement(
   { db = getPg().db, clientCache }: { db?: Database; clientCache?: ClientCacheInvalidationRuntime } = {},
 ) {
   const { sso: management } = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(db),
     uow: createSourceUnitOfWork(db, f.logger),
     clientCache: clientCache ?? createClientCacheInvalidationRuntime({ redis: f.redis, logger: f.logger }),
@@ -654,7 +655,6 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     const original = await f.create(f.account.subjectIdentifier, code);
     const { management, snapshots } = clientSsoManagement(f);
     const warm = await snapshots.client.acquire(code);
-    const credential = await snapshots.credential.acquire(code);
     const queries: string[] = [];
     const db = drizzle({
       client: getPg().sql,
@@ -669,9 +669,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     expect(after).toEqual([client]);
     expect(audits).toEqual([]);
     const observed = await probe.client.acquire(code);
-    const observedCredential = await probe.credential.acquire(code);
     expect(observed).toEqual(warm);
-    expect(observedCredential).toEqual(credential);
     expect(queries).toHaveLength(0);
     expect((await f.resolveChild(original.child)).status).toBe("resolved");
   });
@@ -939,12 +937,10 @@ test("Client session deletion follows the actual commit even when the response i
     const auditFailure = new Error("Injected audit rejection");
     const auditRejected = createClientAdmin(
       {
+        clientSsoSecretPeppers: testSsoPeppers,
         clientRepository: createClientRepository(getPg().db),
         uow: createSourceUnitOfWork(getPg().db, f.logger),
         clientCache: createClientCacheInvalidationRuntime({ redis: f.redis, logger: f.logger }),
-        createCredential: () => {
-          throw new Error("Deletion cannot rotate credentials");
-        },
         revokeClientSessionsByClientCode,
       },
       (tx) => ({

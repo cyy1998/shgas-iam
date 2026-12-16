@@ -111,7 +111,7 @@ export function parseInitializationCommandEnv(
   return {
     ...toPostgresCommandEnv(raw),
     passwordHashRounds: raw.IAM_OPS_PASSWORD_HASH_ROUNDS,
-    clientSsoSecret: {
+    clientSsoSecretPeppers: {
       peppers: raw.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON,
       activeKeyVersion: raw.IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
     },

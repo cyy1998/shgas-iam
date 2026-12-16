@@ -1,4 +1,5 @@
 export * from "./client-delegations";
+export * from "./client-sso-secrets";
 export * from "./clients";
 export * from "./custom-attribute-definitions";
 export * from "./employments";

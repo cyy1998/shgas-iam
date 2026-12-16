@@ -2,18 +2,16 @@ import type { ClientSsoService } from "@backend/directory/client/admin";
 import {
   ClientSsoDetailSchema,
   ClientSsoEnabledSchema,
+  ClientSsoRotateSchema,
   ClientSsoSaveSchema,
   ClientSsoSelectSchema,
   ClientSsoTargetSchema,
 } from "@backend/directory/client/admin";
-import { ClientCredentialValueSchema } from "@backend/identity/client-snapshot";
 import {
   defineAdminApiMutationOperation,
   defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
-
-const ClientSsoSecretSchema = ClientCredentialValueSchema.nullable();
 
 export function createClientSsoAdapter(service: ClientSsoService) {
   const target = ClientSsoTargetSchema;
@@ -41,29 +39,39 @@ export function createClientSsoAdapter(service: ClientSsoService) {
   });
   const selectProtocol = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.selectProtocol",
+    noStore: true,
     input: target.extend({ data: ClientSsoSelectSchema }).strict(),
 
-    handler: ({ clientCode, data }, { auditContext }) => service.selectProtocol(clientCode, data.config, auditContext),
+    handler: async ({ clientCode, data }, { auditContext, authorization }) => ({
+      ...(await service.selectProtocol(clientCode, data.config, auditContext)),
+      allowedActions: authorization.clientSsoAllowedActions(),
+    }),
   });
   const setEnabled = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.setEnabled",
+    noStore: true,
     input: target.extend({ data: ClientSsoEnabledSchema }).strict(),
 
-    handler: ({ clientCode, data }, { auditContext }) => service.setEnabled(clientCode, data.enabled, auditContext),
+    handler: async ({ clientCode, data }, { auditContext, authorization }) => ({
+      ...(await service.setEnabled(clientCode, data.enabled, auditContext)),
+      allowedActions: authorization.clientSsoAllowedActions(),
+    }),
   });
   const rotateSecret = defineAdminApiMutationOperation({
     operationId: "admin.clientSso.rotateSecret",
-    input: target,
-
-    handler: ({ clientCode }, { auditContext }) => service.rotateSecret(clientCode, auditContext),
-  });
-  const readSecret = defineAdminApiMutationOperation({
-    operationId: "admin.clientSso.readSecret",
-    input: target,
+    input: ClientSsoRotateSchema,
     noStore: true,
-
-    handler: async ({ clientCode }, { auditContext }) =>
-      ClientSsoSecretSchema.parse(await service.readSecret(clientCode, auditContext)),
+    handler: (input, { auditContext }) => service.rotateSecret(input, auditContext),
+  });
+  const revokePreviousSecret = defineAdminApiMutationOperation({
+    operationId: "admin.clientSso.revokePreviousSecret",
+    input: target,
+    handler: (input, { auditContext }) => service.revokePreviousSecret(input, auditContext),
+  });
+  const revokeAllSecrets = defineAdminApiMutationOperation({
+    operationId: "admin.clientSso.revokeAllSecrets",
+    input: target,
+    handler: (input, { auditContext }) => service.revokeAllSecrets(input, auditContext),
   });
   const trpc = router({
     delete: deleteClient.toTRPC(),
@@ -72,7 +80,8 @@ export function createClientSsoAdapter(service: ClientSsoService) {
     selectProtocol: selectProtocol.toTRPC(),
     setEnabled: setEnabled.toTRPC(),
     rotateSecret: rotateSecret.toTRPC(),
-    readSecret: readSecret.toTRPC(),
+    revokePreviousSecret: revokePreviousSecret.toTRPC(),
+    revokeAllSecrets: revokeAllSecrets.toTRPC(),
   });
   return { trpc };
 }

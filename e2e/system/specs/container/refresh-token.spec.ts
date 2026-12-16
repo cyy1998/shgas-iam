@@ -1,12 +1,13 @@
 import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
-import { auditLogs, clients } from "@iam/backend/platform/db/schema/public";
+import { auditLogs, clientSsoSecrets, clients } from "@iam/backend/platform/db/schema/public";
 import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
 import { type APIResponse, expect, type Page } from "@playwright/test";
 import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../../src/journeys/oidc-rp.ts";
 import { createE2eDatabase } from "../../src/runtime/database.ts";
 import type { E2ERunContext } from "../../src/runtime/e2e-context.ts";
 import { test as base } from "../../src/runtime/e2e-test.ts";
+import { createE2ESsoSlot } from "../../src/seed/seed-fixtures.ts";
 
 type Database = ReturnType<typeof createE2eDatabase>["db"];
 
@@ -164,7 +165,7 @@ test("Custom SSO rotates online refresh tokens and rejects them at session endpo
       subjectClaims: [SubjectClaim.SubjectIdentifier, SubjectClaim.ProfileUsername],
       refreshToken,
     },
-    secret,
+    { secret, pepperHex: runtime.ssoPepperHex },
   );
   const headers = {
     Authorization: `Basic ${Buffer.from(`${encodeURIComponent(clientId)}:${secret}`).toString("base64")}`,
@@ -234,7 +235,11 @@ test("Custom SSO rotates online refresh tokens and rejects them at session endpo
   await expectCleanAudit(db, [first.refreshToken, second.refreshToken, third.refreshToken]);
 });
 
-async function createClient(db: Database, ssoConfig: ClientSsoConfig, ssoSecret?: string) {
+async function createClient(
+  db: Database,
+  ssoConfig: ClientSsoConfig,
+  credential?: { secret: string; pepperHex: string },
+) {
   const clientCode = `e2e-refresh-${randomUUID()}`;
   await db.insert(clients).values({
     clientCode,
@@ -243,10 +248,11 @@ async function createClient(db: Database, ssoConfig: ClientSsoConfig, ssoSecret?
     extAttributes: {},
     ssoEnabled: true,
     ssoConfig,
-    ...(ssoSecret === undefined
-      ? {}
-      : { ssoSecret, ssoCredentialId: randomUUID(), ssoSecretUpdatedAt: new Date().toISOString() }),
   });
+  if (credential)
+    await db
+      .insert(clientSsoSecrets)
+      .values(createE2ESsoSlot(clientCode, credential.secret, credential.pepperHex, randomUUID(), new Date()));
   return clientCode;
 }
 

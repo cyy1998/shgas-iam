@@ -32,12 +32,19 @@ export function createClientSnapshotRuntime(options: {
     redis: options.redis,
     source: {
       loadClient: async (code) => (await source()).loadClient(code),
-      loadCredential: async (code) => (await source()).loadCredential(code),
     },
     ttlSeconds: options.ttlSeconds,
     logger: options.logger,
   });
-  return { ...snapshots, listEnabledSsoRedirectTargets: async () => (await source()).listEnabledSsoRedirectTargets() };
+  return {
+    ...snapshots,
+    credentials: {
+      loadActiveSlots: async (clientCode: string) => (await source()).loadActiveSlots(clientCode),
+      recordPreviousSlotUsed: async (id: string, now: string, cutoff: string) =>
+        (await source()).recordPreviousSlotUsed(id, now, cutoff),
+    },
+    listEnabledSsoRedirectTargets: async () => (await source()).listEnabledSsoRedirectTargets(),
+  };
 }
 
 export function createGenericClientRuntime(options: {

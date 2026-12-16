@@ -1,10 +1,13 @@
+import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import { type ClientSsoSecretPepperConfig, hashClientSsoSecret } from "@backend/platform/runtime/client-sso-secret";
 import { GLOBAL_ROLE_PREFIX, getChildOrganizationLevel, OrganizationType, RoleType } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import type { DbClient } from "../index.ts";
 import { defaultResponsibilityTypes } from "../reset-presets";
 import { roleAssignments } from "../schema/core/role-assignments.ts";
 import {
+  clientSsoSecrets,
   clients,
   employments,
   organizationClosures,
@@ -151,9 +154,34 @@ export async function seedRoleAssignment(db: DbClient, values: typeof roleAssign
   return seededRow(await db.insert(roleAssignments).values(values).returning());
 }
 
-export async function seedClient(db: DbClient, values: Partial<typeof clients.$inferInsert> = {}) {
+export const testSsoPeppers: ClientSsoSecretPepperConfig = {
+  activeKeyVersion: "v1",
+  peppers: new Map([["v1", Buffer.alloc(32, 0xab)]]),
+};
+
+export function testSsoSlot(clientCode: string, secret: string, peppers = testSsoPeppers) {
+  return {
+    clientCode,
+    credentialId: randomUUID(),
+    slot: "current" as const,
+    createdAt: new Date().toISOString(),
+    ...hashClientSsoSecret(peppers, clientCode, secret),
+    expiresAt: null,
+    lastUsedAt: null,
+    revokedAt: null,
+  };
+}
+
+export async function seedClient(
+  db: DbClient,
+  {
+    ssoSecret,
+    ssoSecretPeppers,
+    ...values
+  }: Partial<typeof clients.$inferInsert> & { ssoSecret?: string; ssoSecretPeppers?: ClientSsoSecretPepperConfig } = {},
+) {
   const clientCode = values.clientCode ?? `client-${randomUUID()}`;
-  return seededRow(
+  const client = seededRow(
     await db
       .insert(clients)
       .values({
@@ -165,4 +193,7 @@ export async function seedClient(db: DbClient, values: Partial<typeof clients.$i
       })
       .returning(),
   );
+  if (ssoSecret !== undefined)
+    await db.insert(clientSsoSecrets).values(testSsoSlot(clientCode, ssoSecret, ssoSecretPeppers));
+  return client;
 }

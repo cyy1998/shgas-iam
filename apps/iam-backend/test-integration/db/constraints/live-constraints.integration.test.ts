@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
-  clients,
   employments,
   insertUserSchema,
   updateUserSchema,
@@ -182,8 +181,6 @@ test("Client lookups by code and Internal credential expose only the protocol-ne
       allowedScopes: ["openid"],
     }),
     ssoSecret: "sso-secret",
-    ssoCredentialId: "20000000-0000-4000-8000-000000000001",
-    ssoSecretUpdatedAt: "2026-01-01T00:00:00Z",
     ssoEnabled: true,
     extAttributes: { private: true },
   });
@@ -203,9 +200,31 @@ test("Client lookups by code and Internal credential expose only the protocol-ne
   expect(await repository.getClientByCode("portal")).toEqual(expected);
   expect(await repository.getClientBySecret("internal-secret")).toEqual(expected);
   expect(await repository.getClientBySecret("sso-secret")).toBeNull();
+});
 
-  const credential = await captureRejection(db.update(clients).set({ ssoCredentialId: null }));
-  expect(extractPostgresError(credential)).toEqual({ code: "23514", constraint: "client_sso_credential_check" });
+test("SSO credential slots enforce digest, version, expiry and active uniqueness", async () => {
+  const { db, sql } = harness();
+  await seedClient(db, { clientCode: "portal", ssoSecret: "secret" });
+  const add = (slot: string, size = 32, version = "v1", expiresAt: string | null = null) => sql`
+    insert into client_sso_secret(credential_id,client_code,slot,digest,pepper_version,created_at,expires_at)
+    values(gen_random_uuid(),'portal',${slot},decode(repeat('ab',${size}),'hex'),${version},'2026-01-01',${expiresAt})`;
+  for (const [constraint, query] of [
+    ["slot_check", () => add("invalid")],
+    ["digest_length_check", () => add("current", 31)],
+    ["pepper_version_check", () => add("current", 32, "")],
+    ["slot_expiry_check", () => add("current", 32, "v1", "2026-01-02")],
+    ["slot_expiry_check", () => add("previous")],
+    ["slot_expiry_check", () => add("previous", 32, "v1", "2026-01-01")],
+    ["active_slot_uq", () => add("current")],
+  ] as const) {
+    expect(extractPostgresError(await captureRejection(query()))).toMatchObject({
+      constraint: `client_sso_secret_${constraint}`,
+    });
+  }
+  await add("previous", 32, "v1", "2026-01-02");
+  await sql`update client_sso_secret set revoked_at=now() where client_code='portal'`;
+  await add("current");
+  await add("previous", 32, "v1", "2026-01-02");
 });
 
 test("accepts explicit Custom SSO callback endpoints and enforces the storage shape", async () => {

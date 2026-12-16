@@ -1,7 +1,7 @@
 import type { DbClient } from "@backend/platform/db";
-import { clients } from "@backend/platform/db/schema/public";
+import { clients, clientSsoSecrets as slots } from "@backend/platform/db/schema/public";
 import { ClientSsoConfigSchema, ClientStatus } from "@iam/contracts-core";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 
 const selectGenericClientColumns = () => ({
   id: clients.id,
@@ -33,6 +33,23 @@ export function createGenericClientRepository<T>(db: DbClient, toRuntime: (row: 
 }
 
 export function createClientSnapshotRepository(db: DbClient) {
+  const activeSlots = db
+    .select({
+      credentialId: slots.credentialId,
+      slot: slots.slot,
+      digest: slots.digest,
+      pepperVersion: slots.pepperVersion,
+      createdAt: slots.createdAt,
+      expiresAt: slots.expiresAt,
+      revokedAt: slots.revokedAt,
+      lastUsedAt: slots.lastUsedAt,
+    })
+    .from(slots)
+    .innerJoin(clients, eq(clients.clientCode, slots.clientCode))
+    .where(
+      and(eq(slots.clientCode, sql.placeholder("clientCode")), isNull(slots.revokedAt), eq(clients.isDelete, false)),
+    )
+    .prepare("iam_active_client_sso_slots");
   const where = (code: string) => and(eq(clients.clientCode, code), eq(clients.isDelete, false));
   return {
     async loadClient(code: string) {
@@ -67,23 +84,20 @@ export function createClientSnapshotRepository(db: DbClient) {
         return config.success ? [{ clientCode, ssoConfig: config.data }] : [];
       });
     },
-    async loadCredential(code: string) {
-      const rows = await db
-        .select({
-          secret: clients.ssoSecret,
-          credentialId: clients.ssoCredentialId,
-          updatedAt: clients.ssoSecretUpdatedAt,
-        })
-        .from(clients)
-        .where(where(code))
-        .limit(1);
-      const row = rows[0];
-      if (!row || row.secret === null) return null;
-      return {
-        secret: row.secret,
-        credentialId: row.credentialId,
-        updatedAt: row.updatedAt === null ? null : new Date(row.updatedAt).toISOString(),
-      };
+    loadActiveSlots(clientCode: string) {
+      return activeSlots.execute({ clientCode });
+    },
+    async recordPreviousSlotUsed(credentialId: string, nowIso: string, cutoffIso: string) {
+      await db
+        .update(slots)
+        .set({ lastUsedAt: nowIso })
+        .where(
+          and(
+            eq(slots.credentialId, credentialId),
+            isNull(slots.revokedAt),
+            or(isNull(slots.lastUsedAt), lte(slots.lastUsedAt, cutoffIso)),
+          ),
+        );
     },
   };
 }

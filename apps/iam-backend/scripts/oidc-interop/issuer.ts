@@ -58,29 +58,6 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
     INSERT INTO user_document_rebuild_state (user_id, version, status, reason_codes, dirty_at, processed_at)
     VALUES (${user.id}, 1, 'processed', '["user-updated"]'::jsonb, NOW(), NOW())
   `;
-  for (const client of options.clients) {
-    await seedClient(db, {
-      clientCode: client.client_id,
-      ssoEnabled: true,
-      ssoSecret: client.client_secret,
-      ssoCredentialId: randomUUID(),
-      ssoSecretUpdatedAt: new Date().toISOString(),
-      ssoConfig: {
-        protocol: ClientSsoProtocol.Oidc,
-        clientType: OidcClientType.Confidential,
-        pkceRequired: options.pkceRequired,
-        tokenEndpointAuthMethods: [
-          OidcTokenEndpointAuthMethod.ClientSecretBasic,
-          OidcTokenEndpointAuthMethod.ClientSecretPost,
-        ],
-        allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.Phone],
-        refreshToken: { enabled: true },
-        redirectUris: [options.redirectUri],
-        postLogoutRedirectUris: options.postLogoutRedirectUri ? [options.postLogoutRedirectUri] : [],
-      },
-    });
-  }
-
   const kernel = createSessionKernel<SubjectAccessOperation>({
     db,
     assertOperationActive: requireSubjectAccessOperation,
@@ -153,6 +130,28 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
     IAM_SSO_API_OIDC_TRUST_PROXY: "false",
     IAM_SSO_API_OIDC_CURRENT_JWK_JSON: signingKeys(),
   });
+  for (const client of options.clients) {
+    await seedClient(db, {
+      clientCode: client.client_id,
+      ssoEnabled: true,
+      ssoSecret: client.client_secret,
+      ssoSecretPeppers: env.clientSsoSecretPeppers,
+      ssoConfig: {
+        protocol: ClientSsoProtocol.Oidc,
+        clientType: OidcClientType.Confidential,
+        pkceRequired: options.pkceRequired,
+        tokenEndpointAuthMethods: [
+          OidcTokenEndpointAuthMethod.ClientSecretBasic,
+          OidcTokenEndpointAuthMethod.ClientSecretPost,
+        ],
+        allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.Phone],
+        refreshToken: { enabled: true },
+        redirectUris: [options.redirectUri],
+        postLogoutRedirectUris: options.postLogoutRedirectUri ? [options.postLogoutRedirectUri] : [],
+      },
+    });
+  }
+
   runtime = await createSsoApiApp({ env });
   return { issuer: `${origin}/oidc`, login, username: user.username, password, redis, namespace: env.oidc.namespace };
 }

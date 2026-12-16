@@ -233,7 +233,7 @@ describe("Admin Authorization Policy", () => {
       "admin.employment.resignUser",
     ]);
     const operations = Object.entries(ADMIN_OPERATION_REGISTRY);
-    expect(operations.filter(([, operation]) => operation.allowHrAdmin === false)).toHaveLength(56);
+    expect(operations.filter(([, operation]) => operation.allowHrAdmin === false)).toHaveLength(57);
     expect(new Set(operations.filter(([, operation]) => operation.allowHrAdmin).map(([id]) => id))).toEqual(
       allowedOperationIds,
     );
@@ -541,7 +541,8 @@ describe("Admin Authorization Policy", () => {
       selectProtocol: isFullAdmin,
       setEnabled: isFullAdmin,
       rotateSecret: isFullAdmin,
-      readSecret: isFullAdmin,
+      revokePreviousSecret: isFullAdmin,
+      revokeAllSecrets: isFullAdmin,
     });
     expect(authorization.clientAdmissionAllowedActions()).toEqual({
       save: isFullAdmin,

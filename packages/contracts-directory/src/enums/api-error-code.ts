@@ -1,6 +1,5 @@
 export const DirectoryErrorCode = {
   AdminClientSsoSecretOverlapActive: "ADMIN_CLIENT_SSO_SECRET_OVERLAP_ACTIVE",
-  AdminClientSecretReadAuditFailed: "ADMIN_CLIENT_SECRET_READ_AUDIT_FAILED",
   AdminLoginStateUnavailable: "ADMIN_LOGIN_STATE_UNAVAILABLE",
   AdminSessionCurrentProtected: "ADMIN_SESSION_CURRENT_PROTECTED",
   InvalidMobile: "USER.INVALID_MOBILE",

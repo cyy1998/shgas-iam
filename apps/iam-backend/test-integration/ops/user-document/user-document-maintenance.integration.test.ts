@@ -186,9 +186,8 @@ async function createMaintenanceFixture() {
         ${index === 1 || index === 2 ? UserStatus.Disable : index === 3 ? UserStatus.Pause : UserStatus.Enable},
         ${index === 2},'synthetic-password-hash')`;
   }
-  await pg.sql`INSERT INTO client (id,client_code,client_name,client_secret,status,ext_attributes,sso_secret,sso_credential_id,sso_secret_updated_at)
-    VALUES (1,'maintenance-client','Non-target Client','synthetic-internal-secret',${ClientStatus.Enable},'{}',
-      'synthetic-sso-secret',${randomUUID()},NOW())`;
+  await pg.sql`INSERT INTO client (id,client_code,client_name,client_secret,status,ext_attributes)
+    VALUES (1,'maintenance-client','Non-target Client','synthetic-internal-secret',${ClientStatus.Enable},'{}')`;
   await pg.sql`INSERT INTO organization (id,org_code,org_name,path,level,org_type,status)
     VALUES (1,'MAINTENANCE','Non-target Organization','/1',1,${OrganizationType.Department},${OrganizationStatus.Enable})`;
   await pg.sql`INSERT INTO organization_closure (ancestor_id,descendant_id,depth) VALUES (1,1,0)`;

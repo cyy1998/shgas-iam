@@ -7,7 +7,7 @@ import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { message } from "antd";
 import { expect, it } from "vitest";
 import { confirmModal, selectAntdOption } from "~admin/test/mocks/factories";
-import { adminClientDetail, adminClientSearchResult } from "~admin/test/mocks/fixtures";
+import { adminClientDetail, adminClientSearchResult, adminClientSsoDetail } from "~admin/test/mocks/fixtures";
 import { mockAdminRpc, mockCurrentAdminUser, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
 import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
@@ -20,9 +20,8 @@ registerAdminAppLifecycle();
 const listPath = "/iam-admin/clients";
 const editPath = `${listPath}/iam-admin/edit`;
 const defaultSso: ClientSsoDetail = {
-  ...adminClientDetail,
+  ...adminClientSsoDetail,
   ssoConfig: null,
-  allowedActions: { save: true, selectProtocol: true, setEnabled: true, rotateSecret: true, readSecret: true },
 };
 
 function fill(input: HTMLElement, value: string) {
@@ -116,7 +115,7 @@ it("validates, saves and reopens multiple Custom SSO callback addresses", async 
     "admin.clientSso.detail": () => current,
     "admin.clientSso.selectProtocol": ({ data }) => {
       current = { ...current, ssoConfig: data.config };
-      return { changed: true, result: current };
+      return { ...current, changed: true, issuedSecret: null };
     },
   });
   server.use(mockCurrentAdminUser(), rpc.handler);

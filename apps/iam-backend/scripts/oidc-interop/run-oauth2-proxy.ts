@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { generateClientSsoSecret } from "@backend/platform/runtime/client-sso-secret";
 import { createOidcClientAuthRateLimiter } from "@backend/protocols/oidc/client-auth-rate-limit";
 import { runWithOwnedTestResources, waitForCondition } from "@iam/test-support/external-test-resources";
 import { root, startIssuer } from "./issuer";
@@ -67,7 +68,7 @@ const report = await runWithOwnedTestResources<Oauth2ProxyVerificationReport>(as
   const proxy = socket.url;
   life.registerCleanup(() => socket.stop(true));
   const redirectUri = `${proxy.origin}/oauth2/callback`;
-  const client = { client_id: "proxy", client_secret: randomUUID() };
+  const client = { client_id: "proxy", client_secret: generateClientSsoSecret() };
   const statuses: number[] = [];
   const { issuer, login, redis, namespace } = await startIssuer(life, {
     clients: [client],
