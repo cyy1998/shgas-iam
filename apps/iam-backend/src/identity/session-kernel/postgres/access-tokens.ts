@@ -6,7 +6,7 @@ import {
   users as u,
   userSessions as us,
 } from "@backend/platform/db/schema/public";
-import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, or, type SQL, sql } from "drizzle-orm";
 import {
   type ClientBinding,
   clientRecord,
@@ -53,6 +53,29 @@ export async function saveAccessToken(
   return token;
 }
 
+type OidcAccessTokenInput = { bearer: string; clientCode: string; issuer: string };
+
+const oidcTokenScope = and(
+  eq(at.tokenDigest, sql.placeholder("tokenDigest")),
+  eq(at.protocol, "oidc"),
+  eq(at.clientCode, sql.placeholder("clientCode")),
+  eq(at.issuer, sql.placeholder("issuer")),
+);
+
+function oidcTokenParameters({ bearer, clientCode, issuer }: OidcAccessTokenInput) {
+  return { tokenDigest: digest(bearer), clientCode, issuer };
+}
+
+export async function revokeOidcAccessToken(db: SessionDb, input: OidcAccessTokenInput) {
+  const rows = await db
+    .update(at)
+    .set({ revokedAt: sql`now()` })
+    .where(and(oidcTokenScope, isNull(at.revokedAt)))
+    .returning({ id: at.tokenId })
+    .execute(oidcTokenParameters(input));
+  return rows.length === 1;
+}
+
 export async function revokeAccessTokenByDigest(db: SessionDb, tokenDigest: Buffer, expectedIssuer?: string) {
   const rows = await db
     .update(at)
@@ -68,17 +91,8 @@ export async function revokeAccessTokenByDigest(db: SessionDb, tokenDigest: Buff
   return rows.length === 1;
 }
 
-async function readAccessToken(
-  db: SessionDb,
-  input: {
-    bearer: string;
-    protocol: Protocol;
-    expectedClientCode?: string;
-    expectedIssuer?: string;
-  },
-  logout = false,
-) {
-  const [row] = await db
+function accessTokenQuery(db: SessionDb, scope: SQL | undefined, logout = false) {
+  return db
     .select({
       ...sessionFields,
       token: {
@@ -110,10 +124,7 @@ async function readAccessToken(
     )
     .where(
       and(
-        eq(at.tokenDigest, digest(input.bearer)),
-        eq(at.protocol, input.protocol),
-        input.expectedClientCode === undefined ? undefined : eq(at.clientCode, input.expectedClientCode),
-        input.expectedIssuer === undefined ? undefined : eq(at.issuer, input.expectedIssuer),
+        scope,
         isNull(at.revokedAt),
         gt(at.expiresAt, sql`now()`),
         logout ? liveBinding : validClient,
@@ -123,13 +134,51 @@ async function readAccessToken(
         ),
       ),
     );
+}
+
+function accessTokenRecord([row]: Awaited<ReturnType<typeof accessTokenQuery>>) {
   if (!row) return null;
   return {
     observedAt: row.observedAt,
+    sidSeed: row.sidSeed,
     token: row.token,
     clientSession: clientRecord(row.clientSession, row.subjectIdentifier),
     userSession: rootRecord(row.userSession, row.subjectIdentifier),
   };
+}
+
+function prepareOidcAccessTokenQuery(db: SessionDb) {
+  return accessTokenQuery(db, oidcTokenScope).prepare("session_kernel_verify_oidc_access_token_for_client");
+}
+
+const oidcAccessTokenQueries = new WeakMap<SessionDb, ReturnType<typeof prepareOidcAccessTokenQuery>>();
+
+export async function verifyOidcAccessTokenForClient(db: SessionDb, input: OidcAccessTokenInput) {
+  let query = oidcAccessTokenQueries.get(db);
+  if (!query) {
+    query = prepareOidcAccessTokenQuery(db);
+    oidcAccessTokenQueries.set(db, query);
+  }
+  return accessTokenRecord(await query.execute(oidcTokenParameters(input)));
+}
+
+async function readAccessToken(
+  db: SessionDb,
+  input: {
+    bearer: string;
+    protocol: Protocol;
+    expectedClientCode?: string;
+    expectedIssuer?: string;
+  },
+  logout = false,
+) {
+  const scope = and(
+    eq(at.tokenDigest, digest(input.bearer)),
+    eq(at.protocol, input.protocol),
+    input.expectedClientCode === undefined ? undefined : eq(at.clientCode, input.expectedClientCode),
+    input.expectedIssuer === undefined ? undefined : eq(at.issuer, input.expectedIssuer),
+  );
+  return accessTokenRecord(await accessTokenQuery(db, scope, logout));
 }
 
 export function verifyAccessToken(db: SessionDb, input: Parameters<typeof readAccessToken>[1]) {

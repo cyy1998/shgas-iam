@@ -56,8 +56,19 @@ export const clients = snakeCase.table(
       sql`(${table.ssoConfig} IS NULL OR (
     jsonb_typeof(${table.ssoConfig}) = 'object' AND (
       (${table.ssoConfig}->>'protocol' = 'oidc'
-        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes','tokenEndpointAuthMethod','pkceRequired','refreshToken']) = '{}'::jsonb
+        AND (${table.ssoConfig} - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes','tokenEndpointAuthMethod','tokenEndpointAuthMethods','pkceRequired','refreshToken']) = '{}'::jsonb
         AND ${table.ssoConfig}->>'clientType' IN ('public','confidential')
+        AND NOT (${table.ssoConfig} ? 'tokenEndpointAuthMethod' AND ${table.ssoConfig} ? 'tokenEndpointAuthMethods')
+        AND (NOT (${table.ssoConfig} ? 'tokenEndpointAuthMethods')
+          OR CASE WHEN jsonb_typeof(${table.ssoConfig}->'tokenEndpointAuthMethods') = 'array' THEN
+            (${table.ssoConfig}->>'clientType' = 'public'
+              AND ${table.ssoConfig}->'tokenEndpointAuthMethods' = '["none"]'::jsonb)
+            OR (${table.ssoConfig}->>'clientType' = 'confidential'
+              AND ${table.ssoConfig}->'tokenEndpointAuthMethods' <@ '["client_secret_basic","client_secret_post"]'::jsonb
+              AND (jsonb_array_length(${table.ssoConfig}->'tokenEndpointAuthMethods') = 1
+                OR (jsonb_array_length(${table.ssoConfig}->'tokenEndpointAuthMethods') = 2
+                  AND ${table.ssoConfig}->'tokenEndpointAuthMethods'->0 <> ${table.ssoConfig}->'tokenEndpointAuthMethods'->1)))
+          ELSE false END)
         AND (NOT (${table.ssoConfig} ? 'tokenEndpointAuthMethod')
           OR (${table.ssoConfig}->>'clientType' = 'public' AND ${table.ssoConfig}->>'tokenEndpointAuthMethod' = 'none')
           OR (${table.ssoConfig}->>'clientType' = 'confidential'

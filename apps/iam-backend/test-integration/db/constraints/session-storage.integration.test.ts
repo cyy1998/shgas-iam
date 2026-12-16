@@ -1,5 +1,18 @@
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
+import { createRefreshTokenStore, issueFamily } from "@backend/identity/refresh-token-family";
+import {
+  createSessionKernel,
+  SessionObservationRequiredError,
+  type UserSessionObservation,
+} from "@backend/identity/session-kernel";
+import {
+  consumeTransientState,
+  digest,
+  listSessions,
+  saveAccessToken,
+  saveTransientState,
+} from "@backend/identity/session-kernel/postgres";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   accessTokens,
@@ -17,6 +30,7 @@ import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedUser } from "@backend/platform/db/testing/seed";
 import { captureRejection } from "@iam/test-support/assertions";
 import { eq, sql } from "drizzle-orm";
+import { z } from "zod";
 
 const harness = useDrizzlePostgresTestHarness({ client: { onnotice: () => {} } });
 const expiresAt = sql`now() + interval '1 hour'`;
@@ -45,6 +59,181 @@ async function openSession() {
   await db.insert(clientSessions).values(client);
   return { root, client };
 }
+
+const issuer = "https://id.example";
+const clientCode = "client-a";
+
+async function oidcSession() {
+  const { db } = harness();
+  const { id: userId, accessVersion } = await seedUser(db);
+  const kernel = createSessionKernel({
+    db,
+    assertOperationActive: () => {},
+    readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
+  });
+  const sessions = kernel.forOperation({});
+  const createRoot = () => sessions.createUserSession({ userId, accessVersion, amr: ["pwd"] });
+  async function open(parent: UserSessionObservation, clientId = clientCode) {
+    const result = await sessions.openClientSession(parent, { clientId, protocol: "oidc" });
+    if (result.status === "missing") throw new Error("Missing root session");
+    return result.value;
+  }
+  const root = await createRoot();
+  const observation = await open(root.observation);
+  const { userSessionId, clientSessionId } = observation.clientSession;
+  const binding = { userSessionId, clientSessionId, protocol: "oidc" as const, clientCode };
+  async function grant(refreshFamilyId?: string) {
+    const input = { bearer: randomUUID(), clientCode, issuer };
+    await saveAccessToken(db, {
+      ...binding,
+      ...input,
+      scope: "openid",
+      ttlSeconds: 60,
+      refreshFamilyId,
+    });
+    return input;
+  }
+  return { db, kernel, sessions, createRoot, open, root, observation, binding, grant };
+}
+
+test("external SID is stable for one root, client and issuer and stays out of session records", async () => {
+  const { db, sessions, kernel, root, observation, createRoot, open, grant } = await oidcSession();
+  const sid = sessions.deriveExternalSid(observation, issuer);
+  if (!sid) throw new Error("Expected a seeded root session");
+  expect(sid).toMatch(/^sid_[\w-]{43}$/u);
+  expect(sessions.deriveExternalSid(await open(root.observation), issuer)).toBe(sid);
+  const resolved = await sessions.resolveClientSessionForUse(observation.clientSession);
+  if (resolved.status !== "resolved") throw new Error("Missing client session");
+  expect(sessions.deriveExternalSid(resolved.value, issuer)).toBe(sid);
+  const verified = await sessions.verifyOidcAccessTokenForClient(await grant());
+  if (!verified) throw new Error("Missing access token");
+  expect(sessions.deriveExternalSid(verified.observation, issuer)).toBe(sid);
+  expect(() => kernel.forOperation({}).deriveExternalSid(observation, issuer)).toThrow(SessionObservationRequiredError);
+
+  const otherClient = await open(root.observation, "client-b");
+  const otherRoot = await createRoot();
+  const otherSession = await open(otherRoot.observation);
+  const identifiers = [
+    sid,
+    sessions.deriveExternalSid(observation, "other"),
+    sessions.deriveExternalSid(otherClient, issuer),
+    sessions.deriveExternalSid(otherSession, issuer),
+  ];
+  expect(identifiers).not.toContain(null);
+  expect(new Set(identifiers).size).toBe(4);
+
+  const logout = await sessions.findLogoutTarget(root.bearer, "root");
+  expect(logout?.matchesExternalSid(issuer, clientCode, sid)).toBe(true);
+  expect(logout?.matchesExternalSid(issuer, clientCode, "invalid")).toBe(false);
+  expect(logout?.matchesExternalSid("other", clientCode, sid)).toBe(false);
+  expect(logout?.matchesExternalSid(issuer, "client-b", sid)).toBe(false);
+  const otherLogout = await sessions.findLogoutTarget(otherRoot.bearer, "root");
+  expect(otherLogout?.matchesExternalSid(issuer, clientCode, sid)).toBe(false);
+  const listed = await listSessions(db, { kind: "userSession", offset: 0, limit: 10 });
+  expect(listed.records).toHaveLength(2);
+  expect(JSON.stringify([root, observation, resolved, verified, logout, listed])).not.toContain("sidSeed");
+});
+
+test("trusted resume consumes a browser binding once and resolves the digest with normal root checks", async () => {
+  const { db, sessions, root } = await oidcSession();
+  const key = { kind: "sso_trusted_resume" as const, handleDigest: randomBytes(32), browserDigest: randomBytes(32) };
+  const tokenDigest = digest(root.bearer);
+  await saveTransientState(db, { ...key, payload: {}, ttlSeconds: 60 });
+  expect(await consumeTransientState(db, { ...key, browserDigest: randomBytes(32) })).toBeNull();
+  expect(await consumeTransientState(db, key)).not.toBeNull();
+  expect(await consumeTransientState(db, key)).toBeNull();
+  expect(await sessions.resolveUserSessionByDigest(randomBytes(32))).toEqual({ status: "missing" });
+  expect(await sessions.resolveUserSessionByDigest(tokenDigest)).toMatchObject({
+    status: "resolved",
+    value: { userSession: root.observation.userSession },
+  });
+  await sessions.revokeObservedUserSession(root.observation);
+  expect(await sessions.resolveUserSessionByDigest(tokenDigest)).toEqual({ status: "terminated" });
+});
+
+test("SID derivation matches the HMAC test vector and refuses legacy sessions without a seed", async () => {
+  const { db, sessions, root, open, observation } = await oidcSession();
+  const target = eq(userSessions.id, observation.userSession.userSessionId);
+  await db
+    .update(userSessions)
+    .set({ sidSeed: Buffer.alloc(32, 1) })
+    .where(target);
+  const sid = "sid_4Qxp08nVasFCs7PqjFBsTt-_09HYPWxGEtOJzZBnrVI";
+  expect(sessions.deriveExternalSid(await open(root.observation), issuer)).toBe(sid);
+  await db.update(userSessions).set({ sidSeed: null }).where(target);
+  expect(sessions.deriveExternalSid(await open(root.observation), issuer)).toBeNull();
+  const logout = await sessions.findLogoutTarget(root.bearer, "root");
+  expect(logout?.matchesExternalSid(issuer, clientCode, sid)).toBe(false);
+});
+
+test("OIDC verification reuses one prepared statement and scopes access token revocation to client and issuer", async () => {
+  const { db, kernel, sessions, grant } = await oidcSession();
+  const input = await grant();
+  const otherClient = { ...input, clientCode: "other" };
+  const otherIssuer = { ...input, issuer: "https://other.example" };
+  await db.transaction(async (tx) => {
+    const scoped = kernel.forOperation({}, tx);
+    await tx.execute(sql`SET LOCAL plan_cache_mode = force_generic_plan`);
+    const plans = () =>
+      tx.execute<{ name: string; uses: number }>(sql`
+      SELECT name, generic_plans::int AS uses FROM pg_prepared_statements
+      WHERE statement ILIKE 'select %from "access_token" inner join %'
+    `);
+    expect(await scoped.verifyOidcAccessTokenForClient(input)).toMatchObject({ token: { issuer, protocol: "oidc" } });
+    const [first] = await plans();
+    if (!first) throw new Error("Expected a prepared access token query");
+    expect(await scoped.verifyOidcAccessTokenForClient(otherClient)).toBeNull();
+    expect(await scoped.verifyOidcAccessTokenForClient(otherIssuer)).toBeNull();
+    expect(await scoped.verifyOidcAccessTokenForClient({ ...input, bearer: randomUUID() })).toBeNull();
+    expect([...(await plans())]).toEqual([{ name: first.name, uses: first.uses + 3 }]);
+  });
+  expect(await sessions.revokeOidcAccessToken(otherClient)).toBe(false);
+  expect(await sessions.revokeOidcAccessToken(otherIssuer)).toBe(false);
+  expect(await sessions.verifyOidcAccessTokenForClient(input)).not.toBeNull();
+  expect(await sessions.revokeOidcAccessToken(input)).toBe(true);
+  expect(await sessions.revokeOidcAccessToken(input)).toBe(false);
+  expect(await sessions.verifyOidcAccessTokenForClient(input)).toBeNull();
+});
+
+test.each([false, true])(
+  "OIDC bearer revocation cascades only within its family (already revoked: %s)",
+  async (alreadyRevoked) => {
+    const { db, sessions, binding, grant } = await oidcSession();
+    const store = createRefreshTokenStore({
+      db,
+      protocol: "oidc",
+      gracePayloadSchema: z.object({}),
+      metadataSchema: z.object({ issuer: z.string() }),
+      unavailable: (outcome, options) => new Error(outcome, options),
+    });
+    const refreshToken = store.generateBearer();
+    const family = await issueFamily(db, { ...binding, refreshToken, ttlSeconds: 600, metadata: { issuer } });
+    if (family.kind !== "issued") throw new Error("Missing refresh family");
+    const first = await grant(family.familyId);
+    const second = await grant(family.familyId);
+    const unrelated = await grant();
+    expect(await store.revokeByBearer(refreshToken, "other", issuer)).toBe(false);
+    expect(await store.revokeByBearer(refreshToken, clientCode, "other")).toBe(false);
+    expect(await store.revokeByBearer(store.generateBearer(), clientCode, issuer)).toBe(false);
+    expect(await store.inspect(refreshToken, clientCode)).toMatchObject({
+      kind: "active",
+      family: { createdAt: expect.any(Date) },
+    });
+    expect(await sessions.verifyOidcAccessTokenForClient(first)).not.toBeNull();
+    if (alreadyRevoked) {
+      await store.revokeFamily(family.familyId);
+      expect(await sessions.verifyOidcAccessTokenForClient(first)).toBeNull();
+    }
+    expect(await store.revokeByBearer(refreshToken, clientCode, issuer)).toBe(true);
+    expect(await store.revokeByBearer(refreshToken, clientCode, issuer)).toBe(false);
+    expect(await store.inspect(refreshToken, clientCode)).toEqual({ kind: "family_revoked" });
+    const tokens = await db.select().from(accessTokens).where(eq(accessTokens.refreshFamilyId, family.familyId));
+    expect(tokens.map((token) => token.revokedAt)).toEqual([expect.any(Date), expect.any(Date)]);
+    expect(await sessions.verifyOidcAccessTokenForClient(first)).toBeNull();
+    expect(await sessions.verifyOidcAccessTokenForClient(second)).toBeNull();
+    expect(await sessions.verifyOidcAccessTokenForClient(unrelated)).not.toBeNull();
+  },
+);
 
 test("a session requires an account and a 32-byte digest, and revocation releases its client slot", async () => {
   const { db } = harness();

@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { DbClient } from "@backend/platform/db";
 import * as pg from "../postgres";
 import {
@@ -27,6 +28,10 @@ export interface SessionKernelOptions<Operation extends object> {
 
 export type ClientSessionTarget = { userSessionId: string; clientSessionId: string; clientId: string };
 
+function deriveOidcExternalSid(sidSeed: Buffer, issuer: string, clientId: string): string {
+  return `sid_${createHmac("sha256", sidSeed).update(`${issuer}\0${clientId}`).digest("base64url")}`;
+}
+
 function lifetime(observedAt: number, user: UserSession, client?: ClientSession, ttlSeconds = Infinity) {
   const expiresAt = Math.min(user.expiresAt, client?.expiresAt ?? Infinity, observedAt + ttlSeconds * 1000);
   return { observedAt, expiresAt, remainingSeconds: Math.max(0, Math.floor((expiresAt - observedAt) / 1000)) };
@@ -35,6 +40,7 @@ function lifetime(observedAt: number, user: UserSession, client?: ClientSession,
 export function createSessionKernel<Operation extends object>(options: SessionKernelOptions<Operation>) {
   const { readSessionTtls } = options;
   const observations = new WeakSet<Observation>();
+  const sidSeeds = new WeakMap<ClientSessionObservation, Buffer | null>();
   function forOperation(operation: Operation, db: pg.SessionDb = options.db) {
     const active = () => options.assertOperationActive(operation);
     active();
@@ -56,8 +62,14 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       observedAt: number,
       userSession: UserSession,
       clientSession: ClientSession,
+      sidSeed: Buffer | null,
     ): ClientSessionObservation;
-    function observe(observedAt: number, userSession: UserSession, clientSession?: ClientSession): Observation {
+    function observe(
+      observedAt: number,
+      userSession: UserSession,
+      clientSession?: ClientSession,
+      sidSeed: Buffer | null = null,
+    ): Observation {
       const { remainingSeconds } = lifetime(observedAt, userSession, clientSession);
       Object.freeze(userSession.amr);
       Object.freeze(userSession.origin);
@@ -67,9 +79,29 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         observedAt,
         remainingSeconds,
       }) as Observation;
+      if ("clientSession" in result) sidSeeds.set(result, sidSeed);
       observations.add(result);
       owners.set(result, operation);
       return result;
+    }
+    function observeAccessToken(result: Awaited<ReturnType<typeof pg.verifyAccessToken>>) {
+      return result
+        ? {
+            token: result.token,
+            observation: observe(
+              result.observedAt,
+              userRecord(result.userSession),
+              clientRecord(result.clientSession),
+              result.sidSeed,
+            ),
+          }
+        : null;
+    }
+    async function resolveUserSessionByDigest(tokenDigest: Buffer): Promise<SessionResolution<UserSessionObservation>> {
+      const result = await read(() => pg.resolveUserSessionByDigest(db, tokenDigest));
+      return result.status === "resolved"
+        ? { status: "resolved", value: observe(result.observedAt, userRecord(result.value)) }
+        : { status: result.status };
     }
     async function revoke(userSessionId: string): Promise<RevocationResult> {
       const result = await read(() => pg.revokeUserSession(db, userSessionId)).catch((error: unknown) => {
@@ -101,18 +133,22 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
             : await read(() => pg.findCustomSsoLogoutTarget(db, bearer));
         if (!row) return null;
         const { id, subjectIdentifier } = row;
+        const sidSeed = "sidSeed" in row ? row.sidSeed : null;
         return {
           subjectIdentifier,
           clientCode: row.clientCode,
+          matchesExternalSid(issuer: string, clientId: string, sid: string): boolean {
+            active();
+            if (!sidSeed) return false;
+            const expected = Buffer.from(deriveOidcExternalSid(sidSeed, issuer, clientId));
+            const candidate = Buffer.from(sid);
+            return expected.length === candidate.length && timingSafeEqual(expected, candidate);
+          },
           revoke: () => revoke(id),
         };
       },
-      async resolveUserSession(bearer: string): Promise<SessionResolution<UserSessionObservation>> {
-        const result = await read(() => pg.resolveUserSessionByBearer(db, bearer));
-        return result.status === "resolved"
-          ? { status: "resolved", value: observe(result.observedAt, userRecord(result.value)) }
-          : { status: result.status };
-      },
+      resolveUserSession: (bearer: string) => resolveUserSessionByDigest(pg.digest(bearer)),
+      resolveUserSessionByDigest,
       async reauthenticateObservedUserSession(observation: UserSessionObservation, amr: readonly string[]) {
         requireObservation(observation);
         if ("clientSession" in observation) throw new SessionObservationRequiredError();
@@ -139,7 +175,12 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         return result
           ? {
               status: result.kind,
-              value: observe(result.record.authorizedAt.getTime(), parent.userSession, clientRecord(result.record)),
+              value: observe(
+                result.record.authorizedAt.getTime(),
+                parent.userSession,
+                clientRecord(result.record),
+                result.sidSeed,
+              ),
             }
           : { status: "missing" as const };
       },
@@ -154,22 +195,23 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
             result.observedAt,
             userRecord(result.value.userSession),
             clientRecord(result.value.clientSession),
+            result.sidSeed,
           ),
         };
       },
-      async verifyAccessToken(input: Parameters<typeof pg.verifyAccessToken>[1]) {
-        const result = await read(() => pg.verifyAccessToken(db, input));
-        return result
-          ? {
-              token: result.token,
-              observation: observe(
-                result.observedAt,
-                userRecord(result.userSession),
-                clientRecord(result.clientSession),
-              ),
-            }
-          : null;
+      deriveExternalSid(observation: ClientSessionObservation, issuer: string): string | null {
+        requireObservation(observation);
+        const sidSeed = sidSeeds.get(observation);
+        return sidSeed ? deriveOidcExternalSid(sidSeed, issuer, observation.clientSession.clientId) : null;
       },
+      async verifyAccessToken(input: Parameters<typeof pg.verifyAccessToken>[1]) {
+        return observeAccessToken(await read(() => pg.verifyAccessToken(db, input)));
+      },
+      async verifyOidcAccessTokenForClient(input: Parameters<typeof pg.verifyOidcAccessTokenForClient>[1]) {
+        return observeAccessToken(await read(() => pg.verifyOidcAccessTokenForClient(db, input)));
+      },
+      revokeOidcAccessToken: (input: Parameters<typeof pg.revokeOidcAccessToken>[1]) =>
+        read(() => pg.revokeOidcAccessToken(db, input)),
       useObservation<T extends Observation>(observation: T) {
         requireObservation(observation);
         return observation;

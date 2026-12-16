@@ -6,8 +6,10 @@ import {
   ClientSsoProtocol,
   ClientSsoRefreshTokenConfigSchema,
   getClientSsoTokenEndpointAuthMethod,
+  getClientSsoTokenEndpointAuthMethods,
   isClientSsoPkceRequired,
   isClientSsoRefreshTokenEnabled,
+  isClientSsoTokenEndpointAuthMethodAllowed,
   matchesRegisteredOidcOrigin,
   matchesRegisteredOidcRedirectUri,
 } from "../client-sso";
@@ -120,6 +122,36 @@ describe("online Refresh Token configuration", () => {
 });
 
 describe("OIDC client settings", () => {
+  const { None: none, ClientSecretBasic: basic, ClientSecretPost: post } = OidcTokenEndpointAuthMethod;
+
+  it.each([
+    { config: publicOidc, expected: [none] },
+    { config: { ...publicOidc, tokenEndpointAuthMethod: none }, expected: [none] },
+    { config: { ...publicOidc, tokenEndpointAuthMethods: [none] }, expected: [none] },
+    { config: confidentialOidc, expected: [basic, post] },
+    { config: { ...confidentialOidc, tokenEndpointAuthMethod: basic }, expected: [basic] },
+    { config: { ...confidentialOidc, tokenEndpointAuthMethod: post }, expected: [post] },
+    { config: { ...confidentialOidc, tokenEndpointAuthMethods: [basic] }, expected: [basic] },
+    { config: { ...confidentialOidc, tokenEndpointAuthMethods: [post] }, expected: [post] },
+    { config: { ...confidentialOidc, tokenEndpointAuthMethods: [basic, post] }, expected: [basic, post] },
+    { config: { ...confidentialOidc, tokenEndpointAuthMethods: [post, basic] }, expected: [basic, post] },
+  ])("resolves allowed authentication methods in canonical order for %j", ({ config, expected }) => {
+    const parsed = ClientSsoOidcConfigSchema.parse(config);
+    expect(getClientSsoTokenEndpointAuthMethods(parsed)).toEqual(expected);
+    expect(getClientSsoTokenEndpointAuthMethod(parsed)).toBe(expected[0]);
+    for (const method of [none, basic, post]) {
+      expect(isClientSsoTokenEndpointAuthMethodAllowed(parsed, method)).toBe(
+        expected.some((value) => value === method),
+      );
+    }
+  });
+
+  it("deduplicates methods when resolving an unparsed registration", () => {
+    expect(
+      getClientSsoTokenEndpointAuthMethods({ ...confidentialOidc, tokenEndpointAuthMethods: [post, basic, post] }),
+    ).toEqual([basic, post]);
+  });
+
   it("keeps the effective settings of existing registrations", () => {
     expect(getClientSsoTokenEndpointAuthMethod(publicOidc)).toBe(OidcTokenEndpointAuthMethod.None);
     expect(isClientSsoPkceRequired(publicOidc)).toBe(true);
@@ -145,6 +177,21 @@ describe("OIDC client settings", () => {
   });
 
   it.each([
+    { ...publicOidc, tokenEndpointAuthMethod: none, tokenEndpointAuthMethods: [none] },
+    { ...confidentialOidc, tokenEndpointAuthMethod: basic, tokenEndpointAuthMethods: [post] },
+    { ...publicOidc, tokenEndpointAuthMethods: [] },
+    { ...publicOidc, tokenEndpointAuthMethods: [none, none] },
+    { ...publicOidc, tokenEndpointAuthMethods: [basic] },
+    { ...publicOidc, tokenEndpointAuthMethods: [post] },
+    { ...publicOidc, tokenEndpointAuthMethods: [none, post] },
+    { ...confidentialOidc, tokenEndpointAuthMethods: [] },
+    { ...confidentialOidc, tokenEndpointAuthMethods: [basic, basic] },
+    { ...confidentialOidc, tokenEndpointAuthMethods: [post, post] },
+    { ...confidentialOidc, tokenEndpointAuthMethods: [none] },
+    { ...confidentialOidc, tokenEndpointAuthMethods: [basic, none] },
+    { ...confidentialOidc, tokenEndpointAuthMethods: ["private_key_jwt"] },
+    { ...confidentialOidc, tokenEndpointAuthMethods: basic },
+    { ...confidentialOidc, tokenEndpointAuthMethods: null },
     { ...publicOidc, tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretBasic },
     { ...publicOidc, tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost },
     { ...publicOidc, pkceRequired: false },

@@ -19,6 +19,7 @@ export const userSessions = snakeCase.table(
   {
     id: uuid().primaryKey(),
     tokenDigest: digest().notNull(),
+    sidSeed: digest(),
     userId: integer()
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -40,6 +41,7 @@ export const userSessions = snakeCase.table(
       .where(sql`${table.revokedAt} IS NULL`),
     index("user_session_expires_at_idx").on(table.expiresAt),
     digestLengthCheck("user_session_token_digest_length_check", table.tokenDigest),
+    digestLengthCheck("user_session_sid_seed_length_check", table.sidSeed),
     check("user_session_access_version_positive_check", sql`${table.accessVersion} > 0`),
     check("user_session_expiry_check", sql`${table.expiresAt} > ${table.createdAt}`),
     check("user_session_revoked_check", sql`${table.revokedAt} IS NULL OR ${table.revokedAt} >= ${table.createdAt}`),
