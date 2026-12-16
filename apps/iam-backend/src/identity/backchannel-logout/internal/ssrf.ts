@@ -123,7 +123,6 @@ export function createLogoutTransport(policy: NetworkPolicy & { requestTimeoutMs
             },
           },
           (response) => {
-            // Only the status matters. Never buffer an RP body or follow Location.
             response.destroy();
             accept(response.statusCode ?? 0);
           },

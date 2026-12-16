@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, snakeCase, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 
-// A delivery must survive cleanup of its originating session and client.
 export const oidcBackchannelLogoutDeliveries = snakeCase.table(
   "oidc_backchannel_logout_delivery",
   {

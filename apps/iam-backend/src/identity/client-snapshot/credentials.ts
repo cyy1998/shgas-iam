@@ -13,11 +13,11 @@ export interface ClientCredentialSource {
 const usageIntervalMs = 60_000;
 
 export function createClientSecretAuthenticator(source: ClientCredentialSource, peppers: ClientSsoSecretPepperConfig) {
-  async function recordPreviousUse(credentialId: string, now: Date, cutoff: number) {
+  async function recordPreviousUseBestEffort(credentialId: string, now: Date, cutoff: number) {
     try {
       await source.recordPreviousSlotUsed(credentialId, now.toISOString(), new Date(cutoff).toISOString());
     } catch {
-      // Usage telemetry must never block or fail a successful authentication.
+      return;
     }
   }
 
@@ -34,7 +34,7 @@ export function createClientSecretAuthenticator(source: ClientCredentialSource, 
       if (!matched) return null;
       const cutoff = now.getTime() - usageIntervalMs;
       if (matched.slot === "previous" && (matched.lastUsedAt === null || Date.parse(matched.lastUsedAt) <= cutoff)) {
-        void recordPreviousUse(matched.credentialId, now, cutoff);
+        void recordPreviousUseBestEffort(matched.credentialId, now, cutoff);
       }
       return { clientCode, credentialId: matched.credentialId, updatedAt: matched.createdAt, slot: matched.slot };
     },
