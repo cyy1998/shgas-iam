@@ -1,6 +1,10 @@
 import type { LoginWithOaUseCase, LoginWithWechatUseCase } from "@backend/identity/authentication/login";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
-import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
+import {
+  buildGlobalSessionCookieOptions,
+  GLOBAL_SESSION_COOKIE_NAME,
+  mapRetryableUnavailableError,
+} from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { getCookie, setCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
@@ -11,13 +15,19 @@ type TrustedResumeInput = { client: string; redirectUrl: string; state?: string;
 
 export interface CreateRootSsoHandlersDeps {
   trustedResume: { issue(input: TrustedResumeInput): Promise<string> };
+  retryAfterSeconds: number;
   authentication: { loginWithOa: LoginWithOaUseCase; loginWithWechat: LoginWithWechatUseCase };
   config: { readSessionTtls: () => Promise<{ userSessionTtlSeconds: number }>; cookieSecure: boolean };
 }
 
 export function createRootSsoHandlers(deps: CreateRootSsoHandlersDeps) {
   async function buildAuthorizeResumeUrl(input: TrustedResumeInput) {
-    const resumeHandle = await deps.trustedResume.issue(input);
+    let resumeHandle: string;
+    try {
+      resumeHandle = await deps.trustedResume.issue(input);
+    } catch (error) {
+      throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
+    }
     const searchParams = new URLSearchParams({ client: input.client, redirectUrl: input.redirectUrl, resumeHandle });
     if (input.state !== undefined) searchParams.set("state", input.state);
     return `/sso/authorize?${searchParams}`;

@@ -49,7 +49,7 @@ export function createTrustedSsoResumeStore(db: SessionDb, ttlSeconds = 60) {
     return {
       kind: "sso_trusted_resume" as const,
       handleDigest: hash(handle),
-      browserDigest: hash(JSON.stringify([client, new URL(redirectUrl).href, state ?? ""])),
+      browserDigest: hash(JSON.stringify([client, new URL(redirectUrl).href, state ?? null])),
     };
   }
   return {

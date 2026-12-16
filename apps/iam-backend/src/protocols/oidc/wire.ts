@@ -136,6 +136,7 @@ export const logoutRecordSchema = z
       .nullable(),
     redirectUri: z.url().nullable(),
     state: z.string().nullable(),
+    uiLocales: z.string().optional(),
     browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     csrfDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     expiresAt: z.number().int().positive(),

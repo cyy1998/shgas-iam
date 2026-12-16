@@ -44,6 +44,7 @@ import {
   renderOidcLogoutConfirmPage,
   renderOidcLogoutSuccessPage,
   resolveOidcLocale,
+  resolveSupportedUiLocale,
 } from "./oidc-pages";
 
 export interface OidcRequestContext {
@@ -345,6 +346,11 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
       binding: getCookie(c, "oidc_logout_binding"),
       handle: getCookie(c, "oidc_logout_request"),
     });
+    const logoutRedirectTarget = (redirectUri: string, uiLocales?: string) => {
+      if (!redirectUri.startsWith("/oidc/session/end/")) return redirectUri;
+      const locale = resolveSupportedUiLocale(uiLocales);
+      return locale ? `${redirectUri}?ui_locales=${locale}` : redirectUri;
+    };
     router.on(["GET", "POST"], "/session/end", async (c) => {
       const parameters = await browserParameters(c, "Logout");
       const value = await options.operations.run((operation) =>
@@ -353,7 +359,7 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
       if (value.kind === "redirect") {
         options.reportLogoutEffect?.(value.effect, requestContext(c));
         if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
-        return c.redirect(value.redirectUri, HttpStatusCodes.SEE_OTHER);
+        return c.redirect(logoutRedirectTarget(value.redirectUri, value.uiLocales), HttpStatusCodes.SEE_OTHER);
       }
       setCookie(c, "oidc_logout_binding", value.binding, { ...logoutCookies, maxAge: value.ttl });
       setCookie(c, "oidc_logout_request", value.handle, { ...logoutCookies, maxAge: value.ttl });
@@ -366,13 +372,15 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     router.post("/session/end/confirm", async (c) => {
       const parameters = await browserParameters(c, "Logout");
       const value = await options.operations.run((operation) =>
-        logout.forOperation(operation, issuer).confirm(parameters, logoutBrowser(c)),
+        logout.forOperation(operation, issuer).confirm(parameters, logoutBrowser(c), (locales) => {
+          requestLocales.set(c.req.raw, locales);
+        }),
       );
       options.reportLogoutEffect?.(value.effect, requestContext(c));
       if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
       deleteCookie(c, "oidc_logout_binding", logoutCookies);
       deleteCookie(c, "oidc_logout_request", logoutCookies);
-      return c.redirect(value.redirectUri, HttpStatusCodes.SEE_OTHER);
+      return c.redirect(logoutRedirectTarget(value.redirectUri, value.uiLocales), HttpStatusCodes.SEE_OTHER);
     });
     router.get("/session/end/success", (c) => {
       c.header("Content-Security-Policy", oidcPageCsp());

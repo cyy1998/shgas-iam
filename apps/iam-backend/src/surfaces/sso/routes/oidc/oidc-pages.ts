@@ -2,10 +2,17 @@ import { createHash } from "node:crypto";
 
 export type OidcPageLocale = "zh-CN" | "en";
 
-function supportedLocale(tag: string) {
+function supportedLocale(tag: string): OidcPageLocale | undefined {
   const language = tag.toLowerCase();
-  if (language.startsWith("zh")) return "zh-CN";
-  if (language.startsWith("en")) return "en";
+  if (/^zh(?:[-_]|$)/u.test(language)) return "zh-CN";
+  if (/^en(?:[-_]|$)/u.test(language)) return "en";
+}
+
+export function resolveSupportedUiLocale(uiLocales?: string | null): OidcPageLocale | undefined {
+  for (const tag of uiLocales?.split(/\s+/u) ?? []) {
+    const locale = supportedLocale(tag);
+    if (locale) return locale;
+  }
 }
 
 export function parseAcceptQuality(parameters: readonly string[]) {
@@ -17,10 +24,8 @@ export function parseAcceptQuality(parameters: readonly string[]) {
 }
 
 export function resolveOidcLocale(uiLocales?: string | null, acceptLanguage?: string | null): OidcPageLocale {
-  for (const tag of uiLocales?.split(/\s+/u) ?? []) {
-    const locale = supportedLocale(tag);
-    if (locale) return locale;
-  }
+  const explicit = resolveSupportedUiLocale(uiLocales);
+  if (explicit) return explicit;
   let preferred: OidcPageLocale = "zh-CN";
   let highest = 0;
   for (const range of acceptLanguage?.split(",") ?? []) {

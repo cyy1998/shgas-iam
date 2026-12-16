@@ -605,4 +605,46 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
       expect((await begin(f, f.logoutParameters({ id_token_hint: hint }))).response.status).toBe(400);
     }
   });
+  it("preserves ui_locales across logout confirmation, cancel, skip-confirm success, and confirm errors", async () => {
+    const f = await setup();
+
+    const skip = await begin(f, new URLSearchParams({ id_token_hint: f.tokens.id_token, ui_locales: "fr en-US" }));
+    expect(skip.response.status).toBe(303);
+    expect(skip.response.headers.get("Location")).toBe("/oidc/session/end/success?ui_locales=en");
+    const skipPage = await f.request(skip.response.headers.get("Location") ?? "");
+    expect(await skipPage.text()).toContain("<h1>Signed out</h1>");
+
+    const f2 = await setup();
+    const cancelStart = await begin(f2, new URLSearchParams({ ui_locales: "en" }));
+    expect(cancelStart.response.status).toBe(200);
+    expect(cancelStart.html).toContain("<h1>Sign out</h1>");
+    const cancelled = await confirm(f2, cancelStart.xsrf, false);
+    expect(cancelled.status).toBe(303);
+    expect(cancelled.headers.get("Location")).toBe("/oidc/session/end/cancelled?ui_locales=en");
+
+    const confirmStart = await begin(f2, new URLSearchParams({ ui_locales: "en" }));
+    const confirmed = await confirm(f2, confirmStart.xsrf, true);
+    expect(confirmed.status).toBe(303);
+    expect(confirmed.headers.get("Location")).toBe("/oidc/session/end/success?ui_locales=en");
+
+    const f3 = await setup();
+    const legacy = await legacyParameters(f3);
+    legacy.set("ui_locales", "en");
+    const errorStart = await begin(f3, legacy);
+    expect(errorStart.response.status).toBe(200);
+    const { subjectIdentifier: otherSubject } = await seedUser(f3.scope.db);
+    f3.cookies.set("global_session", await createTestUserSession(f3.kernel, f3.operations, otherSubject));
+    const mismatch = await f3.request("/oidc/session/end/confirm", {
+      method: "POST",
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ xsrf: errorStart.xsrf, logout: "yes" }),
+    });
+    expect(mismatch.status).toBe(400);
+    expect(await mismatch.text()).toContain("<h1>Authentication request failed</h1>");
+
+    const f4 = await setup();
+    const unsupported = await begin(f4, new URLSearchParams({ id_token_hint: f4.tokens.id_token, ui_locales: "fr" }));
+    expect(unsupported.response.status).toBe(303);
+    expect(unsupported.response.headers.get("Location")).toBe("/oidc/session/end/success");
+  });
 });

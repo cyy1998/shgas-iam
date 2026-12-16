@@ -106,6 +106,16 @@ test("a trusted resume handle binds the original client, redirect and state and 
     const disabledHandle = await store.issue({ ...binding, rootToken: f.root });
     await f.scope.setPermission(f.subjectIdentifier, "disabled");
     expect((await authorize({ resumeHandle: disabledHandle })).get("error")).toBe("login_required");
+
+    const omittedStateBinding = { client: "app", redirectUrl: "https://app.example/callback" };
+    const omittedStateHandle = await store.issue({ ...omittedStateBinding, rootToken: f.root });
+    expect(await store.consume({ ...omittedStateBinding, state: "", handle: omittedStateHandle })).toBeNull();
+    expect(await store.consume({ ...omittedStateBinding, handle: omittedStateHandle })).toEqual(tokenHash(f.root));
+
+    const emptyStateBinding = { ...omittedStateBinding, state: "" };
+    const emptyStateHandle = await store.issue({ ...emptyStateBinding, rootToken: f.root });
+    expect(await store.consume({ ...omittedStateBinding, handle: emptyStateHandle })).toBeNull();
+    expect(await store.consume({ ...emptyStateBinding, handle: emptyStateHandle })).toEqual(tokenHash(f.root));
   } finally {
     await f.close();
   }

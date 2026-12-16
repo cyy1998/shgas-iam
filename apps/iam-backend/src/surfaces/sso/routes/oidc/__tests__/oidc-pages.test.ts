@@ -23,6 +23,10 @@ test.each([
   [null, "zh;q=0, en;q=0.1", "en"],
   [null, "en;q=0.5, zh;q=0.5", "en"],
   [null, "zh;q=0.8, EN", "en"],
+  ["ent enm enterprise", "zh-CN", "zh-CN"],
+  ["zho", "en_US", "en"],
+  ["zh_Hant en", "en", "zh-CN"],
+  [null, "ent;q=1.0, zho;q=0.9, en;q=0.5", "en"],
 ] as const)("OIDC locale for ui_locales %j and Accept-Language %j is %s", (locales, header, expected) => {
   expect(resolveOidcLocale(locales, header)).toBe(expected);
 });

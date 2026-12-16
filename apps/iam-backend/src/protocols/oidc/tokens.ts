@@ -41,7 +41,7 @@ import { z } from "zod";
 import { matchesCodeBinding } from "../authorization-code";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
-import { executeOidcRefreshToken } from "./refresh";
+import { effectiveRefreshScopes, executeOidcRefreshToken } from "./refresh";
 import type { OidcSigningPort } from "./signing";
 
 import type { OidcIntrospectionResponse, OidcTokenResponse } from "./wire";
@@ -429,13 +429,13 @@ export function createOidcTokensCore(
         if (action === "introspection" && input.authentication === OidcTokenEndpointAuthMethod.None) {
           throw new OidcProtocolError("invalid_client", "Client authentication is required", 401);
         }
-        accept(await authenticateClient(input));
+        const config = accept(await authenticateClient(input));
         if (input.invalidParameters) throw new OidcProtocolError("invalid_request", `Invalid ${action} parameters`);
         if (!input.token) throw new OidcProtocolError("invalid_request", "token is required");
         if (input.authentication !== OidcTokenEndpointAuthMethod.None) {
           await clientAuthRateLimiter.clear(input.clientId, input.clientIp);
         }
-        return input.token;
+        return { bearer: input.token, config };
       }
 
       async function canIntrospect(observation: ClientSessionObservation) {
@@ -450,7 +450,7 @@ export function createOidcTokensCore(
 
       return {
         async revoke(input: OidcTokenRevocationInput): Promise<void> {
-          const bearer = await authenticateTokenRequest(input, "revocation");
+          const { bearer } = await authenticateTokenRequest(input, "revocation");
           if (refreshBearer.test(bearer)) {
             await refreshTokens.revokeByBearer(bearer, input.clientId, issuer);
           } else if (accessBearer.test(bearer)) {
@@ -458,7 +458,7 @@ export function createOidcTokensCore(
           }
         },
         async introspect(input: OidcTokenIntrospectionInput): Promise<OidcIntrospectionResponse> {
-          const bearer = await authenticateTokenRequest(input, "introspection");
+          const { bearer, config } = await authenticateTokenRequest(input, "introspection");
           const { clientId } = input;
           const claims = { active: true, client_id: clientId, aud: clientId, iss: issuer } as const;
           if (accessBearer.test(bearer)) {
@@ -474,10 +474,12 @@ export function createOidcTokensCore(
               jti: verified.token.tokenId,
             };
           }
-          if (!refreshBearer.test(bearer)) return { active: false };
+          if (!refreshBearer.test(bearer) || !isClientSsoRefreshTokenEnabled(config)) return { active: false };
           const inspected = await refreshTokens.inspect(bearer, clientId);
           if (inspected.kind !== "active" || inspected.family.metadata.issuer !== issuer) return { active: false };
           const { family } = inspected;
+          const effectiveScopes = effectiveRefreshScopes(family.metadata.scope, config.allowedScopes);
+          if (effectiveScopes.length === 0) return { active: false };
           const resolved = await sessions.resolveClientSessionForUse({
             userSessionId: family.userSessionId,
             clientSessionId: family.clientSessionId,
@@ -487,7 +489,7 @@ export function createOidcTokensCore(
           return {
             ...claims,
             sub: resolved.value.userSession.subjectIdentifier,
-            scope: family.metadata.scope,
+            scope: effectiveScopes.join(" "),
             exp: Math.floor(family.expiresAt.getTime() / 1000),
             iat: Math.floor(family.createdAt.getTime() / 1000),
             token_type: "refresh_token",

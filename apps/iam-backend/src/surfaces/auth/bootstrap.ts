@@ -327,7 +327,12 @@ function createAuthApiRoutes(options: {
     }),
   };
   const login = createRootAuthHandlers({ authentication, config, loginCredentialParser });
-  const callbacks = createRootSsoHandlers({ authentication, config, trustedResume: createTrustedSsoResumeStore(db) });
+  const callbacks = createRootSsoHandlers({
+    authentication,
+    config,
+    retryAfterSeconds,
+    trustedResume: createTrustedSsoResumeStore(db),
+  });
   const publicSourceIp = createPublicSourceResolver(env.trustedProxyCidrs);
   const open = createOpenHandlers({
     wechatQrEnabled: env.integrations.wechat.qr.desktop !== null,

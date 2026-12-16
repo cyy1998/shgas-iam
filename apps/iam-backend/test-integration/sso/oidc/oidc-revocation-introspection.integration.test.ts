@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { refreshTokenFamilies } from "@backend/platform/db/schema/public";
 import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { OidcIntrospectionResponseSchema, OidcTokenResponseSchema } from "@backend/protocols/oidc/sso";
-import { ClientSsoProtocol, ClientStatus, OidcClientType } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { eq, sql } from "drizzle-orm";
 import { oidcFixture } from "../support/sso-testkit";
@@ -61,8 +61,8 @@ async function setup(method: Method = "client_secret_basic") {
     expect(response.status).toBe(200);
     return tokenPair.parse(await response.json());
   }
-  async function issue() {
-    const auth = await f.authorize();
+  async function issue(scope?: string) {
+    const auth = await f.authorize(scope ? { scope } : undefined);
     expect(auth.status).toBe(303);
     const location = auth.headers.get("Location");
     if (!location) throw new Error("Expected callback redirect");
@@ -378,3 +378,29 @@ test.each(["/oidc/revoke", "/oidc/introspect"])(
     expect(await f.introspect(pair.refresh_token)).toMatchObject({ active: true });
   },
 );
+
+test("refresh token introspection reflects narrowed allowedScopes and disabled refresh policy", async () => {
+  const f = await setup();
+  const pair = await f.issue("openid profile");
+  expect(await f.introspect(pair.refresh_token)).toMatchObject({ active: true, scope: "openid profile" });
+
+  await f.setClient((value) => ({
+    ...value,
+    ssoConfig:
+      value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
+        ? { ...value.ssoConfig, allowedScopes: [OidcScope.OpenId] }
+        : value.ssoConfig,
+  }));
+  expect(await f.introspect(pair.refresh_token)).toMatchObject({ active: true, scope: "openid" });
+
+  await f.setClient((value) => ({
+    ...value,
+    ssoConfig:
+      value.ssoConfig?.protocol === ClientSsoProtocol.Oidc
+        ? { ...value.ssoConfig, allowedScopes: [OidcScope.OpenId, OidcScope.Profile], refreshToken: { enabled: false } }
+        : value.ssoConfig,
+  }));
+  expect(await f.introspect(pair.refresh_token)).toEqual({ active: false });
+  await f.revoke(pair.refresh_token);
+  expect((await f.me(pair.access_token)).status).toBe(401);
+});
