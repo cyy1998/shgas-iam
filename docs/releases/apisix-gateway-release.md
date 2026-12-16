@@ -7,7 +7,9 @@
 Gateway API 使用 `IAM_GATEWAY_IMAGE`，由 `apps/gateway/Dockerfile` 构建。目标 IAM 后端服务使用 `IAM_BACKEND_IMAGE` 中各自的角色入口。
 
 1. **环境配置**：生产网关 Compose 要求 `APISIX_CONFIG_PATH` 指向宿主机上已存在的 APISIX 配置文件。建议填绝对路径。发布方另行保管环境 manifest 与请求变量，可放在未入库的 `tmp/gateway-config/apisix/`。
-2. **管理面隔离**：Gateway API 默认仅监听宿主 `127.0.0.1:30004`（首次发布直连此地址）；APISIX Admin API 仅限管理网开放，`APISIX_ADMIN_ALLOW_CIDR` 须含 Gateway 实际源地址且启用 `admin_api_version: v3`。
+2. **管理面默认仅供本机访问**。首次发布时直连 Gateway API，默认地址为 `127.0.0.1:30004`。
+   - 测试和生产环境的 APISIX Admin API 默认映射到 `127.0.0.1:9180`。在 `docker/.env` 中用 `APISIX_ADMIN_PUBLISHED_HOST` 和 `APISIX_ADMIN_PUBLISHED_PORT` 分别设置宿主机绑定地址和端口。容器内端口仍为 `9180`。
+   - 需要远程访问时，只绑定管理网 IP。生产环境须启用 `admin_api_version: v3`，并确保 `APISIX_ADMIN_ALLOW_CIDR` 包含 Gateway 的实际源地址。
 3. **服务配置与凭据**：准备启用、未删除的 `iam` Client 及其 Internal API Secret 用于发布 `prod:iam`，并按下表配置 Gateway API；核验 `GET /health` 返回 200 后按[发布配置](#发布配置)先试运行：
 
 | 配置项                                                         | 运维要求                                                                                                                                      |
@@ -146,7 +148,9 @@ recover_gateway
 
 ## 本地开发
 
-本地从开发环境模板准备 `docker/.env`，执行 `docker compose --env-file docker/.env -f docker/compose.dev.yaml up -d apisix` 启动 APISIX 和 etcd。Compose 默认挂载仓库内的 APISIX 配置，可用 `APISIX_CONFIG_PATH` 覆盖（相对路径以 `docker/` 为基准）。开发 APISIX Admin API 的宿主端口只绑定到 `127.0.0.1`，APISIX 与 Gateway API 共用 `IAM_GATEWAY_APISIX_ADMIN_KEY`。[开发环境模板](../../docker/.env.dev.example) · [开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml)
+从[开发环境模板](../../docker/.env.dev.example)准备 `docker/.env`，执行 `docker compose --env-file docker/.env -f docker/compose.dev.yaml up -d apisix` 启动 APISIX 和 etcd。Compose 默认挂载[开发 APISIX 配置](../../docker/gateway/apisix.dev.yaml)，可用 `APISIX_CONFIG_PATH` 覆盖（相对路径以 `docker/` 为基准）。
+
+开发配置的 `allow_admin` 默认允许所有来源。测试环境如需将 `APISIX_ADMIN_PUBLISHED_HOST` 改为管理网 IP，先替换 APISIX 与 Gateway API 共用的 `IAM_GATEWAY_APISIX_ADMIN_KEY` 默认值，并通过防火墙或自定义配置的 `allow_admin` 限制访问来源。
 
 开发发布使用仓库内的 IAM manifest。以示例准备 `variables.json`，将该 JSON 对象传入发布请求的 `variables` 字段，再按[发布配置](#发布配置)执行（scope 用 `dev:iam`）。[开发 IAM manifest](../../docker/gateway/iam.dev.example.yaml) · [发布变量 JSON 示例](../../docker/gateway/iam.dev.variables.example.json)
 
