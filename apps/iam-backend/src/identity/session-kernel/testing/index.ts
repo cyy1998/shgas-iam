@@ -144,7 +144,23 @@ export function protocolRows(
   codeKey: (client: string, code: string) => Buffer,
 ) {
   let failure: string | undefined;
-  const codeWhere = (client: string, code: string) => eq(authorizationCodes.codeDigest, codeKey(client, code));
+  const codeWhere = (client: string, code: string) =>
+    and(
+      eq(authorizationCodes.protocol, protocol),
+      eq(authorizationCodes.clientCode, client),
+      eq(authorizationCodes.codeDigest, codeKey(client, code)),
+    );
+  async function codeBinding(client: string, code: string) {
+    const [row] = await db
+      .select({
+        userSessionId: authorizationCodes.userSessionId,
+        clientSessionId: authorizationCodes.clientSessionId,
+      })
+      .from(authorizationCodes)
+      .where(codeWhere(client, code));
+    if (!row) throw new Error("Missing authorization code");
+    return row;
+  }
   async function patchCode(client: string, code: string, patch: object) {
     const result = await db
       .update(authorizationCodes)
@@ -215,6 +231,14 @@ export function protocolRows(
     }),
     failQuery(fragment: string) {
       failure = fragment;
+    },
+    codeBinding,
+    async asLegacyCode(client: string, code: string) {
+      const { userSessionId, clientSessionId } = await codeBinding(client, code);
+      const codeId = code.slice(3);
+      const codeDigest = digest(JSON.stringify([client, userSessionId, clientSessionId, codeId]));
+      await db.update(authorizationCodes).set({ codeDigest }).where(codeWhere(client, code));
+      return `${codeId}.${userSessionId}.${clientSessionId}`;
     },
     patchCode,
     readToken,

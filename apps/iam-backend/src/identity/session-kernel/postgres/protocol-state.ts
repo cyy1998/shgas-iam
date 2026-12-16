@@ -110,7 +110,7 @@ export function revokeCodeCredentials(
 
 type StateKey = { handleDigest: Buffer; browserDigest: Buffer } & (
   | { kind: "oidc_logout"; csrfDigest: Buffer }
-  | { kind: "oidc_cont" | "custom_sso_cont"; csrfDigest?: never }
+  | { kind: "oidc_cont" | "custom_sso_cont" | "sso_trusted_resume"; csrfDigest?: never }
 );
 
 export async function saveTransientState(

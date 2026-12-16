@@ -80,6 +80,7 @@ export function createUserSession(
       .values({
         id: randomUUID(),
         tokenDigest: digest(bearer),
+        sidSeed: randomBytes(32),
         userId: input.userId,
         accessVersion: user.accessVersion,
         authTime: sql`now()`,
@@ -115,12 +116,16 @@ async function resolveUserSession(db: SessionDb, where: SQL) {
 }
 
 export function resolveUserSessionByBearer(db: SessionDb, bearer: string) {
-  return resolveUserSession(db, eq(us.tokenDigest, digest(bearer)));
+  return resolveUserSessionByDigest(db, digest(bearer));
+}
+
+export function resolveUserSessionByDigest(db: SessionDb, tokenDigest: Buffer) {
+  return resolveUserSession(db, eq(us.tokenDigest, tokenDigest));
 }
 
 export async function findRootForLogout(db: SessionDb, bearer: string) {
   const [row] = await db
-    .select({ id: us.id, subjectIdentifier: u.subjectIdentifier })
+    .select({ id: us.id, subjectIdentifier: u.subjectIdentifier, sidSeed: us.sidSeed })
     .from(us)
     .innerJoin(u, eq(us.userId, u.id))
     .where(and(liveRoot, eq(us.tokenDigest, digest(bearer))));
@@ -145,11 +150,11 @@ async function lockRoot(tx: SqlSession, id: string, mode: "share" | "update" = "
     .for("share", { of: u });
   if (!user) return null;
   const [root] = await tx
-    .select(rootFields)
+    .select({ userId: us.userId, sidSeed: us.sidSeed })
     .from(us)
     .where(and(eq(us.id, id), eq(us.userId, user.userId), eq(us.accessVersion, user.accessVersion), liveRoot))
     .for(mode);
-  return root ? rootRecord(root, user.subjectIdentifier) : null;
+  return root ? { ...root, subjectIdentifier: user.subjectIdentifier } : null;
 }
 
 export function reauthenticateUserSession(db: SessionDb, userSessionId: string, amr: readonly string[]) {
@@ -202,7 +207,7 @@ export function openClientSession(
           .where(eq(cs.id, current.id))
           .returning(clientFields);
         if (!row) throw new Error("Locked client session disappeared");
-        return { kind: "reused" as const, record: clientRecord(row, root.subjectIdentifier) };
+        return { kind: "reused" as const, sidSeed: root.sidSeed, record: clientRecord(row, root.subjectIdentifier) };
       }
       if (current) await tx.update(cs).set({ revokedAt: cs.expiresAt }).where(eq(cs.id, current.id));
       // A missing slot cannot be locked. A concurrent insert wins the unique index, then we lock its row.
@@ -218,7 +223,8 @@ export function openClientSession(
         })
         .onConflictDoNothing()
         .returning(clientFields);
-      if (row) return { kind: "created" as const, record: clientRecord(row, root.subjectIdentifier) };
+      if (row)
+        return { kind: "created" as const, sidSeed: root.sidSeed, record: clientRecord(row, root.subjectIdentifier) };
     }
   });
 }
@@ -233,6 +239,7 @@ function clientMatch(input: ClientBinding) {
 
 export const sessionFields = {
   observedAt,
+  sidSeed: us.sidSeed,
   userSession: rootFields,
   clientSession: clientFields,
   subjectIdentifier: u.subjectIdentifier,
@@ -257,6 +264,7 @@ export async function resolveClientSessionForUse(db: SessionDb, input: ClientBin
   return {
     status: row.status,
     observedAt: row.observedAt,
+    sidSeed: row.sidSeed,
     value: {
       userSession: rootRecord(row.userSession, row.subjectIdentifier),
       clientSession: clientRecord(row.clientSession, row.subjectIdentifier),
@@ -279,7 +287,7 @@ export async function lockClient(tx: SqlSession, input: ClientBinding, mode: "up
       ),
     )
     .for(mode);
-  return client ? { root, client } : null;
+  return client ? { subjectIdentifier: root.subjectIdentifier, client } : null;
 }
 
 export async function extendLockedClient(tx: SqlSession, client: ClientRow, ttlSeconds: number) {
@@ -296,7 +304,7 @@ export function renewClientSession(db: SessionDb, input: ClientBinding & { ttlSe
   return inTransaction(db, async (tx) => {
     const locked = await lockClient(tx, input, "update");
     return locked
-      ? clientRecord(await extendLockedClient(tx, locked.client, input.ttlSeconds), locked.root.subjectIdentifier)
+      ? clientRecord(await extendLockedClient(tx, locked.client, input.ttlSeconds), locked.subjectIdentifier)
       : null;
   });
 }

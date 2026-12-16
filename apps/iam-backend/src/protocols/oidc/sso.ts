@@ -30,6 +30,8 @@ export {
   type OidcAuthorizationResponse,
   OidcAuthorizationResponseSchema,
   OidcErrorSchema,
+  type OidcIntrospectionResponse,
+  OidcIntrospectionResponseSchema,
   OidcLoginGuardSchema,
   type OidcTokenResponse,
   OidcTokenResponseSchema,

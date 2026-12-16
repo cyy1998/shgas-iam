@@ -6,6 +6,7 @@ import { createCustomSsoState } from "./protocol/state";
 import { authenticateCustomSsoToken } from "./protocol/token-authentication";
 
 export { InvalidSsoClientError } from "./authorization.error";
+export { createTrustedSsoResumeStore } from "./protocol/state";
 export { shouldPreserveCustomSsoSessionCookie } from "./protocol-validation.error";
 
 interface CustomSsoAuthOptions {

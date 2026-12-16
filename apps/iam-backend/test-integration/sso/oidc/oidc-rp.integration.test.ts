@@ -22,7 +22,37 @@ const scenarios = [
   ["external confidential with a logout hint", "external", "confidential", "hint-only"],
   ["external public with client_id and logout state", "external", "public", "client-id"],
   ["external Confidential Post without PKCE", "external", "confidential-post", "normal"],
+  ["default client_secret_post with OIDC discovery", "internal", "default-post", "normal"],
+  ["default client_secret_post with RFC 8414 discovery", "external", "default-post-oauth2", "normal"],
 ] as const;
+
+function discover(issuer: URL, clientId: string, secret: string, clientType: (typeof scenarios)[number][2]) {
+  const execute = [rp.allowInsecureRequests, rp.enableNonRepudiationChecks];
+  switch (clientType) {
+    case "default-post":
+      return rp.discovery(issuer, clientId, secret, undefined, { execute });
+    case "default-post-oauth2":
+      return rp.discovery(issuer, clientId, secret, undefined, { execute, algorithm: "oauth2" });
+    case "public":
+      return rp.discovery(issuer, clientId, { token_endpoint_auth_method: "none" }, rp.None(), { execute });
+    case "confidential-post":
+      return rp.discovery(
+        issuer,
+        clientId,
+        { token_endpoint_auth_method: "client_secret_post" },
+        rp.ClientSecretPost(secret),
+        { execute },
+      );
+    case "confidential":
+      return rp.discovery(
+        issuer,
+        clientId,
+        { token_endpoint_auth_method: "client_secret_basic" },
+        rp.ClientSecretBasic(secret),
+        { execute },
+      );
+  }
+}
 
 test.each(scenarios)(
   "independent openid-client validates %s",
@@ -58,6 +88,7 @@ test.each(scenarios)(
         ],
         claims_supported: [
           "sub",
+          "sid",
           "iss",
           "aud",
           "exp",
@@ -76,6 +107,8 @@ test.each(scenarios)(
       for (const endpoint of [
         "authorization_endpoint",
         "token_endpoint",
+        "revocation_endpoint",
+        "introspection_endpoint",
         "userinfo_endpoint",
         "jwks_uri",
         "end_session_endpoint",
@@ -95,8 +128,8 @@ test.each(scenarios)(
         expect(preflight.status).toBe(204);
         expect(preflight.headers.get("Cache-Control")).toBe("public, max-age=300");
         expect(preflight.headers.has("Pragma")).toBe(false);
-        expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://rp.example");
-        expect(preflight.headers.get("Vary")).toBe("Origin");
+        expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("*");
+        expect(preflight.headers.get("Vary") ?? "").not.toMatch(/origin/iu);
       }
       const jwks = await jwksResponse.json();
       expect(jwks.keys.length).toBeGreaterThan(0);
@@ -108,20 +141,7 @@ test.each(scenarios)(
     // Each scenario owns a fresh browser, user and Client; previous authentication
     // must not satisfy the initial authorization request or influence the ID Token.
     const { cookies, request: browserRequest } = createBrowserRequest();
-    const config = await rp.discovery(
-      new URL(`${origin}/oidc`),
-      clientId,
-      {
-        token_endpoint_auth_method:
-          clientType === "public" ? "none" : post ? "client_secret_post" : "client_secret_basic",
-      },
-      clientType === "public"
-        ? rp.None()
-        : post
-          ? rp.ClientSecretPost(identity.secret)
-          : rp.ClientSecretBasic(identity.secret),
-      { execute: [rp.allowInsecureRequests, rp.enableNonRepudiationChecks] },
-    );
+    const config = await discover(new URL(`${origin}/oidc`), clientId, identity.secret, clientType);
     const verifier = rp.randomPKCECodeVerifier();
     const nonce = rp.randomNonce();
     const state = clientType === "public" ? undefined : rp.randomState();
@@ -161,6 +181,7 @@ test.each(scenarios)(
     const claims = tokens.claims();
     expect(claims).toMatchObject({
       sub: identity.subjectIdentifier,
+      sid: expect.stringMatching(/^sid_[A-Za-z0-9_-]{43}$/u),
       iss: `${origin}/oidc`,
       aud: clientId,
       nonce,
@@ -194,16 +215,19 @@ test.each(scenarios)(
     if (redirectsToRp) logoutParameters.post_logout_redirect_uri = redirectUri;
     if (redirectsToRp || logoutMode === "state-only") logoutParameters.state = logoutState;
     const logoutUrl = rp.buildEndSessionUrl(config, logoutParameters);
-    const confirmation = await browserRequest(logoutUrl);
-    expect(confirmation.status).toBe(200);
-    const html = await confirmation.text();
-    const xsrf = /name="xsrf" value="([^"]+)"/u.exec(html)?.[1];
-    expect(xsrf).toMatch(/^[\w-]{43}$/u);
-    const logout = await browserRequest(`${origin}/oidc/session/end/confirm`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ xsrf: xsrf!, logout: "yes" }),
-    });
+    let logout = await browserRequest(logoutUrl);
+    if (!logoutParameters.id_token_hint) {
+      expect(logout.status).toBe(200);
+      const html = await logout.text();
+      const xsrf = /name="xsrf" value="([^"]+)"/u.exec(html)?.[1];
+      if (!xsrf) throw new Error("Expected a logout confirmation token");
+      expect(xsrf).toMatch(/^[\w-]{43}$/u);
+      logout = await browserRequest(`${origin}/oidc/session/end/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ xsrf, logout: "yes" }),
+      });
+    }
     expect(logout.status).toBe(303);
     if (!redirectsToRp) expect(logout.headers.get("location")).toBe("/oidc/session/end/success");
     const postLogout = new URL(logout.headers.get("location")!, origin);
@@ -350,6 +374,56 @@ test.each(["internal", "external"] as const)(
         silent ? null : `${origin}/portal/application-access-denied?client=${identity.publicClientId}`,
       );
     }
+  },
+  45_000,
+);
+
+test.each(["confidential", "default-post"] as const)(
+  "independent openid-client introspects and revokes tokens with %s",
+  async (method) => {
+    const identity = await candidate.createIdentity({ refreshToken: { enabled: true } });
+    const origin = candidate.origins.internal;
+    const issuer = new URL(`${origin}/oidc`);
+    const config = await discover(issuer, identity.clientId, identity.secret, method);
+    const { request } = createBrowserRequest();
+    const login = await request(`${origin}/__fixture/login`, {
+      method: "POST",
+      headers: { "X-Fixture-Login-Key": identity.fixtureLoginKey },
+    });
+    expect(login.status).toBe(200);
+    const verifier = rp.randomPKCECodeVerifier();
+    const authorization = rp.buildAuthorizationUrl(config, {
+      redirect_uri: redirectUri,
+      scope: "openid profile",
+      code_challenge: await rp.calculatePKCECodeChallenge(verifier),
+      code_challenge_method: "S256",
+    });
+    const redirect = await request(authorization);
+    expect(redirect.status).toBe(303);
+    const location = redirect.headers.get("Location");
+    if (!location) throw new Error("Expected OIDC callback redirect");
+    const tokens = await rp.authorizationCodeGrant(config, new URL(location), {
+      pkceCodeVerifier: verifier,
+      idTokenExpected: true,
+    });
+    if (!tokens.refresh_token) throw new Error("Expected refresh token");
+    const claims = {
+      active: true,
+      client_id: identity.clientId,
+      aud: identity.clientId,
+      iss: issuer.href,
+      sub: identity.subjectIdentifier,
+      scope: "openid profile",
+    };
+    expect(await rp.tokenIntrospection(config, tokens.access_token)).toMatchObject({ ...claims, token_type: "Bearer" });
+    await rp.tokenRevocation(config, tokens.access_token, { token_type_hint: "access_token" });
+    expect((await rp.tokenIntrospection(config, tokens.access_token)).active).toBe(false);
+    expect(await rp.tokenIntrospection(config, tokens.refresh_token)).toMatchObject({
+      ...claims,
+      token_type: "refresh_token",
+    });
+    await rp.tokenRevocation(config, tokens.refresh_token);
+    expect((await rp.tokenIntrospection(config, tokens.refresh_token)).active).toBe(false);
   },
   45_000,
 );

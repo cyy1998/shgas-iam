@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import { createCodeExchange } from "@backend/identity/refresh-token-family";
 import { authorizationCodes } from "@backend/platform/db/schema/public";
@@ -37,7 +38,7 @@ const clients: ClientSnapshotReader = {
   },
 };
 
-test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirms logout once", async () => {
+test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs out with a refreshed ID Token", async () => {
   const { db, kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
   const stores: OidcProtocolStores = {
     codes: createOidcState(db),
@@ -83,12 +84,13 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirm
     );
     if (result.kind !== "response" || !("code" in result.response.parameters)) throw new Error("Expected code");
     expect(result.response.parameters.state).toBe("original-state");
-    const [secret] = result.response.parameters.code.split(".");
-    if (!secret) throw new Error("Missing code secret");
+    const code = result.response.parameters.code;
+    expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     const rows = await db.select().from(authorizationCodes);
-    expect(rows.length).toBeGreaterThan(0);
-    expect(JSON.stringify(rows)).not.toContain(secret);
-    return result.response.parameters.code;
+    const expected = createHash("sha256").update(code).digest();
+    expect(rows.some((row) => row.codeDigest.equals(expected))).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain(code.slice(3));
+    return code;
   }
   const client = { clientId: "rp", authentication: "none" as const };
   const exchange = (code: string, verifier: string) =>
@@ -122,23 +124,18 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirm
     name: "梅",
   });
 
-  const confirmation = await run((op) =>
+  const hint = rotated.id_token;
+  if (!hint) throw new Error("Expected ID Token for openid");
+  const result = await run((op) =>
     logout
       .forOperation(op, issuer)
-      .begin(new URLSearchParams({ id_token_hint: rotated.id_token, client_id: "rp" }), { globalSessionToken }),
+      .begin(new URLSearchParams({ id_token_hint: hint, client_id: "rp" }), { globalSessionToken }),
   );
-  if (confirmation.kind !== "confirm") throw new Error("Expected logout confirmation");
-  const { handle, binding, xsrf } = confirmation;
-  const confirm = () =>
-    run((op) =>
-      logout
-        .forOperation(op, issuer)
-        .confirm(new URLSearchParams({ xsrf, logout: "yes" }), { handle, binding, globalSessionToken }),
-    );
-  expect(await confirm()).toMatchObject({
+  expect(result).toMatchObject({
+    kind: "redirect",
+    redirectUri: "/oidc/session/end/success",
     clearGlobalSessionCookie: true,
     effect: { choice: "confirm", revocation: { status: "terminated" } },
   });
-  expect(await captureRejection(confirm())).toMatchObject({ errorCode: "invalid_request" });
   expect(await captureRejection(read(rotated.access_token))).toMatchObject({ errorCode: "invalid_token" });
 });

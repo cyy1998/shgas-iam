@@ -139,6 +139,11 @@ async function readTokens(response: Response) {
   return OidcTokenResponseSchema.parse(await response.json());
 }
 
+function idToken(tokens: OidcTokenResponse) {
+  if (!tokens.id_token) throw new Error("Expected ID Token for openid");
+  return tokens.id_token;
+}
+
 function refreshBearer(tokens: OidcTokenResponse) {
   const bearer = tokens.refresh_token;
   if (!bearer) throw new Error("Expected a Refresh Token");
@@ -182,6 +187,13 @@ test.each(Object.values(OidcTokenEndpointAuthMethod))(
     const renewed = await resolve(f.issuer, second.access_token);
     const third = await readTokens(await f.refresh(refreshBearer(second)));
     const latest = await resolve(f.issuer, third.access_token);
+    const keys = createOidcSigningKeys(ssoSigningKeyJson());
+    const hints = await Promise.all(
+      [first, second, third].map((tokens) => keys.verifyLogoutHint(idToken(tokens), f.issuer)),
+    );
+    expect(hints[0]?.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+    expect(hints[1]).toEqual(hints[0]);
+    expect(hints[2]).toEqual(hints[0]);
     expect(new Set([refreshBearer(first), refreshBearer(second), refreshBearer(third)]).size).toBe(3);
     expect(renewed.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
     expect(latest.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
@@ -265,7 +277,7 @@ test.each([OidcTokenEndpointAuthMethod.ClientSecretBasic, OidcTokenEndpointAuthM
     const blocked = await f.refresh(bearer);
     expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(blocked.headers.get("WWW-Authenticate")).toBeNull();
-    await expectError(blocked, 429, "invalid_client");
+    await expectError(blocked, 429, "temporarily_unavailable");
     await expireRedisKey(
       fixture.redis,
       `${fixture.oidcNamespace}:client-auth-failures:${hashFixedWindowKeyParts(f.clientId, "127.0.0.1")}`,
@@ -279,7 +291,7 @@ test("refresh narrows access scope per RFC 6749 §6 and refuses ungranted scope 
   const f = await setup();
   const first = await readTokens(await f.redeem(await f.authorize("openid profile")));
   const rt1 = refreshBearer(first);
-  for (const scope of ["", "   ", "profile", "openid profile phone"]) {
+  for (const scope of ["", "   ", "phone", "openid profile phone"]) {
     await expectError(await f.refresh(rt1, scope), 400, "invalid_scope");
   }
   const second = await readTokens(await f.refresh(rt1, "openid openid"));
@@ -294,6 +306,20 @@ test("refresh narrows access scope per RFC 6749 §6 and refuses ungranted scope 
     sub: f.subjectIdentifier,
     preferred_username: f.username,
   });
+});
+
+test("refresh without openid omits the ID Token and leaves the original grant available for the next refresh", async () => {
+  const f = await setup();
+  const first = await readTokens(await f.redeem(await f.authorize("openid profile")));
+  expect(first.id_token).toBeString();
+  const original = refreshBearer(first);
+  const narrowed = await readTokens(await f.refresh(original, "profile"));
+  expect(narrowed.scope).toBe("profile");
+  expect(narrowed).not.toHaveProperty("id_token");
+  expect(await readTokens(await f.refresh(original, "profile"))).toEqual(narrowed);
+  const restored = await readTokens(await f.refresh(refreshBearer(narrowed)));
+  expect(restored.scope).toBe("openid profile");
+  expect(restored.id_token).toBeString();
 });
 
 test("dropping the user attributes scope on refresh preserves employment attributes", async () => {
@@ -383,8 +409,8 @@ test("refreshed ID token is signed by the issuer and retains authentication clai
   const first = await readTokens(await f.redeem(await f.authorize()));
   const second = await readTokens(await f.refresh(refreshBearer(first), "openid profile"));
   const { token } = await resolve(f.issuer, second.access_token);
-  const [header, payload, signature] = second.id_token.split(".");
-  const [, originalPayload] = first.id_token.split(".");
+  const [header, payload, signature] = idToken(second).split(".");
+  const [, originalPayload] = idToken(first).split(".");
   if (!header || !payload || !signature || !originalPayload) throw new Error("Expected signed ID Tokens");
   const firstClaims = JSON.parse(Buffer.from(originalPayload, "base64url").toString());
   const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
@@ -408,6 +434,7 @@ test("refreshed ID token is signed by the issuer and retains authentication clai
     iss: f.issuer,
     aud: f.clientId,
     sub: f.subjectIdentifier,
+    sid: firstClaims.sid,
     auth_time: firstClaims.auth_time,
     amr: firstClaims.amr,
     iat: Math.floor(token.issuedAt / 1000),
@@ -576,7 +603,7 @@ test("authorization code delivery failure compensates both issued tokens", async
 test("refresh preserves original auth_time and amr after in-place root reauthentication", async () => {
   const f = await setup();
   const first = await readTokens(await f.redeem(await f.authorize()));
-  const [, firstPayload] = first.id_token.split(".");
+  const [, firstPayload] = idToken(first).split(".");
   if (!firstPayload) throw new Error("Expected signed ID Token");
   const originalClaims = JSON.parse(Buffer.from(firstPayload, "base64url").toString()) as {
     auth_time: number;
@@ -597,7 +624,7 @@ test("refresh preserves original auth_time and amr after in-place root reauthent
   });
 
   const second = await readTokens(await f.refresh(refreshBearer(first)));
-  const [, secondPayload] = second.id_token.split(".");
+  const [, secondPayload] = idToken(second).split(".");
   if (!secondPayload) throw new Error("Expected refreshed ID Token");
   const refreshedClaims = JSON.parse(Buffer.from(secondPayload, "base64url").toString()) as {
     auth_time: number;

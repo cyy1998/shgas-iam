@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import type { OidcTokenResponse } from "@backend/protocols/oidc/sso";
 import { ClientSsoProtocol, OidcClientType } from "@iam/contracts-core";
-import { oidcFixture as fixture, useSsoRedis } from "../support/sso-testkit";
+import { oidcFixture as fixture, OidcCodeTokenResponseSchema, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
 
@@ -70,7 +69,7 @@ async function token(f: Fixture, entry: Entry, clientId = f.clientId) {
   const issued = await authorize(f, entry, { client_id: clientId });
   const response = await exchange(f, entry, issued.code, { client_id: clientId });
   expect(response.status).toBe(200);
-  const value: OidcTokenResponse = await response.json();
+  const value = OidcCodeTokenResponseSchema.parse(await response.json());
   return { ...issued, value };
 }
 async function use(f: Fixture, entry: Entry, bearer: string) {
@@ -110,25 +109,41 @@ for (const entry of entries) {
           }));
         }
         await f.login();
-        const metadataResponse = await f.instances[entry].request("/oidc/.well-known/openid-configuration", {
-          headers: {
-            Host: "attacker.example",
-            Forwarded: "host=attacker.example;proto=https",
-          },
-        });
-        const metadata = await metadataResponse.json();
+        const headers = {
+          Host: "attacker.example",
+          Forwarded: "host=attacker.example;proto=https",
+        };
+        const documents = [];
+        for (const path of [
+          "/oidc/.well-known/openid-configuration",
+          "/oidc/.well-known/oauth-authorization-server",
+          "/.well-known/oauth-authorization-server/oidc",
+        ]) {
+          const response = await f.instances[entry].request(path, { headers });
+          expect(response.status).toBe(200);
+          expect(response.headers.get("Cache-Control")).toBe("public, max-age=300");
+          expect(response.headers.has("Pragma")).toBe(false);
+          expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+          expect(response.headers.get("Vary") ?? "").not.toMatch(/origin/iu);
+          documents.push(await response.json());
+        }
+        const [metadata, ...aliases] = documents;
+        expect(aliases).toEqual([metadata, metadata]);
         expect(metadata).toMatchObject({
           issuer: f.instances[entry].issuer,
           authorization_endpoint: `${f.instances[entry].issuer}/auth`,
           token_endpoint: `${f.instances[entry].issuer}/token`,
+          revocation_endpoint: `${f.instances[entry].issuer}/revoke`,
+          introspection_endpoint: `${f.instances[entry].issuer}/introspect`,
           userinfo_endpoint: `${f.instances[entry].issuer}/me`,
           end_session_endpoint: `${f.instances[entry].issuer}/session/end`,
           jwks_uri: `${f.instances[entry].issuer}/jwks`,
           authorization_response_iss_parameter_supported: true,
+          claims_supported: expect.arrayContaining(["sid"]),
         });
-        expect(metadataResponse.headers.get("Cache-Control")).toBe("public, max-age=300");
-        expect(metadataResponse.headers.has("Pragma")).toBe(false);
         const jwks = await f.instances[entry].request("/oidc/jwks");
+        expect(jwks.headers.get("Access-Control-Allow-Origin")).toBe("*");
+        expect(jwks.headers.get("Vary") ?? "").not.toMatch(/origin/iu);
         const otherJwks = await f.instances[other(entry)].request("/oidc/jwks");
         const keys = await jwks.json();
         const sharedKeys = await otherJwks.json();
@@ -143,7 +158,7 @@ for (const entry of entries) {
           confidential ? { Authorization: basic(f.clientId) } : {},
         );
         expect(exchanged.status).toBe(200);
-        const value: OidcTokenResponse = await exchanged.json();
+        const value = OidcCodeTokenResponseSchema.parse(await exchanged.json());
         const claims = JSON.parse(Buffer.from(value.id_token.split(".")[1]!, "base64url").toString());
         expect(claims).toMatchObject({
           iss: f.instances[entry].issuer,
@@ -170,6 +185,10 @@ for (const entry of entries) {
         const response = await f.instances[entry].authorize({ response_mode: mode, response_type: "token" });
         if (mode === "form_post") {
           expect(response.status).toBe(200);
+          const csp = response.headers.get("Content-Security-Policy");
+          expect(csp).toContain("script-src 'sha256-");
+          expect(csp).toContain("style-src 'sha256-");
+          expect(csp).not.toContain("unsafe-inline");
           const html = await response.text();
           expect(html).toContain(`name="iss" value="${f.instances[entry].issuer}"`);
           expect(html).toContain('name="error" value="unsupported_response_type"');
@@ -324,7 +343,9 @@ for (const entry of entries) {
       const valid = await use(f, entry, issued.value.access_token);
       expect(valid.status).toBe(200);
       const acceptedHint = await beginLogout(f, entry, issued.value.id_token);
-      expect(acceptedHint.response.status).toBe(200);
+      expect(acceptedHint.response.status).toBe(303);
+      expect(acceptedHint.response.headers.get("Location")).toBe("/oidc/session/end/success");
+      expect((await use(f, entry, issued.value.access_token)).status).toBe(401);
     } finally {
       await f.close();
     }
@@ -336,7 +357,7 @@ for (const entry of entries) {
       try {
         await f.login();
         const issued = await token(f, entry);
-        const start = await beginLogout(f, entry, issued.value.id_token);
+        const start = await beginLogout(f, entry);
         expect(start.response.status).toBe(200);
         const before = await f.oidcState.snapshot();
         const cookies = [...f.cookies];
@@ -363,6 +384,23 @@ for (const entry of entries) {
   }
 }
 
+test("OIDC issuers receive distinct sids for the same root and client", async () => {
+  const f = await multiIssuerFixture();
+  try {
+    await f.login();
+    const internal = await token(f, "internal");
+    const external = await token(f, "external");
+    expect(internal.record.userSessionId).toBe(external.record.userSessionId);
+    const a = await f.signing.verifyLogoutHint(internal.value.id_token, f.instances.internal.issuer);
+    const b = await f.signing.verifyLogoutHint(external.value.id_token, f.instances.external.issuer);
+    expect(a.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+    expect(b.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+    expect(a.sid).not.toBe(b.sid);
+  } finally {
+    await f.close();
+  }
+});
+
 test("instances with the same issuer share continuation, Token, UserInfo and logout", async () => {
   const f = await multiIssuerFixture({ peerIssuer: "https://iam.example/oidc" });
   try {
@@ -376,14 +414,14 @@ test("instances with the same issuer share continuation, Token, UserInfo and log
     expect(params.get("iss")).toBe(f.issuer);
     const response = await exchange(f, "internal", params.get("code")!);
     expect(response.status).toBe(200);
-    const value: OidcTokenResponse = await response.json();
+    const value = OidcCodeTokenResponseSchema.parse(await response.json());
     const info = await use(f, "external", value.access_token);
     expect(info.status).toBe(200);
-    const logout = await beginLogout(f, "external", value.id_token);
+    const logout = await beginLogout(f, "external");
     const cancelled = await confirm(f, "internal", logout.xsrf, false);
     expect(cancelled.status).toBe(303);
     expect(cancelled.headers.get("Location")).toBe("/oidc/session/end/cancelled");
-    const second = await beginLogout(f, "internal", value.id_token);
+    const second = await beginLogout(f, "internal");
     const finished = await confirm(f, "external", second.xsrf, true);
     expect(finished.status).toBe(303);
     const denied = await use(f, "internal", value.access_token);
@@ -425,7 +463,7 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
     if (failure === "replay") {
       const first = await exchange(f, entry, code);
       expect(first.status).toBe(200);
-      const firstValue: OidcTokenResponse = await first.json();
+      const firstValue = OidcCodeTokenResponseSchema.parse(await first.json());
       firstAccessToken = firstValue.access_token;
     }
     const signatures = f.state.signatures;
@@ -440,9 +478,14 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
     expect(response.headers.getSetCookie()).toEqual([]);
     expect(f.state.signatures).toBe(signatures);
     const inspected = await f.scope.inspect(issued.target);
-    const gateFailure = ["secret", "format", "owner"].includes(failure);
-    if (gateFailure) {
-      expect(f.reports).toEqual([]);
+    if (["secret", "format", "owner"].includes(failure)) {
+      if (failure === "owner") {
+        expect(f.reports).toMatchObject([
+          { failure: "invalid_grant", consumption: "missing", effect: { kind: "none" } },
+        ]);
+      } else {
+        expect(f.reports).toEqual([]);
+      }
       const record = await f.oidcState.readCode(f.clientId, issued.code);
       expect(record).toEqual(issued.record);
       expect(inspected.record?.state).toBe("active");
@@ -491,7 +534,7 @@ for (const entry of entries) {
       expect(otherIssuer.status).toBe(400);
       expect([200, 400]).toContain(same.status);
       if (same.status === 200) {
-        const value: OidcTokenResponse = await same.json();
+        const value = OidcCodeTokenResponseSchema.parse(await same.json());
         expect((await use(f, entry, value.access_token)).status).toBe(200);
       }
       expect((await f.scope.inspect(issued.target)).record?.state).toBe("active");
@@ -517,7 +560,7 @@ test("Confidential issuer mismatch consumes its Code and preserves an existing A
     const original = await authorize(f, "internal");
     const response = await exchange(f, "internal", original.code, {}, headers);
     expect(response.status).toBe(200);
-    const token: OidcTokenResponse = await response.json();
+    const token = OidcCodeTokenResponseSchema.parse(await response.json());
     const pending = await authorize(f, "internal");
     expect(pending.target).toEqual(original.target);
     const failed = await exchange(f, "external", pending.code, {}, headers);

@@ -23,8 +23,8 @@ import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/te
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
 import { createCustomSsoPostgresTestScope } from "@backend/protocols/custom-sso/testing";
-import type { OidcAuthorizationOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
-import { createOidcSigningKeys } from "@backend/protocols/oidc/sso";
+import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/sso";
+import { createOidcSigningKeys, OidcTokenResponseSchema } from "@backend/protocols/oidc/sso";
 import { createOidcPostgresTestScope, signingKeys } from "@backend/protocols/oidc/testing";
 import {
   type CustomSsoCompositionOptions,
@@ -351,6 +351,8 @@ export function ssoSigningKeyJson() {
   return signingKeyJson;
 }
 
+export const OidcCodeTokenResponseSchema = OidcTokenResponseSchema.required({ id_token: true });
+
 let oidcSigning: ReturnType<typeof createOidcSigningKeys> | undefined;
 export interface OidcFixtureOptions {
   clientId?: string;
@@ -618,6 +620,7 @@ export async function oidcFixture(
       }
       const app = new Hono();
       if (joint) app.onError(createErrorHandler(logger));
+      app.route("/", composition.wellKnownRouter);
       app.route("/oidc", composition.router);
       if (custom) app.route("/sso", custom.router);
       const server = listen ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch }) : undefined;
@@ -711,9 +714,8 @@ export async function userInfoFixture(
         }),
       });
       expect(exchanged.status).toBe(200);
-      const value: OidcTokenResponse = await exchanged.json();
       return {
-        ...value,
+        ...OidcCodeTokenResponseSchema.parse(await exchanged.json()),
         record,
         target: {
           kind: "clientSession" as const,
@@ -796,8 +798,7 @@ export async function businessFixture(
     async function target(code: string, client = f.businessClientCode) {
       return await f.operations.run(async (operation) => {
         const result = await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: code.split(".")[1]!,
-          clientSessionId: code.split(".")[2]!,
+          ...(await f.codes.codeBinding(client, code)),
           clientId: client,
         });
         if (result.status !== "resolved") throw new Error("Test target missing");

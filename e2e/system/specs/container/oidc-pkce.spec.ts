@@ -156,6 +156,7 @@ test("public RP observes reversible Maintenance and permanent logout through rea
     iss: `${origin}/oidc`,
     nonce,
     sub: userInfo.sub,
+    sid: expect.stringMatching(/^sid_[A-Za-z0-9_-]{43}$/u),
   });
   expect(idToken).not.toHaveProperty("iam:employments");
   expect(idToken).not.toHaveProperty("iam:authorization");
@@ -186,20 +187,16 @@ test("public RP observes reversible Maintenance and permanent logout through rea
     post_logout_redirect_uri: `${origin}/e2e/oidc/logged-out`,
     state: "maintenance-logout",
   }).toString();
-  const logoutPrompt = await page.context().request.get(logout.href, {
-    maxRedirects: 0,
-  });
-  expect(logoutPrompt.status()).toBe(200);
-  const logoutForm = await logoutPrompt.text();
-  const logoutAction = logoutForm.match(/<form[^>]+action="([^"]+)"/u)?.[1];
-  const logoutXsrf = logoutForm.match(/name="xsrf" value="([^"]+)"/u)?.[1];
-  expect(logoutAction).toEqual(expect.any(String));
-  expect(logoutXsrf).toEqual(expect.any(String));
-  const logoutResponse = await page.context().request.post(new URL(String(logoutAction), origin).href, {
-    form: { logout: "yes", xsrf: String(logoutXsrf) },
-    maxRedirects: 0,
-  });
-  expect([302, 303]).toContain(logoutResponse.status());
+  const browserCookies = async () => (await page.context().cookies(logout.href)).map((cookie) => cookie.name);
+  expect(await browserCookies()).toContain("global_session");
+  const logoutResponse = await page.context().request.get(logout.href, { maxRedirects: 0 });
+  expect(logoutResponse.status()).toBe(303);
+  expect(logoutResponse.headers().location).toBe(`${origin}/e2e/oidc/logged-out?state=maintenance-logout`);
+  expect(await logoutResponse.text()).toBe("");
+  const remaining = await browserCookies();
+  expect(remaining).not.toContain("global_session");
+  expect(remaining).not.toContain("oidc_logout_binding");
+  expect(remaining).not.toContain("oidc_logout_request");
 
   await updateClientStatus(adminPage, clientId, "正常");
   const loggedOutUserInfo = await request.get(`${origin}/oidc/me`, {

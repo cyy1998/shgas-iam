@@ -91,11 +91,12 @@ async function fixture() {
     }),
   );
   if (granted.kind !== "granted") throw new Error("Expected authorization code");
-  const [secret] = granted.code.split(".");
-  if (!secret) throw new Error("Missing code secret");
+  const code = granted.code;
+  expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
   const rows = await db.select().from(authorizationCodes);
-  expect(rows.length).toBeGreaterThan(0);
-  expect(JSON.stringify(rows)).not.toContain(secret);
+  const expected = createHash("sha256").update(code).digest();
+  expect(rows.some((row) => row.codeDigest.equals(expected))).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain(code.slice(3));
 
   const exchange = (verifier = codeVerifier, deliver?: (result: CustomSsoExchangeResult) => never) =>
     run((op) =>

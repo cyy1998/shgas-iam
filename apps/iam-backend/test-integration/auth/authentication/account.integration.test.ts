@@ -26,6 +26,7 @@ import {
   createCustomSsoAuthorization,
   createCustomSsoOperations,
   createSsoRedirectUrlValidator,
+  createTrustedSsoResumeStore,
 } from "@backend/protocols/custom-sso/sso";
 import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
@@ -127,8 +128,13 @@ async function fixture(
   const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
   const issueRoot = async (subject = subjectIdentifier) =>
     (await sessions.createPrincipalSession(subject, { amr: ["pwd"] })).token;
-  const resolveRoot = (token: string) =>
-    operations.run((operation) => kernel.forOperation(operation).resolveUserSession(token));
+  const resolveRoot = (token: string | Buffer) =>
+    operations.run((operation) => {
+      const sessions = kernel.forOperation(operation);
+      return typeof token === "string"
+        ? sessions.resolveUserSession(token)
+        : sessions.resolveUserSessionByDigest(token);
+    });
   const listRoots = () => listSessions(pg.db, { kind: "userSession", offset: 0, limit: 10 });
 
   function post(path: string, body: object, headers: Record<string, string> = {}, peerIp?: string) {
@@ -553,13 +559,29 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
   const root = await f.issueRoot();
   const before = await f.resolveRoot(root);
   const oauth = new URLSearchParams({ client: "iam", redirectUrl: redirect, state: "state" });
+  const store = createTrustedSsoResumeStore(f.pg.db);
+  async function resume(response: Response, rootToken: string) {
+    const location = new URL(response.headers.get("Location") ?? "", ssoOrigin);
+    expect(location.pathname).toBe("/sso/authorize");
+    expect(location.searchParams.has("token")).toBe(false);
+    expect(location.href).not.toContain(rootToken);
+    const handle = location.searchParams.get("resumeHandle") ?? "";
+    expect(handle).toMatch(/^tr_[A-Za-z0-9_-]{43}$/u);
+    const binding = { client: "iam", redirectUrl: redirect, state: "state" };
+    expect(Object.fromEntries(location.searchParams)).toEqual({ ...binding, resumeHandle: handle });
+    const digest = await store.consume({ ...binding, handle });
+    if (!digest) throw new Error("Expected a trusted resume digest");
+    const result = await f.resolveRoot(digest);
+    if (result.status !== "resolved") throw new Error("Expected a trusted session");
+    return result.value.userSession;
+  }
   const oa = await f.auth.app.request(oaPath(username), { headers: { Cookie: `global_session=${root}` } });
   expect(oa.status).toBe(302);
   expect(oa.headers.getSetCookie()).toEqual([]);
-  expect(oa.headers.get("Location")).toContain("/sso/authorize?");
   const after = await f.resolveRoot(root);
   if (before.status !== "resolved" || after.status !== "resolved") throw new Error("Expected to retain the root");
   expect(after.value.userSession).toEqual(before.value.userSession);
+  expect(await resume(oa, root)).toEqual(before.value.userSession);
 
   oauth.set("code", "wechat-code");
   const userAgent = "wechat-browser";
@@ -567,12 +589,11 @@ test("OA reuses the current root without renewing it and the legacy WeCom callba
     headers: { "User-Agent": userAgent, "X-Request-ID": "wechat-callback" },
   });
   expect(wx.status).toBe(302);
-  const location = wx.headers.get("Location");
-  if (!location) throw new Error("Expected a WeCom redirect");
-  const issued = new URL(location, ssoOrigin).searchParams.get("token");
-  if (!issued) throw new Error("Expected a root token");
-  expect(wx.headers.getSetCookie()[0]).toContain(`global_session=${issued};`);
+  const issued = /^global_session=([^;]+);/u.exec(wx.headers.getSetCookie()[0] ?? "")?.[1];
+  if (!issued) throw new Error("Expected a WeCom root cookie");
   const rootFromWechat = await f.resolveRoot(issued);
+  if (rootFromWechat.status !== "resolved") throw new Error("Expected a WeCom session");
+  expect(await resume(wx, issued)).toEqual(rootFromWechat.value.userSession);
   expect(rootFromWechat).toMatchObject({
     status: "resolved",
     value: { userSession: { amr: ["wechat"], origin: { userAgent } } },

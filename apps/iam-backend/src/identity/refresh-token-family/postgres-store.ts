@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { SqlSession } from "@backend/platform/db";
 import {
+  accessTokens,
   refreshTokenFamilies as family,
   refreshTokens as token,
   userSessions,
 } from "@backend/platform/db/schema/public";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { type AccessGrant, saveAccessToken } from "../session-kernel/postgres/access-tokens";
 import { noGrace, revokeFamily } from "../session-kernel/postgres/revocation";
@@ -89,6 +90,7 @@ function presentation(db: SessionDb, tokenDigest: Buffer, clientCode: string) {
       ...identity,
       currentGeneration: family.currentGeneration,
       metadata: family.metadata,
+      createdAt: family.createdAt,
       expiresAt: family.expiresAt,
       graceFingerprint: family.graceFingerprint,
       graceSealedPayload: family.graceSealedPayload,
@@ -114,6 +116,35 @@ export async function inspect(db: SessionDb, refreshToken: string, expectedClien
   const { kind, graceFingerprint, graceSealedPayload, ...record } = row;
   if (kind === "expired" || kind === "mismatch" || kind === "family_revoked") return { kind };
   return { kind, family: record };
+}
+
+export function revokeOidcRefreshToken(
+  db: SessionDb,
+  { refreshToken, clientCode, issuer }: { refreshToken: string; clientCode: string; issuer: string },
+) {
+  return inTransaction(db, async (tx) => {
+    const [target] = await tx
+      .select({ familyId: family.id })
+      .from(token)
+      .innerJoin(family, eq(family.id, token.familyId))
+      .where(
+        and(
+          eq(token.tokenDigest, digest(refreshToken)),
+          eq(token.clientCode, clientCode),
+          eq(family.protocol, "oidc"),
+          eq(family.clientCode, clientCode),
+          sql`${family.metadata}->>'issuer' = ${issuer}`,
+        ),
+      )
+      .for("update", { of: family });
+    if (!target) return false;
+    const familyRevoked = await revokeFamily(tx, target.familyId);
+    const revoked = await tx
+      .update(accessTokens)
+      .set({ revokedAt: sql`now()` })
+      .where(and(eq(accessTokens.refreshFamilyId, target.familyId), isNull(accessTokens.revokedAt)));
+    return familyRevoked || revoked.count > 0;
+  });
 }
 
 async function lockPresentation(tx: SqlSession, tokenDigest: Buffer, clientCode: string) {

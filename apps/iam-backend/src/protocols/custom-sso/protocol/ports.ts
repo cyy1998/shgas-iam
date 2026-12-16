@@ -10,6 +10,12 @@ export interface CustomSsoRefreshResult {
 
 export interface CustomSsoProtocolStores {
   codes: CustomSsoContinuationReader & {
+    consumeTrustedResume(input: {
+      handle: string;
+      client: string;
+      redirectUrl: string;
+      state?: string;
+    }): Promise<Buffer | null>;
     saveCode(record: CustomSsoCodeRecord): Promise<void>;
     saveContinuation(pending: PendingAuthorization, binding: string, ttlSeconds: number): Promise<string>;
     consumeContinuation(handle: string, binding: string): Promise<boolean>;

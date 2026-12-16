@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   ClientSsoOidcConfigSchema,
   ClientSsoProtocol,
-  getClientSsoTokenEndpointAuthMethod,
+  getClientSsoTokenEndpointAuthMethods,
   OidcClientType,
   OidcScope,
   OidcTokenEndpointAuthMethod,
@@ -35,14 +35,17 @@ describe("OIDC configured redirect URI", () => {
   ])("rejects unsafe redirect URI %s", (uri) => {
     expect(ClientSsoOidcConfigSchema.safeParse({ ...publicConfig, redirectUris: [uri] }).success).toBe(false);
   });
-  test("accepts both client types and derives their authentication method", () => {
+  test("accepts both client types and derives their default authentication methods", () => {
     const publicClient = ClientSsoOidcConfigSchema.parse(publicConfig);
     const confidential = ClientSsoOidcConfigSchema.parse({
       ...publicConfig,
       clientType: OidcClientType.Confidential,
     });
-    expect(getClientSsoTokenEndpointAuthMethod(publicClient)).toBe(OidcTokenEndpointAuthMethod.None);
-    expect(getClientSsoTokenEndpointAuthMethod(confidential)).toBe(OidcTokenEndpointAuthMethod.ClientSecretBasic);
+    expect(getClientSsoTokenEndpointAuthMethods(publicClient)).toEqual([OidcTokenEndpointAuthMethod.None]);
+    expect(getClientSsoTokenEndpointAuthMethods(confidential)).toEqual([
+      OidcTokenEndpointAuthMethod.ClientSecretBasic,
+      OidcTokenEndpointAuthMethod.ClientSecretPost,
+    ]);
   });
   test("rejects missing openid, duplicate redirects and duplicate scopes", () => {
     for (const config of [

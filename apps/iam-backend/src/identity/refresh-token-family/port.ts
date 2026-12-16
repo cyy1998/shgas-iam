@@ -1,7 +1,14 @@
 import { randomBytes } from "node:crypto";
 import type { z } from "zod";
 import type { SessionDb } from "../session-kernel/postgres";
-import { CorruptGracePayloadError, inspect, revokeFamily, revokeOnReplay, rotateOrClaimGrace } from "./postgres-store";
+import {
+  CorruptGracePayloadError,
+  inspect,
+  revokeFamily,
+  revokeOidcRefreshToken,
+  revokeOnReplay,
+  rotateOrClaimGrace,
+} from "./postgres-store";
 
 export function createRefreshTokenStore<Payload, Metadata>({
   db,
@@ -38,6 +45,10 @@ export function createRefreshTokenStore<Payload, Metadata>({
     },
     async revokeFamily(id: string) {
       return { kind: (await run(revokeFamily(db, id))) ? ("revoked" as const) : ("family_revoked" as const) };
+    },
+    async revokeByBearer(bearer: string, clientCode: string, issuer: string) {
+      if (protocol !== "oidc") return false;
+      return run(revokeOidcRefreshToken(db, { refreshToken: bearer, clientCode, issuer }));
     },
     revokeOnReplay: (bearer: string, clientCode: string) => run(revokeOnReplay(db, bearer, clientCode)),
   };

@@ -20,13 +20,16 @@ function denied(status: "user_disabled" | "version_stale") {
   return new SubjectAccessOperationDeniedError(status === "version_stale" ? "session_generation_stale" : status);
 }
 export async function resolveOptionalPermittedRootSession(
-  sessions: Pick<ScopedSessions, "resolveUserSession">,
+  sessions: Pick<ScopedSessions, "resolveUserSession" | "resolveUserSessionByDigest">,
   operation: SubjectAccessOperation,
-  token: string | undefined,
+  token: string | Buffer | undefined,
 ): Promise<OptionalRootSessionOutcome> {
   if (!token) return { status: "absent" };
   try {
-    const result = await sessions.resolveUserSession(token);
+    const result =
+      typeof token === "string"
+        ? await sessions.resolveUserSession(token)
+        : await sessions.resolveUserSessionByDigest(token);
     if (result.status === "user_disabled" || result.status === "version_stale")
       return { status: "denied", error: denied(result.status) };
     if (result.status !== "resolved") return { status: "absent" };
@@ -40,7 +43,7 @@ export async function resolveOptionalPermittedRootSession(
 }
 
 export async function resolvePermittedRootSession(
-  sessions: Pick<ScopedSessions, "resolveUserSession">,
+  sessions: Pick<ScopedSessions, "resolveUserSession" | "resolveUserSessionByDigest">,
   operation: SubjectAccessOperation,
   token: string,
 ) {

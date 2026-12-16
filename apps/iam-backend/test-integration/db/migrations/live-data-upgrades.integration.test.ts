@@ -18,6 +18,68 @@ afterEach(async () => {
   await harness?.close();
 });
 
+test("SSO foundations preserve legacy clients and sessions and enforce the new contract", async () => {
+  const { sql } = harness;
+  await migrateThrough(sql, "20261214152611_add_session_fk_and_expiry_indexes");
+  const basic = "client_secret_basic";
+  const post = "client_secret_post";
+  const oidc = {
+    protocol: "oidc",
+    redirectUris: ["https://rp.example/callback"],
+    postLogoutRedirectUris: [],
+    allowedScopes: ["openid"],
+  };
+  const legacy = { ...oidc, clientType: "confidential", tokenEndpointAuthMethod: post };
+  await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_enabled, sso_config)
+    VALUES ('rp', 'RP', 'fixture', '{}', true, ${JSON.stringify(legacy)}::text::jsonb)`;
+  await sql`INSERT INTO "user" (username, name) VALUES ('test', 'Test')`;
+  await sql`INSERT INTO user_session (id, token_digest, user_id, access_version, auth_time, amr, expires_at)
+    SELECT gen_random_uuid(), sha256('session'), id, access_version, now(), '{pwd}', now() + interval '1 hour' FROM "user"`;
+
+  await migrateThrough(sql, "20261216050007_sso_saas_contract_foundations");
+  expect([...(await sql`SELECT sso_config FROM client`)]).toEqual([{ sso_config: legacy }]);
+  expect([...(await sql`SELECT sid_seed FROM user_session`)]).toEqual([{ sid_seed: null }]);
+
+  function save(clientType: string, tokenEndpointAuthMethods: unknown, tokenEndpointAuthMethod?: string) {
+    const config = { ...oidc, clientType, tokenEndpointAuthMethods, tokenEndpointAuthMethod };
+    return sql`UPDATE client SET sso_config = ${JSON.stringify(config)}::text::jsonb RETURNING sso_config`;
+  }
+  await save("public", ["none"]);
+  for (const methods of [[basic], [post], [basic, post], [post, basic]]) {
+    const [row] = await save("confidential", methods);
+    expect(row?.sso_config.tokenEndpointAuthMethods).toEqual(methods);
+  }
+  for (const [type, methods, method] of [
+    ["public", ["none"], "none"],
+    ["public", [basic]],
+    ["public", ["none", post]],
+    ["public", ["none", "none"]],
+    ["confidential", [basic], post],
+    ["confidential", []],
+    ["confidential", null],
+    ["confidential", basic],
+    ["confidential", [null]],
+    ["confidential", [[basic]]],
+    ["confidential", ["none"]],
+    ["confidential", [basic, "none"]],
+    ["confidential", ["unknown"]],
+    ["confidential", [basic, basic]],
+    ["confidential", [post, post]],
+    ["confidential", [basic, post, basic]],
+  ] as const) {
+    const error = await captureRejection(save(type, methods, method));
+    expect(extractPostgresError(error)).toEqual({ code: "23514", constraint: "client_sso_config_check" });
+  }
+
+  await sql`INSERT INTO protocol_transient_state (kind, handle_digest, browser_digest, payload, expires_at)
+    VALUES ('sso_trusted_resume', sha256('handle'), sha256('browser'), '{}', now() + interval '1 minute')`;
+  await sql`UPDATE user_session SET sid_seed = sha256('seed')`;
+  for (const length of [31, 33]) {
+    const error = await captureRejection(sql`UPDATE user_session SET sid_seed = repeat('x', ${length})::bytea`);
+    expect(extractPostgresError(error)).toEqual({ code: "23514", constraint: "user_session_sid_seed_length_check" });
+  }
+});
+
 test("custom attribute migration preserves root and explicit selections and backfills eligible clients once", async () => {
   const { sql } = harness;
   await migrateThrough(sql, "20261211074207_client_sso_refresh_token");

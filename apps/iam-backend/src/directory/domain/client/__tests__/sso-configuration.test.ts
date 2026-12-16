@@ -4,7 +4,6 @@ import {
   ClientSsoConfigSchema,
   ClientSsoProtocol,
   ClientStatus,
-  getClientSsoTokenEndpointAuthMethod,
   OidcClientType,
   OidcScope,
   OidcTokenEndpointAuthMethod,
@@ -27,16 +26,9 @@ const custom = {
   subjectClaims: ["subjectIdentifier"],
 } satisfies ClientSsoConfig;
 
-test("strict single protocol configuration derives authentication and rejects mixed/retired fields", () => {
+test("strict single protocol configuration rejects mixed/retired fields", () => {
   expect(ClientSsoConfigSchema.parse(oidc)).toEqual(oidc);
   expect(ClientSsoConfigSchema.parse(custom)).toEqual(custom);
-  expect(getClientSsoTokenEndpointAuthMethod(oidc)).toBe(OidcTokenEndpointAuthMethod.None);
-  expect(
-    getClientSsoTokenEndpointAuthMethod({
-      ...oidc,
-      clientType: OidcClientType.Confidential,
-    }),
-  ).toBe(OidcTokenEndpointAuthMethod.ClientSecretBasic);
   for (const value of [
     { ...oidc, tokenEndpointAuthMethod: "client_secret_post" },
     { ...oidc, callbackEndpoints: custom.callbackEndpoints },
@@ -53,6 +45,26 @@ test("strict single protocol configuration derives authentication and rejects mi
     expect(ClientSsoConfigSchema.safeParse(value).success).toBe(false);
   expect(() => normalizeClientSsoConfig({ ...custom, validRedirectUrls: ["*"] } as never)).toThrow();
   expect(normalizeClientSsoConfig(custom)).toEqual(custom);
+});
+
+test("OIDC normalization omits defaults and preserves single-method restrictions in the list field", () => {
+  const { None, ClientSecretBasic, ClientSecretPost } = OidcTokenEndpointAuthMethod;
+  expect(normalizeClientSsoConfig({ ...oidc, tokenEndpointAuthMethod: None })).toEqual(oidc);
+  expect(normalizeClientSsoConfig({ ...oidc, tokenEndpointAuthMethods: [None] })).toEqual(oidc);
+
+  const confidential = { ...oidc, clientType: OidcClientType.Confidential };
+  expect(normalizeClientSsoConfig(confidential)).toEqual(confidential);
+  expect(
+    normalizeClientSsoConfig({
+      ...confidential,
+      tokenEndpointAuthMethods: [ClientSecretPost, ClientSecretBasic],
+    }),
+  ).toEqual(confidential);
+  for (const method of [ClientSecretBasic, ClientSecretPost]) {
+    const restricted = { ...confidential, tokenEndpointAuthMethods: [method] };
+    expect(normalizeClientSsoConfig({ ...confidential, tokenEndpointAuthMethod: method })).toEqual(restricted);
+    expect(normalizeClientSsoConfig(restricted)).toEqual(restricted);
+  }
 });
 
 test("configuration normalization canonicalizes callback endpoints and sorts endpoints, redirects and claims", () => {

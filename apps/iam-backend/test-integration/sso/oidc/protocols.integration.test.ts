@@ -61,6 +61,8 @@ test("joint HTTP original relationship rejects both protocols after a late Token
       );
       expect(response.status).toBe(302);
       const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
+      const record = await f.customState?.readCode(f.clientId, code);
+      if (!record) throw new Error("Expected owner-persisted Custom SSO Code");
       const tokenResponse = await f.request("/sso/token", {
         method: "POST",
         headers: {
@@ -70,7 +72,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
         body: new URLSearchParams({ code, redirect_uri: "https://rp.example/callback" }),
       });
       expect(tokenResponse.status).toBe(200);
-      return { code, token: String((await tokenResponse.json()).data.sid) };
+      return { code, record, token: String((await tokenResponse.json()).data.sid) };
     }
     const useCustom = (token: string) =>
       f.request("/sso/user-info", { headers: { Authorization: token, Client: f.clientId, Cookie: "" } });
@@ -83,7 +85,8 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     const wrongProtocol = await useCustom(custom.token);
     expect(wrongProtocol.status).toBe(400);
     expect(await wrongProtocol.json()).toMatchObject({ code: AuthErrorCode.InvalidSsoClient, data: null });
-    expect(custom.code.split(".").slice(1)).toEqual(initial.code.split(".").slice(1));
+    expect(custom.record.userSessionId).toBe(initial.record.userSessionId);
+    expect(custom.record.clientSessionId).toBe(initial.record.clientSessionId);
     expect(peer.record.userSessionId).toBe(initial.record.userSessionId);
     const raced = await oidcCode();
     const racedResponses = await Promise.all([exchangeOidc(raced.code), exchangeOidc(raced.code)]);
@@ -117,7 +120,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     await select(true);
     expect((await useCustom(custom.token)).status).toBe(401);
     const newCustom = await mintCustom();
-    expect(newCustom.code.split(".")[2]).toBe(replacement.record.clientSessionId);
+    expect(newCustom.record.clientSessionId).toBe(replacement.record.clientSessionId);
     await select(false);
     expect((await exchangeOidc(raced.code)).status).toBe(400);
     const newOidc = await mintOidc();

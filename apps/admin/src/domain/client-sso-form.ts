@@ -2,11 +2,12 @@ import {
   type ClientSsoConfig,
   ClientSsoConfigSchema,
   ClientSsoProtocol,
-  getClientSsoTokenEndpointAuthMethod,
+  DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS,
+  getClientSsoTokenEndpointAuthMethods,
   isClientSsoPkceRequired,
   OidcClientType,
   OidcScope,
-  OidcTokenEndpointAuthMethod,
+  type OidcTokenEndpointAuthMethod,
 } from "@iam/contracts-core";
 
 export type ClientSsoFormValues = {
@@ -15,7 +16,7 @@ export type ClientSsoFormValues = {
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   allowedScopes: OidcScope[];
-  tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod;
+  tokenEndpointAuthMethods: OidcTokenEndpointAuthMethod[];
   pkceRequired: boolean;
   callbackEndpoints: string[];
   validRedirectUrls: string[];
@@ -32,10 +33,10 @@ export function readClientSsoForm(config: ClientSsoConfig | null): Partial<Clien
     redirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.redirectUris : [],
     postLogoutRedirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.postLogoutRedirectUris : [],
     allowedScopes: config?.protocol === ClientSsoProtocol.Oidc ? config.allowedScopes : [OidcScope.OpenId],
-    tokenEndpointAuthMethod:
+    tokenEndpointAuthMethods:
       config?.protocol === ClientSsoProtocol.Oidc && config.clientType === OidcClientType.Confidential
-        ? getClientSsoTokenEndpointAuthMethod(config)
-        : OidcTokenEndpointAuthMethod.ClientSecretBasic,
+        ? [...getClientSsoTokenEndpointAuthMethods(config)]
+        : [...DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS],
     pkceRequired: config?.protocol === ClientSsoProtocol.Oidc ? isClientSsoPkceRequired(config) : true,
     callbackEndpoints: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackEndpoints : [],
     validRedirectUrls: config?.protocol === ClientSsoProtocol.CustomSso ? config.validRedirectUrls : [],
@@ -67,7 +68,7 @@ export function parseClientSsoForm(values: ClientSsoFormValues) {
           postLogoutRedirectUris: values.postLogoutRedirectUris,
           allowedScopes: values.allowedScopes,
           ...(values.clientType === OidcClientType.Confidential
-            ? { tokenEndpointAuthMethod: values.tokenEndpointAuthMethod, pkceRequired: values.pkceRequired }
+            ? { tokenEndpointAuthMethods: values.tokenEndpointAuthMethods, pkceRequired: values.pkceRequired }
             : {}),
           ...refreshTokenConfig,
         }
@@ -78,5 +79,11 @@ export function parseClientSsoForm(values: ClientSsoFormValues) {
           subjectClaims: values.subjectClaims,
           ...refreshTokenConfig,
         },
+    {
+      error: (issue) =>
+        issue.code === "too_small" && issue.path?.[0] === "tokenEndpointAuthMethods"
+          ? "请至少选择一种令牌端点认证方式"
+          : undefined,
+    },
   );
 }

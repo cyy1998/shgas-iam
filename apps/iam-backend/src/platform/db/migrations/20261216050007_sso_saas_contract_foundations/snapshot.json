@@ -1,0 +1,126 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "9dd669a2-5594-4ade-91ad-779a755881d6",
+  "prevIds": [
+    "b65f69e6-efcb-4dc6-8445-cc0c02b9149f"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_session",
+        "sid_seed"
+      ],
+      "writes": [
+        "s|col|public.user_session.sid_seed",
+        "n|col|public.user_session.sid_seed",
+        "e|col|public.user_session.sid_seed"
+      ],
+      "reads": [
+        "n|tbl|public.user_session",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_session"
+      ],
+      "writes": [
+        "s|ck|public.user_session.user_session_sid_seed_length_check",
+        "n|ck|public.user_session.user_session_sid_seed_length_check",
+        "e|ck|public.user_session.user_session_sid_seed_length_check",
+        "n|con|public.user_session.user_session_sid_seed_length_check"
+      ],
+      "reads": [
+        "n|tbl|public.user_session",
+        "n|sch|public",
+        "n|col|public.user_session.sid_seed"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "client"
+      ],
+      "writes": [
+        "s|ck|public.client.client_sso_config_check"
+      ],
+      "reads": [
+        "n|tbl|public.client",
+        "n|sch|public",
+        "n|col|public.client.sso_config",
+        "e|col|public.client.sso_config"
+      ],
+      "sqlHash": "d9f3bd2bcb1be354"
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "protocol_transient_state"
+      ],
+      "writes": [
+        "s|ck|public.protocol_transient_state.protocol_transient_state_kind_check"
+      ],
+      "reads": [
+        "n|tbl|public.protocol_transient_state",
+        "n|sch|public",
+        "n|col|public.protocol_transient_state.kind",
+        "e|col|public.protocol_transient_state.kind"
+      ],
+      "sqlHash": "0785073b30ac21c6"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "sid_seed",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_session",
+        "name": "user_session_sid_seed_length_check",
+        "value": "\"sid_seed\" IS NULL OR octet_length(\"sid_seed\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"client\",\"client_sso_config_check\"]",
+      "set": {
+        "value": "(\"sso_config\" IS NULL OR (\n    jsonb_typeof(\"sso_config\") = 'object' AND (\n      (\"sso_config\"->>'protocol' = 'oidc'\n        AND (\"sso_config\" - ARRAY['protocol','clientType','redirectUris','postLogoutRedirectUris','allowedScopes','tokenEndpointAuthMethod','tokenEndpointAuthMethods','pkceRequired','refreshToken']) = '{}'::jsonb\n        AND \"sso_config\"->>'clientType' IN ('public','confidential')\n        AND NOT (\"sso_config\" ? 'tokenEndpointAuthMethod' AND \"sso_config\" ? 'tokenEndpointAuthMethods')\n        AND (NOT (\"sso_config\" ? 'tokenEndpointAuthMethods')\n          OR CASE WHEN jsonb_typeof(\"sso_config\"->'tokenEndpointAuthMethods') = 'array' THEN\n            (\"sso_config\"->>'clientType' = 'public'\n              AND \"sso_config\"->'tokenEndpointAuthMethods' = '[\"none\"]'::jsonb)\n            OR (\"sso_config\"->>'clientType' = 'confidential'\n              AND \"sso_config\"->'tokenEndpointAuthMethods' <@ '[\"client_secret_basic\",\"client_secret_post\"]'::jsonb\n              AND (jsonb_array_length(\"sso_config\"->'tokenEndpointAuthMethods') = 1\n                OR (jsonb_array_length(\"sso_config\"->'tokenEndpointAuthMethods') = 2\n                  AND \"sso_config\"->'tokenEndpointAuthMethods'->0 <> \"sso_config\"->'tokenEndpointAuthMethods'->1)))\n          ELSE false END)\n        AND (NOT (\"sso_config\" ? 'tokenEndpointAuthMethod')\n          OR (\"sso_config\"->>'clientType' = 'public' AND \"sso_config\"->>'tokenEndpointAuthMethod' = 'none')\n          OR (\"sso_config\"->>'clientType' = 'confidential'\n            AND \"sso_config\"->>'tokenEndpointAuthMethod' IN ('client_secret_basic','client_secret_post')))\n        AND (NOT (\"sso_config\" ? 'pkceRequired')\n          OR (jsonb_typeof(\"sso_config\"->'pkceRequired') = 'boolean'\n            AND (\"sso_config\"->>'clientType' = 'confidential' OR \"sso_config\"->'pkceRequired' = 'true'::jsonb)))\n        AND jsonb_typeof(\"sso_config\"->'redirectUris') = 'array'\n        AND jsonb_array_length(\"sso_config\"->'redirectUris') > 0\n        AND jsonb_typeof(\"sso_config\"->'postLogoutRedirectUris') = 'array'\n        AND jsonb_typeof(\"sso_config\"->'allowedScopes') = 'array'\n        AND \"sso_config\"->'allowedScopes' @> '[\"openid\"]'::jsonb)\n      OR (\"sso_config\"->>'protocol' = 'custom-sso'\n        AND (\"sso_config\" - ARRAY['protocol','callbackEndpoints','validRedirectUrls','subjectClaims','refreshToken']) = '{}'::jsonb\n        AND jsonb_typeof(\"sso_config\"->'callbackEndpoints') = 'array'\n        AND jsonb_array_length(\"sso_config\"->'callbackEndpoints') > 0\n        AND NOT jsonb_path_exists(\"sso_config\"->'callbackEndpoints', '$[*] ? (@.type() != \"string\" || !(@ like_regex \"^https?://[^[:space:]#*]+$\"))')\n        AND jsonb_typeof(\"sso_config\"->'validRedirectUrls') = 'array'\n        AND jsonb_array_length(\"sso_config\"->'validRedirectUrls') > 0\n        AND jsonb_typeof(\"sso_config\"->'subjectClaims') = 'array'\n        AND \"sso_config\"->'subjectClaims' @> '[\"subjectIdentifier\"]'::jsonb)\n    )\n    AND (NOT (\"sso_config\" ? 'refreshToken')\n      OR (jsonb_typeof(\"sso_config\"->'refreshToken') = 'object'\n        AND ((\"sso_config\"->'refreshToken') - ARRAY['enabled','accessTokenTtlSeconds','ttlSeconds']) = '{}'::jsonb\n        AND jsonb_typeof(\"sso_config\"->'refreshToken'->'enabled') = 'boolean'\n        AND (NOT ((\"sso_config\"->'refreshToken') ? 'accessTokenTtlSeconds')\n          OR CASE\n            WHEN jsonb_typeof(\"sso_config\"->'refreshToken'->'accessTokenTtlSeconds') = 'number'\n            THEN trunc((\"sso_config\"->'refreshToken'->>'accessTokenTtlSeconds')::numeric) = (\"sso_config\"->'refreshToken'->>'accessTokenTtlSeconds')::numeric\n              AND (\"sso_config\"->'refreshToken'->>'accessTokenTtlSeconds')::numeric BETWEEN 1 AND 315360000\n            ELSE false\n          END)\n        AND (NOT ((\"sso_config\"->'refreshToken') ? 'ttlSeconds')\n          OR CASE\n            WHEN jsonb_typeof(\"sso_config\"->'refreshToken'->'ttlSeconds') = 'number'\n            THEN trunc((\"sso_config\"->'refreshToken'->>'ttlSeconds')::numeric) = (\"sso_config\"->'refreshToken'->>'ttlSeconds')::numeric\n              AND (\"sso_config\"->'refreshToken'->>'ttlSeconds')::numeric BETWEEN 1 AND 315360000\n            ELSE false\n          END)\n        AND CASE\n          WHEN (\"sso_config\"->'refreshToken') ? 'accessTokenTtlSeconds'\n            AND (\"sso_config\"->'refreshToken') ? 'ttlSeconds'\n            AND jsonb_typeof(\"sso_config\"->'refreshToken'->'accessTokenTtlSeconds') = 'number'\n            AND jsonb_typeof(\"sso_config\"->'refreshToken'->'ttlSeconds') = 'number'\n          THEN (\"sso_config\"->'refreshToken'->>'accessTokenTtlSeconds')::numeric <= (\"sso_config\"->'refreshToken'->>'ttlSeconds')::numeric\n          ELSE NOT ((\"sso_config\"->'refreshToken') ? 'accessTokenTtlSeconds' AND (\"sso_config\"->'refreshToken') ? 'ttlSeconds')\n        END))\n  )) IS TRUE"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"protocol_transient_state\",\"protocol_transient_state_kind_check\"]",
+      "set": {
+        "value": "\"kind\" IN ('custom_sso_cont', 'oidc_cont', 'oidc_logout', 'sso_trusted_resume')"
+      }
+    }
+  ]
+}

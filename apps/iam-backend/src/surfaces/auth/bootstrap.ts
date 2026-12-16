@@ -64,6 +64,7 @@ import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives
 import {
   createCustomSsoPublicTokenAuthenticator,
   createCustomSsoWechatQrContinuation,
+  createTrustedSsoResumeStore,
   InvalidSsoClientError,
   shouldPreserveCustomSsoSessionCookie,
 } from "@backend/protocols/custom-sso/auth";
@@ -326,7 +327,12 @@ function createAuthApiRoutes(options: {
     }),
   };
   const login = createRootAuthHandlers({ authentication, config, loginCredentialParser });
-  const callbacks = createRootSsoHandlers({ authentication, config });
+  const callbacks = createRootSsoHandlers({
+    authentication,
+    config,
+    retryAfterSeconds,
+    trustedResume: createTrustedSsoResumeStore(db),
+  });
   const publicSourceIp = createPublicSourceResolver(env.trustedProxyCidrs);
   const open = createOpenHandlers({
     wechatQrEnabled: env.integrations.wechat.qr.desktop !== null,

@@ -22,12 +22,29 @@ export const OidcTokenResponseSchema = z
     access_token: z.string(),
     token_type: z.literal("Bearer"),
     expires_in: z.number().int().positive(),
-    id_token: z.string(),
+    id_token: z.string().optional(),
     scope: z.string(),
     refresh_token: z.string().optional(),
   })
   .strict();
 export type OidcTokenResponse = z.infer<typeof OidcTokenResponseSchema>;
+
+export const OidcIntrospectionResponseSchema = z.discriminatedUnion("active", [
+  z.strictObject({ active: z.literal(false) }),
+  z.strictObject({
+    active: z.literal(true),
+    sub: z.string().min(1),
+    client_id: z.string().min(1),
+    aud: z.string().min(1),
+    scope: z.string().min(1),
+    iss: z.url(),
+    exp: z.number().int(),
+    iat: z.number().int(),
+    token_type: z.enum(["Bearer", "refresh_token"]),
+    jti: z.string().min(1),
+  }),
+]);
+export type OidcIntrospectionResponse = z.infer<typeof OidcIntrospectionResponseSchema>;
 
 export const OidcAuthorizationResponseSchema = z
   .object({
@@ -88,6 +105,7 @@ export const continuationSchema = z
   .object({
     version: z.literal(1),
     authorization: acceptedAuthorizationSchema,
+    uiLocales: z.string().optional(),
     browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     completionDigest: completionDigestSchema.nullable(),
     reauthFrom: z
@@ -102,19 +120,10 @@ export const continuationSchema = z
   .strict();
 export type OidcContinuation = z.infer<typeof continuationSchema>;
 
-const codeLocatorSchema = z.tuple([OidcReturnHandleSchema, z.uuid(), z.uuid()]);
-
-export function parseOidcCode(code: string) {
-  if (code.length > 200) return null;
-  const parsed = codeLocatorSchema.safeParse(code.split("."));
-  if (!parsed.success) return null;
-  const [codeId, userSessionId, clientSessionId] = parsed.data;
-  return { codeId, userSessionId, clientSessionId };
-}
-
-export function codeDigest(clientId: string, code: NonNullable<ReturnType<typeof parseOidcCode>>) {
-  return digest(JSON.stringify([clientId, code.userSessionId, code.clientSessionId, code.codeId]));
-}
+export {
+  codeDigest,
+  parseAuthorizationCode as parseOidcCode,
+} from "../authorization-code";
 
 export const logoutRecordSchema = z
   .object({
@@ -127,6 +136,7 @@ export const logoutRecordSchema = z
       .nullable(),
     redirectUri: z.url().nullable(),
     state: z.string().nullable(),
+    uiLocales: z.string().optional(),
     browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     csrfDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     expiresAt: z.number().int().positive(),

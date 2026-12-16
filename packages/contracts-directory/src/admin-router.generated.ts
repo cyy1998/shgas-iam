@@ -1339,6 +1339,13 @@ type Shape208 = {
     | OidcTokenEndpointAuthMethod.None
     | OidcTokenEndpointAuthMethod.ClientSecretBasic
     | OidcTokenEndpointAuthMethod.ClientSecretPost;
+  tokenEndpointAuthMethods?:
+    | undefined
+    | Array<
+        | OidcTokenEndpointAuthMethod.None
+        | OidcTokenEndpointAuthMethod.ClientSecretBasic
+        | OidcTokenEndpointAuthMethod.ClientSecretPost
+      >;
   pkceRequired?: undefined | false | true;
   refreshToken?: undefined | Shape209;
 };
@@ -2054,6 +2061,13 @@ type Shape308 = {
     | OidcTokenEndpointAuthMethod.None
     | OidcTokenEndpointAuthMethod.ClientSecretBasic
     | OidcTokenEndpointAuthMethod.ClientSecretPost;
+  tokenEndpointAuthMethods?:
+    | undefined
+    | Array<
+        | OidcTokenEndpointAuthMethod.None
+        | OidcTokenEndpointAuthMethod.ClientSecretBasic
+        | OidcTokenEndpointAuthMethod.ClientSecretPost
+      >;
   pkceRequired?: undefined | false | true;
   refreshToken?: undefined | Shape309;
 };

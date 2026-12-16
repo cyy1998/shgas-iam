@@ -57,7 +57,7 @@
 
 需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
 
-Code 仅消费一次。`UserSession` 期限固定。Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限的最小值。新接入不要在 query 中传递 IAM 登录 Token。
+IAM 签发的 Code 是以 `ac_` 开头的 46 字符随机串，只能消费一次。过渡期内仍可兑换已签发且未过期的旧格式 Code。应用应原样提交 Code。`UserSession` 期限固定。Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限的最小值。`/sso/authorize` 忽略查询参数中的 `token`。
 
 ## 业务后端兑换
 
@@ -106,7 +106,7 @@ Client 启用 `refreshToken.enabled` 后，`POST /sso/token` 的 `data` 还包�
 
 Basic 客户端认证缺失或凭据无效时返回 `401`（`SSO.INVALID_CLIENT`）与 `WWW-Authenticate: Basic realm="Custom SSO"`；认证通过后若应用被禁用或协议不匹配，则返回 `400` 且不计入认证失败限流。首次客户端认证失败开启 60 秒固定窗口。相同 Client Code 和来源 IP 在窗口内累计 5 次失败后，后续请求返回 `429`（`SSO.CLIENT_AUTH_RATE_LIMITED`）与 `Retry-After`（剩余等待秒数）。拦截发生在兑换之前，授权码和应用会话仍可用。修正凭据后，等到 `Retry-After` 指定的时间再提交仍有效的 Code。成功兑换或刷新会清除该 Client Code 和来源 IP 的失败记录。
 
-IAM 在消费前检查凭据、应用状态、参数格式与原会话归属。消费后核对 `redirect_uri` 与原落地地址完全一致，并确认原回调仍在当前登记列表内。Code 已消费或消费结果未知时，弃用旧 Code 并重新授权。
+IAM 在消费前检查凭据、应用状态和参数格式。消费 Code 的事务会核对原会话归属、确认 `redirect_uri` 与原落地地址完全一致，并检查原回调是否仍在当前登记列表内。Code 已消费或消费结果未知时，弃用旧 Code 并重新授权。
 
 识别到 Code 重放时，IAM 撤销该 Code 签发的 Token 和关联刷新令牌族。消费 Code 后签发失败，IAM 回滚本次签发，保留原应用会话。请重新授权。
 
@@ -200,7 +200,9 @@ url.searchParams.set("redirectUrl", "https://biz.example.com/");
 return redirect(url.toString());
 ```
 
-当前浏览器已有同用户有效 IAM 登录时 OA 复用原根登录，异用户则先退出旧根再新建；成功后写 `global_session`（`HttpOnly`、`SameSite=Lax`、`Path=/`，当前无 `Secure`）并 302 跳转 `/sso/authorize`（既有跳转仍附带 `token` 查询参数，代理与日志须脱敏）。微信入口 `GET /sso/third-party/wx` 使用微信 `code` 查找已绑定本企业 `wxId` 的 `active` 用户（无 `Formal` 限制），每次均创建新 IAM 登录。
+当前浏览器已有同一用户的有效 IAM 登录时，OA 复用原会话。用户不同时，OA 先退出原会话再新建。微信入口 `GET /sso/third-party/wx` 使用微信 `code` 查找已绑定本企业 `wxId` 的 `active` 用户（无 `Formal` 限制），每次均创建新 IAM 登录。
+
+两个入口在新建会话时写入 `global_session` Cookie（`HttpOnly`、`SameSite=Lax`、`Path=/`，`Secure` 取决于部署配置）。登录成功后，IAM 通过 `302` 跳转到 `/sso/authorize`，携带 `client`、`redirectUrl`、一次性 `resumeHandle` 和原请求中的 `state`（如有）。跳转 URL 不含根会话令牌。`resumeHandle` 仅对原应用、落地地址和 `state` 有效，60 秒后过期。代理和日志须对该参数脱敏。
 
 ## 退出与接入方责任
 

@@ -4,7 +4,13 @@ import { createSubjectAccessOperations } from "@backend/identity/subject-access"
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { unusedDb, unusedKernel } from "../../__tests__/memory";
 import { OidcProtocolError, OidcStateUnavailableError } from "../errors";
-import { createOidcTokens, type OidcTokenClientAuthentication, type OidcTokenOptions } from "../sso";
+import { refreshScope } from "../refresh";
+import {
+  createOidcTokens,
+  type OidcTokenClientAuthentication,
+  type OidcTokenOptions,
+  OidcTokenResponseSchema,
+} from "../sso";
 
 import { issuer, oidcClients } from "../testing/authorization";
 import type { OidcTokenInput } from "../tokens";
@@ -113,4 +119,29 @@ test("refresh with Post authentication records a rejected method before consulti
 
 test("an unavailable refresh store produces a retryable protocol failure", async () => {
   expect(await fixture()()).toBeInstanceOf(OidcStateUnavailableError);
+});
+
+test("a profile-only refresh is a valid token response without an ID Token", () => {
+  const scope = refreshScope("openid profile", ["openid", "profile"], "profile profile");
+  expect(scope).toBe("profile");
+  const tokens = OidcTokenResponseSchema.parse({
+    access_token: "access",
+    token_type: "Bearer",
+    expires_in: 60,
+    refresh_token: "rotated",
+    scope,
+  });
+  expect(tokens).not.toHaveProperty("id_token");
+  expect(OidcTokenResponseSchema.safeParse({ ...tokens, extra: true }).success).toBe(false);
+});
+
+test.each([
+  ["", ["openid", "profile"]],
+  ["   ", ["openid", "profile"]],
+  ["phone", ["openid", "profile", "phone"]],
+  ["profile", ["openid"]],
+] as const)("refresh rejects empty, ungranted or disallowed scope %j", (requested, allowed) => {
+  expect(() => refreshScope("openid profile", allowed, requested)).toThrow(
+    expect.objectContaining({ errorCode: "invalid_scope", status: 400 }),
+  );
 });

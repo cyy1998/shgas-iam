@@ -166,7 +166,7 @@ export function ClientSsoSettings({
         "redirectUris",
         "postLogoutRedirectUris",
         "allowedScopes",
-        "tokenEndpointAuthMethod",
+        "tokenEndpointAuthMethods",
         "pkceRequired",
         "callbackEndpoints",
         "validRedirectUrls",
@@ -259,12 +259,18 @@ export function ClientSsoSettings({
                   </Form.Item>
                   {clientType === OidcClientType.Confidential && (
                     <>
-                      <Form.Item name="tokenEndpointAuthMethod" label="令牌端点认证方式">
+                      <Form.Item
+                        name="tokenEndpointAuthMethods"
+                        label="令牌端点认证方式"
+                        extra="对于机密客户端，令牌端点默认同时接受 client_secret_basic 和 client_secret_post，方便直接接入 openid-client、oidc-client-ts 和 oauth2-proxy 等 OIDC 客户端。请至少选择一种认证方式。"
+                      >
                         <Select
+                          mode="multiple"
+                          placeholder="至少选择一种认证方式"
                           options={[
                             {
                               value: OidcTokenEndpointAuthMethod.ClientSecretBasic,
-                              label: "client_secret_basic（HTTP Basic，推荐）",
+                              label: "client_secret_basic（HTTP Basic）",
                             },
                             {
                               value: OidcTokenEndpointAuthMethod.ClientSecretPost,
@@ -273,7 +279,12 @@ export function ClientSsoSettings({
                           ]}
                         />
                       </Form.Item>
-                      <Form.Item name="pkceRequired" label="强制 PKCE（S256）" valuePropName="checked">
+                      <Form.Item
+                        name="pkceRequired"
+                        label="强制 PKCE（S256）"
+                        valuePropName="checked"
+                        extra="为防止授权码被盗用，默认强制使用 PKCE（RFC 9700）。仅当存量机密客户端默认不发送 PKCE 参数且暂时无法启用时，才关闭此项。常见情况包括 Spring Security oauth2-client 的默认配置和 oauth2-proxy 的旧版配置。"
+                      >
                         <Switch />
                       </Form.Item>
                       {pkceRequired === false && (

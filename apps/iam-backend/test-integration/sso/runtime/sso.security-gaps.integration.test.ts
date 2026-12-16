@@ -14,7 +14,8 @@ test("OIDC form_post confines the form to the registered origin and escapes resp
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(response.headers.get("Content-Security-Policy")?.split("; ")).toEqual([
     "default-src 'none'",
-    "script-src 'unsafe-inline'",
+    expect.stringMatching(/^script-src 'sha256-[A-Za-z0-9+/]{43}='$/u),
+    expect.stringMatching(/^style-src 'sha256-[A-Za-z0-9+/]{43}='$/u),
     "form-action https://rp.example",
     "base-uri 'none'",
     "frame-ancestors 'none'",
@@ -87,5 +88,5 @@ test("expired browser continuations and Custom SSO Codes cannot deliver credenti
   expect(agedSilent.status).toBe(303);
   expect(new URL(agedSilent.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
   const ordinary = await oidc.authorize();
-  expect(new URL(ordinary.headers.get("Location")!).searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+  expect(new URL(ordinary.headers.get("Location") ?? "").searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
 });

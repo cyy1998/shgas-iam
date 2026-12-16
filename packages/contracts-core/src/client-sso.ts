@@ -69,6 +69,11 @@ export const ClientSsoRefreshTokenConfigSchema = z
   });
 export type ClientSsoRefreshTokenConfig = z.infer<typeof ClientSsoRefreshTokenConfigSchema>;
 
+export const DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS = [
+  OidcTokenEndpointAuthMethod.ClientSecretBasic,
+  OidcTokenEndpointAuthMethod.ClientSecretPost,
+] as const;
+
 export const ClientSsoOidcConfigSchema = z
   .object({
     protocol: z.literal(ClientSsoProtocol.Oidc),
@@ -81,6 +86,11 @@ export const ClientSsoOidcConfigSchema = z
       .refine((scopes) => scopes.includes(OidcScope.OpenId), "必须包含 openid")
       .refine(unique, "scope 不得重复"),
     tokenEndpointAuthMethod: z.enum(OidcTokenEndpointAuthMethod).optional(),
+    tokenEndpointAuthMethods: z
+      .array(z.enum(OidcTokenEndpointAuthMethod))
+      .min(1)
+      .refine(unique, "认证方式不得重复")
+      .optional(),
     pkceRequired: z.boolean().optional(),
     refreshToken: ClientSsoRefreshTokenConfigSchema.optional(),
   })
@@ -100,11 +110,24 @@ export const ClientSsoOidcConfigSchema = z
         });
       });
     }
-    if (
-      config.tokenEndpointAuthMethod !== undefined &&
-      (config.tokenEndpointAuthMethod === OidcTokenEndpointAuthMethod.None) !== publicClient
-    ) {
-      ctx.addIssue({ code: "custom", path: ["tokenEndpointAuthMethod"], message: "认证方式与 OIDC 客户端类型不匹配" });
+    const { tokenEndpointAuthMethod: method, tokenEndpointAuthMethods: methods } = config;
+    if (method !== undefined && methods !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["tokenEndpointAuthMethods"],
+        message: "单个认证方式与认证方式列表不能同时设置",
+      });
+    }
+    const allowed: readonly OidcTokenEndpointAuthMethod[] = publicClient
+      ? [OidcTokenEndpointAuthMethod.None]
+      : DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS;
+    const configured = method === undefined ? methods : [method];
+    if (configured?.some((value) => !allowed.includes(value))) {
+      ctx.addIssue({
+        code: "custom",
+        path: [methods ? "tokenEndpointAuthMethods" : "tokenEndpointAuthMethod"],
+        message: "认证方式与 OIDC 客户端类型不匹配",
+      });
     }
     if (publicClient && config.pkceRequired === false) {
       ctx.addIssue({ code: "custom", path: ["pkceRequired"], message: "Public 客户端必须启用 PKCE" });
@@ -137,10 +160,22 @@ export function isClientSsoRefreshTokenEnabled(config: ClientSsoConfig): boolean
 
 type ClientSsoOidcConfig = z.infer<typeof ClientSsoOidcConfigSchema>;
 
-export function getClientSsoTokenEndpointAuthMethod(config: ClientSsoOidcConfig) {
-  return config.clientType === OidcClientType.Public
-    ? OidcTokenEndpointAuthMethod.None
-    : (config.tokenEndpointAuthMethod ?? OidcTokenEndpointAuthMethod.ClientSecretBasic);
+export function getClientSsoTokenEndpointAuthMethods(
+  config: ClientSsoOidcConfig,
+): readonly OidcTokenEndpointAuthMethod[] {
+  if (config.clientType === OidcClientType.Public) return [OidcTokenEndpointAuthMethod.None];
+  const { tokenEndpointAuthMethod, tokenEndpointAuthMethods } = config;
+  if (tokenEndpointAuthMethods) {
+    return DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS.filter((method) => tokenEndpointAuthMethods.includes(method));
+  }
+  return tokenEndpointAuthMethod ? [tokenEndpointAuthMethod] : DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS;
+}
+
+export function isClientSsoTokenEndpointAuthMethodAllowed(
+  config: ClientSsoOidcConfig,
+  method: OidcTokenEndpointAuthMethod,
+): boolean {
+  return getClientSsoTokenEndpointAuthMethods(config).includes(method);
 }
 
 export function isClientSsoPkceRequired(config: ClientSsoOidcConfig) {

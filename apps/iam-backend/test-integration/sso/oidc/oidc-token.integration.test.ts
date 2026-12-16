@@ -1,10 +1,21 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
-import type { OidcTokenResponse } from "@backend/protocols/oidc/sso";
-import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
+import {
+  type ClientSsoConfig,
+  ClientSsoProtocol,
+  ClientStatus,
+  OidcClientType,
+  OidcTokenEndpointAuthMethod,
+} from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
-import { expireRedisKey, oidcFixture as fixture, type OidcFixtureOptions, useSsoRedis } from "../support/sso-testkit";
+import {
+  expireRedisKey,
+  oidcFixture as fixture,
+  OidcCodeTokenResponseSchema,
+  type OidcFixtureOptions,
+  useSsoRedis,
+} from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
 
@@ -34,7 +45,7 @@ async function setup({
       const response = await f.authorize(extra);
       expect(response.status).toBe(303);
       const code = new URL(response.headers.get("Location")!).searchParams.get("code")!;
-      const record = await f.oidcState.readCode(f.clientId, code);
+      const record = await f.oidcState.readCode(extra.client_id ?? f.clientId, code);
       if (!record) throw new Error("Expected issued Code");
       return {
         code,
@@ -44,7 +55,7 @@ async function setup({
           id: record.clientSessionId,
           userSessionId: record.userSessionId,
           subjectIdentifier: f.subjectIdentifier,
-          clientId: f.clientId,
+          clientId: record.clientId,
         },
       };
     }
@@ -74,7 +85,7 @@ async function setup({
     async function issueAccessToken(code: string) {
       const response = await exchange(code);
       expect(response.status).toBe(200);
-      const value: OidcTokenResponse = await response.json();
+      const value = OidcCodeTokenResponseSchema.parse(await response.json());
       return value.access_token;
     }
     const userInfo = (bearer: string) => f.request("/oidc/me", { headers: { Authorization: `Bearer ${bearer}` } });
@@ -83,6 +94,35 @@ async function setup({
     return await resources.cleanupAfterFailure(failure);
   }
 }
+
+test("OIDC sid is stable per root and client and cannot link different clients or logins", async () => {
+  const f = await setup();
+  try {
+    const other = `other-${randomUUID()}`;
+    f.addClient(other);
+    async function issue(clientId: string) {
+      const { code, record } = await f.authorizeCode({ client_id: clientId });
+      const response = await f.exchange(code, { client_id: clientId });
+      expect(response.status).toBe(200);
+      const tokens = OidcCodeTokenResponseSchema.parse(await response.json());
+      const claims = await f.signing.verifyLogoutHint(tokens.id_token, f.issuer);
+      expect(claims).toMatchObject({ clientId, subjectIdentifier: f.subjectIdentifier });
+      expect(claims.sid).toMatch(/^sid_[A-Za-z0-9_-]{43}$/u);
+      return { sid: claims.sid, root: record.userSessionId };
+    }
+    const first = await issue(f.clientId);
+    expect(await issue(f.clientId)).toEqual(first);
+    const otherClient = await issue(other);
+    expect(otherClient.root).toBe(first.root);
+    expect(otherClient.sid).not.toBe(first.sid);
+    await f.login();
+    const otherRoot = await issue(f.clientId);
+    expect(otherRoot.root).not.toBe(first.root);
+    expect(otherRoot.sid).not.toBe(first.sid);
+  } finally {
+    await f.close();
+  }
+});
 
 for (const confidential of [false, true]) {
   test(`OIDC real token HTTP ${confidential ? "Basic" : "Public"} signs current RSA and stores fixed original identity`, async () => {
@@ -95,7 +135,7 @@ for (const confidential of [false, true]) {
       const before = { reads: f.state.reads, acquisitions: f.state.acquisitions };
       const response = await f.exchange(issued.code);
       expect(response.status).toBe(200);
-      const value: OidcTokenResponse = await response.json();
+      const value = OidcCodeTokenResponseSchema.parse(await response.json());
       expect(value).toMatchObject({
         token_type: "Bearer",
         expires_in: 45,
@@ -124,8 +164,12 @@ for (const confidential of [false, true]) {
       const record = await f.oidcState.readToken(value.access_token);
       if (!record) throw new Error("Expected issued OIDC Token");
       const resolved = await f.resolve(value.access_token);
-      expect(JSON.parse(Buffer.from(payload!, "base64url").toString())).toEqual({
+      const claims = JSON.parse(Buffer.from(payload!, "base64url").toString());
+      expect(claims.sid).not.toContain(issued.record.userSessionId);
+      expect(claims.sid).not.toContain(issued.record.clientSessionId);
+      expect(claims).toEqual({
         sub: f.subjectIdentifier,
+        sid: expect.stringMatching(/^sid_[A-Za-z0-9_-]{43}$/u),
         iss: "https://iam.example/oidc",
         aud: f.clientId,
         iat: Math.floor(record.issuedAt / 1000),
@@ -165,6 +209,21 @@ for (const confidential of [false, true]) {
   });
 }
 
+test("OIDC exchanges a legacy code once and revokes its access token on replay", async () => {
+  const f = await setup();
+  try {
+    const { code, record } = await f.authorizeCode();
+    const legacy = await f.oidcState.asLegacyCode(f.clientId, code);
+    expect(await f.oidcState.readCode(f.clientId, legacy)).toEqual(record);
+    const bearer = await f.issueAccessToken(legacy);
+    expect((await f.userInfo(bearer)).status).toBe(200);
+    expect((await f.exchange(legacy)).status).toBe(400);
+    expect((await f.userInfo(bearer)).status).toBe(401);
+  } finally {
+    await f.close();
+  }
+});
+
 for (const failure of [
   "wrong-secret",
   "unknown-secret",
@@ -172,7 +231,6 @@ for (const failure of [
   "missing-root",
   "missing-session",
   "wrong-client",
-  "wrong-root",
 ] as const) {
   test(`OIDC ${failure} never passes authentication/location and preserves Code/session`, async () => {
     const f = await setup({ confidential: true });
@@ -185,16 +243,18 @@ for (const failure of [
       if (failure === "wrong-secret") headers.Authorization = f.basic("wrong");
       if (failure === "unknown-secret") f.state.secretFailure = true;
       if (failure === "malformed") code = "broken";
-      if (failure === "missing-root" || failure === "wrong-root")
-        code = `${code.split(".")[0]}.${randomUUID()}.${issued.record.clientSessionId}`;
-      if (failure === "missing-session") code = `${code.split(".")[0]}.${issued.record.userSessionId}.${randomUUID()}`;
+      if (failure === "missing-root") code = `${issued.record.codeId}.${randomUUID()}.${issued.record.clientSessionId}`;
+      if (failure === "missing-session")
+        code = `${issued.record.codeId}.${issued.record.userSessionId}.${randomUUID()}`;
       if (failure === "wrong-client") extra.client_id = "another-client";
       const response = await f.exchange(code, extra, headers);
       expect(response.status).toBeGreaterThanOrEqual(400);
       expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
       expect(await f.scope.inspect(issued.target)).toEqual(before);
       expect(await f.oidcState.tokens()).toEqual([]);
-      expect(f.reports).toEqual([]);
+      if (failure === "missing-root" || failure === "missing-session") {
+        expect(f.reports).toMatchObject([{ consumption: "missing" }]);
+      } else expect(f.reports).toEqual([]);
     } finally {
       await f.close();
     }
@@ -207,6 +267,7 @@ test.each([
   ["sign", "consumed"],
   ["permission", "consumed"],
   ["payload-expiry", "consumed"],
+  ["session-id", "consumed"],
   ["corrupt", "corrupt"],
 ] as const)("Confidential OIDC reports %s with the exact exchange effect", async (failure, consumption) => {
   const f = await setup({ confidential: true });
@@ -215,10 +276,10 @@ test.each([
     const extra: Record<string, string> = {};
     let code = issued.code;
     if (failure === "pkce") extra.code_verifier = "x".repeat(43);
-    if (failure === "missing")
-      code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
+    if (failure === "missing") code = `ac_${"x".repeat(43)}`;
     if (failure === "sign") f.state.signFailure = true;
     if (failure === "permission") await f.scope.setPermission(f.subjectIdentifier, "disabled");
+    if (failure === "session-id") await f.oidcState.patchCode(f.clientId, code, { clientSessionId: randomUUID() });
     if (failure === "payload-expiry") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
     if (failure === "corrupt") await f.oidcState.corruptCode(f.clientId, code);
     const response = await f.exchange(code, extra);
@@ -285,6 +346,7 @@ for (const confidential of [false, true]) {
     const f = await setup({ confidential, listen: true });
     try {
       const first = await f.authorizeCode();
+      expect(first.code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
       const firstBearer = await f.issueAccessToken(first.code);
       const tombstones = (await f.oidcState.snapshot()).filter(({ kind }) => kind === "code-used");
       expect(tombstones.map(({ expiresAt }) => expiresAt)).toEqual([first.record.expiresAt]);
@@ -375,7 +437,7 @@ test.each([
     expect(response.headers.get("Vary")).toBe("Origin");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Pragma")).toBe("no-cache");
-    const value: OidcTokenResponse = await response.json();
+    const value = OidcCodeTokenResponseSchema.parse(await response.json());
     const resolved = await f.resolve(value.access_token);
     expect(resolved.observation.clientSession.clientSessionId).toBe(issued.record.clientSessionId);
     expect(f.reports).toEqual([]);
@@ -486,7 +548,59 @@ test("OIDC rejects missing required parameters and malformed redirect URIs befor
   }
 });
 
-test("OIDC client_secret_post requires its configured method and rejects ambiguous or malformed credentials", async () => {
+const { ClientSecretBasic, ClientSecretPost } = OidcTokenEndpointAuthMethod;
+test.each([
+  ["default", {}, 200, 200],
+  ["Basic only", { tokenEndpointAuthMethods: [ClientSecretBasic] }, 200, 400],
+  ["Post only", { tokenEndpointAuthMethods: [ClientSecretPost] }, 401, 200],
+  ["legacy Basic", { tokenEndpointAuthMethod: ClientSecretBasic }, 200, 400],
+  ["legacy Post", { tokenEndpointAuthMethod: ClientSecretPost }, 401, 200],
+] satisfies [string, Partial<ClientSsoConfig>, number, number][])(
+  "Confidential OIDC accepts exactly the configured methods for %s",
+  async (_, settings, basicStatus, postStatus) => {
+    const f = await setup();
+    try {
+      await f.setClient((value) => {
+        if (value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc) throw new Error("Expected OIDC configuration");
+        return {
+          ...value,
+          ssoConfig: { ...value.ssoConfig, clientType: OidcClientType.Confidential, ...settings },
+        };
+      });
+      const metadata = await f.operations.run((operation) =>
+        f.oidc.forOperation(operation, f.issuer).clientMetadata(f.clientId),
+      );
+      const allowed = [
+        ...(basicStatus === 200 ? [ClientSecretBasic] : []),
+        ...(postStatus === 200 ? [ClientSecretPost] : []),
+      ];
+      expect(metadata.token_endpoint_auth_methods).toEqual(allowed);
+      expect(metadata.token_endpoint_auth_method).toBe(allowed[0]);
+
+      const basic = await f.exchange((await f.authorizeCode()).code, {}, { Authorization: f.basic() });
+      const post = await f.exchange((await f.authorizeCode()).code, { client_secret: "current secret:+" });
+      for (const [response, status] of [
+        [basic, basicStatus],
+        [post, postStatus],
+      ] as const) {
+        expect(response.status).toBe(status);
+        if (status === 200) {
+          expect(await response.json()).toMatchObject({
+            access_token: expect.any(String),
+            id_token: expect.any(String),
+          });
+        } else {
+          expect(response.headers.get("WWW-Authenticate")).toBe(status === 401 ? 'Basic realm="oidc"' : null);
+          expect(await response.json()).toMatchObject({ error: "invalid_client" });
+        }
+      }
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("OIDC Post-only clients reject Basic, ambiguous and malformed credentials", async () => {
   const f = await setup();
   try {
     const publicCode = await f.authorizeCode();
@@ -582,6 +696,7 @@ test("OIDC Basic and Post failures share a client and IP rate limit", async () =
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(blocked.headers.has("WWW-Authenticate")).toBe(false);
+    expect(await blocked.json()).toMatchObject({ error: "temporarily_unavailable" });
     expect(f.protocolReports.at(-1)).toMatchObject({ reason: "client_auth_rate_limited" });
     const accepted = await f.exchange(issued.code, { client_secret: secret }, { "X-Forwarded-For": "192.0.2.11" });
     expect(accepted.status).toBe(200);
@@ -663,7 +778,7 @@ test.each([
     const accepted = await f.exchange(next.code, { redirect_uri: redirectUri }, { Origin: "null" });
     expect(accepted.status).toBe(200);
     expect(accepted.headers.has("Access-Control-Allow-Origin")).toBe(false);
-    const tokens: OidcTokenResponse = await accepted.json();
+    const tokens = OidcCodeTokenResponseSchema.parse(await accepted.json());
     const userInfo = await f.request("/oidc/me", {
       headers: { Authorization: `Bearer ${tokens.access_token}`, Origin: "null" },
     });
@@ -683,18 +798,23 @@ test("Confidential HTTP blocks Client plus IP after five failures without consum
     for (let attempt = 0; attempt < 5; attempt++) {
       const denied = await f.exchange(issued.code, {}, { ...ip, Authorization: f.basic("wrong") });
       expect(denied.status).toBe(401);
+      expect(denied.headers.get("WWW-Authenticate")).toBe('Basic realm="oidc"');
+      expect(await denied.json()).toMatchObject({ error: "invalid_client" });
     }
     const blocked = await f.exchange(issued.code, {}, ip);
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(blocked.headers.get("WWW-Authenticate")).toBeNull();
-    expect(await blocked.json()).toEqual({
-      error: "invalid_client",
-      error_description: "Client authentication failed",
+    expect(blocked.headers.get("Access-Control-Expose-Headers")).toBe("Retry-After, WWW-Authenticate");
+    const body = await blocked.text();
+    expect(body).not.toMatch(/invalid_client|invalid_grant/u);
+    expect(JSON.parse(body)).toEqual({
+      error: "temporarily_unavailable",
+      error_description: "Client authentication rate limit exceeded; retry after indicated delay",
     });
     expect(f.protocolReports.at(-1)).toMatchObject({
       event: "oidc_protocol_error",
-      errorCode: "invalid_client",
+      errorCode: "temporarily_unavailable",
       reason: "client_auth_rate_limited",
       statusCode: 429,
     });
@@ -845,14 +965,14 @@ test("Confidential HTTP clear failure compensates the prepared Access Token", as
     const first = await f.authorizeCode();
     const firstResponse = await f.exchange(first.code);
     expect(firstResponse.status).toBe(200);
-    const firstToken: OidcTokenResponse = await firstResponse.json();
+    const firstToken = OidcCodeTokenResponseSchema.parse(await firstResponse.json());
     const pending = await f.authorizeCode();
     expect(pending.record.clientSessionId).toBe(first.record.clientSessionId);
     const otherRoot = await f.login();
     const otherCode = await f.authorizeCode();
     const otherResponse = await f.exchange(otherCode.code);
     expect(otherResponse.status).toBe(200);
-    const otherToken: OidcTokenResponse = await otherResponse.json();
+    const otherToken = OidcCodeTokenResponseSchema.parse(await otherResponse.json());
     const badSecret = await f.exchange(pending.code, {}, { Authorization: f.basic("wrong") });
     expect(badSecret.status).toBe(401);
     const traceId = "1234567890abcdef1234567890abcdef";

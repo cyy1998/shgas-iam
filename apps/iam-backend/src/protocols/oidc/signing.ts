@@ -21,7 +21,10 @@ export interface OidcSigningPort {
   jwks: () => { keys: Array<{ kty: "RSA"; kid: string; alg: "RS256"; use: "sig"; n: string; e: string }> };
 }
 export interface OidcHintVerificationPort {
-  verifyLogoutHint: (token: string, issuer: string) => Promise<{ clientId: string; subjectIdentifier: string }>;
+  verifyLogoutHint: (
+    token: string,
+    issuer: string,
+  ) => Promise<{ clientId: string; subjectIdentifier: string; sid?: string }>;
 }
 
 export class OidcSigningKeyConfigurationError extends Error {
@@ -93,6 +96,7 @@ export function createOidcSigningKeys(options: {
           iss: z.literal(issuer),
           aud: z.string().min(1),
           sub: z.string().min(1),
+          sid: z.string().min(1).optional(),
           exp: z.number().int(),
           iat: z.number().int(),
           nbf: z.number().optional(),
@@ -105,7 +109,11 @@ export function createOidcSigningKeys(options: {
       ) {
         throw new Error("Invalid ID Token hint claims");
       }
-      return { clientId: claims.aud, subjectIdentifier: claims.sub };
+      return {
+        clientId: claims.aud,
+        subjectIdentifier: claims.sub,
+        ...(claims.sid === undefined ? {} : { sid: claims.sid }),
+      };
     },
     async sign(claims) {
       const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");

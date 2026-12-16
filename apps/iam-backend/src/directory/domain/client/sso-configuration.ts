@@ -2,9 +2,9 @@ import type { ClientSsoConfig } from "@iam/contracts-core";
 import {
   ClientSsoConfigSchema,
   ClientSsoProtocol,
-  getClientSsoTokenEndpointAuthMethod,
+  getClientSsoTokenEndpointAuthMethods,
   isClientSsoPkceRequired,
-  OidcTokenEndpointAuthMethod,
+  OidcClientType,
 } from "@iam/contracts-core";
 import { validateRedirectUrlPattern } from "./redirect-url-pattern";
 
@@ -33,14 +33,16 @@ export function normalizeClientSsoConfig(input: ClientSsoConfig): ClientSsoConfi
       }
     : {};
   if (config.protocol === ClientSsoProtocol.Oidc) {
-    const authMethod = getClientSsoTokenEndpointAuthMethod(config);
+    const methods = getClientSsoTokenEndpointAuthMethods(config);
     return {
       protocol: config.protocol,
       clientType: config.clientType,
       redirectUris: [...config.redirectUris].sort(),
       postLogoutRedirectUris: [...config.postLogoutRedirectUris].sort(),
       allowedScopes: [...config.allowedScopes].sort(),
-      ...(authMethod === OidcTokenEndpointAuthMethod.ClientSecretPost ? { tokenEndpointAuthMethod: authMethod } : {}),
+      ...(config.clientType === OidcClientType.Confidential && methods.length === 1
+        ? { tokenEndpointAuthMethods: [...methods] }
+        : {}),
       ...(isClientSsoPkceRequired(config) ? {} : { pkceRequired: false }),
       ...refreshTokenConfig,
     };

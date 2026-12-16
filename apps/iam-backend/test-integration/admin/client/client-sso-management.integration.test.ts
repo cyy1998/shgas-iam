@@ -277,7 +277,10 @@ test("Admin persists Confidential OIDC overrides and repeated saves leave the co
   await candidate.service.selectProtocol("portal", oidc);
   const defaults = await candidate.service.selectProtocol("portal", {
     ...oidc,
-    tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretBasic,
+    tokenEndpointAuthMethods: [
+      OidcTokenEndpointAuthMethod.ClientSecretPost,
+      OidcTokenEndpointAuthMethod.ClientSecretBasic,
+    ],
     pkceRequired: true,
   });
   expect(defaults.changed).toBe(false);
@@ -289,9 +292,15 @@ test("Admin persists Confidential OIDC overrides and repeated saves leave the co
   const app = http(candidate);
   const selected = await request(app, "selectProtocol", { config });
   expect(selected.status).toBe(200);
-  expect(await candidate.service.detail("portal")).toMatchObject({ ssoConfig: config });
+  const normalized = {
+    ...oidc,
+    tokenEndpointAuthMethods: [OidcTokenEndpointAuthMethod.ClientSecretPost],
+    pkceRequired: false,
+  };
+  expect((await candidate.service.detail("portal")).ssoConfig).toEqual(normalized);
   const before = await facts();
-  const repeated = await candidate.service.selectProtocol("portal", config);
+  expect(before.clients[0]?.ssoConfig).toEqual(normalized);
+  const repeated = await candidate.service.selectProtocol("portal", normalized);
   expect(repeated.changed).toBe(false);
   expect((await facts()).clients).toEqual(before.clients);
 });

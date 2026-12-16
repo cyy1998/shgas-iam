@@ -4,11 +4,7 @@ import {
   type OnlineRefreshIssuanceLifetime,
   resolveOnlineRefreshLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
-import {
-  type ClientSessionTarget,
-  type SessionKernel,
-  SessionStorageError,
-} from "@backend/identity/session-kernel/core";
+import type { ClientSessionTarget, SessionKernel } from "@backend/identity/session-kernel/core";
 import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { requireSubjectAccessOperation, SubjectAccessUnavailableError } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
@@ -22,6 +18,7 @@ import type { PermittedClientSubjectProjectionService } from "@iam/contracts-cor
 import { parseSubjectClaimSelection, SUBJECT_CLAIM_CATALOG } from "@iam/contracts-core/subject-projection";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
+import { matchesCodeBinding } from "../../authorization-code";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
   CustomSsoClientAuthError,
@@ -191,43 +188,24 @@ export function createCustomSsoOperationsCore(
           );
           if (input.invalidParameters || !z.url().safeParse(input.redirectUri).success)
             throw new CustomSsoExchangeFailure(new BadRequestError(), "not_attempted", { kind: "none" });
-          const locator = parseAuthorizationCode(input.code);
-          if (!locator)
-            throw new CustomSsoExchangeFailure(new BadRequestError("非法 Code"), "not_attempted", { kind: "none" });
-          const target = {
-            userSessionId: locator.userSessionId,
-            clientSessionId: locator.clientSessionId,
-            clientId: input.clientCode,
-          };
-          const bound = await sessions.hasClientBinding(target).catch((cause: unknown) => {
-            if (cause instanceof SessionStorageError)
-              throw new CustomSsoExchangeFailure(new SubjectAccessUnavailableError(cause), "not_attempted", {
-                kind: "none",
-              });
-            throw cause;
-          });
-          if (!bound)
+          const identity = parseAuthorizationCode(input.code);
+          if (!identity)
             throw new CustomSsoExchangeFailure(new BadRequestError("非法 Code"), "not_attempted", { kind: "none" });
           try {
             const taken = await exchange(
               {
                 protocol: "custom_sso",
                 clientCode: input.clientCode,
-                codeDigest: Buffer.from(codeDigest(input.clientCode, locator), "hex"),
+                codeDigest: Buffer.from(codeDigest(input.clientCode, identity), "hex"),
               },
               async (tx, row) => {
-                const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: locator.codeId });
+                const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
                 if (!parsed.success)
                   throw new CustomSsoExchangeFailure(new CustomSsoStateUnavailableError("corrupt"), "corrupt", {
                     kind: "none",
                   });
                 const code = parsed.data;
-                if (
-                  code.clientCode !== input.clientCode ||
-                  codeDigest(code.clientCode, code) !== codeDigest(input.clientCode, locator) ||
-                  code.issuedAt !== row.issuedAt.getTime() ||
-                  code.expiresAt !== row.expiresAt.getTime()
-                ) {
+                if (code.clientCode !== input.clientCode || !matchesCodeBinding(identity, code, row)) {
                   throw new BadRequestError("Code 原实例已失效");
                 }
                 if (
@@ -242,6 +220,11 @@ export function createCustomSsoOperationsCore(
                     ? codeVerifier === undefined
                     : codeVerifier !== undefined && verifyPkceS256(codeVerifier, code.codeChallenge);
                 if (!pkceMatches) throw new BadRequestError("Code PKCE 参数不匹配");
+                const target = {
+                  userSessionId: row.userSessionId,
+                  clientSessionId: row.clientSessionId,
+                  clientId: input.clientCode,
+                };
                 const access = await resolvePermittedClientSession(
                   options.kernel.forOperation(operation, tx),
                   operation,

@@ -232,7 +232,7 @@ test("the same Redis limit blocks code and refresh exchanges before looking up a
     const blocked = await captureRejection(tokens.exchange({ code, grantType, refreshToken: `or_${"r".repeat(43)}` }));
     expect(blocked).toBeInstanceOf(OidcProtocolError);
     expect(blocked).toMatchObject({
-      errorCode: "invalid_client",
+      errorCode: "temporarily_unavailable",
       reason: "client_auth_rate_limited",
       status: 429,
       retryAfterSeconds: expect.any(Number),

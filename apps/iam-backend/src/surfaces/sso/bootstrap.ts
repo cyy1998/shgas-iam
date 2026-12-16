@@ -43,7 +43,7 @@ import {
   createOidcUserInfo,
   OidcSigningKeyConfigurationError,
 } from "@backend/protocols/oidc/sso";
-import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
+import { createOidcHttpRouter, createOidcWellKnownRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { documentOidcRoutes } from "@backend/surfaces/sso/routes/oidc/oidc.openapi";
 import { createAuthorizationHandlers } from "@backend/surfaces/sso/routes/sso/authorization.handlers";
 import { createDeliveryHandlers } from "@backend/surfaces/sso/routes/sso/delivery.handlers";
@@ -187,6 +187,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
         return c.json({ status: "unavailable" }, SERVICE_UNAVAILABLE);
       }
     };
+    health.route("/", oidc.wellKnownRouter);
     health.get("/health", redisHealth);
     health.get("/oidc/health", redisHealth);
     health.get("/ready", async (c) => {
@@ -243,17 +244,21 @@ export function createOidcComposition(options: OidcCompositionOptions) {
   });
   const oidcTokens = options.tokens && createOidcTokens({ ...authorization, ...options.tokens, subjectFacts });
   const oidcLogout = createOidcLogout({ ...authorization, ...options.logout });
+  const discovery = {
+    issuer: options.issuer,
+    authorization: oidc,
+    tokens: oidcTokens,
+    logout: oidcLogout,
+    userInfo: oidcTokens && createOidcUserInfo({ tokens: oidcTokens, subjectFacts }),
+  };
+  const wellKnownRouter = createOidcWellKnownRouter(discovery);
   const router = createRouter();
   router.route(
     "/",
     createOidcHttpRouter({
-      authorization: oidc,
-      tokens: oidcTokens,
-      logout: oidcLogout,
-      userInfo: oidcTokens && createOidcUserInfo({ tokens: oidcTokens, subjectFacts }),
+      ...discovery,
       operations: options.operations,
       trustProxy: options.trustProxy,
-      issuer: options.issuer,
       secureCookies: options.secureCookies,
       rootSessionCookieSecure: options.rootSessionCookieSecure,
       retryAfterSeconds: options.retryAfterSeconds,
@@ -292,7 +297,7 @@ export function createOidcComposition(options: OidcCompositionOptions) {
     }),
   );
   documentOidcRoutes(router, Boolean(oidcTokens));
-  return { router, oidc, oidcTokens, oidcLogout };
+  return { router, wellKnownRouter, oidc, oidcTokens, oidcLogout };
 }
 
 export interface CustomSsoCompositionOptions {

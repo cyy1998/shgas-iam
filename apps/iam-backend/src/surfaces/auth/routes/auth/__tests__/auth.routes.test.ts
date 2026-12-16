@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRouter } from "@backend/platform/http/core/create-router";
+import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import { CustomSsoStateUnavailableError } from "@backend/protocols/custom-sso/authorization.error";
 import { loginPassword } from "@backend/surfaces/auth/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@backend/surfaces/auth/routes/open/image-captcha.routes";
 import { capChallenge, capRedeem } from "@backend/surfaces/auth/routes/open/open.routes";
@@ -7,6 +9,7 @@ import { createRootSsoHandlers } from "@backend/surfaces/auth/routes/sso/sso.han
 import { loginOA, loginWX } from "@backend/surfaces/auth/routes/sso/sso.routes";
 import { CommonErrorCode } from "@iam/contracts-core";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
+import pino from "pino";
 
 const loginPasswordSchema = loginPassword.request.body.content["application/json"].schema;
 
@@ -134,7 +137,16 @@ describe("auth routes", () => {
 });
 
 test("OA and WeChat login redirects apply all sensitive response headers", async () => {
+  const handle = `tr_${"a".repeat(43)}`;
+  const issued: unknown[] = [];
   const handlers = createRootSsoHandlers({
+    retryAfterSeconds: 7,
+    trustedResume: {
+      async issue(input) {
+        issued.push(input);
+        return handle;
+      },
+    },
     authentication: {
       loginWithOa: { execute: async () => ({ kind: "authenticated", token: "oa-session", isMobileSet: true }) },
       loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true }) },
@@ -147,12 +159,44 @@ test("OA and WeChat login redirects apply all sensitive response headers", async
     ["/thirdparty/oa?loginid=user&ts=123&token=proof", "oa-session"],
     ["/third-party/wx?code=123", "wx-session"],
   ]) {
-    const response = await app.request(`${path}&${target}`);
+    const response = await app.request(`${path}&${target}&state=original`);
     expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe(`/sso/authorize?${target}&token=${token}`);
+    expect(issued.pop()).toEqual({
+      client: "app",
+      redirectUrl: "https://app.example",
+      state: "original",
+      rootToken: token,
+    });
+    expect(response.headers.get("Location")).toBe(`/sso/authorize?${target}&resumeHandle=${handle}&state=original`);
+    expect(response.headers.get("Set-Cookie")).toContain(`global_session=${token};`);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Pragma")).toBe("no-cache");
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  }
+});
+
+test("OA and WeChat login map transient trusted-resume failures to retryable 503 with Retry-After", async () => {
+  const handlers = createRootSsoHandlers({
+    retryAfterSeconds: 7,
+    trustedResume: {
+      async issue() {
+        throw new CustomSsoStateUnavailableError("unknown");
+      },
+    },
+    authentication: {
+      loginWithOa: { execute: async () => ({ kind: "authenticated", token: "oa-session", isMobileSet: true }) },
+      loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true }) },
+    },
+    config: { readSessionTtls: async () => ({ userSessionTtlSeconds: 3600 }), cookieSecure: false },
+  });
+  const app = createRouter().openapi(loginOA, handlers.loginOA).openapi(loginWX, handlers.loginWX);
+  app.onError(createErrorHandler(pino({ level: "silent" })));
+  const target = "client=app&redirectUrl=https%3A%2F%2Fapp.example";
+  for (const path of ["/thirdparty/oa?loginid=user&ts=123&token=proof", "/third-party/wx?code=123"]) {
+    const response = await app.request(`${path}&${target}`);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("7");
+    expect(await response.json()).toMatchObject({ code: CommonErrorCode.InternalError });
   }
 });
 

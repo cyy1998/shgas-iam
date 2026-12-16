@@ -1,8 +1,10 @@
 export {
   findCustomSsoLogoutTarget,
   revokeAccessTokenByDigest,
+  revokeOidcAccessToken,
   saveAccessToken,
   verifyAccessToken,
+  verifyOidcAccessTokenForClient,
 } from "./access-tokens";
 export { cleanupExpiredSessionStorage, clearAllSessionsAndTokens, inventorySessionsAndTokens } from "./expiry-cleanup";
 export {
@@ -33,6 +35,7 @@ export {
   renewClientSession,
   resolveClientSessionForUse,
   resolveUserSessionByBearer,
+  resolveUserSessionByDigest,
   resolveUserSessionById,
 } from "./sessions";
 export { digest, type SessionDb } from "./shared";

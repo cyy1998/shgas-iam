@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";
 import { unusedKernel } from "../../__tests__/memory";
+import { opaqueAuthorizationCode } from "../../authorization-code";
 import { createOidcAuthorizationCore } from "../authorization";
 import type { OidcBrowserInput } from "../continuation";
 import { OidcProtocolError } from "../errors";
 import { authorizationParameters, issuer, oidcClients, redirectUri } from "../testing/authorization";
+import { parseOidcCode, randomHandle } from "../wire";
 
 function unexpected(): never {
   throw new Error("Unexpected session, admission or subject lookup");
@@ -229,4 +231,26 @@ test.each(["original-state", undefined])("returns login_required for prompt=none
     },
   });
   expect(f.writes).toEqual([]);
+});
+
+test("issues opaque authorization codes and accepts legacy codes during transition", () => {
+  const codeId = randomHandle();
+  const userSessionId = "00000000-0000-4000-8000-000000000001";
+  const clientSessionId = "00000000-0000-4000-8000-000000000002";
+  const code = opaqueAuthorizationCode(codeId);
+  expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+  expect(parseOidcCode(code)).toEqual({ kind: "opaque", code, codeId });
+  const legacy = `${codeId}.${userSessionId}.${clientSessionId}`;
+  expect(parseOidcCode(legacy)).toEqual({ kind: "legacy", codeId, userSessionId, clientSessionId });
+  for (const invalid of [
+    codeId,
+    code.slice(0, -1),
+    `${code}x`,
+    `tr_${codeId}`,
+    `${legacy}.extra`,
+    `${codeId}.other.${clientSessionId}`,
+    legacy.slice(1),
+  ]) {
+    expect(parseOidcCode(invalid)).toBeNull();
+  }
 });
