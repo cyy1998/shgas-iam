@@ -206,10 +206,30 @@ it("saves and reloads Confidential OIDC settings, then omits them when switching
   const authMethodLabel = "令牌端点认证方式";
   const pkceLabel = "强制 PKCE（S256）";
   const warn = "关闭 PKCE 会降低授权码拦截防护能力，仅建议用于暂不支持 PKCE 的存量机密客户端。";
-  const basic = "client_secret_basic（HTTP Basic，推荐）";
+  const basic = "client_secret_basic（HTTP Basic）";
   const post = "client_secret_post（表单凭据）";
   expect(await screen.findByTitle(basic, { exact: true })).toBeVisible();
+  expect(screen.getByTitle(post, { exact: true })).toBeVisible();
   expect(screen.getByRole("switch", { name: pkceLabel })).toBeChecked();
+  expect(screen.queryByText(warn)).not.toBeInTheDocument();
+  await app.user.click(saveButton());
+  const defaultConfig = {
+    ...legacyConfig,
+    tokenEndpointAuthMethods: [
+      OidcTokenEndpointAuthMethod.ClientSecretBasic,
+      OidcTokenEndpointAuthMethod.ClientSecretPost,
+    ],
+    pkceRequired: true,
+  };
+  await waitFor(() => expect(current.ssoConfig).toEqual(defaultConfig));
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+
+  await app.user.click(screen.getByLabelText(authMethodLabel));
+  await app.user.keyboard("{Backspace}{Backspace}");
+  await app.user.click(saveButton());
+  expect(await screen.findByText("请至少选择一种令牌端点认证方式")).toBeVisible();
+  expect(rpc.collectMutationRequests()).toHaveLength(1);
+
   await app.user.click(screen.getByLabelText(authMethodLabel));
   await app.user.click(await screen.findByTitle(post, { exact: true }));
   await app.user.click(screen.getByRole("switch", { name: pkceLabel }));
@@ -217,7 +237,7 @@ it("saves and reloads Confidential OIDC settings, then omits them when switching
   await app.user.click(saveButton());
   const compatibleConfig = {
     ...legacyConfig,
-    tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
+    tokenEndpointAuthMethods: [OidcTokenEndpointAuthMethod.ClientSecretPost],
     pkceRequired: false,
   };
   await waitFor(() => expect(current.ssoConfig).toEqual(compatibleConfig));
@@ -225,6 +245,7 @@ it("saves and reloads Confidential OIDC settings, then omits them when switching
   app.unmount();
   const { user } = openSso();
   expect(await screen.findByTitle(post, { exact: true })).toBeVisible();
+  expect(screen.queryByTitle(basic)).not.toBeInTheDocument();
   expect(screen.getByRole("switch", { name: pkceLabel })).not.toBeChecked();
   expect(await screen.findByText(warn)).toBeVisible();
   await user.click(screen.getByLabelText("OIDC 客户端类型"));
@@ -236,7 +257,7 @@ it("saves and reloads Confidential OIDC settings, then omits them when switching
   const publicConfig = { ...legacyConfig, clientType: OidcClientType.Public };
   await waitFor(() => expect(current.ssoConfig).toEqual(publicConfig));
   expect(rpc.collectMutationRequests().map(({ procedure, input }) => [procedure, input])).toEqual(
-    [compatibleConfig, publicConfig].map((config) => [
+    [defaultConfig, compatibleConfig, publicConfig].map((config) => [
       "admin.clientSso.selectProtocol",
       { clientCode, data: { config } },
     ]),
