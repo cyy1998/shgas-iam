@@ -76,3 +76,11 @@ describe("worker module registry", () => {
     expect(failure).toMatchObject({ errors: [lastError, firstError] });
   });
 });
+
+test("logout is selectable independently and contributes no dashboard queue", () => {
+  const logout = { ...module("oidc-backchannel-logout"), queueRegistrations: [] };
+  const document = module("user-document");
+  const modules = [document, logout];
+  expect(selectModules({ mode: "list", keys: [logout.key] }, modules)).toEqual([logout]);
+  expect(selectQueueRegistrations({ mode: "all", keys: [] }, modules)).toEqual(document.queueRegistrations);
+});

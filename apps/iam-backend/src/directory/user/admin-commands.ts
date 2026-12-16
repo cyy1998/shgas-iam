@@ -27,6 +27,11 @@ export interface AdminUserCommandDeps extends Pick<AdminSourceCommandDeps, "uow"
   >;
   passwordHasher: { hashPassword: (password: string) => Promise<string> };
   random: { password: () => Promise<string>; uuid: () => string };
+  revokeAllUserSessions: (
+    tx: SourceTx["db"],
+    userId: number,
+    reason: "user_disabled" | "user_deleted" | "password_reset",
+  ) => Promise<unknown>;
   revokeOtherSessions: (tx: SourceTx["db"], userId: number, exceptPrincipalSessionId: string) => Promise<void>;
 }
 
@@ -177,7 +182,7 @@ export function createAdminUserCommands(deps: AdminUserCommandDeps, bind = bindA
       }
     }
 
-    return await withLockedUser(username, authorization?.kind === "scoped", auditContext, async (tx, current) => {
+    return await withLockedUser(username, authorization?.kind === "scoped", auditContext, async (tx, current, db) => {
       await assertUserActionAllowed(tx.userRepository, current, authorization, authorizationAction);
       const attributes = await tx.userRepository.prepareCustomAttributeWrite(
         current.customAttributes ?? {},
@@ -203,6 +208,8 @@ export function createAdminUserCommands(deps: AdminUserCommandDeps, bind = bindA
         }
         throw new Error("Locked User update returned no row");
       }
+      if (current.status === UserStatus.Enable && changes.status === UserStatus.Disable)
+        await deps.revokeAllUserSessions(db, current.id, "user_disabled");
       if (changed || data.status !== undefined) {
         await tx.auditService.recordAuditLog(
           buildAdminUserAudit(
@@ -275,7 +282,7 @@ export function createAdminUserCommands(deps: AdminUserCommandDeps, bind = bindA
   }
 
   async function deleteUser(username: string, auditContext?: AdminAuditContext) {
-    return await withLockedUser(username, false, auditContext, async (tx, current) => {
+    return await withLockedUser(username, false, auditContext, async (tx, current, db) => {
       const { hasOpenEmployment, hasOpenDelegation } = await tx.userRepository.getDeletionBlockers(current.id);
       if (hasOpenEmployment) {
         throw new UserHasOpenEmploymentError();
@@ -285,6 +292,7 @@ export function createAdminUserCommands(deps: AdminUserCommandDeps, bind = bindA
       }
       const deletedUser = await tx.userRepository.softDeleteUserByUsername(username);
       if (deletedUser === null) throw new Error("Locked User delete returned no row");
+      await deps.revokeAllUserSessions(db, current.id, "user_deleted");
       await tx.userRepository.revokeAllWecomExternalBindings(current.id);
       await tx.auditService.recordAuditLog(
         buildAdminUserAudit(
@@ -344,7 +352,8 @@ export function createAdminUserCommands(deps: AdminUserCommandDeps, bind = bindA
           auditContext,
         ),
       );
-      if (exceptPrincipalSessionId) await deps.revokeOtherSessions(db, user.id, exceptPrincipalSessionId);
+      if (revokeAllSessions) await deps.revokeAllUserSessions(db, user.id, "password_reset");
+      else await deps.revokeOtherSessions(db, user.id, exceptPrincipalSessionId);
       return { changed: true, result: newPassword };
     });
   }

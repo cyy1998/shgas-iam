@@ -436,7 +436,14 @@ test.each([
   const router = createOidcHttpRouter({
     ...options,
     authorization: { ...options.authorization, forOperation: fail },
-    logout: { discovery: () => ({ end_session_endpoint: `${options.issuer}/session/end` }), forOperation: fail },
+    logout: {
+      discovery: () => ({
+        end_session_endpoint: `${options.issuer}/session/end`,
+        backchannel_logout_supported: true,
+        backchannel_logout_session_supported: true,
+      }),
+      forOperation: fail,
+    },
   });
   const body = method === "POST" ? new URLSearchParams({ xsrf: "invalid" }) : undefined;
   const response = await router.request(path, { method, body, headers: { Accept: "text/html, application/json" } });
@@ -460,7 +467,11 @@ test.each(["/auth", "/session/end", "/session/end/confirm"])(
     const router = createOidcHttpRouter({
       ...options,
       logout: {
-        discovery: () => ({ end_session_endpoint: `${options.issuer}/session/end` }),
+        discovery: () => ({
+          end_session_endpoint: `${options.issuer}/session/end`,
+          backchannel_logout_supported: true,
+          backchannel_logout_session_supported: true,
+        }),
         forOperation: options.authorization.forOperation,
       },
     });

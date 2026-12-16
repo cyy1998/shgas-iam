@@ -84,6 +84,8 @@ test.each(scenarios)(
       expect(metadata).toMatchObject({
         issuer: `${origin}/oidc`,
         authorization_response_iss_parameter_supported: true,
+        backchannel_logout_supported: true,
+        backchannel_logout_session_supported: true,
         grant_types_supported: ["authorization_code", "refresh_token"],
         scopes_supported: [
           "openid",

@@ -41,6 +41,7 @@ function fixture(target: typeof user) {
       },
       passwordHasher: { hashPassword: unexpectedTestCall },
       random: { password: unexpectedTestCall, uuid: unexpectedTestCall },
+      revokeAllUserSessions: unexpectedTestCall,
       revokeOtherSessions: unexpectedTestCall,
       recordUserDocumentChanges: unexpectedTestCall,
       uow: createSourceCommandTestUnitOfWork(),

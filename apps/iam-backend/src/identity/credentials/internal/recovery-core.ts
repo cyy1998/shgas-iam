@@ -29,6 +29,7 @@ interface AccountRecoveryUser {
 type BoundRecoveryAccount = AccountRecoveryUser & { mobile: string };
 
 interface RecoveryParticipants {
+  revokeAllUserSessions(userId: number, reason: "password_reset"): Promise<unknown>;
   userRepository: {
     resetPasswordForBoundMobile(userId: number, mobile: string, password: string): Promise<boolean>;
   };
@@ -205,6 +206,7 @@ export function createRecoveryCore(deps: RecoveryCoreDeps) {
         if (!(await tx.userRepository.resetPasswordForBoundMobile(user.id, phoneNumber, newPasswordHash))) {
           throw new InvalidVerificationCodeError();
         }
+        await tx.revokeAllUserSessions(user.id, "password_reset");
         await tx.auditLogWriter.recordAuditLog({
           ...options.requestContext,
           ...buildPasswordResetSuccessAudit(user, phoneNumber),

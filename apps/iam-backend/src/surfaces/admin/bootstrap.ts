@@ -63,6 +63,7 @@ import {
 } from "@backend/identity/session-management/admin";
 import {
   createSubjectAccessSessionStack,
+  revokeAllUserSessions,
   revokeClientSessionsByClientCode,
   revokeUserSessionsExcept,
   type SubjectAccessOperation,
@@ -319,7 +320,7 @@ export interface RootSecurityCompositionOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   db: DbClient;
   operations: AdminApiSession["operations"];
-  user: Omit<AdminUserCommandDeps, "revokeOtherSessions"> &
+  user: Omit<AdminUserCommandDeps, "revokeOtherSessions" | "revokeAllUserSessions"> &
     AdminUserQueryDeps & {
       userRepository: UserFacts;
     };
@@ -346,8 +347,9 @@ export function createRootSecurityComposition(options: RootSecurityCompositionOp
   };
   const userCommands = createAdminUserCommands({
     ...options.user,
+    revokeAllUserSessions,
     async revokeOtherSessions(tx, userId, current) {
-      await revokeUserSessionsExcept(tx, userId, current, "admin_revoke", {
+      await revokeUserSessionsExcept(tx, userId, current, "password_reset", {
         revokeExcludedChildren: true,
       });
     },
@@ -413,11 +415,11 @@ export function createAdminDirectoryCommandDependencies(
 }
 
 export function createAdminApiCommands(
-  options: Parameters<typeof createAdminEmploymentCommands>[0],
+  options: Omit<Parameters<typeof createAdminEmploymentCommands>[0], "revokeAllUserSessions">,
   bindEmployment?: Parameters<typeof createAdminEmploymentCommands>[1],
 ) {
   return {
-    employment: createAdminEmploymentCommands(options, bindEmployment),
+    employment: createAdminEmploymentCommands({ ...options, revokeAllUserSessions }, bindEmployment),
     organizationResponsibility: createOrganizationResponsibilityAdminCommands(options.source),
   };
 }

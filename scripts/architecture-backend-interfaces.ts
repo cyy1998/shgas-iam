@@ -43,6 +43,7 @@ const namedInterfacesByOwner = {
     "authentication/login.ts",
     "authentication/sms-challenge.ts",
     "authentication/wechat-qr.ts",
+    "backchannel-logout/index.ts",
     "client-snapshot/index.ts",
     "credentials/index.ts",
     "login-restriction/login-restriction.ts",

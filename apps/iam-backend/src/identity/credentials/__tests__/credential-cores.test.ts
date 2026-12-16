@@ -49,7 +49,11 @@ function fixture() {
       verifyPasswordReset: async () => {},
     },
     hashUserPassword: passwordHelper.hashUserPassword,
-    uow: createImmediateUnitOfWork({ userRepository: { resetPasswordForBoundMobile }, auditLogWriter }),
+    uow: createImmediateUnitOfWork({
+      userRepository: { resetPasswordForBoundMobile },
+      auditLogWriter,
+      revokeAllUserSessions: async () => events.push("revoke"),
+    }),
     logger: { warn: mock() },
   });
   const acquireSubjectBudget = mock(async () => 0);
@@ -93,7 +97,7 @@ test("recovery verifies the bound phone, commits password reset with its audit",
   });
   expect(resetPasswordForBoundMobile).toHaveBeenCalledWith(1, user.mobile, "hashed:newPass123");
   expect(release).toHaveBeenCalledTimes(1);
-  expect(events).toEqual(["audit", "audit"]);
+  expect(events).toEqual(["audit", "revoke", "audit"]);
 });
 
 test("failed recovery spends an attempt and throttled requests stop before delivery or reset", async () => {

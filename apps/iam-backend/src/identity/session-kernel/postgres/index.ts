@@ -20,6 +20,7 @@ export {
   updateTransientState,
 } from "./protocol-state";
 export {
+  revokeAllUserSessions,
   revokeClientSession,
   revokeClientSessionsByClientCode,
   revokeUserSession,
@@ -32,6 +33,7 @@ export {
   listSessions,
   openClientSession,
   reauthenticateUserSession,
+  recordOidcIssuer,
   renewClientSession,
   resolveClientSessionForUse,
   resolveUserSessionByBearer,

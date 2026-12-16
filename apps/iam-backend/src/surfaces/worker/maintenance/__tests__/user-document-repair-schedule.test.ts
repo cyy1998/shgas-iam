@@ -13,6 +13,7 @@ const intervalMs = 10;
 
 function environment(enabled = true) {
   return parseWorkerEnv({
+    IAM_WORKER_ENABLED_MODULES: "user-document,organization-document",
     IAM_WORKER_DATABASE_URL: "postgresql://unused:unused@localhost/unused",
     IAM_WORKER_REDIS_URL: "redis://localhost:6379/0",
     NODE_ENV: "test",

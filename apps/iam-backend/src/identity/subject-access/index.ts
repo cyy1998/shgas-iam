@@ -1,4 +1,5 @@
 export {
+  revokeAllUserSessions,
   revokeClientSessionsByClientCode,
   revokeUserSessionsExcept,
 } from "@backend/identity/session-kernel/postgres";

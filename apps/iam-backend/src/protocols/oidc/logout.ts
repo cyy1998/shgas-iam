@@ -116,7 +116,7 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
             invalid("id_token_hint does not match the current session");
 
           if (!observed || (hint?.sid !== undefined && observed.matchesExternalSid(issuer, hint.clientId, hint.sid))) {
-            const revocation = observed ? await observed.revoke() : null;
+            const revocation = observed ? await observed.revoke("oidc_logout") : null;
             if (revocation?.status === "unknown") throw new OidcLogoutFailure(revocation);
             return {
               kind: "redirect",
@@ -181,7 +181,7 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
               ...uiLocales,
             };
           }
-          const revocation = observed ? await observed.revoke() : null;
+          const revocation = observed ? await observed.revoke("oidc_logout") : null;
           if (revocation?.status === "unknown") {
             throw new OidcLogoutFailure(revocation);
           }
@@ -194,7 +194,11 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
         },
       };
     },
-    discovery: (issuer: string) => ({ end_session_endpoint: `${issuer}/session/end` }),
+    discovery: (issuer: string) => ({
+      end_session_endpoint: `${issuer}/session/end`,
+      backchannel_logout_supported: true,
+      backchannel_logout_session_supported: true,
+    }),
   };
 }
 export type OidcLogout = ReturnType<typeof createOidcLogoutCore>;

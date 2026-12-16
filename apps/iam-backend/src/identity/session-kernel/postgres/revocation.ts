@@ -1,6 +1,18 @@
-import { clientSessions, refreshTokenFamilies as family, userSessions } from "@backend/platform/db/schema/public";
-import { and, eq, isNull, ne, type SQL, sql } from "drizzle-orm";
-import type { SessionDb } from "./shared";
+import { randomUUID } from "node:crypto";
+import type { SqlSession } from "@backend/platform/db";
+import {
+  clientSessions,
+  clients,
+  oidcBackchannelLogoutDeliveries as deliveries,
+  refreshTokenFamilies as family,
+  oidcClientSessionIssuers as issuers,
+  userSessions,
+  users,
+} from "@backend/platform/db/schema/public";
+import { and, eq, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
+import type { SessionRevocationReason } from "../kernel/model";
+import { deriveOidcExternalSid } from "../sid";
+import { inTransaction, type SessionDb } from "./shared";
 
 function lockedIds(table: typeof userSessions | typeof clientSessions, where: SQL) {
   return sql`SELECT id FROM ${table}
@@ -8,69 +20,128 @@ function lockedIds(table: typeof userSessions | typeof clientSessions, where: SQ
     ORDER BY id FOR NO KEY UPDATE`;
 }
 
-async function revokeRoots(
-  db: SessionDb,
-  where: SQL,
-  reason?: string,
-  includeChildren?: { userId: number; userSessionId: string },
-) {
-  const extra = includeChildren
-    ? sql`OR (user_id = ${includeChildren.userId} AND user_session_id = ${includeChildren.userSessionId})`
-    : sql``;
-  const [result] = await db.execute<{ userSessionsTerminated: number; clientSessionsTerminated: number }>(sql`
-    WITH roots AS (
-      UPDATE ${userSessions}
-      SET revoked_at = greatest(clock_timestamp(), ${userSessions.createdAt}), revoked_reason = ${reason ?? null}
-      WHERE id IN (${lockedIds(userSessions, where)})
-      RETURNING id
-    ), children AS (
-      UPDATE ${clientSessions} SET revoked_at = greatest(clock_timestamp(), ${clientSessions.createdAt})
-      WHERE id IN (${lockedIds(clientSessions, sql`user_session_id IN (SELECT id FROM roots) ${extra}`)})
-      RETURNING id
-    )
-    SELECT (SELECT count(*)::int FROM roots) AS "userSessionsTerminated",
-      (SELECT count(*)::int FROM children) AS "clientSessionsTerminated"
-  `);
-  if (!result) throw new Error("Missing session termination counts");
-  return result;
+const enqueueBatchSize = 1000;
+
+async function enqueueLogout(tx: SqlSession, ids: string[], triggerReason: SessionRevocationReason) {
+  const bindings = await tx
+    .select({
+      issuer: issuers.issuer,
+      clientCode: clientSessions.clientCode,
+      sidSeed: userSessions.sidSeed,
+      subjectIdentifier: users.subjectIdentifier,
+      uri: sql<string | null>`${clients.ssoConfig}->>'backchannelLogoutUri'`,
+      requiresSid: sql<boolean>`${clients.ssoConfig}->>'backchannelLogoutSessionRequired' = 'true'`,
+    })
+    .from(issuers)
+    .innerJoin(clientSessions, eq(issuers.clientSessionId, clientSessions.id))
+    .innerJoin(userSessions, eq(clientSessions.userSessionId, userSessions.id))
+    .innerJoin(users, eq(userSessions.userId, users.id))
+    .innerJoin(clients, eq(clientSessions.clientCode, clients.clientCode))
+    .where(inArray(issuers.clientSessionId, ids));
+
+  const rows = [];
+  for (const { issuer, clientCode, sidSeed, subjectIdentifier, uri, requiresSid } of bindings) {
+    if (!uri?.trim() || (requiresSid && !sidSeed)) continue;
+    rows.push({
+      id: randomUUID(),
+      clientCode,
+      issuer,
+      subjectIdentifier,
+      sid: sidSeed ? deriveOidcExternalSid(sidSeed, issuer, clientCode) : null,
+      backchannelLogoutUri: uri,
+      triggerReason,
+      status: "pending" as const,
+      attempts: 0,
+      maxAttempts: 6,
+      createdAt: sql`now()`,
+      nextAttemptAt: sql`now()`,
+    });
+  }
+  for (let i = 0; i < rows.length; i += enqueueBatchSize)
+    await tx.insert(deliveries).values(rows.slice(i, i + enqueueBatchSize));
+  return rows.length;
 }
 
-export function revokeUserSession(db: SessionDb, userSessionId: string, reason?: string) {
+async function revokeClients(tx: SqlSession, where: SQL, reason: SessionRevocationReason) {
+  const rows = await tx
+    .update(clientSessions)
+    .set({ revokedAt: sql`greatest(clock_timestamp(), ${clientSessions.createdAt})` })
+    .where(sql`${clientSessions.id} IN (${lockedIds(clientSessions, where)})`)
+    .returning({ id: clientSessions.id, protocol: clientSessions.protocol });
+  const ids = rows.filter((row) => row.protocol === "oidc").map((row) => row.id);
+  let inserted = 0;
+  for (let i = 0; i < ids.length; i += enqueueBatchSize)
+    inserted += await enqueueLogout(tx, ids.slice(i, i + enqueueBatchSize), reason);
+  if (inserted) await tx.execute(sql`SELECT pg_notify('oidc_bcl_wakeup', '')`);
+  return { clientSessionsTerminated: rows.length };
+}
+
+function revokeRoots(
+  db: SessionDb,
+  where: SQL,
+  reason: SessionRevocationReason,
+  includeChildren?: { userId: number; userSessionId: string },
+) {
+  return inTransaction(db, async (tx) => {
+    const roots = await tx
+      .update(userSessions)
+      .set({ revokedAt: sql`greatest(clock_timestamp(), ${userSessions.createdAt})`, revokedReason: reason })
+      .where(sql`${userSessions.id} IN (${lockedIds(userSessions, where)})`)
+      .returning({ id: userSessions.id });
+    const extra = includeChildren
+      ? sql`OR (user_id = ${includeChildren.userId} AND user_session_id = ${includeChildren.userSessionId})`
+      : sql``;
+    const children = await revokeClients(
+      tx,
+      sql`user_session_id = ANY(${sql.param(roots.map((row) => row.id))}::uuid[]) ${extra}`,
+      reason,
+    );
+    return { userSessionsTerminated: roots.length, ...children };
+  });
+}
+
+export function revokeUserSession(
+  db: SessionDb,
+  userSessionId: string,
+  reason: SessionRevocationReason = "admin_revoke",
+) {
   return revokeRoots(db, eq(userSessions.id, userSessionId), reason);
+}
+
+export function revokeAllUserSessions(db: SessionDb, userId: number, reason: SessionRevocationReason) {
+  return revokeRoots(db, eq(userSessions.userId, userId), reason);
 }
 
 export function revokeUserSessionsExcept(
   db: SessionDb,
   userId: number,
   excludeUserSessionId?: string,
-  reason?: string,
+  reason: SessionRevocationReason = "admin_revoke",
   options?: { revokeExcludedChildren: boolean },
 ) {
-  const user = eq(userSessions.userId, userId);
+  if (excludeUserSessionId === undefined) return revokeAllUserSessions(db, userId, reason);
   return revokeRoots(
     db,
-    excludeUserSessionId === undefined ? user : sql`${user} AND ${ne(userSessions.id, excludeUserSessionId)}`,
+    sql`${eq(userSessions.userId, userId)} AND ${ne(userSessions.id, excludeUserSessionId)}`,
     reason,
-    options?.revokeExcludedChildren && excludeUserSessionId
-      ? { userId, userSessionId: excludeUserSessionId }
-      : undefined,
+    options?.revokeExcludedChildren ? { userId, userSessionId: excludeUserSessionId } : undefined,
   );
 }
 
-async function revokeClients(db: SessionDb, where: SQL) {
-  const rows = await db
-    .update(clientSessions)
-    .set({ revokedAt: sql`greatest(clock_timestamp(), ${clientSessions.createdAt})` })
-    .where(sql`${clientSessions.id} IN (${lockedIds(clientSessions, where)})`);
-  return { clientSessionsTerminated: rows.count };
+export function revokeClientSession(
+  db: SessionDb,
+  clientSessionId: string,
+  reason: SessionRevocationReason = "admin_revoke",
+) {
+  return inTransaction(db, (tx) => revokeClients(tx, eq(clientSessions.id, clientSessionId), reason));
 }
 
-export function revokeClientSession(db: SessionDb, clientSessionId: string) {
-  return revokeClients(db, eq(clientSessions.id, clientSessionId));
-}
-
-export function revokeClientSessionsByClientCode(db: SessionDb, clientCode: string) {
-  return revokeClients(db, eq(clientSessions.clientCode, clientCode));
+export function revokeClientSessionsByClientCode(
+  db: SessionDb,
+  clientCode: string,
+  reason: SessionRevocationReason = "client_deleted",
+) {
+  return inTransaction(db, (tx) => revokeClients(tx, eq(clientSessions.clientCode, clientCode), reason));
 }
 
 export const noGrace = { graceUntil: null, graceFingerprint: null, graceSealedPayload: null };

@@ -24,6 +24,7 @@ import {
 } from "@backend/directory/organization-responsibility/admin";
 import { createPositionCommands } from "@backend/directory/position/admin";
 import { createAdminUserCommands } from "@backend/directory/user/admin";
+import { revokeAllUserSessions } from "@backend/identity/session-kernel/postgres";
 import type { DbClient } from "@backend/platform/db";
 import {
   auditLogs,
@@ -2083,6 +2084,7 @@ function createHistoryParentCommands(
     organization: createOrganizationCommand(uow),
     position: createPositionCommands(uow.source),
     user: createAdminUserCommands({
+      revokeAllUserSessions,
       revokeOtherSessions: async () => {
         throw new Error("Unexpected password reset");
       },

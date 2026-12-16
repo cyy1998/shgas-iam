@@ -101,10 +101,9 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
     };
     const modules = createWorkerModules({ db, runtime });
     const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
-    cleanups.push(() => userDocumentModule.close());
     const organizationDocumentModule = modules[ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY];
-    cleanups.push(() => organizationDocumentModule.close());
     const knownModules = Object.values(modules);
+    for (const module of knownModules) cleanups.push(() => module.close());
     const enabledModuleKeys = resolveModuleKeys(options.env.modules.enabled, knownModules);
     const enabledModules = selectModules(options.env.modules.enabled, knownModules);
     const dashboardQueues = selectQueueRegistrations(options.env.dashboard.queues, knownModules);

@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { createAdminUserCommands } from "@backend/directory/user/admin";
 import { bindAdminUserParticipants } from "@backend/directory/user/internal/admin-user-participants";
+import { revokeAllUserSessions } from "@backend/identity/session-kernel/postgres";
 import type { DbClient } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
@@ -198,6 +199,7 @@ function createService(revokeUserSessions: () => Promise<void>) {
         hashPassword: mock(async (password: string) => `hashed:${password}`),
       },
       random,
+      revokeAllUserSessions,
       revokeOtherSessions: revokeUserSessions,
     },
     (tx, recordUserDocumentChanges) => ({

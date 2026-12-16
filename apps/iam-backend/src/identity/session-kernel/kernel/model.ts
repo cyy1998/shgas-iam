@@ -1,4 +1,4 @@
-import type { resolveClientSessionForUse } from "../postgres";
+import type { resolveClientSessionForUse } from "../postgres/sessions";
 import type { SessionOrigin } from "../state/model";
 
 type Joined = Extract<Awaited<ReturnType<typeof resolveClientSessionForUse>>, { status: "resolved" }>["value"];
@@ -32,6 +32,16 @@ export type UserSessionAuthentication = {
 export type SessionResolution<T> =
   | { status: "missing" | "terminated" | "expired" | "user_disabled" | "version_stale" | "mismatch" }
   | { status: "resolved"; value: T };
+export type LogoutReason = "oidc_logout" | "custom_sso_logout";
+export type SessionRevocationReason =
+  | LogoutReason
+  | "account_switch"
+  | "admin_revoke"
+  | "client_deleted"
+  | "user_disabled"
+  | "user_deleted"
+  | "password_reset";
+
 export type RevocationResult = {
   status: "terminated" | "already_terminated" | "unknown";
 };

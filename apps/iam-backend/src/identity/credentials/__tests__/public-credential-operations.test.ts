@@ -20,6 +20,7 @@ const resetInput = { username: user.username, code: "012345", newPassword: "NewP
 
 function fixture() {
   const deps = {
+    revokeAllUserSessions: mock(async () => {}),
     auditLogWriter: { recordAuditLog: mock(async () => {}) },
     humanVerification: {
       verifyMaskedMobileLookup: async () => {},

@@ -120,7 +120,7 @@ export function createIamRootSessionService({
             await onMissingRoot?.(token);
             return true;
           }
-          const result = await root.revoke();
+          const result = await root.revoke("custom_sso_logout");
           if (result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },

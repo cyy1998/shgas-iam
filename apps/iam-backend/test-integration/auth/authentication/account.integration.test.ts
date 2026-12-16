@@ -1216,8 +1216,8 @@ test("a recovery code resets the password once and invalidates all existing user
   });
   const updated = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
   expect(updated?.accessVersion).toBe(2);
-  expect((await f.resolveRoot(root)).status).toBe("version_stale");
-  expect((await f.resolveRoot(secondRoot)).status).toBe("version_stale");
+  expect((await f.resolveRoot(root)).status).toBe("terminated");
+  expect((await f.resolveRoot(secondRoot)).status).toBe("terminated");
   const fromClient = await f.post(
     "/auth/account/password",
     { oldPassword: newPassword, newPassword: password },

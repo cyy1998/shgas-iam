@@ -23,11 +23,13 @@ import {
   repairStaleSecondsEnvOptions,
   repairStaleSecondsSchema,
 } from "@backend/platform/runtime/maintenance";
+import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "@backend/platform/runtime/oidc-signing";
 import type { RedisClientConfig } from "@backend/platform/runtime/redis/connection";
-import { knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/keys";
+import { BACKCHANNEL_LOGOUT_MODULE_KEY, knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/keys";
 import { z } from "zod";
 
 const moduleSelectionRule = "must be all, none, or a comma-separated list of known module keys";
+const logoutKeyRule = "is required for oidc-backchannel-logout";
 const routePathRule = "must not include a query or a fragment";
 const dashboardAuthRule = "must be true when dashboard is enabled in production";
 const dashboardCredentialsRule = "is required when dashboard is enabled in production";
@@ -134,6 +136,28 @@ const RawWorkerEnvSchema = z
     }),
   })
   .superRefine((raw, ctx) => {
+    const selected: WorkerModuleSelection = raw.IAM_WORKER_ENABLED_MODULES;
+    if (selected.mode === "all" || selected.keys.includes(BACKCHANNEL_LOGOUT_MODULE_KEY)) {
+      const currentJwkJson = raw.IAM_WORKER_OIDC_CURRENT_JWK_JSON;
+      if (!currentJwkJson) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["IAM_WORKER_OIDC_CURRENT_JWK_JSON"],
+          message: logoutKeyRule,
+        });
+      } else {
+        try {
+          createOidcSigningKeys({ currentJwkJson, previousJwkJson: raw.IAM_WORKER_OIDC_PREVIOUS_JWK_JSON });
+        } catch (error) {
+          if (!(error instanceof OidcSigningKeyConfigurationError)) throw error;
+          ctx.addIssue({
+            code: "custom",
+            path: [error.slot === "current" ? "IAM_WORKER_OIDC_CURRENT_JWK_JSON" : "IAM_WORKER_OIDC_PREVIOUS_JWK_JSON"],
+            message: error.message,
+          });
+        }
+      }
+    }
     for (const document of ["USER_DOCUMENT", "ORGANIZATION_DOCUMENT"] as const) {
       const intervalKey = `IAM_WORKER_${document}_REPAIR_INTERVAL_MS` as const;
       const deadlineKey = `IAM_WORKER_${document}_REPAIR_DEADLINE_MS` as const;
@@ -319,6 +343,7 @@ export function parseWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerE
       label: "Worker",
       ruleDescriptions: [
         moduleSelectionRule,
+        logoutKeyRule,
         routePathRule,
         dashboardAuthRule,
         dashboardCredentialsRule,

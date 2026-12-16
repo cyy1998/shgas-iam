@@ -22,3 +22,13 @@ test.each([
   await Promise.all(close.map((stop) => stop()));
   expect(cleanup).toHaveBeenCalledTimes(runs);
 });
+
+test("logout module rejects startup without signing keys", () => {
+  expect(() =>
+    parseWorkerEnv({
+      IAM_WORKER_DATABASE_URL: "postgresql://iam:password@localhost/iam",
+      IAM_WORKER_REDIS_URL: "redis://localhost:6379/0",
+      IAM_WORKER_ENABLED_MODULES: "oidc-backchannel-logout",
+    }),
+  ).toThrow("IAM_WORKER_OIDC_CURRENT_JWK_JSON");
+});

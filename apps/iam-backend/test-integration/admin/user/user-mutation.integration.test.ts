@@ -16,6 +16,7 @@ import {
   type AdminUserParticipants,
   bindAdminUserParticipants,
 } from "@backend/directory/user/internal/admin-user-participants";
+import { revokeAllUserSessions } from "@backend/identity/session-kernel/postgres";
 import { createAdminAccountQueries } from "@backend/identity/session-management/admin";
 import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { createAuditRepository } from "@backend/platform/db/audit";
@@ -135,6 +136,7 @@ function createCommand({
           userRepository: repositories.user,
           passwordHasher: { hashPassword: async (password) => `hash:${password}` },
           random,
+          revokeAllUserSessions,
           revokeOtherSessions: revokeUserSessions,
         },
         (tx, recordUserDocumentChanges) => {

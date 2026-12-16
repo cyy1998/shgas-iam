@@ -28,6 +28,8 @@ import type { useSsoRedis } from "../support/sso-testkit";
 const entries = ["internal", "external"] as const;
 type Entry = (typeof entries)[number];
 type IdentityOptions = {
+  backchannelLogoutUri?: string;
+  backchannelLogoutSessionRequired?: boolean;
   publicClientAdmissionFilter?: Record<string, unknown>;
   refreshToken?: ClientSsoConfig["refreshToken"];
   confidentialSettings?: Pick<
@@ -70,7 +72,12 @@ export async function createOidcRpFixture(
     });
     const fixtureIdentities = new Map<string, string>();
     let nextMobileSuffix = 1;
-    async function seedIdentity({ confidentialSettings, refreshToken }: IdentityOptions) {
+    async function seedIdentity({
+      confidentialSettings,
+      refreshToken,
+      backchannelLogoutUri,
+      backchannelLogoutSessionRequired,
+    }: IdentityOptions) {
       const subjectIdentifier = randomUUID();
       const username = `oidc-${randomUUID()}`;
       const clientId = `oidc-${randomUUID()}`;
@@ -89,6 +96,8 @@ export async function createOidcRpFixture(
           clientType: code === publicClientId ? OidcClientType.Public : OidcClientType.Confidential,
           redirectUris: [redirectUri],
           postLogoutRedirectUris: [redirectUri],
+          backchannelLogoutUri,
+          backchannelLogoutSessionRequired,
           allowedScopes: [
             OidcScope.OpenId,
             OidcScope.Profile,
@@ -174,6 +183,7 @@ export async function createOidcRpFixture(
     return {
       origins,
       db: pg.db,
+      databaseUrl: pg.databaseUrl,
       redis,
       oidcNamespace,
       kernel,

@@ -1,12 +1,15 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import type { DbClient } from "@backend/platform/db";
 import * as pg from "../postgres";
+import { deriveOidcExternalSid } from "../sid";
 import {
   type ClientSession,
   clientRecord,
+  type LogoutReason,
   type RevocationResult,
   SessionObservationRequiredError,
   type SessionResolution,
+  type SessionRevocationReason,
   SessionStorageError,
   type UserSession,
   type UserSessionAuthentication,
@@ -27,10 +30,6 @@ export interface SessionKernelOptions<Operation extends object> {
 }
 
 export type ClientSessionTarget = { userSessionId: string; clientSessionId: string; clientId: string };
-
-function deriveOidcExternalSid(sidSeed: Buffer, issuer: string, clientId: string): string {
-  return `sid_${createHmac("sha256", sidSeed).update(`${issuer}\0${clientId}`).digest("base64url")}`;
-}
 
 function lifetime(observedAt: number, user: UserSession, client?: ClientSession, ttlSeconds = Infinity) {
   const expiresAt = Math.min(user.expiresAt, client?.expiresAt ?? Infinity, observedAt + ttlSeconds * 1000);
@@ -103,8 +102,8 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         ? { status: "resolved", value: observe(result.observedAt, userRecord(result.value)) }
         : { status: result.status };
     }
-    async function revoke(userSessionId: string): Promise<RevocationResult> {
-      const result = await read(() => pg.revokeUserSession(db, userSessionId)).catch((error: unknown) => {
+    async function revoke(userSessionId: string, reason: SessionRevocationReason): Promise<RevocationResult> {
+      const result = await read(() => pg.revokeUserSession(db, userSessionId, reason)).catch((error: unknown) => {
         if (error instanceof SessionStorageError) return null;
         throw error;
       });
@@ -144,7 +143,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
             const candidate = Buffer.from(sid);
             return expected.length === candidate.length && timingSafeEqual(expected, candidate);
           },
-          revoke: () => revoke(id),
+          revoke: (reason: LogoutReason) => revoke(id, reason),
         };
       },
       resolveUserSession: (bearer: string) => resolveUserSessionByDigest(pg.digest(bearer)),
@@ -199,6 +198,8 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
           ),
         };
       },
+      recordOidcIssuer: (clientSessionId: string, issuer: string) =>
+        read(() => pg.recordOidcIssuer(db, clientSessionId, issuer)),
       deriveExternalSid(observation: ClientSessionObservation, issuer: string): string | null {
         requireObservation(observation);
         const sidSeed = sidSeeds.get(observation);
@@ -232,7 +233,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       async revokeObservedUserSession(observation: UserSessionObservation): Promise<RevocationResult> {
         requireObservation(observation);
         if ("clientSession" in observation) throw new SessionObservationRequiredError();
-        return revoke(observation.userSession.userSessionId);
+        return revoke(observation.userSession.userSessionId, "account_switch");
       },
     };
   }

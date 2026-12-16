@@ -3,6 +3,7 @@ import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-com
 import type { AdminUserAuthorization } from "@backend/directory/authorization/admin";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { UserFacts } from "@backend/directory/user/facts";
+import type { SourceTx } from "@backend/platform/db";
 import type { AdminAuditContext } from "@backend/platform/runtime/audit";
 import { UserStatus } from "@iam/contracts-core";
 import { bindEmploymentParticipants } from "./participants";
@@ -14,6 +15,7 @@ interface ResignUserOptions {
 }
 
 interface ResignUserDeps extends AdminSourceCommandDeps {
+  revokeAllUserSessions: (tx: SourceTx["db"], userId: number, reason: "user_disabled") => Promise<unknown>;
   userReader: Pick<
     UserFacts,
     "getAnyUserByUsername" | "getUserByUsernameForAdmin" | "getResignationEmploymentOrganizations"
@@ -54,6 +56,7 @@ export function createResignUser(deps: ResignUserDeps, bind = bindEmploymentPart
           ? await participants.userStore.updateUserByUsername(username, { status: UserStatus.Disable })
           : current;
         if (updatedUser === null) throw new Error("Locked User resignation returned no row");
+        if (userChanged) await deps.revokeAllUserSessions(tx.db, current.id, "user_disabled");
         const changed = userChanged || documentChanges.length > 0;
         await participants.auditLogWriter.recordAuditLog(
           buildEmploymentResignUserAudit(

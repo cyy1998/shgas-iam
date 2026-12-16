@@ -62,11 +62,11 @@ export function createSessionPostgresTestScope(db: Database, ttl: { user?: numbe
           if (!target) return null;
           return {
             ...target,
-            async revoke() {
-              if (fault?.action !== "revoke") return target.revoke();
+            async revoke(reason) {
+              if (fault?.action !== "revoke") return target.revoke(reason);
               const { after } = fault;
               fault = undefined;
-              if (after) await target.revoke();
+              if (after) await target.revoke(reason);
               return { status: "unknown" as const };
             },
           };
