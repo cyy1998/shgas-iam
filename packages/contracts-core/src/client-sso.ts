@@ -178,10 +178,6 @@ export function isClientSsoTokenEndpointAuthMethodAllowed(
   return getClientSsoTokenEndpointAuthMethods(config).includes(method);
 }
 
-export function getClientSsoTokenEndpointAuthMethod(config: ClientSsoOidcConfig) {
-  return getClientSsoTokenEndpointAuthMethods(config)[0]!;
-}
-
 export function isClientSsoPkceRequired(config: ClientSsoOidcConfig) {
   return config.clientType === OidcClientType.Public || config.pkceRequired !== false;
 }

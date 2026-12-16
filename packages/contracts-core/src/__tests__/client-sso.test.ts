@@ -5,7 +5,6 @@ import {
   ClientSsoOidcConfigSchema,
   ClientSsoProtocol,
   ClientSsoRefreshTokenConfigSchema,
-  getClientSsoTokenEndpointAuthMethod,
   getClientSsoTokenEndpointAuthMethods,
   isClientSsoPkceRequired,
   isClientSsoRefreshTokenEnabled,
@@ -138,7 +137,6 @@ describe("OIDC client settings", () => {
   ])("resolves allowed authentication methods in canonical order for %j", ({ config, expected }) => {
     const parsed = ClientSsoOidcConfigSchema.parse(config);
     expect(getClientSsoTokenEndpointAuthMethods(parsed)).toEqual(expected);
-    expect(getClientSsoTokenEndpointAuthMethod(parsed)).toBe(expected[0]);
     for (const method of [none, basic, post]) {
       expect(isClientSsoTokenEndpointAuthMethodAllowed(parsed, method)).toBe(
         expected.some((value) => value === method),
@@ -153,9 +151,12 @@ describe("OIDC client settings", () => {
   });
 
   it("keeps the effective settings of existing registrations", () => {
-    expect(getClientSsoTokenEndpointAuthMethod(publicOidc)).toBe(OidcTokenEndpointAuthMethod.None);
+    expect(getClientSsoTokenEndpointAuthMethods(publicOidc)).toEqual([OidcTokenEndpointAuthMethod.None]);
     expect(isClientSsoPkceRequired(publicOidc)).toBe(true);
-    expect(getClientSsoTokenEndpointAuthMethod(confidentialOidc)).toBe(OidcTokenEndpointAuthMethod.ClientSecretBasic);
+    expect(getClientSsoTokenEndpointAuthMethods(confidentialOidc)).toEqual([
+      OidcTokenEndpointAuthMethod.ClientSecretBasic,
+      OidcTokenEndpointAuthMethod.ClientSecretPost,
+    ]);
     expect(isClientSsoPkceRequired(confidentialOidc)).toBe(true);
   });
 
@@ -165,7 +166,7 @@ describe("OIDC client settings", () => {
       tokenEndpointAuthMethod: OidcTokenEndpointAuthMethod.ClientSecretPost,
       pkceRequired: false,
     });
-    expect(getClientSsoTokenEndpointAuthMethod(confidential)).toBe(OidcTokenEndpointAuthMethod.ClientSecretPost);
+    expect(getClientSsoTokenEndpointAuthMethods(confidential)).toEqual([OidcTokenEndpointAuthMethod.ClientSecretPost]);
     expect(isClientSsoPkceRequired(confidential)).toBe(false);
     expect(
       ClientSsoOidcConfigSchema.safeParse({
