@@ -798,8 +798,7 @@ export async function businessFixture(
     async function target(code: string, client = f.businessClientCode) {
       return await f.operations.run(async (operation) => {
         const result = await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: code.split(".")[1]!,
-          clientSessionId: code.split(".")[2]!,
+          ...(await f.codes.codeBinding(client, code)),
           clientId: client,
         });
         if (result.status !== "resolved") throw new Error("Test target missing");

@@ -4,9 +4,10 @@ import { createSubjectAccessOperations } from "@backend/identity/subject-access"
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { unusedKernel } from "../../__tests__/memory";
+import { opaqueAuthorizationCode } from "../../authorization-code";
 import { InvalidRedirectUriError } from "../authorization.error";
 import { createCustomSsoAuthorizationCore } from "../protocol/authorization";
-import { parseAuthorizationCode } from "../protocol/state";
+import { parseAuthorizationCode, randomHandle } from "../protocol/state";
 import { createSsoRedirectUrlValidator } from "../redirect-url.validator";
 
 const redirectUrl = "https://rp.example:8443/orders/view?tab=open";
@@ -49,6 +50,7 @@ function fixture(callbackEndpoints = [callbackEndpoint]) {
     {
       readContinuation: unexpected,
       consumeContinuation: unexpected,
+      consumeTrustedResume: unexpected,
       saveCode: unexpected,
       async saveContinuation(pending) {
         writes.push(JSON.parse(JSON.stringify(pending)));
@@ -58,11 +60,11 @@ function fixture(callbackEndpoints = [callbackEndpoint]) {
   );
   return {
     writes,
-    authorize(url: string, callbackUrl?: string) {
+    authorize(url: string, callbackUrl?: string, resumeHandle?: string) {
       return operations.run((operation) =>
         authorization
           .forOperation(operation)
-          .authorize({ clientCode: "rp", redirectUrl: url, callbackUrl, state: "original" }),
+          .authorize({ clientCode: "rp", redirectUrl: url, callbackUrl, resumeHandle, state: "original" }),
       );
     },
   };
@@ -82,20 +84,31 @@ test("rejects an invalid explicit callback before issuing a continuation", async
   expect(f.writes).toEqual([]);
 });
 
-test("rejects an unregistered redirect before issuing a continuation", async () => {
+test("rejects an unregistered redirect before consuming a trusted handle or issuing a continuation", async () => {
   const f = fixture();
-  const error = await captureRejection(f.authorize("https://rp.example:8443/other"));
+  const error = await captureRejection(f.authorize("https://rp.example:8443/other", undefined, `tr_${"a".repeat(43)}`));
   expect(error).toBeInstanceOf(InvalidRedirectUriError);
   expect(f.writes).toEqual([]);
 });
 
-test("requires an opaque handle and both original session IDs in a Code", () => {
-  const codeId = "a".repeat(43);
+test("issues opaque authorization codes and accepts legacy codes during transition", () => {
+  const codeId = randomHandle();
   const userSessionId = "00000000-0000-4000-8000-000000000001";
   const clientSessionId = "00000000-0000-4000-8000-000000000002";
-  const code = `${codeId}.${userSessionId}.${clientSessionId}`;
-  expect(parseAuthorizationCode(code)).toEqual({ codeId, userSessionId, clientSessionId });
-  for (const invalid of [codeId, `${code}.extra`, `${codeId}.other.${clientSessionId}`, code.slice(1)]) {
+  const code = opaqueAuthorizationCode(codeId);
+  expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+  expect(parseAuthorizationCode(code)).toEqual({ kind: "opaque", code, codeId });
+  const legacy = `${codeId}.${userSessionId}.${clientSessionId}`;
+  expect(parseAuthorizationCode(legacy)).toEqual({ kind: "legacy", codeId, userSessionId, clientSessionId });
+  for (const invalid of [
+    codeId,
+    code.slice(0, -1),
+    `${code}x`,
+    `tr_${codeId}`,
+    `${legacy}.extra`,
+    `${codeId}.other.${clientSessionId}`,
+    legacy.slice(1),
+  ]) {
     expect(parseAuthorizationCode(invalid)).toBeNull();
   }
 });

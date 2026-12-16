@@ -28,6 +28,7 @@ export {
   type CustomSsoRefreshOutcome,
   type CustomSsoRefreshResult,
 } from "./protocol/operations";
+export { createTrustedSsoResumeStore } from "./protocol/state";
 export { CustomSsoRequestMismatchError, shouldPreserveCustomSsoSessionCookie } from "./protocol-validation.error";
 export { createSsoRedirectUrlValidator } from "./redirect-url.validator";
 export { createRootSessionService } from "./root-session";

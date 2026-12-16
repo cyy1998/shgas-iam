@@ -9,6 +9,7 @@ import {
   updateTransientState,
 } from "@backend/identity/session-kernel/postgres";
 import { z } from "zod";
+import { matchesCodeBinding, opaqueAuthorizationCode } from "../authorization-code";
 import { OidcStateUnavailableError } from "./errors";
 import {
   codeDigest,
@@ -60,7 +61,7 @@ export function createOidcState(db: SessionDb) {
           userSessionId,
           clientSessionId,
           issuer: payload.issuer,
-          codeDigest: Buffer.from(codeDigest(clientId, { codeId, userSessionId, clientSessionId }), "hex"),
+          codeDigest: hash(opaqueAuthorizationCode(codeId)),
           payload,
           lifetime: { issuedAt: payload.issuedAt, expiresAt: payload.expiresAt },
         }),
@@ -75,7 +76,12 @@ export function createOidcState(db: SessionDb) {
       );
       if (!row) return null;
       const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
-      if (!parsed.success || parsed.data.clientId !== clientCode || codeDigest(clientCode, parsed.data) !== expected)
+      if (
+        !parsed.success ||
+        parsed.data.clientId !== clientCode ||
+        parsed.data.issuer !== row.issuer ||
+        !matchesCodeBinding(identity, parsed.data, row)
+      )
         throw new OidcStateUnavailableError("corrupt");
       return parsed.data;
     },

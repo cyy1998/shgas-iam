@@ -117,7 +117,7 @@ test("authorization sends a nonmatching user to the same IAM entry without an ap
     expect(granted.status).toBe(302);
     const callback = new URL(granted.headers.get("location")!);
     expect(callback.pathname).toBe("/callback");
-    expect(callback.searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+    expect(callback.searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     expect(await f.scope.countRecords()).toBe(2);
   } finally {
     await f.close();

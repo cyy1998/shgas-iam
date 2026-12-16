@@ -102,19 +102,10 @@ export const continuationSchema = z
   .strict();
 export type OidcContinuation = z.infer<typeof continuationSchema>;
 
-const codeLocatorSchema = z.tuple([OidcReturnHandleSchema, z.uuid(), z.uuid()]);
-
-export function parseOidcCode(code: string) {
-  if (code.length > 200) return null;
-  const parsed = codeLocatorSchema.safeParse(code.split("."));
-  if (!parsed.success) return null;
-  const [codeId, userSessionId, clientSessionId] = parsed.data;
-  return { codeId, userSessionId, clientSessionId };
-}
-
-export function codeDigest(clientId: string, code: NonNullable<ReturnType<typeof parseOidcCode>>) {
-  return digest(JSON.stringify([clientId, code.userSessionId, code.clientSessionId, code.codeId]));
-}
+export {
+  codeDigest,
+  parseAuthorizationCode as parseOidcCode,
+} from "../authorization-code";
 
 export const logoutRecordSchema = z
   .object({

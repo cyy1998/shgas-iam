@@ -52,21 +52,10 @@ export const continuationSchema = pendingAuthorizationSchema.safeExtend({
 export const randomHandle = () => randomBytes(32).toString("base64url");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-const codeLocatorSchema = z.tuple([ContinuationHandleSchema, z.uuid(), z.uuid()]);
-
-export function parseAuthorizationCode(code: string) {
-  if (code.length > 200) return null;
-  const parsed = codeLocatorSchema.safeParse(code.split("."));
-  if (!parsed.success) return null;
-  const [codeId, userSessionId, clientSessionId] = parsed.data;
-  return { codeId, userSessionId, clientSessionId };
-}
-
-export type CodeLocator = NonNullable<ReturnType<typeof parseAuthorizationCode>>;
-
-export function codeDigest(clientCode: string, { codeId, userSessionId, clientSessionId }: CodeLocator) {
-  return digest(JSON.stringify([clientCode, userSessionId, clientSessionId, codeId]));
-}
+export {
+  codeDigest,
+  parseAuthorizationCode,
+} from "../../authorization-code";
 
 interface CustomSsoContinuationOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -106,7 +95,7 @@ export function createCustomSsoAuthorizationContext(
         }
         return { accepted, client: snapshot, expiresAt, reauthFrom };
       }
-      async function root(token?: string, failOnIdentityMismatch = false) {
+      async function root(token?: string | Buffer, failOnIdentityMismatch = false) {
         const outcome = await resolveOptionalPermittedRootSession(sessions, operation, token);
         switch (outcome.status) {
           case "resolved":

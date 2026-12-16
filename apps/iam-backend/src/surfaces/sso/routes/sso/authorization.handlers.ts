@@ -84,8 +84,17 @@ export function createAuthorizationHandlers(deps: {
     }
   }
   const authorize: SsoRouteHandler<"authorize"> = async (c) => {
-    const { client, redirectUrl, callbackUrl, state, token, code_challenge, code_challenge_method, prompt, max_age } =
-      c.req.valid("query");
+    const {
+      client,
+      redirectUrl,
+      callbackUrl,
+      state,
+      resumeHandle,
+      code_challenge,
+      code_challenge_method,
+      prompt,
+      max_age,
+    } = c.req.valid("query");
     const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await run(c, cookie, (authorization) =>
       authorization.authorize({
@@ -98,7 +107,8 @@ export function createAuthorizationHandlers(deps: {
         prompt,
         maxAge: max_age,
         browserBinding: getCookie(c, "custom_sso_continuation"),
-        globalSessionToken: cookie ?? c.req.header("Authorization") ?? token,
+        resumeHandle,
+        globalSessionToken: cookie ?? (resumeHandle === undefined ? c.req.header("Authorization") : undefined),
       }),
     );
     if ("clearGlobalSessionCookie" in data && data.clearGlobalSessionCookie && cookie !== undefined) {

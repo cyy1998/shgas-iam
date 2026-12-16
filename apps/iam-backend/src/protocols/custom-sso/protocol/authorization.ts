@@ -11,6 +11,7 @@ import { isAuthenticationTooOld, needsContinuationReauthentication } from "@back
 import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import { z } from "zod";
+import { opaqueAuthorizationCode } from "../../authorization-code";
 import {
   CustomSsoAdmissionUnavailableError,
   CustomSsoStateUnavailableError,
@@ -35,6 +36,7 @@ interface AuthorizationInput {
   prompt?: string;
   maxAge?: string;
   globalSessionToken?: string;
+  resumeHandle?: string;
   browserBinding?: string;
 }
 
@@ -197,7 +199,7 @@ export function createCustomSsoAuthorizationCore(
         return {
           kind: "granted" as const,
           ...accepted,
-          code: `${codeId}.${userSession.userSessionId}.${clientSession.clientSessionId}`,
+          code: opaqueAuthorizationCode(codeId),
         };
       }
       return {
@@ -221,11 +223,20 @@ export function createCustomSsoAuthorizationCore(
         },
         async authorize(input: AuthorizationInput) {
           const { accepted, client } = await accept(input);
-          const observation = await root(input.globalSessionToken);
+          const trustedDigest =
+            input.resumeHandle === undefined
+              ? null
+              : await state.consumeTrustedResume({
+                  handle: input.resumeHandle,
+                  client: input.clientCode,
+                  redirectUrl: input.redirectUrl,
+                  state: input.state,
+                });
+          const observation = await root(trustedDigest ?? input.globalSessionToken);
           if (observation && !needsReauthentication(accepted, observation)) {
             return await completeAuthorization(accepted, observation, client);
           }
-          const clearGlobalSessionCookie = Boolean(input.globalSessionToken && !observation);
+          const clearGlobalSessionCookie = Boolean(!trustedDigest && input.globalSessionToken && !observation);
           if (accepted.prompt === "none") {
             return silentLoginRequired(accepted, clearGlobalSessionCookie);
           }

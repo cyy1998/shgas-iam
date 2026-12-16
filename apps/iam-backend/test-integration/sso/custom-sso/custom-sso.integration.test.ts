@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import { createClientSecretAuthenticator, createClientSnapshots } from "@backend/identity/client-snapshot";
 import { digest as tokenHash } from "@backend/identity/session-kernel/postgres";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access";
-import { userSessions } from "@backend/platform/db/schema/public";
+import { protocolTransientStates, userSessions } from "@backend/platform/db/schema/public";
 import { customSsoLocalSessionCookieName, encodeCustomSsoClientCode } from "@backend/platform/http/http";
 import { computePkceS256Challenge } from "@backend/platform/runtime/pkce";
+import { createTrustedSsoResumeStore } from "@backend/protocols/custom-sso/sso";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import {
   ClientSsoProtocol,
@@ -38,6 +39,124 @@ function expectClientAuthFailure(response: Response) {
   expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="Custom SSO"');
   expectExchangeNotAttempted(response);
 }
+
+test("Custom SSO exchanges a legacy code once and revokes its bearer on replay", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const code = await f.authorize();
+    const record = await f.codes.inspectCode("app", code);
+    const legacy = await f.codes.asLegacyCode("app", code);
+    expect(await f.codes.inspectCode("app", legacy)).toEqual(record);
+    const response = await f.exchange(legacy);
+    expect(response.status).toBe(200);
+    const { data } = await response.json();
+    expect((await f.use(data.sid)).status).toBe(200);
+    expect((await f.exchange(legacy)).status).toBe(400);
+    expect((await f.use(data.sid)).status).toBe(401);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a trusted resume handle binds the original client, redirect and state and works once without a cookie", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const store = createTrustedSsoResumeStore(f.scope.db);
+    const binding = { client: "app", redirectUrl: "https://app.example/callback", state: "original + &" };
+    const resumeHandle = await store.issue({ ...binding, rootToken: f.root });
+    expect(resumeHandle).toMatch(/^tr_[A-Za-z0-9_-]{43}$/u);
+    const [row] = await f.scope.db.select().from(protocolTransientStates);
+    if (!row) throw new Error("Expected a trusted resume record");
+    expect(row.kind).toBe("sso_trusted_resume");
+    expect(row.handleDigest).toEqual(tokenHash(resumeHandle));
+    expect(row.expiresAt.getTime() - row.createdAt.getTime()).toBe(60_000);
+    expect(row.payload).toEqual({ version: 1, tokenDigestHex: tokenHash(f.root).toString("hex") });
+    const authorize = async (overrides: Record<string, string> = {}, headers?: HeadersInit) => {
+      const query = new URLSearchParams({ ...binding, resumeHandle, prompt: "none", ...overrides });
+      const response = await f.request(`/sso/authorize?${query}`, { headers });
+      expect(response.status).toBe(302);
+      return new URL(response.headers.get("Location") ?? "").searchParams;
+    };
+    const tampered: Record<string, string>[] = [
+      { client: "other" },
+      { redirectUrl: `${binding.redirectUrl}#other` },
+      { state: "changed" },
+      { resumeHandle: "bad", token: f.root },
+    ];
+    for (const override of tampered) {
+      const denied = await authorize(override);
+      expect(denied.get("error")).toBe("login_required");
+      expect(denied.has("code")).toBe(false);
+    }
+    const callback = await authorize();
+    const code = callback.get("code") ?? "";
+    expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+    expect(callback.get("state")).toBe(binding.state);
+    expect(callback.has("resumeHandle")).toBe(false);
+    expect((await f.exchange(code)).status).toBe(200);
+    expect((await authorize()).get("error")).toBe("login_required");
+    expect(await f.scope.db.select().from(protocolTransientStates)).toEqual([]);
+
+    const freshHandle = await store.issue({ ...binding, rootToken: f.root });
+    const otherRoot = await f.login();
+    const fresh = await authorize({ resumeHandle: freshHandle }, { Cookie: `global_session=${otherRoot}` });
+    expect(await f.codes.codeBinding("app", fresh.get("code") ?? "")).toEqual(await f.codes.codeBinding("app", code));
+    expect(await store.consume({ ...binding, handle: freshHandle })).toBeNull();
+
+    const disabledHandle = await store.issue({ ...binding, rootToken: f.root });
+    await f.scope.setPermission(f.subjectIdentifier, "disabled");
+    expect((await authorize({ resumeHandle: disabledHandle })).get("error")).toBe("login_required");
+  } finally {
+    await f.close();
+  }
+});
+
+test("authorize ignores a root token in the query and still accepts the Authorization header", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const query = new URLSearchParams({
+      client: "app",
+      redirectUrl: "https://app.example/callback",
+      prompt: "none",
+      token: f.root,
+    });
+    const denied = await f.request(`/sso/authorize?${query}`);
+    expect(new URL(denied.headers.get("Location") ?? "").searchParams.get("error")).toBe("login_required");
+    query.delete("token");
+    const allowed = await f.request(`/sso/authorize?${query}`, { headers: { Authorization: f.root } });
+    expect(new URL(allowed.headers.get("Location") ?? "").searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+  } finally {
+    await f.close();
+  }
+});
+
+test("trusted resume normalizes URLs, consumes atomically and rejects expired or malformed records", async () => {
+  const f = await businessFixture(redisHarness());
+  try {
+    const store = createTrustedSsoResumeStore(f.scope.db);
+    const issue = () => store.issue({ client: "app", redirectUrl: "https://APP.example:443", rootToken: f.root });
+    const consume = (handle: string) => store.consume({ client: "app", redirectUrl: "https://app.example/", handle });
+    const handle = await issue();
+    const results = await Promise.all([consume(handle), consume(handle)]);
+    expect(results).toContainEqual(tokenHash(f.root));
+    expect(results).toContain(null);
+
+    const expired = await issue();
+    await f.scope.db
+      .update(protocolTransientStates)
+      .set({ createdAt: new Date(Date.now() - 2000), expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(protocolTransientStates.handleDigest, tokenHash(expired)));
+    expect(await consume(expired)).toBeNull();
+    const corrupt = await issue();
+    await f.scope.db
+      .update(protocolTransientStates)
+      .set({ payload: { version: 1, tokenDigestHex: "invalid" } })
+      .where(eq(protocolTransientStates.handleDigest, tokenHash(corrupt)));
+    expect(await consume(corrupt)).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
 
 test("Custom SSO exchanges a Code using an encoded Unicode Basic client", async () => {
   const client = "应用+client:é";
@@ -293,7 +412,7 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     expect(callback.origin + callback.pathname).toBe("https://app.example/callback");
     expect(callback.searchParams.get("state")).toBe("opaque-state");
     const code = callback.searchParams.get("code")!;
-    expect(code.split(".")).toHaveLength(3);
+    expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     const record = await f.codes.inspectCode("iam", code);
     expect(record).toMatchObject({
       callbackEndpoint: "https://app.example/callback",
@@ -718,10 +837,11 @@ test.each(["", "#/djDesk/orgStruct?tab=1"])(
       expect(response.status).toBe(200);
       const { data } = await response.json();
       expect(data.sid).toMatch(/^cs_/u);
-      expect(data.sid).not.toBe(code.split(".")[2]);
+      expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
       expect(data.ttl).toBeGreaterThan(0);
       const before = await f.codes.inspectToken(data.sid);
       expect(before?.record.protocol).toBe("custom_sso");
+      expect(data.sid).not.toBe(before?.record.clientSessionId);
       expect(await f.codes.inspectCode("app", code)).toBeNull();
       const info = await f.use(data.sid);
       expect(info.status).toBe(200);
@@ -939,16 +1059,17 @@ test("unavailable limiter Redis returns retryable 503 before touching Code or Cl
   }
 });
 
-test("an unavailable session binding returns 503 without consuming the code", async () => {
+test("a session lookup failure inside the exchange returns 503 and consumes the code", async () => {
   const f = await businessFixture(redisHarness());
   try {
     const code = await f.authorize();
-    f.scope.setUnavailable(true);
+    f.codes.failQuery('from "client_session"');
     const failed = await f.exchange(code);
     expect(failed.status).toBe(503);
-    expectExchangeNotAttempted(failed);
-    f.scope.setUnavailable(false);
-    expect((await f.exchange(code)).status).toBe(200);
+    expect(failed.headers.get("X-IAM-Code-Consumption")).toBe("consumed");
+    expect((await f.exchange(code)).status).toBe(400);
+    expect(await f.codes.tokenInventory()).toEqual([]);
+    expect((await f.exchange(await f.authorize())).status).toBe(200);
     expect(f.audits).toMatchObject([{ action: "auth.login.local", outcome: "success" }]);
   } finally {
     await f.close();
@@ -1021,18 +1142,20 @@ test("business authentication and location rejection leave Code and exact relati
     const code = await f.authorize();
     const target = await f.target(code);
     const original = await f.codes.inspectCode("app", code);
-    const [id, userSessionId, clientSessionId] = code.split(".");
-    for (const { submitted, secret, client, status } of [
+    if (!original) throw new Error("Expected authorization code");
+    const { codeId: id, userSessionId, clientSessionId } = original;
+    for (const { submitted, secret, client, status, consumption = "not_attempted" } of [
       { submitted: code, secret: "wrong", status: 401 },
       { submitted: code, secret: "unknown", status: 503 },
-      { submitted: code, client: "other", status: 400 },
+      { submitted: code, client: "other", status: 400, consumption: "missing" },
       { submitted: "malformed", status: 400 },
-      { submitted: `${id}.${randomUUID()}.${clientSessionId}`, status: 400 },
-      { submitted: `${id}.${userSessionId}.${randomUUID()}`, status: 400 },
+      { submitted: `${id}.${randomUUID()}.${clientSessionId}`, status: 400, consumption: "missing" },
+      { submitted: `${id}.${userSessionId}.${randomUUID()}`, status: 400, consumption: "missing" },
     ]) {
       const response = await f.exchange(submitted, secret, "", "https://app.example/callback", client);
       expect(response.status).toBe(status);
-      expectExchangeNotAttempted(response);
+      expect(response.headers.get("X-IAM-Code-Consumption")).toBe(consumption);
+      expect(response.headers.get("X-IAM-Token-Compensation")).toBe("not_attempted");
       if (status === 401) expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="Custom SSO"');
       if (status === 503) expect(response.headers.get("Retry-After")).toBe("3");
       expect((await f.scope.inspect(target)).record?.state).toBe("active");
@@ -1071,7 +1194,7 @@ test.each([
       f.duringFacts(async () => {
         throw new Error("projection failed");
       });
-    const submitted = fault === "missing" ? `${"x".repeat(43)}.${code.split(".").slice(1).join(".")}` : code;
+    const submitted = fault === "missing" ? `ac_${"x".repeat(43)}` : code;
     const redirect =
       fault === "redirect-format" ? "broken" : fault === "redirect-mismatch" ? "https://other.example" : undefined;
     const response = await f.exchange(

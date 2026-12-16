@@ -14,6 +14,7 @@ import {
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
 import { z } from "zod";
+import { opaqueAuthorizationCode } from "../authorization-code";
 import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
 import { OidcProtocolError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
@@ -303,7 +304,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
             responseMode: accepted.responseMode,
             parameters: {
               ...callbackParameters(accepted.issuer, accepted.state),
-              code: `${codeId}.${userSession.userSessionId}.${clientSession.clientSessionId}`,
+              code: opaqueAuthorizationCode(codeId),
             },
           },
         };

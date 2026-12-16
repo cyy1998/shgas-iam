@@ -134,7 +134,15 @@ describe("auth routes", () => {
 });
 
 test("OA and WeChat login redirects apply all sensitive response headers", async () => {
+  const handle = `tr_${"a".repeat(43)}`;
+  const issued: unknown[] = [];
   const handlers = createRootSsoHandlers({
+    trustedResume: {
+      async issue(input) {
+        issued.push(input);
+        return handle;
+      },
+    },
     authentication: {
       loginWithOa: { execute: async () => ({ kind: "authenticated", token: "oa-session", isMobileSet: true }) },
       loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true }) },
@@ -147,9 +155,16 @@ test("OA and WeChat login redirects apply all sensitive response headers", async
     ["/thirdparty/oa?loginid=user&ts=123&token=proof", "oa-session"],
     ["/third-party/wx?code=123", "wx-session"],
   ]) {
-    const response = await app.request(`${path}&${target}`);
+    const response = await app.request(`${path}&${target}&state=original`);
     expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe(`/sso/authorize?${target}&token=${token}`);
+    expect(issued.pop()).toEqual({
+      client: "app",
+      redirectUrl: "https://app.example",
+      state: "original",
+      rootToken: token,
+    });
+    expect(response.headers.get("Location")).toBe(`/sso/authorize?${target}&resumeHandle=${handle}&state=original`);
+    expect(response.headers.get("Set-Cookie")).toContain(`global_session=${token};`);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Pragma")).toBe("no-cache");
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");

@@ -87,5 +87,5 @@ test("expired browser continuations and Custom SSO Codes cannot deliver credenti
   expect(agedSilent.status).toBe(303);
   expect(new URL(agedSilent.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
   const ordinary = await oidc.authorize();
-  expect(new URL(ordinary.headers.get("Location")!).searchParams.get("code")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+  expect(new URL(ordinary.headers.get("Location") ?? "").searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
 });

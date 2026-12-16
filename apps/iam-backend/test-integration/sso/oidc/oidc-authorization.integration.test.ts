@@ -64,7 +64,7 @@ test.each([
     expect(f.state.reads - before.reads).toBe(0);
     expect(f.state.acquisitions - before.acquisitions).toBe(1);
     const code = mode === "form_post" ? /name="code" value="([^"]+)"/u.exec(body)?.[1] : responseCode(response);
-    expect(code?.split(".")).toHaveLength(3);
+    expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     const record = await f.oidcState.readCode(f.clientId, code!);
     expect(record).toMatchObject({
       issuer,
@@ -250,7 +250,7 @@ for (const parameters of freshParameters) {
       expect(new URL(denied.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
       f.cookies.set("oidc_login_completion", proof);
       const resumed = await f.request(`/oidc/resume?oidcReturn=${handle}`);
-      expect(responseCode(resumed)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+      expect(responseCode(resumed)).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
       expect(f.cookies.get("global_session")).toMatch(/^us_[\w-]{43}$/u);
     } finally {
       await f.close();
@@ -294,7 +294,7 @@ test.each(reauthenticationParameters)(
       f.cookies.delete("oidc_login_completion");
       expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
       f.cookies.set("oidc_login_completion", proof);
-      expect(responseCode(await resume())).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+      expect(responseCode(await resume())).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
       expect(f.cookies.get("global_session")).toBe(token);
     } finally {
       await f.close();
@@ -340,7 +340,7 @@ test.each(["a refreshed root", "a root from another tab"])(
       const resume = () => f.request(`/oidc/resume${login.search}`);
       expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
       expect((await refresh()).status).toBe("reauthenticated");
-      expect(responseCode(await resume())).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+      expect(responseCode(await resume())).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     } finally {
       await f.close();
     }
@@ -387,7 +387,7 @@ test("OIDC missing/wrong browser binding cannot use another continuation even wi
     }
     f.cookies.set("oidc_interaction_binding", binding);
     const resume = await f.request(`/oidc/resume?oidcReturn=${handle}`);
-    expect(responseCode(resume)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+    expect(responseCode(resume)).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
   } finally {
     await f.close();
   }
@@ -548,7 +548,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
       expect(metadata.token_endpoint_auth_methods).toEqual(methods);
       expect(metadata.token_endpoint_auth_method).toBe(methods[0]);
       const authorization = await f.authorize({ scope: "openid" });
-      expect(responseCode(authorization)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+      expect(responseCode(authorization)).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     }
   } finally {
     await f.close();
@@ -575,7 +575,7 @@ test("OIDC transient dependency failures preserve cookies/continuation, maintena
     expect(maintenanceBody).toMatchObject({ error_description: "Client is under maintenance" });
     await f.setClient((value) => ({ ...value, status: ClientStatus.Enable }));
     const resumed = await f.request(`/oidc/resume?oidcReturn=${handle}`);
-    expect(responseCode(resumed)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+    expect(responseCode(resumed)).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     const bearer = f.cookies.get("global_session")!;
     await f.scope.setPermission(f.subjectIdentifier, "disabled");
     const disabled = await f.authorize({ prompt: "none" });
@@ -606,7 +606,7 @@ test("OIDC observed authorization finishes in flight; later requests reject term
       await f.setClient((value) => ({ ...value, ssoEnabled: false }));
     });
     const inFlight = await f.authorize();
-    expect(responseCode(inFlight)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+    expect(responseCode(inFlight)).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     await f.setClient((value) => ({ ...value, ssoEnabled: true }));
     const next = await f.authorize({ prompt: "none" });
     expect(new URL(next.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
@@ -628,7 +628,7 @@ test.each([false, true])("OIDC resume survives a lost session open response (com
     expect(transient.headers.getSetCookie()).toEqual([]);
     expect(f.cookies.get("global_session")).toBe(token);
     const recovered = await resume();
-    expect(responseCode(recovered)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
+    expect(responseCode(recovered)).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     expect(await f.scope.countRecords()).toBe(2);
     expect((await resume()).status).toBe(400);
   } finally {

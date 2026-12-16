@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import { createCodeExchange } from "@backend/identity/refresh-token-family";
 import { authorizationCodes } from "@backend/platform/db/schema/public";
@@ -83,12 +84,13 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and confirm
     );
     if (result.kind !== "response" || !("code" in result.response.parameters)) throw new Error("Expected code");
     expect(result.response.parameters.state).toBe("original-state");
-    const [secret] = result.response.parameters.code.split(".");
-    if (!secret) throw new Error("Missing code secret");
+    const code = result.response.parameters.code;
+    expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     const rows = await db.select().from(authorizationCodes);
-    expect(rows.length).toBeGreaterThan(0);
-    expect(JSON.stringify(rows)).not.toContain(secret);
-    return result.response.parameters.code;
+    const expected = createHash("sha256").update(code).digest();
+    expect(rows.some((row) => row.codeDigest.equals(expected))).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain(code.slice(3));
+    return code;
   }
   const client = { clientId: "rp", authentication: "none" as const };
   const exchange = (code: string, verifier: string) =>

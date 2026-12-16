@@ -142,7 +142,7 @@ export const authorize = createRoute({
       redirectUrl: z.url().openapi({ example: "http://localhost:8080" }),
       callbackUrl: z.url().optional(),
       state: z.string().optional().openapi({ example: "opaque-client-state" }),
-      token: z.string().optional().openapi({ example: "abcd" }),
+      resumeHandle: z.string().optional(),
       code_challenge: z.string().optional(),
       code_challenge_method: z.string().optional(),
       prompt: z.string().optional(),

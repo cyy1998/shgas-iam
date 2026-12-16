@@ -35,6 +35,7 @@ import {
   SUBJECT_CLAIM_CATALOG,
 } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
+import { matchesCodeBinding } from "../authorization-code";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import { executeOidcRefreshToken } from "./refresh";
@@ -208,12 +209,6 @@ export function createOidcTokensCore(
           throw new OidcProtocolError("invalid_request", "redirect_uri is invalid");
         const identity = parseOidcCode(input.code);
         if (!identity) throw invalidGrant();
-        const target = {
-          userSessionId: identity.userSessionId,
-          clientSessionId: identity.clientSessionId,
-          clientId: input.clientId,
-        };
-        if (!(await sessions.hasClientBinding(target))) throw invalidGrant();
         try {
           const taken = await exchange(
             {
@@ -228,14 +223,12 @@ export function createOidcTokensCore(
                 throw new OidcExchangeFailure(new OidcStateUnavailableError("corrupt"), "corrupt", { kind: "none" });
               const code = parsed.data;
               if (
-                codeDigest(code.clientId, code) !== codeDigest(input.clientId, identity) ||
                 code.clientId !== input.clientId ||
-                code.issuedAt !== row.issuedAt.getTime() ||
-                code.expiresAt !== row.expiresAt.getTime()
+                code.issuer !== issuer ||
+                !matchesCodeBinding(identity, code, row)
               ) {
                 throw invalidGrant();
               }
-              if (code.issuer !== issuer) throw invalidGrant();
               if (code.codeChallenge !== undefined) {
                 if (!input.codeVerifier) throw new OidcProtocolError("invalid_request", "code_verifier is required");
                 if (!verifyPkceS256(input.codeVerifier, code.codeChallenge)) throw invalidGrant();
@@ -243,6 +236,11 @@ export function createOidcTokensCore(
                 throw invalidGrant();
               }
               if (input.redirectUri !== code.redirectUri) throw invalidGrant();
+              const target = {
+                userSessionId: row.userSessionId,
+                clientSessionId: row.clientSessionId,
+                clientId: input.clientId,
+              };
               const observed = await permitted(target, options.kernel.forOperation(operation, tx));
               if (
                 code.expiresAt > observed.userSession.expiresAt ||

@@ -176,6 +176,21 @@ for (const confidential of [false, true]) {
   });
 }
 
+test("OIDC exchanges a legacy code once and revokes its access token on replay", async () => {
+  const f = await setup();
+  try {
+    const { code, record } = await f.authorizeCode();
+    const legacy = await f.oidcState.asLegacyCode(f.clientId, code);
+    expect(await f.oidcState.readCode(f.clientId, legacy)).toEqual(record);
+    const bearer = await f.issueAccessToken(legacy);
+    expect((await f.userInfo(bearer)).status).toBe(200);
+    expect((await f.exchange(legacy)).status).toBe(400);
+    expect((await f.userInfo(bearer)).status).toBe(401);
+  } finally {
+    await f.close();
+  }
+});
+
 for (const failure of [
   "wrong-secret",
   "unknown-secret",
@@ -183,7 +198,6 @@ for (const failure of [
   "missing-root",
   "missing-session",
   "wrong-client",
-  "wrong-root",
 ] as const) {
   test(`OIDC ${failure} never passes authentication/location and preserves Code/session`, async () => {
     const f = await setup({ confidential: true });
@@ -196,16 +210,18 @@ for (const failure of [
       if (failure === "wrong-secret") headers.Authorization = f.basic("wrong");
       if (failure === "unknown-secret") f.state.secretFailure = true;
       if (failure === "malformed") code = "broken";
-      if (failure === "missing-root" || failure === "wrong-root")
-        code = `${code.split(".")[0]}.${randomUUID()}.${issued.record.clientSessionId}`;
-      if (failure === "missing-session") code = `${code.split(".")[0]}.${issued.record.userSessionId}.${randomUUID()}`;
+      if (failure === "missing-root") code = `${issued.record.codeId}.${randomUUID()}.${issued.record.clientSessionId}`;
+      if (failure === "missing-session")
+        code = `${issued.record.codeId}.${issued.record.userSessionId}.${randomUUID()}`;
       if (failure === "wrong-client") extra.client_id = "another-client";
       const response = await f.exchange(code, extra, headers);
       expect(response.status).toBeGreaterThanOrEqual(400);
       expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
       expect(await f.scope.inspect(issued.target)).toEqual(before);
       expect(await f.oidcState.tokens()).toEqual([]);
-      expect(f.reports).toEqual([]);
+      if (failure === "missing-root" || failure === "missing-session") {
+        expect(f.reports).toMatchObject([{ consumption: "missing" }]);
+      } else expect(f.reports).toEqual([]);
     } finally {
       await f.close();
     }
@@ -218,6 +234,7 @@ test.each([
   ["sign", "consumed"],
   ["permission", "consumed"],
   ["payload-expiry", "consumed"],
+  ["session-id", "consumed"],
   ["corrupt", "corrupt"],
 ] as const)("Confidential OIDC reports %s with the exact exchange effect", async (failure, consumption) => {
   const f = await setup({ confidential: true });
@@ -226,10 +243,10 @@ test.each([
     const extra: Record<string, string> = {};
     let code = issued.code;
     if (failure === "pkce") extra.code_verifier = "x".repeat(43);
-    if (failure === "missing")
-      code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
+    if (failure === "missing") code = `ac_${"x".repeat(43)}`;
     if (failure === "sign") f.state.signFailure = true;
     if (failure === "permission") await f.scope.setPermission(f.subjectIdentifier, "disabled");
+    if (failure === "session-id") await f.oidcState.patchCode(f.clientId, code, { clientSessionId: randomUUID() });
     if (failure === "payload-expiry") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
     if (failure === "corrupt") await f.oidcState.corruptCode(f.clientId, code);
     const response = await f.exchange(code, extra);
@@ -296,6 +313,7 @@ for (const confidential of [false, true]) {
     const f = await setup({ confidential, listen: true });
     try {
       const first = await f.authorizeCode();
+      expect(first.code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
       const firstBearer = await f.issueAccessToken(first.code);
       const tombstones = (await f.oidcState.snapshot()).filter(({ kind }) => kind === "code-used");
       expect(tombstones.map(({ expiresAt }) => expiresAt)).toEqual([first.record.expiresAt]);
