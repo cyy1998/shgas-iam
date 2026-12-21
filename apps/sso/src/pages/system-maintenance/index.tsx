@@ -4,7 +4,7 @@ import { BrandHeader } from "@sso/components/BrandHeader";
 import { reportServiceError } from "@sso/components/feedback";
 import { clientStatus } from "@sso/services/open";
 import { assignBrowserLocation } from "@sso/utils/navigation";
-import { getMaintenanceRetryTarget, getQuery } from "@sso/utils/url";
+import { getQuery, getReturnTarget } from "@sso/utils/url";
 import { Button, message, Spin } from "antd";
 import { useState } from "react";
 import "./index.less";
@@ -14,7 +14,7 @@ export default function SystemMaintenancePage() {
 
   const handleRetry = async () => {
     const clientCode = getQuery("client");
-    const target = getMaintenanceRetryTarget(clientCode);
+    const target = getReturnTarget(clientCode);
     if (target === null) {
       message.warning("无法安全重试，请从业务系统重新发起登录。");
       return;

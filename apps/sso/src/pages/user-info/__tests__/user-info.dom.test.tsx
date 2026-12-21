@@ -7,6 +7,19 @@ import { registerMswLifecycle } from "~sso/test/setup-msw";
 registerMswLifecycle();
 registerSsoAppLifecycle();
 
+it("returns to a different port through SSO, preserving the full business URL", async () => {
+  const assign = vi.spyOn(navigation, "assignBrowserLocation").mockImplementation(() => {});
+  const redirectUrl = "http://localhost:18000/data-platform/report?tab=a%2Bb&year=2026#details";
+  const query = new URLSearchParams({ client: "gds", redirectUrl });
+  const { user } = renderSsoApp(`/portal/userInfo?${query}`);
+
+  await user.click(await screen.findByRole("button", { name: /返\s*回/u }, { timeout: 5000 }));
+
+  expect(assign).toHaveBeenCalledExactlyOnceWith(
+    `/sso/authorize?client=gds&redirectUrl=${encodeURIComponent(redirectUrl)}`,
+  );
+});
+
 it.each([
   { redirectUrl: undefined, returns: false },
   { redirectUrl: "javascript:alert(1)", returns: false },

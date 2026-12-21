@@ -1,5 +1,5 @@
 import { restoreFirstPartySsoBrowserNavigation } from "@iam/contracts-core";
-import { resolveSafeMaintenanceRetryTarget, resolveSafeSameOriginRedirect } from "@sso/domain/redirect-url";
+import { resolveSafeReturnTarget } from "@sso/domain/redirect-url";
 
 type NavigationHistory = Pick<History, "state" | "replaceState">;
 type NavigationEventTarget = Pick<Window, "dispatchEvent">;
@@ -12,12 +12,8 @@ export function getQuery(name: string): string | null {
   return currentSearchParams().get(name);
 }
 
-export function getSafeRedirect() {
-  return resolveSafeSameOriginRedirect(getQuery("redirectUrl"), window.location.origin);
-}
-
-export function getMaintenanceRetryTarget(client: string | null) {
-  return resolveSafeMaintenanceRetryTarget(getQuery("redirectUrl"), client, window.location.origin);
+export function getReturnTarget(client: string | null) {
+  return resolveSafeReturnTarget(getQuery("redirectUrl"), client, window.location.origin);
 }
 
 export function restoreLoginRedirectState(

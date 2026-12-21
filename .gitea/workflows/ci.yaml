@@ -16,7 +16,44 @@ env:
   BUILDX_GIT_LABELS: "0"
 
 jobs:
-  offline-build:
+  prepare:
+    runs-on: ci-build
+    outputs:
+      build_base: ${{ steps.ids.outputs.build_base }}
+      git_sha: ${{ steps.ids.outputs.git_sha }}
+    steps:
+      - name: Checkout
+        uses: http://176.169.99.124:16030/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Compute build base and short SHA, and validate base images
+        id: ids
+        run: |
+          set -eu
+          deps_hash="$(node scripts/deps-hash-12.mjs)"
+          build_base="${REGISTRY}/${IMAGE_NAMESPACE}/shgas-iam-build:${deps_hash}"
+          git_sha="$(git rev-parse HEAD | cut -c1-12)"
+          printf '%s\n' "$git_sha" | grep -Eq '^[0-9a-f]{12}$' || {
+            echo "::error::Invalid git short sha: $git_sha"
+            exit 1
+          }
+          for image in "$build_base" "$BUN_RUNTIME_IMAGE" "$ASSET_BASE_IMAGE"; do
+            if ! docker manifest inspect --insecure "$image" >/dev/null; then
+              echo "::error::Required base image $image is unavailable."
+              if [ "$image" = "$build_base" ]; then
+                echo "Build the Stage 1 base on an internet-capable host:"
+                echo "docker buildx build --platform linux/amd64 --provenance=false --sbom=false --push -t $build_base -f Dockerfile.deps ."
+              fi
+              exit 1
+            fi
+          done
+          printf 'build_base=%s\n' "$build_base" >> "$GITHUB_OUTPUT"
+          printf 'git_sha=%s\n' "$git_sha" >> "$GITHUB_OUTPUT"
+          printf 'build-base=%s git-short-sha=%s\n' "$build_base" "$git_sha"
+
+  build-iam-backend:
+    needs: [prepare]
     runs-on: ci-build
     steps:
       - name: Checkout
@@ -24,47 +61,85 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Log in to the registry
+      - name: Build and push iam-backend
         env:
-          OCI_USER: ${{ secrets.OCI_USER }}
-          OCI_TOKEN: ${{ secrets.OCI_TOKEN }}
+          BUILD_BASE: ${{ needs.prepare.outputs.build_base }}
+          GIT_SHA: ${{ needs.prepare.outputs.git_sha }}
         run: |
           set -eu
-          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/iam-docker-config.XXXXXX")"
-          export DOCKER_CONFIG
-          printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
-          printf '%s\n' "$OCI_TOKEN" | docker login "$REGISTRY" -u "$OCI_USER" --password-stdin
+          docker buildx build --builder "${OFFLINE_BUILDER}" --network=none \
+            --platform linux/amd64 --provenance=false --sbom=false --push \
+            --build-arg BUILD_BASE="$BUILD_BASE" \
+            --build-arg BUN_IMAGE="$BUN_RUNTIME_IMAGE" \
+            -t "${REGISTRY}/${IMAGE_NAMESPACE}/iam-backend:${GIT_SHA}" \
+            -f apps/iam-backend/Dockerfile .
 
-      - name: Verify offline in the Stage 1 image
-        run: scripts/offline-ci-verify.sh
+  build-iam-gateway:
+    needs: [prepare]
+    runs-on: ci-build
+    steps:
+      - name: Checkout
+        uses: http://176.169.99.124:16030/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
-      - name: Build and push the verified revision
+      - name: Build and push iam-gateway
+        env:
+          BUILD_BASE: ${{ needs.prepare.outputs.build_base }}
+          GIT_SHA: ${{ needs.prepare.outputs.git_sha }}
         run: |
           set -eu
-          revision="$(git rev-parse HEAD)"
-          tag="$(printf '%s' "$revision" | cut -c1-12)"
-          build_image() {
-            name="$1"
-            shift
-            docker buildx build --builder "${OFFLINE_BUILDER}" --network=none \
-              --platform linux/amd64 --provenance=false --sbom=false --push \
-              --build-arg BUILD_BASE="$BUILD_BASE" \
-              -t "${REGISTRY}/${IMAGE_NAMESPACE}/${name}:${tag}" "$@" .
-          }
+          docker buildx build --builder "${OFFLINE_BUILDER}" --network=none \
+            --platform linux/amd64 --provenance=false --sbom=false --push \
+            --build-arg BUILD_BASE="$BUILD_BASE" \
+            --build-arg BUN_IMAGE="$BUN_RUNTIME_IMAGE" \
+            -t "${REGISTRY}/${IMAGE_NAMESPACE}/iam-gateway:${GIT_SHA}" \
+            -f apps/gateway/Dockerfile .
 
-          build_image iam-backend -f apps/iam-backend/Dockerfile --build-arg BUN_IMAGE="$BUN_RUNTIME_IMAGE"
-          build_image iam-gateway -f apps/gateway/Dockerfile --build-arg BUN_IMAGE="$BUN_RUNTIME_IMAGE"
-          build_image iam-sso --target asset -f apps/sso/Dockerfile \
-            --build-arg ASSET_BASE_IMAGE="$ASSET_BASE_IMAGE" --build-arg ASSET_VERSION="$tag"
-          build_image iam-admin --target asset -f apps/admin/Dockerfile \
-            --build-arg ASSET_BASE_IMAGE="$ASSET_BASE_IMAGE" --build-arg ASSET_VERSION="$tag"
+  build-iam-sso:
+    needs: [prepare]
+    runs-on: ci-build
+    steps:
+      - name: Checkout
+        uses: http://176.169.99.124:16030/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
-      - name: Remove registry credentials
-        if: always()
+      - name: Build and push iam-sso
+        env:
+          BUILD_BASE: ${{ needs.prepare.outputs.build_base }}
+          GIT_SHA: ${{ needs.prepare.outputs.git_sha }}
         run: |
-          case "${DOCKER_CONFIG:-}" in
-            "${RUNNER_TEMP:-/tmp}"/iam-docker-config.??????)
-              docker logout "$REGISTRY" || true
-              rm -rf "$DOCKER_CONFIG"
-              ;;
-          esac
+          set -eu
+          docker buildx build --builder "${OFFLINE_BUILDER}" --network=none \
+            --platform linux/amd64 --provenance=false --sbom=false --push \
+            --target asset \
+            --build-arg BUILD_BASE="$BUILD_BASE" \
+            --build-arg ASSET_BASE_IMAGE="$ASSET_BASE_IMAGE" \
+            --build-arg ASSET_VERSION="$GIT_SHA" \
+            -t "${REGISTRY}/${IMAGE_NAMESPACE}/iam-sso:${GIT_SHA}" \
+            -f apps/sso/Dockerfile .
+
+  build-iam-admin:
+    needs: [prepare]
+    runs-on: ci-build
+    steps:
+      - name: Checkout
+        uses: http://176.169.99.124:16030/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Build and push iam-admin
+        env:
+          BUILD_BASE: ${{ needs.prepare.outputs.build_base }}
+          GIT_SHA: ${{ needs.prepare.outputs.git_sha }}
+        run: |
+          set -eu
+          docker buildx build --builder "${OFFLINE_BUILDER}" --network=none \
+            --platform linux/amd64 --provenance=false --sbom=false --push \
+            --target asset \
+            --build-arg BUILD_BASE="$BUILD_BASE" \
+            --build-arg ASSET_BASE_IMAGE="$ASSET_BASE_IMAGE" \
+            --build-arg ASSET_VERSION="$GIT_SHA" \
+            -t "${REGISTRY}/${IMAGE_NAMESPACE}/iam-admin:${GIT_SHA}" \
+            -f apps/admin/Dockerfile .

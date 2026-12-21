@@ -20,12 +20,7 @@ function parseSafeRedirectUrl(rawUrl: string | null | undefined, currentOrigin: 
   }
 }
 
-export function resolveSafeSameOriginRedirect(rawUrl: string | null | undefined, currentOrigin: string): string | null {
-  const target = parseSafeRedirectUrl(rawUrl, currentOrigin);
-  return target?.origin === currentOrigin ? target.href : null;
-}
-
-export function resolveSafeMaintenanceRetryTarget(
+export function resolveSafeReturnTarget(
   rawUrl: string | null | undefined,
   client: string | null | undefined,
   currentOrigin: string,
