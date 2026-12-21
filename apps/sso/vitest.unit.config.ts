@@ -7,9 +7,9 @@ const sharedExclude = baseConfig.test?.exclude ?? [];
 const domPattern = "src/**/__tests__/**/*.dom.test.{ts,tsx}";
 const isolatedDomPattern =
   /\bvi\.(?:mock|doMock|stubEnv|stubGlobal|resetModules)\s*\(|~sso\/test\/mocks\/(?:cap-widget|event-source)/;
-const isolatedDomFiles = globSync(domPattern, { cwd: import.meta.dirname }).filter((file) =>
-  isolatedDomPattern.test(readFileSync(resolve(import.meta.dirname, file), "utf8")),
-);
+const isolatedDomFiles = globSync(domPattern, { cwd: import.meta.dirname })
+  .filter((file) => isolatedDomPattern.test(readFileSync(resolve(import.meta.dirname, file), "utf8")))
+  .map((file) => file.replaceAll("\\", "/"));
 
 export default defineConfig({
   ...baseConfig,
