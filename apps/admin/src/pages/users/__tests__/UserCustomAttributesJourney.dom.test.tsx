@@ -42,6 +42,7 @@ it("creates, edits, and disables a user attribute definition", async () => {
   expect(await drawer.findByText("办公地点")).toBeInTheDocument();
   await user.click(drawer.getByRole("button", { name: "编辑定义" }));
   expect(drawer.getByRole("textbox", { name: /属性编码/ })).toBeDisabled();
+  expect(drawer.getByRole("textbox", { name: /属性编码/ })).toHaveAccessibleDescription("属性编码创建后不可修改。");
   const label = drawer.getByRole("textbox", { name: /显示名称/ });
   fillField(label, "办公区域");
   await user.click(drawer.getByRole("button", { name: "保存定义" }));

@@ -171,6 +171,7 @@ it("isolates edits across positions and opens a blank creation form", async () =
   };
 
   const first = await editPosition(position.posName);
+  expect(first.getByRole("textbox", { name: "岗位编码" })).toHaveAccessibleDescription("岗位编码创建后不可修改。");
   fillField(first.getByRole("textbox", { name: "岗位名称" }), "未提交修改");
   await user.click(first.getByRole("button", { name: /取\s*消/ }));
   const second = await editPosition(other.posName);
