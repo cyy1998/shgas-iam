@@ -1,4 +1,4 @@
-import { Modal } from "antd";
+import { Modal, type ModalFuncProps } from "antd";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { useBlocker } from "react-router";
 
@@ -9,6 +9,7 @@ export type UnsavedChangesGuardOptions = {
   content: string;
   okText?: string;
   cancelText?: string;
+  focusable?: ModalFuncProps["focusable"];
   onDiscard?: () => void;
 };
 
@@ -21,6 +22,7 @@ export function useUnsavedChangesGuard({
   content,
   okText = "放弃修改",
   cancelText,
+  focusable,
   onDiscard,
 }: UnsavedChangesGuardOptions) {
   const activeRef = useRef(true);
@@ -68,6 +70,7 @@ export function useUnsavedChangesGuard({
         okText,
         ...(cancelText ? { cancelText } : {}),
         okType: "danger",
+        focusable,
         onOk: () => {
           if (dialogRef.current !== dialog) return;
           confirmationOpen.current = false;
@@ -90,7 +93,7 @@ export function useUnsavedChangesGuard({
       dialogRef.current = dialog;
       return dialog;
     },
-    [cancelText, content, isDirty, okText, title],
+    [cancelText, content, focusable, isDirty, okText, title],
   );
 
   const confirmDiscard = useCallback(
