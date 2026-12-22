@@ -6,6 +6,8 @@ export const auditActionCatalog = [
   { action: "admin.client.admission.save", label: "保存应用准入条件" },
   { action: "admin.client.admission.enabled", label: "开启或关闭应用准入策略" },
   { action: "admin.client.sso_secret_rotate", label: "轮换 SSO Secret" },
+  { action: "admin.client.sso_secret_revoke_previous", label: "提前撤销旧 SSO Secret" },
+  { action: "admin.client.sso_secret_revoke_all", label: "紧急撤销全部 SSO Secret" },
   { action: "admin.client.sso_secret_read", label: "读取当前 SSO Secret" },
   { action: "admin.custom_attribute_definition.create", label: "创建自定义属性定义" },
   { action: "admin.custom_attribute_definition.update", label: "编辑自定义属性定义" },

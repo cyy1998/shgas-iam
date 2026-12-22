@@ -142,6 +142,8 @@ services:
       <<: *app-health
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30002/ready")).status !== 200) process.exit(1)']
     environment: &sso-api-env
+      IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON: "${E2E_CLIENT_SSO_SECRET_PEPPERS_JSON:-}"
+      IAM_SSO_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: "v1"
       IAM_SSO_API_DATABASE_URL: *database-url
       IAM_SSO_API_REDIS_URL: *redis-url
       IAM_SSO_API_LOG_FORMAT: json
@@ -174,6 +176,8 @@ services:
       <<: *app-health
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30001/ready")).status !== 200) process.exit(1)']
     environment:
+      IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON: "${E2E_CLIENT_SSO_SECRET_PEPPERS_JSON:-}"
+      IAM_ADMIN_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: "v1"
       IAM_ADMIN_API_DATABASE_URL: *database-url
       IAM_ADMIN_API_REDIS_URL: *redis-url
       IAM_ADMIN_API_HOSTNAME: 0.0.0.0
@@ -187,9 +191,13 @@ services:
       <<: *app-health
       test: [CMD, bun, -e, 'if ((await fetch("http://127.0.0.1:30003/healthz")).status !== 200) process.exit(1)']
     environment:
+      IAM_WORKER_OIDC_CURRENT_JWK_JSON: "${E2E_OIDC_JWK_JSON:-}"
       IAM_WORKER_DATABASE_URL: *database-url
       IAM_WORKER_REDIS_URL: *redis-url
-      IAM_WORKER_ENABLED_MODULES: user-document,organization-document
+      IAM_WORKER_ENABLED_MODULES: user-document,organization-document,oidc-backchannel-logout
+      IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS: "250"
+      IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS: "true"
+      IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK: "true"
       IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true"
       IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: "true"
       IAM_WORKER_HTTP_ENABLED: "true"

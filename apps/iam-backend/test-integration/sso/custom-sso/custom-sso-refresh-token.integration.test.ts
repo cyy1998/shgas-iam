@@ -8,6 +8,7 @@ import { revokeClientSession as revokeClient, digest as tokenHash } from "@backe
 import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import { clients, refreshTokenFamilies, users } from "@backend/platform/db/schema/public";
 import { seedClient, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createLogger } from "@backend/platform/runtime/logger";
@@ -52,7 +53,7 @@ async function fixture({
     resources.registerCleanup(scope.close);
     const snapshots = createClientSnapshotRuntime({ db, redis: scope.clients.snapshots });
     const subjectFacts = createSubjectFactsReader({ db, cache: createSubjectFactsRedisCache(scope.clients.facts) });
-    const credentials = createClientSecretAuthenticator(snapshots.credential);
+    const credentials = createClientSecretAuthenticator(snapshots.credentials, testSsoPeppers);
     const subjectIdentifier = randomUUID();
     const user = await seedUser(db, { id: 1, subjectIdentifier, username: "refresh-test", name: "刷新测试" });
     await publishUserDocument(db, user.id);
@@ -60,8 +61,6 @@ async function fixture({
       clientCode: client,
       ssoEnabled: true,
       ssoSecret: secret,
-      ssoCredentialId: randomUUID(),
-      ssoSecretUpdatedAt: new Date().toISOString(),
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
         callbackEndpoints: [redirectUri],

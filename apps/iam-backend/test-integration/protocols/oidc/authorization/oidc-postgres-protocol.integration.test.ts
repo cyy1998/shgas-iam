@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { createClientSecretAuthenticator } from "@backend/identity/client-snapshot";
+
 import { accessTokens, refreshTokenFamilies } from "@backend/platform/db/schema/public";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
 import type { OidcAuthorizationResult, OidcTokenOptions, OidcTokenResponse } from "@backend/protocols/oidc/sso";
@@ -47,11 +47,11 @@ function tokenOwner(
     namespace: f.state.namespace,
     tokenTtlSeconds: 180,
     clients: oidcClients(),
-    credentials: createClientSecretAuthenticator({
-      async acquire() {
+    credentials: {
+      async authenticate() {
         throw new Error("Public client must not read a Secret");
       },
-    }),
+    },
     subjectFacts: {
       async read() {
         throw new Error("openid does not require Subject Facts");
@@ -116,7 +116,12 @@ function confidentialTokens(
   });
   const authenticate = mock(async (clientCode: string, secret: string) =>
     secret === clientSecret
-      ? { clientCode, credentialId: "b0000000-0000-4000-8000-000000000000", updatedAt: new Date().toISOString() }
+      ? {
+          clientCode,
+          slot: "current" as const,
+          credentialId: "b0000000-0000-4000-8000-000000000000",
+          updatedAt: new Date().toISOString(),
+        }
       : null,
   );
   const evalRedis = mock(f.state.adapter.eval);

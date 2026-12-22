@@ -80,6 +80,8 @@ export const ClientSsoOidcConfigSchema = z
     clientType: z.enum(OidcClientType),
     redirectUris: z.array(z.string()).min(1).refine(unique, "地址不得重复"),
     postLogoutRedirectUris: z.array(z.string()).refine(unique, "地址不得重复"),
+    backchannelLogoutUri: exactHttpUrl.optional(),
+    backchannelLogoutSessionRequired: z.boolean().optional(),
     allowedScopes: z
       .array(z.enum(OidcScope))
       .min(1)
@@ -96,6 +98,20 @@ export const ClientSsoOidcConfigSchema = z
   })
   .strict()
   .superRefine((config, ctx) => {
+    if (config.backchannelLogoutUri !== undefined && !/^https?:\/\//u.test(config.backchannelLogoutUri)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["backchannelLogoutUri"],
+        message: "后端退出地址必须以 http:// 或 https:// 开头",
+      });
+    }
+    if (config.backchannelLogoutSessionRequired !== undefined && config.backchannelLogoutUri === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["backchannelLogoutSessionRequired"],
+        message: "设置会话要求时必须提供后端退出地址",
+      });
+    }
     const publicClient = config.clientType === OidcClientType.Public;
     for (const field of ["redirectUris", "postLogoutRedirectUris"] as const) {
       config[field].forEach((uri, index) => {

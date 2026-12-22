@@ -19,6 +19,8 @@
     "test": "pnpm test:unit",
     "test:unit": "bun scripts/require-linux.ts && turbo test:unit --concurrency=1",
     "test:integration": "sh scripts/with-test-infra.sh bun scripts/run-test-integration.ts",
+    "test:oidc:oauth2-proxy": "sh scripts/with-test-infra.sh bun apps/iam-backend/scripts/oidc-interop/run-oauth2-proxy.ts",
+    "test:oidc:conformance": "sh scripts/with-test-infra.sh bun apps/iam-backend/scripts/oidc-interop/run-conformance.ts",
     "test:e2e": "sh scripts/with-test-infra.sh pnpm --filter @iam/e2e-system test:e2e",
     "test:e2e:managed": "pnpm --filter @iam/e2e-system test:e2e:managed",
     "e2e:install": "pnpm --filter @iam/e2e-system exec playwright install --with-deps chromium",

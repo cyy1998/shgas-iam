@@ -161,6 +161,7 @@ export async function withE2ERuntime<T>(
     const origin = `http://external.iam.localhost:${httpPort}`;
     const internalOrigin = `http://internal.iam.localhost:${httpPort}`;
     const wecomMobileOrigin = `https://external.iam.localhost:${httpsPort}`;
+    const ssoPepperHex = randomBytes(32).toString("hex");
     const stubsToken = randomBytes(32).toString("base64url");
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const jwk = { ...privateKey.export({ format: "jwk" }), kid: "e2e-runtime-rs256", alg: "RS256", use: "sig" };
@@ -182,6 +183,7 @@ export async function withE2ERuntime<T>(
         E2E_RUN_ID: runId,
         E2E_STUBS_TOKEN: stubsToken,
         E2E_OIDC_JWK_JSON: JSON.stringify(jwk),
+        E2E_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: ssoPepperHex }),
       },
     });
     console.log(`[e2e] Project ${project}; diagnostics ${artifacts}`);
@@ -220,6 +222,7 @@ export async function withE2ERuntime<T>(
       await startServices(run, ["worker"], startup);
       console.log("[e2e] seed scenario and capture PostgreSQL and Redis snapshots");
       const references = await seedAndCapture(run, {
+        ssoPepperHex,
         runId,
         origin,
         internalOrigin,
@@ -253,7 +256,9 @@ export async function withE2ERuntime<T>(
         internalOrigin,
         wecomMobileOrigin,
         stubsOrigin: `http://${stubs.host}:${stubs.port}`,
+        backchannelLogoutUri: `http://e2e-stubs:${e2eStubsHttpPort}/e2e/oidc/backchannel-logout`,
         stubsToken,
+        ssoPepperHex,
         databaseUrl,
         redisUrl,
         redisSnapshotPath,
@@ -349,7 +354,7 @@ async function seedAndCapture(
   run: E2EComposeRun,
   options: Pick<
     E2ERunContext,
-    "runId" | "origin" | "internalOrigin" | "databaseUrl" | "redisUrl" | "redisSnapshotPath"
+    "runId" | "origin" | "internalOrigin" | "databaseUrl" | "redisUrl" | "redisSnapshotPath" | "ssoPepperHex"
   > & {
     signal: AbortSignal;
   },
@@ -371,6 +376,7 @@ async function seedAndCapture(
       registerCleanup(close);
       return await seedE2EScenario({
         owner: createProductionE2EScenarioOwner({
+          ssoPepperHex: options.ssoPepperHex,
           db,
           redis,
           queueRedis,

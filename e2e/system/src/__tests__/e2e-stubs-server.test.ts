@@ -18,9 +18,34 @@ function signSmsRequest(message: string, mobile = smsBindingMobile) {
   });
 }
 
-describe("4-in-1 e2e-stubs server", () => {
+describe("e2e-stubs server", () => {
   const token = "stubs-test-token";
   const authHeaders = { authorization: `Bearer ${token}` };
+
+  test("accepts a single form-encoded Logout Token and protects and resets readback", async () => {
+    const stubs = createE2EStubsServer({ runId: "run-alpha", token, rpTerminalHtml: "" });
+    const receive = "http://e2e-stubs:8080/e2e/oidc/backchannel-logout";
+    const url = "http://127.0.0.1:8080/_stubs/backchannel-logouts";
+    const read = async () => (await stubs.handleHttp(new Request(url, { headers: authHeaders }))).json();
+    const post = (body: string | URLSearchParams) => stubs.handleHttp(new Request(receive, { method: "POST", body }));
+    expect((await stubs.handleHttp(new Request(receive))).status).toBe(405);
+    expect((await post("logout_token=jwt")).status).toBe(415);
+    for (const params of ["", "logout_token=", "logout_token=a&logout_token=b"]) {
+      expect((await post(new URLSearchParams(params))).status).toBe(400);
+    }
+    expect((await post(new URLSearchParams({ logout_token: "a.b.c" }))).status).toBe(200);
+    expect((await stubs.handleHttp(new Request(url))).status).toBe(401);
+    expect(await read()).toEqual([
+      {
+        receivedAt: expect.any(String),
+        logoutToken: "a.b.c",
+        contentType: expect.stringMatching(/^application\/x-www-form-urlencoded/iu),
+      },
+    ]);
+    const reset = new Request("http://127.0.0.1:8080/_stubs/reset", { method: "POST", headers: authHeaders });
+    expect((await stubs.handleHttp(reset)).status).toBe(204);
+    expect(await read()).toEqual([]);
+  });
 
   test("serves WeCom access token and enforces single-use authorization code exchange until reset", async () => {
     const stubs = createE2EStubsServer({

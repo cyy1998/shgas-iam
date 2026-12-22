@@ -1,8 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
+import { createBackchannelLogoutDispatcher } from "@backend/identity/backchannel-logout";
+import { createClientCacheInvalidationRuntime } from "@backend/identity/client-snapshot";
+import { createSourceUnitOfWork } from "@backend/platform/db";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
+import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
 import { OidcTokenEndpointAuthMethod } from "@iam/contracts-core";
-import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
+import { captureRejection } from "@iam/test-support/assertions";
+import { createExclusiveRedisTestHarness, waitForCondition } from "@iam/test-support/external-test-resources";
 import * as rp from "openid-client";
-import { createBrowserRequest, createOidcRpFixture } from "./oidc-rp.fixture";
+import { ssoSigningKeyJson } from "../support/sso-testkit";
+import { createBrowserRequest, createOidcRpFixture, verifyLogoutToken } from "./oidc-rp.fixture";
 
 const redisHarness = createExclusiveRedisTestHarness();
 
@@ -68,6 +77,11 @@ test.each(scenarios)(
           }
         : {},
     );
+    const slots = await candidate.db.query.clientSsoSecrets.findMany({
+      columns: { slot: true, clientCode: true, pepperVersion: true },
+      where: { clientCode: { in: [identity.publicClientId, identity.clientId] } },
+    });
+    expect(slots).toEqual([{ clientCode: identity.clientId, slot: "current", pepperVersion: "v1" }]);
     let sharedJwks: unknown;
     for (const origin of new Set(Object.values(candidate.origins))) {
       const discoveryUrl = `${origin}/oidc/.well-known/openid-configuration`;
@@ -77,6 +91,8 @@ test.each(scenarios)(
       expect(metadata).toMatchObject({
         issuer: `${origin}/oidc`,
         authorization_response_iss_parameter_supported: true,
+        backchannel_logout_supported: true,
+        backchannel_logout_session_supported: true,
         grant_types_supported: ["authorization_code", "refresh_token"],
         scopes_supported: [
           "openid",
@@ -378,34 +394,63 @@ test.each(["internal", "external"] as const)(
   45_000,
 );
 
+async function authorizeConfidential(
+  method: "confidential" | "default-post",
+  responseMode: "query" | "form_post" = "query",
+  backchannelLogoutUri?: string,
+) {
+  const identity = await candidate.createIdentity({
+    refreshToken: { enabled: true },
+    backchannelLogoutUri,
+    backchannelLogoutSessionRequired: backchannelLogoutUri ? true : undefined,
+  });
+  const origin = candidate.origins.internal;
+  const issuer = new URL(`${origin}/oidc`);
+  const config = await discover(issuer, identity.clientId, identity.secret, method);
+  const { request } = createBrowserRequest();
+  const login = await request(`${origin}/__fixture/login`, {
+    method: "POST",
+    headers: { "X-Fixture-Login-Key": identity.fixtureLoginKey },
+  });
+  expect(login.status).toBe(200);
+  const verifier = rp.randomPKCECodeVerifier();
+  const expectedState = rp.randomState();
+  const expectedNonce = rp.randomNonce();
+  const authorization = rp.buildAuthorizationUrl(config, {
+    redirect_uri: redirectUri,
+    scope: "openid profile",
+    state: expectedState,
+    nonce: expectedNonce,
+    response_mode: responseMode,
+    code_challenge: await rp.calculatePKCECodeChallenge(verifier),
+    code_challenge_method: "S256",
+  });
+  const redirect = await request(authorization);
+  const checks = { pkceCodeVerifier: verifier, expectedState, expectedNonce, idTokenExpected: true };
+  return { config, identity, issuer, checks, redirect, request };
+}
+
+async function startCodeGrant(method: "confidential" | "default-post" = "default-post", backchannelLogoutUri?: string) {
+  const { config, identity, issuer, checks, redirect, request } = await authorizeConfidential(
+    method,
+    "query",
+    backchannelLogoutUri,
+  );
+  expect(redirect.status).toBe(303);
+  const location = redirect.headers.get("Location");
+  if (!location) throw new Error("Expected OIDC callback redirect");
+  const callback = new URL(location);
+  expect(callback.searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+  expect(callback.searchParams.get("iss")).toBe(issuer.href);
+  expect(callback.searchParams.get("state")).toBe(checks.expectedState);
+  return { config, identity, issuer, callback, checks, request };
+}
+
 test.each(["confidential", "default-post"] as const)(
   "independent openid-client introspects and revokes tokens with %s",
   async (method) => {
-    const identity = await candidate.createIdentity({ refreshToken: { enabled: true } });
-    const origin = candidate.origins.internal;
-    const issuer = new URL(`${origin}/oidc`);
-    const config = await discover(issuer, identity.clientId, identity.secret, method);
-    const { request } = createBrowserRequest();
-    const login = await request(`${origin}/__fixture/login`, {
-      method: "POST",
-      headers: { "X-Fixture-Login-Key": identity.fixtureLoginKey },
-    });
-    expect(login.status).toBe(200);
-    const verifier = rp.randomPKCECodeVerifier();
-    const authorization = rp.buildAuthorizationUrl(config, {
-      redirect_uri: redirectUri,
-      scope: "openid profile",
-      code_challenge: await rp.calculatePKCECodeChallenge(verifier),
-      code_challenge_method: "S256",
-    });
-    const redirect = await request(authorization);
-    expect(redirect.status).toBe(303);
-    const location = redirect.headers.get("Location");
-    if (!location) throw new Error("Expected OIDC callback redirect");
-    const tokens = await rp.authorizationCodeGrant(config, new URL(location), {
-      pkceCodeVerifier: verifier,
-      idTokenExpected: true,
-    });
+    const { config, identity, issuer, callback, checks } = await startCodeGrant(method);
+    const tokens = await rp.authorizationCodeGrant(config, callback, checks);
     if (!tokens.refresh_token) throw new Error("Expected refresh token");
     const claims = {
       active: true,
@@ -427,3 +472,219 @@ test.each(["confidential", "default-post"] as const)(
   },
   45_000,
 );
+
+test("refresh narrows to profile, retries for five seconds and revokes the family on late replay", async () => {
+  const { config, callback, checks } = await startCodeGrant();
+  const initial = await rp.authorizationCodeGrant(config, callback, checks);
+  if (!initial.refresh_token) throw new Error("Expected refresh token");
+  const refresh = (token: string) => rp.refreshTokenGrant(config, token, { scope: "profile" });
+  const rotated = await refresh(initial.refresh_token);
+  const started = performance.now();
+  if (!rotated.refresh_token) throw new Error("Expected rotated refresh token");
+  expect(rotated.refresh_token).not.toBe(initial.refresh_token);
+  expect(rotated.access_token).not.toBe(initial.access_token);
+  expect(rotated.scope).toBe("profile");
+  expect(rotated).not.toHaveProperty("id_token");
+  expect(await rp.tokenIntrospection(config, rotated.access_token)).toMatchObject({ active: true, scope: "profile" });
+  await Bun.sleep(4000);
+  expect(await refresh(initial.refresh_token)).toEqual(rotated);
+  const active = [initial.access_token, rotated.access_token, rotated.refresh_token];
+  for (const token of active) expect((await rp.tokenIntrospection(config, token)).active).toBe(true);
+  await Bun.sleep(Math.max(0, 5100 - (performance.now() - started)));
+  for (const token of [initial.refresh_token, rotated.refresh_token]) {
+    const error = await captureRejection(refresh(token));
+    expect(error).toBeInstanceOf(rp.ResponseBodyError);
+    expect(error).toMatchObject({ status: 400, error: "invalid_grant" });
+  }
+  for (const token of active) expect((await rp.tokenIntrospection(config, token)).active).toBe(false);
+}, 15000);
+
+test("openid-client surfaces a retryable Redis client authentication limit", async () => {
+  const { clientId } = await candidate.createIdentity();
+  const issuer = new URL(`${candidate.origins.internal}/oidc`);
+  const config = await discover(issuer, clientId, "incorrect", "default-post");
+  const attempt = () => captureRejection(rp.refreshTokenGrant(config, "unused"));
+  for (let i = 0; i < 5; i++) expect(await attempt()).toMatchObject({ status: 400, error: "invalid_client" });
+  const error = await attempt();
+  if (!(error instanceof rp.ResponseBodyError)) throw new Error("Expected an OAuth response error", { cause: error });
+  expect(error.status).toBe(429);
+  expect(error.error).toBe("temporarily_unavailable");
+  expect(error.response.headers.get("Retry-After")).toMatch(/^[1-9]\d*$/u);
+  for (const value of [error.error, error.error_description ?? ""])
+    expect(value).not.toMatch(/invalid_client|invalid_grant/iu);
+});
+
+test.each(["iss", "missing iss", "state", "nonce", "code_verifier"] as const)(
+  "openid-client rejects an authorization code flow with invalid input (%s)",
+  async (field) => {
+    const { config, callback, checks } = await startCodeGrant();
+    switch (field) {
+      case "iss":
+        callback.searchParams.set("iss", "https://wrong.example/oidc");
+        break;
+      case "missing iss":
+        callback.searchParams.delete("iss");
+        break;
+      case "state":
+        callback.searchParams.set("state", rp.randomState());
+        break;
+      case "nonce":
+        checks.expectedNonce = rp.randomNonce();
+        break;
+      case "code_verifier":
+        checks.pkceCodeVerifier = rp.randomPKCECodeVerifier();
+        break;
+    }
+    const error = await captureRejection(rp.authorizationCodeGrant(config, callback, checks));
+    if (field === "code_verifier") {
+      expect(error).toBeInstanceOf(rp.ResponseBodyError);
+      expect(error).toMatchObject({ status: 400, error: "invalid_grant" });
+    } else {
+      expect(error).toBeInstanceOf(rp.ClientError);
+      expect(error).toMatchObject({
+        code: field === "nonce" ? "OAUTH_JWT_CLAIM_COMPARISON_FAILED" : "OAUTH_INVALID_RESPONSE",
+      });
+    }
+  },
+);
+
+test("form_post restricts inline content to SHA-256 hashes and supplies a redeemable callback", async () => {
+  const { config, issuer, checks, redirect } = await authorizeConfidential("default-post", "form_post");
+  expect(redirect.status).toBe(200);
+  const html = await redirect.text();
+  const csp = redirect.headers.get("Content-Security-Policy");
+  expect(csp).not.toContain("unsafe-inline");
+  for (const tag of ["script", "style"]) {
+    const content = new RegExp(`<${tag}>(.*?)</${tag}>`, "su").exec(html)?.[1];
+    if (!content) throw new Error(`Missing form_post ${tag}`);
+    const hash = createHash("sha256").update(content).digest("base64");
+    expect(csp).toContain(`${tag}-src 'sha256-${hash}'`);
+  }
+  expect(html).toContain(`<form method="post" action="${redirectUri}">`);
+  const body = new URLSearchParams();
+  for (const [, name, value] of html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/gu))
+    if (name && value !== undefined) body.append(name, value);
+  expect(body.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+  expect(body.get("state")).toBe(checks.expectedState);
+  expect(body.get("iss")).toBe(issuer.href);
+  const callback = new Request(redirectUri, { method: "POST", body });
+  const tokens = await rp.authorizationCodeGrant(config, callback, checks);
+  expect(tokens.access_token).toBeTruthy();
+});
+
+test("UserInfo challenges missing credentials without an error and both discovery endpoints allow any origin", async () => {
+  const origin = candidate.origins.external;
+  const headers = { Origin: "https://rp.example" };
+  const me = await fetch(`${origin}/oidc/me`, { headers });
+  expect(me.status).toBe(401);
+  expect(await me.text()).toBe("");
+  expect(me.headers.get("WWW-Authenticate")).toBe(`Bearer realm="${origin}/oidc"`);
+  const exposed = me.headers.get("Access-Control-Expose-Headers")?.toLowerCase().split(/,\s*/u);
+  expect(exposed).toContain("retry-after");
+  expect(exposed).toContain("www-authenticate");
+  for (const path of ["/.well-known/oauth-authorization-server/oidc", "/oidc/.well-known/openid-configuration"]) {
+    const response = await fetch(origin + path, { headers });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Vary") ?? "").not.toMatch(/origin/iu);
+  }
+});
+
+test("openid-client refreshes with either slot until the corresponding secret is revoked", async () => {
+  const { config: original, identity, issuer, callback, checks } = await startCodeGrant("confidential");
+  const tokens = await rp.authorizationCodeGrant(original, callback, checks);
+  const { db, redis } = candidate;
+  const { sso } = createClientAdmin({
+    clientRepository: createClientRepository(db),
+    clientSsoSecretPeppers: testSsoPeppers,
+    uow: createSourceUnitOfWork(db, console),
+    clientCache: createClientCacheInvalidationRuntime({ redis }),
+  });
+  const target = { clientCode: identity.clientId };
+  const rotated = await sso.rotateSecret({ ...target, overlapHours: 24 });
+  const current = await discover(issuer, identity.clientId, rotated.secret, "confidential");
+  const previous = async () => (await sso.detail(identity.clientId)).ssoSecretState.previous;
+  expect(await previous()).toMatchObject({
+    expiresAt: new Date(Date.parse(rotated.createdAt) + 86_400_000).toISOString(),
+    lastUsedAt: null,
+  });
+
+  async function refresh(config: rp.Configuration, token?: string) {
+    if (!token) throw new Error("Expected refresh token");
+    const result = await rp.refreshTokenGrant(config, token);
+    expect(result.access_token).toBeTruthy();
+    return result.refresh_token;
+  }
+  async function rejected(config: rp.Configuration, token?: string) {
+    const error = await captureRejection(refresh(config, token));
+    if (!(error instanceof rp.WWWAuthenticateChallengeError)) throw error;
+    expect(error.status).toBe(401);
+    expect(await error.response.json()).toMatchObject({ error: "invalid_client" });
+  }
+  const first = await refresh(current, tokens.refresh_token);
+  expect((await previous())?.lastUsedAt).toBeNull();
+  const second = await refresh(original, first);
+  await waitForCondition(async () => !!(await previous())?.lastUsedAt, {
+    timeoutMs: 2000,
+    description: "previous secret usage",
+  });
+  await sso.revokePreviousSecret(target);
+  await rejected(original, second);
+  const third = await refresh(current, second);
+  await sso.revokeAllSecrets(target);
+  await rejected(current, third);
+  await rejected(original, third);
+});
+
+test("openid-client discovers back-channel logout and the RP verifies a session-bound Logout Token", async () => {
+  const received: string[] = [];
+  const listener = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.method !== "POST" || new URL(request.url).pathname !== "/logout")
+        return new Response(null, { status: 404 });
+      const token = (await request.formData()).get("logout_token");
+      if (typeof token !== "string") return new Response(null, { status: 400 });
+      received.push(token);
+      return new Response(null, { status: 200 });
+    },
+  });
+  try {
+    const { config, identity, issuer, callback, checks, request } = await startCodeGrant(
+      "confidential",
+      new URL("/logout", listener.url).href,
+    );
+    expect(config.serverMetadata()).toMatchObject({
+      backchannel_logout_supported: true,
+      backchannel_logout_session_supported: true,
+      jwks_uri: `${issuer}/jwks`,
+    });
+    const tokens = await rp.authorizationCodeGrant(config, callback, checks);
+    const sid = tokens.claims()?.sid;
+    if (!tokens.id_token || typeof sid !== "string" || !sid) throw new Error("Missing ID Token or sid");
+    const logout = (hint: string) => request(rp.buildEndSessionUrl(config, { id_token_hint: hint }));
+    expect((await logout(tokens.id_token)).status).toBe(303);
+    const dispatcher = createBackchannelLogoutDispatcher({
+      db: candidate.db,
+      sql: candidate.db.$client,
+      signer: createOidcSigningKeys(ssoSigningKeyJson()),
+      allowLoopback: true,
+    });
+    expect(await dispatcher.processBatchOnce()).toBe(1);
+    expect(received).toHaveLength(1);
+    const [token] = received;
+    if (!token) throw new Error("Missing logout_token");
+    await verifyLogoutToken(token, {
+      issuer: issuer.href,
+      clientId: identity.clientId,
+      subject: identity.subjectIdentifier,
+      sid,
+    });
+    const rejected = await logout(token);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.text()).toContain("Invalid id_token_hint");
+  } finally {
+    await listener.stop(true);
+  }
+});

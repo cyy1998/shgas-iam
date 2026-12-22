@@ -7,6 +7,7 @@ import {
 import { createEmploymentService } from "@backend/directory/employment/admin";
 import { createRoleCommands, createRoleQueries } from "@backend/directory/role/admin";
 import { createAdminUserCommands, createAdminUserQueries } from "@backend/directory/user/admin";
+import { revokeAllUserSessions } from "@backend/identity/session-kernel/postgres";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,
@@ -259,6 +260,7 @@ function createSubjects() {
         password: async () => "unused-password",
         uuid: () => "10000000-0000-4000-8000-000000000001",
       },
+      revokeAllUserSessions,
       revokeOtherSessions: async () => {
         throw new Error("Unexpected self reset");
       },

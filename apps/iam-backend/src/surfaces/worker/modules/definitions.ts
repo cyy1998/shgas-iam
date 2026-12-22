@@ -4,8 +4,10 @@ import {
   ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
   USER_DOCUMENT_WORKER_MODULE_KEY,
 } from "@backend/documents/jobs/options";
+import { createBackchannelLogoutDispatcher } from "@backend/identity/backchannel-logout";
+import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
 import type { WorkerRuntime } from "../runtime.types";
-import type { WorkerModuleKey } from "./keys";
+import { BACKCHANNEL_LOGOUT_MODULE_KEY, type WorkerModuleKey } from "./keys";
 
 type WorkerModuleDependencies = {
   db: Parameters<typeof createUserDocumentWorkerModule>[0]["db"];
@@ -13,6 +15,28 @@ type WorkerModuleDependencies = {
 };
 
 const factories = {
+  [BACKCHANNEL_LOGOUT_MODULE_KEY]: ({ db, runtime }: WorkerModuleDependencies) => {
+    let dispatcher: ReturnType<typeof createBackchannelLogoutDispatcher> | undefined;
+    return {
+      key: BACKCHANNEL_LOGOUT_MODULE_KEY,
+      queueRegistrations: [],
+      async startConsumers() {
+        const { currentJwkJson, previousJwkJson } = runtime.env.oidc;
+        if (!currentJwkJson) throw new Error("Missing back-channel logout signing key");
+        dispatcher ??= createBackchannelLogoutDispatcher({
+          db,
+          sql: db.$client,
+          logger: runtime.logger,
+          signer: createOidcSigningKeys({ currentJwkJson, previousJwkJson }),
+          ...runtime.env.backchannelLogout,
+        });
+        await dispatcher.start();
+      },
+      async close() {
+        await dispatcher?.stop();
+      },
+    };
+  },
   [USER_DOCUMENT_WORKER_MODULE_KEY]: ({ db, runtime }: WorkerModuleDependencies) =>
     createUserDocumentWorkerModule({
       db,

@@ -1,3 +1,4 @@
+import type { RefreshIssuanceHook } from "@backend/identity/refresh-token-family";
 import {
   type OnlineRefreshIssuanceLifetime,
   type OnlineRefreshSessionPort,
@@ -65,6 +66,7 @@ export async function executeOidcRefreshToken<T>(deps: {
     nonce: undefined,
     authentication: { authTime: number; amr: readonly string[] },
   ) => Promise<OidcPreparedTokens>;
+  recordIssuer: RefreshIssuanceHook;
   deliver: (response: OidcTokenResponse) => Promise<T> | T;
 }): Promise<T> {
   const { issuer, input, config, sessions, refreshTokens, defaults, bounded, permitted, prepareTokens, deliver } = deps;
@@ -127,6 +129,7 @@ export async function executeOidcRefreshToken<T>(deps: {
       access: { protocol: "oidc", issuer, scope, bearer: response.access_token, ttlSeconds: response.expires_in },
       graceFingerprint: `${issuer}|${canonicalScope}`,
       gracePayload: response,
+      onIssued: response.id_token ? deps.recordIssuer : undefined,
     });
   } catch (failure) {
     throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });

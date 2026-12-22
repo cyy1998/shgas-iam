@@ -261,7 +261,8 @@ export function createOidcTokensCore(
                 clientSessionId: row.clientSessionId,
                 clientId: input.clientId,
               };
-              const observed = await permitted(target, options.kernel.forOperation(operation, tx));
+              const txSessions = options.kernel.forOperation(operation, tx);
+              const observed = await permitted(target, txSessions);
               if (
                 code.expiresAt > observed.userSession.expiresAt ||
                 code.expiresAt > observed.clientSession.expiresAt
@@ -307,7 +308,10 @@ export function createOidcTokensCore(
                   lifetime,
                 },
                 refresh,
-                deliver: async () => deliver(response),
+                deliver: async () => {
+                  if (response.id_token) await txSessions.recordOidcIssuer(row.clientSessionId, issuer);
+                  return deliver(response);
+                },
               };
             },
             invalidGrant,
@@ -366,6 +370,7 @@ export function createOidcTokensCore(
           bounded,
           permitted,
           prepareTokens,
+          recordIssuer: (tx, id) => options.kernel.forOperation(operation, tx).recordOidcIssuer(id, issuer),
           deliver,
         });
       }

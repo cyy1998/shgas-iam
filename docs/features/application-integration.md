@@ -2,7 +2,7 @@
 
 ## 应用配置
 
-轮换凭据时，在途请求可能仍持有旧快照。切换窗口取决于调用方部署节奏和[配置缓存](../../apps/iam-backend/src/identity/client-snapshot/README.md)。管理操作见[后台指南](../guides/admin.md)。
+SSO 密钥轮换后，新旧密钥默认同时有效 24 小时。撤销提交后，新的[客户端认证](../../apps/iam-backend/src/identity/client-snapshot/README.md)立即拒绝已撤销的密钥。管理操作见[后台指南](../guides/admin.md)。
 
 ### 应用准入
 

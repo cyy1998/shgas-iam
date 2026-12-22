@@ -1,27 +1,42 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { z } from "zod";
-import type { ClientSnapshotReader } from "./contract";
+import {
+  type ClientSsoSecretPepperConfig,
+  type StoredClientSsoSecretSlot,
+  verifyClientSsoSecretSlots,
+} from "@backend/platform/runtime/client-sso-secret";
+import { ClientSnapshotUnavailableError } from "./contract";
 
-export const ClientCredentialValueSchema = z.object({
-  secret: z.string().min(1),
-  credentialId: z.uuid(),
-  updatedAt: z.iso.datetime({ offset: true }),
-});
-export type ClientCredentialValue = z.infer<typeof ClientCredentialValueSchema>;
-export type ClientCredentialReader = ClientSnapshotReader<ClientCredentialValue>;
 export interface ClientCredentialSource {
-  readonly loadCredential: (clientCode: string) => Promise<unknown | null>;
+  loadActiveSlots(clientCode: string): Promise<readonly StoredClientSsoSecretSlot[]>;
+  recordPreviousSlotUsed(credentialId: string, nowIso: string, cutoffIso: string): Promise<void>;
 }
 
-/** Authentication owners keep the accepted result for their operation; no revalidation at delivery. */
-export function createClientSecretAuthenticator(reader: ClientCredentialReader) {
+const usageIntervalMs = 60_000;
+
+export function createClientSecretAuthenticator(source: ClientCredentialSource, peppers: ClientSsoSecretPepperConfig) {
+  async function recordPreviousUseBestEffort(credentialId: string, now: Date, cutoff: number) {
+    try {
+      await source.recordPreviousSlotUsed(credentialId, now.toISOString(), new Date(cutoff).toISOString());
+    } catch {
+      return;
+    }
+  }
+
   return {
     async authenticate(clientCode: string, secret: string) {
-      const observed = await reader.acquire(clientCode);
-      if (observed.kind === "absent") return null;
-      const digest = (value: string) => createHash("sha256").update(value).digest();
-      if (!timingSafeEqual(digest(secret), digest(observed.value.secret))) return null;
-      return { clientCode, credentialId: observed.value.credentialId, updatedAt: observed.value.updatedAt };
+      let slots: readonly StoredClientSsoSecretSlot[];
+      try {
+        slots = await source.loadActiveSlots(clientCode);
+      } catch {
+        throw new ClientSnapshotUnavailableError();
+      }
+      const now = new Date();
+      const matched = verifyClientSsoSecretSlots(peppers, clientCode, secret, slots, now);
+      if (!matched) return null;
+      const cutoff = now.getTime() - usageIntervalMs;
+      if (matched.slot === "previous" && (matched.lastUsedAt === null || Date.parse(matched.lastUsedAt) <= cutoff)) {
+        void recordPreviousUseBestEffort(matched.credentialId, now, cutoff);
+      }
+      return { clientCode, credentialId: matched.credentialId, updatedAt: matched.createdAt, slot: matched.slot };
     },
   };
 }

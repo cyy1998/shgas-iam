@@ -22,7 +22,7 @@ import { createSourceUnitOfWork, type Database } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { clientDelegations, users } from "@backend/platform/db/schema/public";
 import { seedClient, seedEmployment, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedOrganization, seedPosition, seedRole } from "@backend/platform/db/testing/seed";
+import { seedOrganization, seedPosition, seedRole, testSsoPeppers } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
@@ -236,6 +236,7 @@ function clientSsoManagement(
   { db = getPg().db, clientCache }: { db?: Database; clientCache?: ClientCacheInvalidationRuntime } = {},
 ) {
   const { sso: management } = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(db),
     uow: createSourceUnitOfWork(db, f.logger),
     clientCache: clientCache ?? createClientCacheInvalidationRuntime({ redis: f.redis, logger: f.logger }),
@@ -390,7 +391,7 @@ test("resetting another account advances its version and audits the reset withou
     const audit = { actorType: "admin" as const, ...actorFor(f, current.root) };
     const result = await f.user.resetPasswordByUsername(target.username, audit);
     expect(result).toEqual({ changed: true, result: "New-Password-183" });
-    expect(await f.status(session.bearer)).toBe("version_stale");
+    expect(await f.status(session.bearer)).toBe("terminated");
     expect(await f.status(current.bearer)).toBe("resolved");
     expect(await getPg().db.query.users.findFirst({ where: { id: target.id } })).toMatchObject({
       accessVersion: 2,
@@ -622,7 +623,7 @@ test.each(["disable", "delete", "resign"])(
       const committed = await getPg().db.query.users.findFirst({ where: { id: f.account.id } });
       expect(command === "delete" ? committed?.isDelete : committed?.status === UserStatus.Disable).toBe(true);
       expect(committed?.accessVersion).toBe(f.account.accessVersion + 1);
-      expect(await f.status(original.bearer)).toBe("user_disabled");
+      expect(await f.status(original.bearer)).toBe("terminated");
       const auditRows = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
       expect(auditRows.length).toBeGreaterThan(0);
       // Test-owned source restoration creates a fresh access generation; it is not a production restore workflow.
@@ -630,7 +631,7 @@ test.each(["disable", "delete", "resign"])(
         .db.update(users)
         .set({ status: UserStatus.Enable, isDelete: false })
         .where(eq(users.id, f.account.id));
-      expect(await f.status(original.bearer)).toBe("version_stale");
+      expect(await f.status(original.bearer)).toBe("terminated");
       const newer = await f.create();
       expect(await f.status(newer.bearer)).toBe("resolved");
     });
@@ -654,7 +655,6 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     const original = await f.create(f.account.subjectIdentifier, code);
     const { management, snapshots } = clientSsoManagement(f);
     const warm = await snapshots.client.acquire(code);
-    const credential = await snapshots.credential.acquire(code);
     const queries: string[] = [];
     const db = drizzle({
       client: getPg().sql,
@@ -669,9 +669,7 @@ test("Role-blocked Client deletion preserves real sessions and cached Snapshot o
     expect(after).toEqual([client]);
     expect(audits).toEqual([]);
     const observed = await probe.client.acquire(code);
-    const observedCredential = await probe.credential.acquire(code);
     expect(observed).toEqual(warm);
-    expect(observedCredential).toEqual(credential);
     expect(queries).toHaveLength(0);
     expect((await f.resolveChild(original.child)).status).toBe("resolved");
   });
@@ -939,12 +937,10 @@ test("Client session deletion follows the actual commit even when the response i
     const auditFailure = new Error("Injected audit rejection");
     const auditRejected = createClientAdmin(
       {
+        clientSsoSecretPeppers: testSsoPeppers,
         clientRepository: createClientRepository(getPg().db),
         uow: createSourceUnitOfWork(getPg().db, f.logger),
         clientCache: createClientCacheInvalidationRuntime({ redis: f.redis, logger: f.logger }),
-        createCredential: () => {
-          throw new Error("Deletion cannot rotate credentials");
-        },
         revokeClientSessionsByClientCode,
       },
       (tx) => ({

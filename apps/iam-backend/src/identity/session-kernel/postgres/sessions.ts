@@ -1,6 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SqlSession } from "@backend/platform/db";
-import { clientSessions as cs, users as u, userSessions as us } from "@backend/platform/db/schema/public";
+import {
+  clientSessions as cs,
+  oidcClientSessionIssuers as issuers,
+  users as u,
+  userSessions as us,
+} from "@backend/platform/db/schema/public";
 import { UserStatus } from "@iam/contracts-core";
 import { and, count, desc, eq, gt, isNull, type SQL, sql } from "drizzle-orm";
 import { normalizeSessionOrigin, type SessionOrigin } from "../state/model";
@@ -227,6 +232,16 @@ export function openClientSession(
         return { kind: "created" as const, sidSeed: root.sidSeed, record: clientRecord(row, root.subjectIdentifier) };
     }
   });
+}
+
+export async function recordOidcIssuer(db: SessionDb, clientSessionId: string, issuer: string) {
+  await db
+    .insert(issuers)
+    .values({ clientSessionId, issuer, createdAt: sql`now()`, lastIssuedAt: sql`now()` })
+    .onConflictDoUpdate({
+      target: [issuers.clientSessionId, issuers.issuer],
+      set: { lastIssuedAt: sql`excluded.last_issued_at` },
+    });
 }
 
 function clientMatch(input: ClientBinding) {

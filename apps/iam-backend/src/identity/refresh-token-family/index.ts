@@ -5,4 +5,4 @@ export {
   resolveOnlineRefreshLifetimes,
 } from "./online-session";
 export { createRefreshTokenStore, type RefreshTokenFamilyPort } from "./port";
-export { issueFamily } from "./postgres-store";
+export { issueFamily, type RefreshIssuanceHook } from "./postgres-store";

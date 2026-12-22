@@ -371,7 +371,7 @@ export function createCustomSsoOperationsCore(
           ) {
             throw new AuthzUnauthorizedError();
           }
-          const result = await token.revoke();
+          const result = await token.revoke("custom_sso_logout");
           if (result.status === "unknown") throw new SubjectAccessUnavailableError();
           return true;
         },

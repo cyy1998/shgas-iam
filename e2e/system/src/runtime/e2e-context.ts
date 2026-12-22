@@ -20,7 +20,9 @@ export interface E2ERunContext {
   internalOrigin: string;
   wecomMobileOrigin: string;
   stubsOrigin: string;
+  backchannelLogoutUri: string;
   stubsToken: string;
+  ssoPepperHex: string;
   databaseUrl: string;
   redisUrl: string;
   redisSnapshotPath: string;

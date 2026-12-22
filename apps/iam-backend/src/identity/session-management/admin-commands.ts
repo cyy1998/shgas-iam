@@ -38,7 +38,7 @@ async function revokeTarget(db: SqlSession, target: AdminSessionRevokeInput["tar
     case "session":
       return revokeUserSession(db, target.principalSessionId, "admin_revoke");
     case "clientSession":
-      return { userSessionsTerminated: 0, ...(await revokeClientSession(db, target.clientSessionId)) };
+      return { userSessionsTerminated: 0, ...(await revokeClientSession(db, target.clientSessionId, "admin_revoke")) };
     case "user":
       return revokeUserSessionsExcept(db, target.userId, exceptSessionId, "admin_revoke", {
         revokeExcludedChildren: true,

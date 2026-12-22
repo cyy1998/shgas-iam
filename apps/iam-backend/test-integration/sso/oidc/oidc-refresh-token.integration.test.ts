@@ -14,6 +14,7 @@ import {
   refreshTokenFamilies,
   users,
 } from "@backend/platform/db/schema/public";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
 import {
   createOidcSigningKeys,
@@ -56,7 +57,7 @@ function createTokenOwner(refreshTokenGraceWindowMs: number) {
     kernel,
     db,
     clients: snapshots.client,
-    credentials: createClientSecretAuthenticator(snapshots.credential),
+    credentials: createClientSecretAuthenticator(snapshots.credentials, testSsoPeppers),
     subjectFacts: createSubjectFactsReader({ db, cache: createSubjectFactsRedisCache(redis) }),
     signing: createOidcSigningKeys(ssoSigningKeyJson()),
     redis,

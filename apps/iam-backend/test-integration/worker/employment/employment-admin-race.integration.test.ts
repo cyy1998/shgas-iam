@@ -258,6 +258,7 @@ async function startAdmin(
         temporaryDirectory: "/tmp",
         overrides: {
           NODE_ENV: "test",
+          IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
           IAM_ADMIN_API_DATABASE_URL: pg.databaseUrl,
           IAM_ADMIN_API_REDIS_URL: requireDedicatedRedisTestUrl(),
           IAM_ADMIN_API_PORT: String(port),

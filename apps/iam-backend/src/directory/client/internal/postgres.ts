@@ -2,13 +2,18 @@ import { ClientCodeExistsError } from "@backend/directory/domain/client";
 import type { SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
-import { clientDelegations, clients, roles, users } from "@backend/platform/db/schema/public";
+import {
+  clientDelegations,
+  clients,
+  roles,
+  clientSsoSecrets as slots,
+  users,
+} from "@backend/platform/db/schema/public";
 import { ClientDelegationStatus } from "@iam/contracts-core";
-import { and, count, eq, exists, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, exists, isNull, ne, or, sql } from "drizzle-orm";
 import { toAdminClientRecord } from "../admin-schema";
-import { toClientSsoAdminDto } from "../sso-schema";
+import { toClientSsoAdminDto, toClientSsoSecretState } from "../sso-schema";
 import type {
-  AdminClientRecord,
   ClientAdmissionFilter,
   ClientCreateDto,
   ClientPaginationQueryDto,
@@ -32,7 +37,7 @@ const clientSsoColumns = {
   description: clients.description,
   ssoConfig: clients.ssoConfig,
   ssoEnabled: clients.ssoEnabled,
-  hasSsoSecret: isNotNull(clients.ssoSecret),
+  hasSsoSecret: sql<boolean>`EXISTS (SELECT 1 FROM ${slots} s WHERE s.client_code = "client"."client_code" AND s.slot = 'current' AND s.revoked_at IS NULL)`,
 };
 
 const clientColumns = {
@@ -42,14 +47,17 @@ const clientColumns = {
   updateTime: clients.updateTime,
 };
 
-const ssoCredentialColumns = {
-  id: clients.id,
-  clientCode: clients.clientCode,
-  clientName: clients.clientName,
-  ssoSecret: clients.ssoSecret,
-  ssoCredentialId: clients.ssoCredentialId,
-  ssoSecretUpdatedAt: clients.ssoSecretUpdatedAt,
+const slotMetadata = {
+  credentialId: slots.credentialId,
+  slot: slots.slot,
+  createdAt: slots.createdAt,
+  expiresAt: slots.expiresAt,
+  lastUsedAt: slots.lastUsedAt,
 };
+
+function activeSlots(clientCode: string) {
+  return and(eq(slots.clientCode, clientCode), isNull(slots.revokedAt));
+}
 
 const admissionColumns = {
   enabled: clients.admissionEnabled,
@@ -94,11 +102,39 @@ export function createClientRepository(db: ClientSql) {
       return row === null ? null : toAdminClientRecord(row);
     },
     async getSsoDetail(clientCode: string) {
-      const row = firstRow(await db.select(clientSsoColumns).from(clients).where(undeletedClientByCode(clientCode)));
-      return row === null ? null : toClientSsoAdminDto(row);
+      const rows = await db
+        .select({ client: clientSsoColumns, metadata: slotMetadata })
+        .from(clients)
+        .leftJoin(slots, and(eq(slots.clientCode, clients.clientCode), isNull(slots.revokedAt)))
+        .where(undeletedClientByCode(clientCode));
+      if (!rows[0]) return null;
+      return {
+        ...toClientSsoAdminDto(rows[0].client),
+        ssoSecretState: toClientSsoSecretState(rows.flatMap((row) => (row.metadata ? [row.metadata] : []))),
+      };
     },
-    async getSsoCredential(clientCode: string) {
-      return firstRow(await db.select(ssoCredentialColumns).from(clients).where(undeletedClientByCode(clientCode)));
+    async listActiveSsoSlots(clientCode: string) {
+      return db.select(slotMetadata).from(slots).where(activeSlots(clientCode));
+    },
+    async insertSsoSecret(
+      row: Pick<typeof slots.$inferInsert, "credentialId" | "clientCode" | "digest" | "pepperVersion" | "createdAt">,
+    ) {
+      try {
+        await db.insert(slots).values({ ...row, slot: "current" });
+      } catch {
+        // Drizzle errors can include bound digest bytes.
+        throw new Error("Client SSO credential insert failed");
+      }
+    },
+    async demoteSsoSecret(credentialId: string, expiresAt: string) {
+      await db.update(slots).set({ slot: "previous", expiresAt }).where(eq(slots.credentialId, credentialId));
+    },
+    async revokeSsoSecrets(clientCode: string, revokedAt: string, scope: "previous" | "all") {
+      return db
+        .update(slots)
+        .set({ revokedAt })
+        .where(and(activeSlots(clientCode), scope === "previous" ? eq(slots.slot, "previous") : undefined))
+        .returning({ credentialId: slots.credentialId, expiresAt: slots.expiresAt });
     },
     async getAdmission(clientCode: string) {
       return firstRow(await db.select(admissionColumns).from(clients).where(undeletedClientByCode(clientCode)));

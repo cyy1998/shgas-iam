@@ -68,7 +68,8 @@ export interface AdminClientSsoAllowedActions {
   selectProtocol: boolean;
   setEnabled: boolean;
   rotateSecret: boolean;
-  readSecret: boolean;
+  revokePreviousSecret: boolean;
+  revokeAllSecrets: boolean;
 }
 
 export interface AdminClientAdmissionAllowedActions {
@@ -591,7 +592,8 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
         selectProtocol: decideAuthorizedOperation("admin.clientSso.selectProtocol").allowed,
         setEnabled: decideAuthorizedOperation("admin.clientSso.setEnabled").allowed,
         rotateSecret: decideAuthorizedOperation("admin.clientSso.rotateSecret").allowed,
-        readSecret: decideAuthorizedOperation("admin.clientSso.readSecret").allowed,
+        revokePreviousSecret: decideAuthorizedOperation("admin.clientSso.revokePreviousSecret").allowed,
+        revokeAllSecrets: decideAuthorizedOperation("admin.clientSso.revokeAllSecrets").allowed,
       }),
       clientAdmissionAllowedActions: () => ({
         save: decideAuthorizedOperation("admin.clientAdmission.save").allowed,

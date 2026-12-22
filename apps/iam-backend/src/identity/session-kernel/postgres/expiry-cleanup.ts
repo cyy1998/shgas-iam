@@ -4,6 +4,7 @@ import {
   clientSessions,
   loginFailureEvents,
   loginRestrictions,
+  oidcClientSessionIssuers,
   protocolTransientStates,
   refreshTokenFamilies,
   refreshTokens,
@@ -14,23 +15,27 @@ import { inTransaction, type SessionDb } from "./shared";
 
 // Children first. A cascade must not bypass the batch limit or disappear from the per-table totals.
 const sessionStorage = {
-  access_token: accessTokens.expiresAt,
-  authorization_code: authorizationCodes.expiresAt,
-  protocol_transient_state: protocolTransientStates.expiresAt,
-  refresh_token: refreshTokens.expiresAt,
-  refresh_token_family: refreshTokenFamilies.replayRetentionExpiresAt,
-  client_session: clientSessions.expiresAt,
-  user_session: userSessions.expiresAt,
+  access_token: sql`${accessTokens.expiresAt} < now()`,
+  authorization_code: sql`${authorizationCodes.expiresAt} < now()`,
+  protocol_transient_state: sql`${protocolTransientStates.expiresAt} < now()`,
+  refresh_token: sql`${refreshTokens.expiresAt} < now()`,
+  refresh_token_family: sql`${refreshTokenFamilies.replayRetentionExpiresAt} < now()`,
+  oidc_client_session_issuer: sql`EXISTS (SELECT 1 FROM ${clientSessions}
+    WHERE ${clientSessions.id} = ${oidcClientSessionIssuers.clientSessionId} AND ${clientSessions.expiresAt} < now())`,
+  oidc_backchannel_logout_delivery: sql`status IN ('delivered', 'failed') AND created_at <= now() - interval '7 days'`,
+  client_session: sql`${clientSessions.expiresAt} < now()`,
+  user_session: sql`${userSessions.expiresAt} < now()`,
 };
 const expirable = {
   ...sessionStorage,
-  login_failure_event: loginFailureEvents.expiresAt,
-  login_restriction: loginRestrictions.restrictedUntil,
+  login_failure_event: sql`${loginFailureEvents.expiresAt} < now()`,
+  login_restriction: sql`${loginRestrictions.restrictedUntil} < now()`,
 };
 const noChildren: Record<string, SQL> = {
   refresh_token_family: sql`AND NOT EXISTS (SELECT 1 FROM ${refreshTokens} WHERE family_id = ${refreshTokenFamilies.id})
     AND NOT EXISTS (SELECT 1 FROM ${accessTokens} WHERE refresh_family_id = ${refreshTokenFamilies.id})`,
-  client_session: sql`AND NOT EXISTS (SELECT 1 FROM ${refreshTokenFamilies} WHERE client_session_id = ${clientSessions.id})
+  client_session: sql`AND NOT EXISTS (SELECT 1 FROM ${oidcClientSessionIssuers} WHERE client_session_id = ${clientSessions.id})
+    AND NOT EXISTS (SELECT 1 FROM ${refreshTokenFamilies} WHERE client_session_id = ${clientSessions.id})
     AND NOT EXISTS (SELECT 1 FROM ${accessTokens} WHERE client_session_id = ${clientSessions.id})
     AND NOT EXISTS (SELECT 1 FROM ${authorizationCodes} WHERE client_session_id = ${clientSessions.id})`,
   user_session: sql`AND NOT EXISTS (SELECT 1 FROM ${clientSessions} WHERE user_session_id = ${userSessions.id})`,
@@ -48,9 +53,9 @@ export async function cleanupExpiredSessionStorage(
     throw new RangeError("Invalid cleanup limit");
   const deleted: Record<string, number> = {};
   let hasMore = false;
-  for (const [name, column] of Object.entries(expirable)) {
+  for (const [name, condition] of Object.entries(expirable)) {
     const table = sql.identifier(name);
-    const expired = sql`FROM ${table} WHERE ${column} < now() ${noChildren[name]}`;
+    const expired = sql`FROM ${table} WHERE ${condition} ${noChildren[name]}`;
     deleted[name] = 0;
     for (let i = 0; i < maxBatchesPerTable; i++) {
       if (signal?.aborted) return { deleted, hasMore: true };

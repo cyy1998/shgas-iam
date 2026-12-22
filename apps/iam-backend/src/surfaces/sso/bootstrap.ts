@@ -111,7 +111,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
       observability: createSubjectFactsLoggerObservability(logger),
     });
     const snapshots = createClientSnapshotRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
-    const credentials = createClientSecretAuthenticator(snapshots.credential);
+    const credentials = createClientSecretAuthenticator(snapshots.credentials, env.clientSsoSecretPeppers);
     const admission = createApplicationAdmissionEvaluator(db);
     const audit = createAuditLogWriter({ sourceApp: "sso-api", auditRepository: createAuditRepository(db) });
 

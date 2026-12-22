@@ -15,6 +15,8 @@ export type ClientSsoFormValues = {
   clientType: OidcClientType;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  backchannelLogoutUri: string;
+  backchannelLogoutSessionRequired: boolean;
   allowedScopes: OidcScope[];
   tokenEndpointAuthMethods: OidcTokenEndpointAuthMethod[];
   pkceRequired: boolean;
@@ -27,17 +29,20 @@ export type ClientSsoFormValues = {
 };
 
 export function readClientSsoForm(config: ClientSsoConfig | null): Partial<ClientSsoFormValues> {
+  const oidc = config?.protocol === ClientSsoProtocol.Oidc ? config : undefined;
   return {
     protocol: config?.protocol,
-    clientType: config?.protocol === ClientSsoProtocol.Oidc ? config.clientType : OidcClientType.Public,
-    redirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.redirectUris : [],
-    postLogoutRedirectUris: config?.protocol === ClientSsoProtocol.Oidc ? config.postLogoutRedirectUris : [],
-    allowedScopes: config?.protocol === ClientSsoProtocol.Oidc ? config.allowedScopes : [OidcScope.OpenId],
+    clientType: oidc?.clientType ?? OidcClientType.Public,
+    redirectUris: oidc?.redirectUris ?? [],
+    postLogoutRedirectUris: oidc?.postLogoutRedirectUris ?? [],
+    backchannelLogoutUri: oidc?.backchannelLogoutUri ?? "",
+    backchannelLogoutSessionRequired: oidc?.backchannelLogoutSessionRequired ?? false,
+    allowedScopes: oidc?.allowedScopes ?? [OidcScope.OpenId],
     tokenEndpointAuthMethods:
-      config?.protocol === ClientSsoProtocol.Oidc && config.clientType === OidcClientType.Confidential
-        ? [...getClientSsoTokenEndpointAuthMethods(config)]
+      oidc?.clientType === OidcClientType.Confidential
+        ? [...getClientSsoTokenEndpointAuthMethods(oidc)]
         : [...DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS],
-    pkceRequired: config?.protocol === ClientSsoProtocol.Oidc ? isClientSsoPkceRequired(config) : true,
+    pkceRequired: oidc ? isClientSsoPkceRequired(oidc) : true,
     callbackEndpoints: config?.protocol === ClientSsoProtocol.CustomSso ? config.callbackEndpoints : [],
     validRedirectUrls: config?.protocol === ClientSsoProtocol.CustomSso ? config.validRedirectUrls : [],
     subjectClaims: config?.protocol === ClientSsoProtocol.CustomSso ? config.subjectClaims : ["subjectIdentifier"],
@@ -48,6 +53,7 @@ export function readClientSsoForm(config: ClientSsoConfig | null): Partial<Clien
 }
 
 export function parseClientSsoForm(values: ClientSsoFormValues) {
+  const backchannelLogoutUri = values.backchannelLogoutUri?.trim();
   const refreshTokenConfig = values.refreshTokenEnabled
     ? {
         refreshToken: {
@@ -66,6 +72,12 @@ export function parseClientSsoForm(values: ClientSsoFormValues) {
           clientType: values.clientType,
           redirectUris: values.redirectUris,
           postLogoutRedirectUris: values.postLogoutRedirectUris,
+          ...(backchannelLogoutUri
+            ? {
+                backchannelLogoutUri,
+                backchannelLogoutSessionRequired: Boolean(values.backchannelLogoutSessionRequired),
+              }
+            : {}),
           allowedScopes: values.allowedScopes,
           ...(values.clientType === OidcClientType.Confidential
             ? { tokenEndpointAuthMethods: values.tokenEndpointAuthMethods, pkceRequired: values.pkceRequired }

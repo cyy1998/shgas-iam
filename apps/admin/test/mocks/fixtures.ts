@@ -161,6 +161,18 @@ export const adminClientSearchResult = {
 };
 
 export const adminClientDetail = adminClients[0];
+export const adminClientSsoDetail = {
+  ...adminClientDetail,
+  ssoSecretState: { current: null, previous: null },
+  allowedActions: {
+    save: true,
+    selectProtocol: true,
+    setEnabled: true,
+    rotateSecret: true,
+    revokePreviousSecret: true,
+    revokeAllSecrets: true,
+  },
+};
 
 export const adminPositions = [
   {

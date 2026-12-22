@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs/options";
-import { backendEnvFields, intString, parseEnvSchema } from "@backend/platform/runtime/env-schema";
+import {
+  backendEnvFields,
+  intString,
+  parseEnvSchema,
+  validateActivePepperVersion,
+} from "@backend/platform/runtime/env-schema";
 import { repairStaleSecondsEnvOptions } from "@backend/platform/runtime/maintenance";
 import { z } from "zod";
 import type { CommandContext } from "./command-context";
@@ -88,11 +93,29 @@ export function parseInitializationCommandEnv(
   stderr: CommandContext["stderr"] = process.stderr,
 ) {
   const raw = parse(
-    RawOpsEnvSchema.extend({ IAM_OPS_PASSWORD_HASH_ROUNDS: intString({ default: 12, min: 4, max: 31 }) }),
+    RawOpsEnvSchema.extend({
+      IAM_OPS_PASSWORD_HASH_ROUNDS: intString({ default: 12, min: 4, max: 31 }),
+      IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: backendEnvFields.clientSsoSecretPeppers,
+      IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: backendEnvFields.clientSsoSecretActiveKeyVersion,
+    }).superRefine((raw, ctx) => {
+      validateActivePepperVersion(
+        raw.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON,
+        raw.IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
+        ctx,
+        "IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION",
+      );
+    }),
     source,
     stderr,
   );
-  return { ...toPostgresCommandEnv(raw), passwordHashRounds: raw.IAM_OPS_PASSWORD_HASH_ROUNDS };
+  return {
+    ...toPostgresCommandEnv(raw),
+    passwordHashRounds: raw.IAM_OPS_PASSWORD_HASH_ROUNDS,
+    clientSsoSecretPeppers: {
+      peppers: raw.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON,
+      activeKeyVersion: raw.IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
+    },
+  };
 }
 export function parseUserDocumentPostgresReadinessCommandEnv(
   source: NodeJS.ProcessEnv,

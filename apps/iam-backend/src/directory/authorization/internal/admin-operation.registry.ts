@@ -137,7 +137,8 @@ export const ADMIN_OPERATION_REGISTRY = {
   "admin.clientSso.selectProtocol": clientMutation(false, "clientCode"),
   "admin.clientSso.setEnabled": clientMutation(false, "clientCode"),
   "admin.clientSso.rotateSecret": clientMutation(false, "clientCode"),
-  "admin.clientSso.readSecret": clientMutation(false, "clientCode"),
+  "admin.clientSso.revokePreviousSecret": clientMutation(false, "clientCode"),
+  "admin.clientSso.revokeAllSecrets": clientMutation(false, "clientCode"),
 
   "admin.employment.search": { module: "employment", type: "query", resourceType: "employment", allowHrAdmin: true },
   "admin.employment.detail": { module: "employment", type: "query", resourceType: "employment", allowHrAdmin: true },

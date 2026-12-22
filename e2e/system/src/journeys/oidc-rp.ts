@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { expect } from "@playwright/test";
 
 interface OidcCallbackExpectation {
   redirectUri: string;
@@ -36,4 +37,20 @@ export function receiveOidcAuthorizationCallback(callbackUrl: string, expectatio
   const code = callback.searchParams.get("code");
   if (!code) throw new Error("OIDC callback did not contain an authorization code");
   return { code };
+}
+
+export function verifySignedJwt(token: string, keys: (JsonWebKey & { kid: string })[]) {
+  const parts = token.split(".");
+  const [header, payload, signature] = parts;
+  if (parts.length !== 3 || !header || !payload || !signature) throw new Error("Expected a signed JWT");
+  const { alg, kid, typ } = JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
+  expect(alg).toBe("RS256");
+  const jwk = keys.find((key) => key.kid === kid);
+  if (jwk === undefined) throw new Error("JWT signing key was absent from JWKS");
+  const key = createPublicKey({ key: jwk, format: "jwk" });
+  expect(verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), key, Buffer.from(signature, "base64url"))).toBe(
+    true,
+  );
+  const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  return { typ, claims };
 }

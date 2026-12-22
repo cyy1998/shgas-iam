@@ -20,6 +20,7 @@
     "./platform/db/relations": "./src/platform/db/relations/index.ts",
     "./platform/db/schema/public": "./src/platform/db/schema/public.ts",
     "./platform/db/schema/role-assignments": "./src/platform/db/schema/role-assignments.ts",
+    "./platform/runtime/client-sso-secret": "./src/platform/runtime/client-sso-secret.ts",
     "./platform/runtime/maintenance": "./src/platform/runtime/maintenance.ts",
     "./platform/runtime/redis/config": "./src/platform/runtime/redis/config.ts"
   },

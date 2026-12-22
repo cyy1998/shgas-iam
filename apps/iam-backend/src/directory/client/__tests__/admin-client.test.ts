@@ -4,6 +4,7 @@ import {
   unexpectedTestCall,
 } from "@backend/directory/admin/__tests__/source-command-fixture";
 import type { SourceUnitOfWork } from "@backend/platform/db";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -51,7 +52,12 @@ function fixture(uow = createSourceCommandTestUnitOfWork()) {
     }),
   };
   const service = createClientAdmin(
-    { clientRepository, clientCache: { invalidateClient, invalidateUpdatedClient, invalidateRuntimeSnapshot }, uow },
+    {
+      clientSsoSecretPeppers: testSsoPeppers,
+      clientRepository,
+      clientCache: { invalidateClient, invalidateUpdatedClient, invalidateRuntimeSnapshot },
+      uow,
+    },
     () => ({ clientRepository, auditService: { recordAuditLog: async () => {} } }),
   );
   return { service, updateInternalApiSecret, invalidateUpdatedClient, invalidateRuntimeSnapshot, invalidateClient };

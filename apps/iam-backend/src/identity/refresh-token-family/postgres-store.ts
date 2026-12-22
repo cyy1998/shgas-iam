@@ -174,6 +174,8 @@ export function revokeOnReplay(db: SessionDb, refreshToken: string, expectedClie
   });
 }
 
+export type RefreshIssuanceHook = (tx: SqlSession, clientSessionId: string) => Promise<void>;
+
 interface Rotation<Payload> {
   clientCode: string;
   familyId: string;
@@ -186,6 +188,7 @@ interface Rotation<Payload> {
   graceFingerprint: string;
   gracePayload: Payload;
   gracePayloadSchema: z.ZodType<Payload>;
+  onIssued?: RefreshIssuanceHook;
   nextMetadata?: Record<string, unknown>;
 }
 
@@ -265,6 +268,7 @@ export function rotateOrClaimGrace<Payload>(db: SessionDb, input: Rotation<Paylo
       userSessionId,
       refreshFamilyId: familyId,
     });
+    await input.onIssued?.(tx, clientSessionId);
     return { kind: "rotated", familyId, generation, payload } as const;
   });
 }

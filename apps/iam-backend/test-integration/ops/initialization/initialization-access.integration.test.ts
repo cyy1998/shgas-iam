@@ -37,6 +37,7 @@ function initializeCommand(operation: "source") {
         args: ["initialize", operation, "--input", file, "--deadline-ms", "3000"],
         env: {
           NODE_ENV: "test",
+          IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
           IAM_OPS_DATABASE_URL: pg.databaseUrl,
           IAM_OPS_REDIS_URL: redisHarness.url,
           IAM_OPS_LOG_FORMAT: "json",

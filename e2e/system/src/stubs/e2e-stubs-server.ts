@@ -12,6 +12,7 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
   const authorization = Buffer.from(`Bearer ${options.token}`);
   const wecom = createWecomStub(options.runId);
   const sms = createSmsStub();
+  const logouts: { receivedAt: string; logoutToken: string; contentType: string }[] = [];
 
   function isAuthorized(request: Request) {
     const presented = Buffer.from(request.headers.get("authorization") ?? "");
@@ -60,6 +61,23 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
         });
       }
 
+      if (url.pathname === "/e2e/oidc/backchannel-logout") {
+        if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+        const contentType = request.headers.get("content-type") ?? "";
+        if (!/^application\/x-www-form-urlencoded(?:;|$)/iu.test(contentType))
+          return new Response(null, { status: 415 });
+        const tokens = new URLSearchParams(await request.text()).getAll("logout_token");
+        if (tokens.length !== 1 || !tokens[0]) return new Response(null, { status: 400 });
+        logouts.push({ receivedAt: new Date().toISOString(), logoutToken: tokens[0], contentType });
+        return new Response(null, { status: 200, headers: { "cache-control": "no-store" } });
+      }
+
+      if (url.pathname === "/_stubs/backchannel-logouts") {
+        if (!isAuthorized(request)) return new Response(null, { status: 401 });
+        if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+        return Response.json(logouts, { headers: { "cache-control": "no-store" } });
+      }
+
       if (url.pathname === "/test-sms") {
         return sms.handle(request);
       }
@@ -95,6 +113,7 @@ export function createE2EStubsServer(options: E2EStubsServerOptions) {
         }
         wecom.reset(nextRunId);
         sms.reset();
+        logouts.length = 0;
         return new Response(null, { status: 204 });
       }
 

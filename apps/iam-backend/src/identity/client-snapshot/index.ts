@@ -14,10 +14,7 @@ export {
   ClientSnapshotValueSchema,
 } from "./contract";
 export {
-  type ClientCredentialReader,
   type ClientCredentialSource,
-  type ClientCredentialValue,
-  ClientCredentialValueSchema,
   createClientSecretAuthenticator,
 } from "./credentials";
 export {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Database, DbTransaction } from "@backend/platform/db";
 import {
+  clientSsoSecrets,
   clients,
   employments,
   organizationClosures,
@@ -11,6 +12,11 @@ import {
   users,
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
+import {
+  type ClientSsoSecretPepperConfig,
+  hashClientSsoSecret,
+  verifyClientSsoSecretSlots,
+} from "@backend/platform/runtime/client-sso-secret";
 import { httpUrlString } from "@backend/platform/runtime/env-schema";
 import {
   ClientSsoConfigSchema,
@@ -100,7 +106,12 @@ export type InitializationSecrets = ReturnType<typeof resolveInitializationSecre
 
 const conflict = () => new Error("initialization-source-conflict");
 
-async function readExisting(tx: DbTransaction, input: InitializationInput, secrets: InitializationSecrets) {
+async function readExisting(
+  tx: DbTransaction,
+  input: InitializationInput,
+  secrets: InitializationSecrets,
+  peppers: ClientSsoSecretPepperConfig,
+) {
   const [user] = await tx.select().from(users).where(eq(users.username, input.admin.username));
   if (!user) return undefined;
   if (
@@ -121,6 +132,10 @@ async function readExisting(tx: DbTransaction, input: InitializationInput, secre
         input.clients.map((item) => item.clientCode),
       ),
     );
+  const slots = await tx
+    .select()
+    .from(clientSsoSecrets)
+    .where(and(inArray(clientSsoSecrets.clientCode, clientCodes), isNull(clientSsoSecrets.revokedAt)));
   for (const expected of input.clients) {
     const actual = existingClients.find((item) => item.clientCode === expected.clientCode);
     const credentials = secrets.clients[expected.clientCode];
@@ -132,9 +147,12 @@ async function readExisting(tx: DbTransaction, input: InitializationInput, secre
       actual.url !== expected.url ||
       !actual.ssoEnabled ||
       actual.clientSecret !== credentials.clientSecret ||
-      actual.ssoSecret !== credentials.ssoSecret ||
-      !actual.ssoCredentialId ||
-      !actual.ssoSecretUpdatedAt ||
+      verifyClientSsoSecretSlots(
+        peppers,
+        expected.clientCode,
+        credentials.ssoSecret,
+        slots.filter((slot) => slot.clientCode === expected.clientCode),
+      )?.slot !== "current" ||
       !isDeepStrictEqual(actual.ssoConfig, expected.ssoConfig)
     )
       throw conflict();
@@ -221,12 +239,13 @@ export async function initializeSourceFacts(
   db: Database,
   input: InitializationInput,
   secrets: InitializationSecrets,
+  peppers: ClientSsoSecretPepperConfig,
   { passwordHashRounds = 12 }: { passwordHashRounds?: number } = {},
 ) {
   const password = await hashSecret(secrets.adminPassword, passwordHashRounds);
   return db.transaction(
     async (tx) => {
-      const existing = await readExisting(tx, input, secrets);
+      const existing = await readExisting(tx, input, secrets, peppers);
       if (existing) return { created: false, ...existing };
       const [state] = await tx
         .select({
@@ -242,15 +261,22 @@ export async function initializeSourceFacts(
         .values(
           input.clients.map((client) => ({
             ...client,
-            ...secrets.clients[client.clientCode],
+            clientSecret: secrets.clients[client.clientCode].clientSecret,
             extAttributes: {},
             ssoEnabled: true,
             status: ClientStatus.Enable,
-            ssoCredentialId: randomUUID(),
-            ssoSecretUpdatedAt: transactionTime.toISOString(),
           })),
         )
         .returning({ id: clients.id, clientCode: clients.clientCode });
+      await tx.insert(clientSsoSecrets).values(
+        input.clients.map(({ clientCode }) => ({
+          clientCode,
+          credentialId: randomUUID(),
+          slot: "current" as const,
+          createdAt: transactionTime.toISOString(),
+          ...hashClientSsoSecret(peppers, clientCode, secrets.clients[clientCode].ssoSecret),
+        })),
+      );
       const adminClient = createdClients.find((item) => item.clientCode === "iam-admin");
       if (!adminClient) throw new Error("initialization-source-insert-incomplete");
       const [organization] = await tx
@@ -316,10 +342,11 @@ export async function verifyInitializationSource(
   db: Database,
   input: InitializationInput,
   secrets: InitializationSecrets,
+  peppers: ClientSsoSecretPepperConfig,
 ) {
   return db.transaction(
     async (tx) => {
-      const source = await readExisting(tx, input, secrets);
+      const source = await readExisting(tx, input, secrets, peppers);
       if (!source) throw conflict();
       return source;
     },

@@ -1,0 +1,25 @@
+services:
+  mongodb:
+    image: mongo@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070
+  server:
+    image: registry.gitlab.com/openid/conformance-suite@sha256:3441e261db659097166b78a93a548e6d313f3be813d3404c395229f3328bd674
+    depends_on: [mongodb]
+    extra_hosts: ["iam.conformance.local:host-gateway"]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      BASE_URL: https://localhost.emobix.co.uk:${OIDC_CONFORMANCE_PORT:-8443}
+      BASE_MTLS_URL: https://localhost.emobix.co.uk:${OIDC_CONFORMANCE_MTLS_PORT:-8444}
+      MONGODB_HOST: mongodb
+      OIDC_GOOGLE_CLIENTID: google-client
+      OIDC_GOOGLE_SECRET: google-secret
+      OIDC_GITLAB_CLIENTID: gitlab-client
+      OIDC_GITLAB_SECRET: gitlab-secret
+  nginx:
+    image: registry.gitlab.com/openid/conformance-suite/nginx@sha256:5ff6790fceb91412b6fc1531f7c3c2631f0b049b06a48f109764dac0b1bbd8d2
+    depends_on: [server]
+    ports:
+      - "127.0.0.1:${OIDC_CONFORMANCE_PORT:-8443}:8443"
+      - "127.0.0.1:${OIDC_CONFORMANCE_MTLS_PORT:-8444}:8444"
+    networks:
+      default:
+        aliases: [localhost.emobix.co.uk]

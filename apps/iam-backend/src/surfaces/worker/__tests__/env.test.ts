@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import { parseDocumentRepairInvocation, parseWorkerEnv } from "../env";
 
 function validEnv(): NodeJS.ProcessEnv {
   return {
+    IAM_WORKER_ENABLED_MODULES: "user-document,organization-document",
     IAM_WORKER_DATABASE_URL: "postgresql://iam:password@localhost/iam",
     IAM_WORKER_REDIS_URL: "redis://localhost:6379/0",
   };
@@ -398,4 +400,63 @@ test("enables the employment sweep by default and accepts BullMQ overrides", () 
       removeOnFail: 200,
     },
   });
+});
+
+test("back-channel logout keeps signing keys optional and private network access disabled by default", () => {
+  const env = parseWorkerEnv(validEnv());
+  expect(env.oidc.currentJwkJson).toBeUndefined();
+  expect(env.oidc.previousJwkJson).toBeUndefined();
+  expect(env.backchannelLogout).toEqual({
+    pollIntervalMs: 1000,
+    requestTimeoutMs: 5000,
+    allowPrivateNetworks: false,
+    allowLoopback: false,
+  });
+  const configured = parseWorkerEnv({
+    ...validEnv(),
+    IAM_WORKER_OIDC_CURRENT_JWK_JSON: " current ",
+    IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: "previous",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS: "50",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS: "2000",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS: "true",
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK: "true",
+  });
+  expect(configured.oidc).toEqual({ currentJwkJson: "current", previousJwkJson: "previous" });
+  expect(configured.backchannelLogout).toEqual({
+    pollIntervalMs: 50,
+    requestTimeoutMs: 2000,
+    allowPrivateNetworks: true,
+    allowLoopback: true,
+  });
+  for (const key of [
+    "IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS",
+    "IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS",
+  ]) {
+    expect(() => parseWorkerEnv({ ...validEnv(), [key]: "0" })).toThrow(key);
+  }
+});
+
+test.each(["all", "oidc-backchannel-logout", "user-document,oidc-backchannel-logout"])(
+  "validates both OIDC keys for %s",
+  (selection) => {
+    const raw = { ...validEnv(), IAM_WORKER_ENABLED_MODULES: selection };
+    expect(() => parseWorkerEnv(raw)).toThrow("IAM_WORKER_OIDC_CURRENT_JWK_JSON");
+    expect(() => parseWorkerEnv({ ...raw, IAM_WORKER_OIDC_CURRENT_JWK_JSON: "private-invalid" })).toThrow(
+      "IAM_WORKER_OIDC_CURRENT_JWK_JSON",
+    );
+    const jwk = {
+      ...generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" }),
+      kid: "signing-key",
+      alg: "RS256",
+    };
+    const keys = { ...raw, IAM_WORKER_OIDC_CURRENT_JWK_JSON: JSON.stringify(jwk) };
+    expect(parseWorkerEnv(keys).oidc.currentJwkJson).toBe(keys.IAM_WORKER_OIDC_CURRENT_JWK_JSON);
+    for (const previous of ["bad", JSON.stringify(jwk)])
+      expect(() => parseWorkerEnv({ ...keys, IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: previous })).toThrow(
+        "IAM_WORKER_OIDC_PREVIOUS_JWK_JSON",
+      );
+  },
+);
+test.each(["none", "user-document", "organization-document"])("does not require keys for %s", (selection) => {
+  expect(parseWorkerEnv({ ...validEnv(), IAM_WORKER_ENABLED_MODULES: selection }).oidc.currentJwkJson).toBeUndefined();
 });

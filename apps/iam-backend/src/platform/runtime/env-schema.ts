@@ -11,6 +11,8 @@ const envRules = {
   hostname: "must be a hostname without whitespace or slashes",
   namespace: "must contain only letters, digits, underscores, colons or hyphens",
   boolean: "must be one of 1, true, yes, on, 0, false, no or off",
+  hexPeppers: "must be a non-empty JSON object of key versions mapped to 32-byte hex peppers",
+  activePepperVersion: "must exist in the configured pepper map",
   integer: "must be a decimal integer within the safe integer range",
 };
 const sharedRuleDescriptions = new Set(Object.values(envRules));
@@ -190,6 +192,34 @@ export function namespaceString(defaultValue: string) {
     .prefault(defaultValue);
 }
 
+const pepperKeyVersion = z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/u);
+const hexPepperRecord = z.record(pepperKeyVersion, z.string().regex(/^[a-fA-F0-9]{64}$/u));
+
+export function hexPeppersJson(formatRule: string) {
+  return z.string().transform((value, ctx) => {
+    try {
+      const parsed = hexPepperRecord.safeParse(JSON.parse(value));
+      if (parsed.success && Object.keys(parsed.data).length > 0) {
+        return new Map(Object.entries(parsed.data).map(([version, pepper]) => [version, Buffer.from(pepper, "hex")]));
+      }
+    } catch {
+      // Report only the fixed format rule below.
+    }
+    ctx.addIssue({ code: "custom", message: formatRule });
+    return z.NEVER;
+  });
+}
+
+export function validateActivePepperVersion(
+  peppers: ReadonlyMap<string, Buffer>,
+  activeVersion: string,
+  ctx: z.RefinementCtx,
+  field: string,
+  message = envRules.activePepperVersion,
+) {
+  if (!peppers.has(activeVersion)) ctx.addIssue({ code: "custom", path: [field], message });
+}
+
 export interface DatabasePoolConfig {
   max: number;
   idleTimeoutSeconds?: number;
@@ -198,6 +228,8 @@ export interface DatabasePoolConfig {
 }
 
 export const backendEnvFields = {
+  clientSsoSecretPeppers: hexPeppersJson(envRules.hexPeppers),
+  clientSsoSecretActiveKeyVersion: nonEmptyStringWithDefault("v1"),
   databaseUrl: postgresUrlString(),
   dbPoolMax: intString({ default: 10, min: 1, max: 200 }),
   dbIdleTimeoutSeconds: optionalIntString({ min: 0 }),

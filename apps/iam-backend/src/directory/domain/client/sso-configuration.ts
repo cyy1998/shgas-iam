@@ -39,6 +39,12 @@ export function normalizeClientSsoConfig(input: ClientSsoConfig): ClientSsoConfi
       clientType: config.clientType,
       redirectUris: [...config.redirectUris].sort(),
       postLogoutRedirectUris: [...config.postLogoutRedirectUris].sort(),
+      ...(config.backchannelLogoutUri === undefined
+        ? {}
+        : {
+            backchannelLogoutUri: config.backchannelLogoutUri,
+            backchannelLogoutSessionRequired: config.backchannelLogoutSessionRequired ?? false,
+          }),
       allowedScopes: [...config.allowedScopes].sort(),
       ...(config.clientType === OidcClientType.Confidential && methods.length === 1
         ? { tokenEndpointAuthMethods: [...methods] }

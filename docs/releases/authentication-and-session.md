@@ -2,6 +2,24 @@
 
 用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话与排查读取缓存异常。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，生产维护从目标版本的 `IAM_BACKEND_IMAGE` 启动 [Ops](deployment.md#一次性-ops-维护环境)。源码执行与环境变量规则见 [Ops README](../../apps/iam-backend/src/surfaces/ops/README.md)。
 
+## SSO 客户端密钥切换
+
+**升级前先安排凭据重新签发和交付。** `client_sso_secret_dual_slot` 迁移会删除明文列 `client.sso_secret` 及其元数据，不会回填摘要。原来的密钥无法继续认证。Internal API 密钥不受影响。
+
+三个进程使用相同的 pepper 密钥集和当前版本。密钥集为非空 JSON 对象，键为版本号，值为 32 字节随机密钥的 64 位十六进制编码。用 `openssl rand -hex 32` 生成，独立于短信和 OIDC 签名密钥。当前版本默认 `v1`，必须存在于密钥集中。
+
+| 进程      | 密钥集                                         | 当前版本                                             |
+| --------- | ---------------------------------------------- | ---------------------------------------------------- |
+| Admin API | `IAM_ADMIN_API_CLIENT_SSO_SECRET_PEPPERS_JSON` | `IAM_ADMIN_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION` |
+| SSO API   | `IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON`   | `IAM_SSO_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION`   |
+| Ops       | `IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON`       | `IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION`       |
+
+1. 先向所有副本分发新版本，再切换当前版本。保留仍有有效密钥引用的旧版本。
+2. 在停流前确认有可用的管理入口和凭据恢复方案。若管理后台登录本身依赖待切换的 SSO 密钥，先确认能在切换后恢复该入口。
+3. 停流并排空旧副本后执行迁移，更新服务。为各个 Confidential OIDC 和 Custom SSO 应用[重新签发密钥](../guides/admin.md#凭据获取与轮换)，更新应用服务端及相关网关路由。逐个验证登录、兑换与刷新后再放流。
+
+新建或重建空库时，按[部署步骤](deployment.md)执行 `iam-ops initialize source`，为三个内置应用写入摘要。已初始化的库仅在配置和凭据一致时允许重跑。缺失当前密钥时会报冲突，重跑无法恢复已删除的凭据。
+
 ## 密码登录配置
 
 | 位置         | 核对项                                                                                                                               |
@@ -53,6 +71,21 @@ Auth API 启动时从现役 SM2 私钥派生公钥。首次升级先更新全部
 
 - **单实例单 origin 配置**：每个 SSO API 实例仅设置单一 `IAM_SSO_API_SSO_ORIGIN`（纯 HTTP(S) origin，规范化拼接 `/oidc` 作为唯一 issuer）与 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`，同入口 Auth API 的 `IAM_AUTH_API_SSO_ORIGIN` 须与之相同。生产编排 [compose.prod.apps.yaml](../../docker/compose.prod.apps.yaml) 同机内置外网（`auth-api`、`sso-api`，读 `IAM_SSO_ORIGIN`）与内网（`auth-api-internal`、`sso-api-internal`，读 `IAM_INTERNAL_SSO_ORIGIN`）两套独立容器。各容器使用 `IAM_BACKEND_IMAGE`，分别用 `command: ["auth"]` 和 `command: ["sso"]` 启动。两套入口共享 PostgreSQL 与 Redis，SSO API 副本共享签名密钥；若内网入口仅走 HTTP，须显式设置 `IAM_SSO_API_INTERNAL_OIDC_COOKIE_SECURE=false`；仅需单入口时只启动 `auth-api` 与 `sso-api`。`IAM_SSO_API_OIDC_TRUST_PROXY=true` 时取 `X-Forwarded-For` 首项。
 - **网关与核验**：APISIX 保留 `/oidc` 路径并按 `http_host` 路由到该入口对应的 SSO API 上游（不注入网络入口头）。公共放流前经受限入口在每个受影响入口完整验证 Discovery、授权、兑换、UserInfo、退出、错误 PKCE/重放/错 issuer/未知 host 拒绝，改 hostname 时用真实浏览器验 Cookie 隔离（`/ready` 不可替代功能验证）。
+
+## 退出通知 Worker
+
+在[生产编排](../../docker/compose.prod.apps.yaml)启动 `worker-oidc-backchannel-logout`。服务使用 `IAM_WORKER_ENABLED_MODULES=oidc-backchannel-logout`，与 SSO API 连接同一 PostgreSQL。Worker 监听 `oidc_bcl_wakeup`，并定期扫描 `oidc_backchannel_logout_delivery` 的到期待投递记录。
+
+| 环境变量                                               | 配置                                                                                                                   |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `IAM_WORKER_OIDC_CURRENT_JWK_JSON`                     | 当前 RS256 私钥，须与所有 SSO API 使用的当前 JWK 和 `kid` 一致。生产编排默认沿用 `IAM_SSO_API_OIDC_CURRENT_JWK_JSON`。 |
+| `IAM_WORKER_OIDC_PREVIOUS_JWK_JSON`                    | 可选的上一把私钥，不能与当前 `kid` 重复。仅当前密钥签名。                                                              |
+| `IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS`       | 轮询间隔，默认 1000 毫秒。                                                                                             |
+| `IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS`     | 单次回调超时，默认 5000 毫秒。                                                                                         |
+| `IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS` | 默认 `false`。确需内网回调时，先限制 Worker 的出站访问范围。                                                           |
+| `IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK`         | 默认 `false`。生产环境保持关闭。                                                                                       |
+
+使用 PEM 文件时，为 Worker 挂载 `IAM_OIDC_PRIVATE_KEY_FILE` 并设置 `IAM_WORKER_OIDC_CURRENT_KID`。切换签名密钥时一并排空旧 Worker，待各入口 JWKS 发布新公钥后再启动新 Worker。用已登记的 RP 登录并退出，按[接收与校验](../guides/oidc.md#接收与校验)核验通知。排查失败时查看投递记录的 `status`、`attempts`、`last_http_status` 和 `last_error`。
 
 ## OIDC 签名密钥轮换
 
@@ -136,12 +169,12 @@ Auth API 启动时从现役 SM2 私钥派生公钥。首次升级先更新全部
 
 ## 读取缓存异常
 
-Client 配置与凭据、通用 Client 查找、Subject Facts 和动态系统配置使用短 TTL 缓存，默认 30 秒。Redis 读取失败或缓存缺失时从 PostgreSQL 加载。提交后失效失败或在途读取回填旧值时，等待缓存到期后经受控入口复核。
+Client 配置、通用 Client 查找、Subject Facts 和动态系统配置使用短 TTL 缓存，默认 30 秒。Redis 读取失败或缓存缺失时从 PostgreSQL 加载。提交后失效失败或在途读取回填旧值时，等待缓存到期后经受控入口复核。
 
 - **升级核对**：原通过环境变量覆写的登录锁定、短信挑战/限流、人机校验阈值与开关、全局会话有效期、随机密码长度及供应商注册参数已迁入 `system_config_section`（迁移自动预置默认值，其中 `human_verification.capEnabled` 默认为 `true`）。升级执行数据库迁移后，由完整管理员在 `/iam-admin/system-config` 核对并同步既有生产自定义值。
 
 - **账号访问**。核对 PostgreSQL 的账号状态和访问版本。旧格式或旧版本会话应重新登录。账号状态正常但仍无法交付资料时，按[数据维护](data-maintenance.md)核验已发布 User Document。
-- **Client 配置或凭据**。核对已提交配置，再经受限协议或 Internal API 入口验证当前配置与凭据。轮换后核对旧凭据已失效。
+- **Client 配置或凭据**。核对已提交配置，再经受限协议或 Internal API 入口验证当前配置与凭据。SSO 密钥在重叠期内仍可使用。到期或撤销后核对旧密钥已失效。
 - **Redis 恢复**。核对登录前挑战、限流和队列状态，等待旧缓存到期后经受控入口核验。会话、协议状态和登录限制以 PostgreSQL 为准。
 
 ## 恢复边界

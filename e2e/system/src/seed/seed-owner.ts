@@ -3,6 +3,7 @@ import type { CreateUserDocumentWorkerModuleInput } from "@iam/backend/documents
 import { createUserDocumentWorkerModule } from "@iam/backend/documents/jobs/documents/user";
 import type { Database } from "@iam/backend/platform/db";
 import {
+  clientSsoSecrets,
   clients,
   employments,
   organizationClosures,
@@ -39,6 +40,7 @@ export interface CreateProductionE2EScenarioOwnerInput {
   clock: { nowDate: () => Date };
   random: { uuid: () => string };
   passwordHashCost: number;
+  ssoPepperHex: string;
 }
 
 export function createProductionE2EScenarioOwner(input: CreateProductionE2EScenarioOwnerInput): E2EScenarioOwner {
@@ -55,10 +57,12 @@ export function createProductionE2EScenarioOwner(input: CreateProductionE2EScena
           set: { value: humanVerification },
         });
 
+      const { rows, slots } = createSeedClients(scenario, input);
       const clientRows = await tx
         .insert(clients)
-        .values(createSeedClients(scenario, input))
+        .values(rows)
         .returning({ id: clients.id, clientCode: clients.clientCode });
+      await tx.insert(clientSsoSecrets).values(slots);
       const adminClient = clientRows.find((client) => client.clientCode === scenario.adminClientCode);
       if (!adminClient) throw new Error("E2E Admin Client was not created");
 

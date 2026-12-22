@@ -57,6 +57,7 @@ test("accepts all roles, spread Ops schemas, inherited Compose commands and buil
 test("checks composite targets and companions in both directions, including Ops and gateway Redis", () => {
   replace(auth, "IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION:", "IAM_AUTH_API_OTHER_VERSION:");
   replace(auth, "IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON:", "IAM_AUTH_API_EXTRA_JWK_JSON:");
+  replace(ops, "IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION:", "IAM_OPS_OTHER_VERSION:");
   replace(ops, "IAM_OPS_REDIS_URL:", "IAM_OPS_CACHE:");
   replace(ops, "IAM_OPS_MIGRATIONS_FOLDER:", "IAM_OPS_OTHER_FOLDER:");
   replace("apps/gateway/src/platform/env.ts", "IAM_GATEWAY_DATABASE_URL:", "IAM_GATEWAY_REDIS_URL:");
@@ -64,6 +65,7 @@ test("checks composite targets and companions in both directions, including Ops 
   expect(errors).toContain("IAM_AUTH_API_SMS_OTP_ACTIVE_KEY_VERSION required");
   expect(errors).toContain("IAM_AUTH_API_LOGIN_CREDENTIAL_PRIVATE_KEYS_JSON required");
   expect(errors).toContain("IAM_AUTH_API_EXTRA_JWK_JSON is not covered");
+  expect(errors).toContain("IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION required");
   expect(errors).toContain("ops Redis flag disagrees");
   expect(errors).toContain("IAM_OPS_MIGRATIONS_FOLDER required");
   expect(errors).toContain("gateway Redis flag disagrees");

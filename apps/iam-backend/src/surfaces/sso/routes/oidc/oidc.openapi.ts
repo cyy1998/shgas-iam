@@ -141,6 +141,8 @@ export function documentOidcRoutes(router: ReturnType<typeof createRouter>, hasT
     request_parameter_supported: z.literal(false),
     request_uri_parameter_supported: z.literal(false),
     end_session_endpoint: z.url(),
+    backchannel_logout_supported: z.literal(true),
+    backchannel_logout_session_supported: z.literal(true),
     ...(hasTokens && {
       token_endpoint: z.url(),
       revocation_endpoint: z.url(),

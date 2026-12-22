@@ -3,6 +3,7 @@ import {
   createSourceCommandTestUnitOfWork,
   unexpectedTestCall,
 } from "@backend/directory/admin/__tests__/source-command-fixture";
+import { testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { UserType } from "@iam/contracts-core";
 import type { Json } from "drizzle-orm";
 import { z } from "zod";
@@ -48,6 +49,7 @@ export function createClientAdmissionTestFixture<Filter extends ClientAdmissionF
   };
   const { admission: service } = createClientAdmin(
     {
+      clientSsoSecretPeppers: testSsoPeppers,
       clientRepository,
       admission: { evaluate, validateFilter, adminClientCodes: ["iam-admin"] },
       clientCache: { invalidateRuntimeSnapshot, invalidateClient, invalidateUpdatedClient: unexpectedTestCall },

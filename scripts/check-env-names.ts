@@ -225,7 +225,11 @@ function checkEntrypointContracts(schemas: Map<string, RoleSchema>, add: Report)
       const target = "targetEnv" in contract ? contract.targetEnv : prefix + contract.targetEnvSuffix;
       targets.add(target);
       requireKey(target);
-      for (const companion of contract.companionSchemaEnvs) requireKey(companion);
+      if ("companionSchemaEnvSuffixes" in contract) {
+        for (const suffix of contract.companionSchemaEnvSuffixes) requireKey(prefix + suffix);
+      } else {
+        for (const companion of contract.companionSchemaEnvs) requireKey(companion);
+      }
     }
     for (const [key, line] of keys) {
       if (compositeKey.test(key) && !targets.has(key)) add(file, line, `${key} is not covered by STRUCTURAL_CONTRACTS`);

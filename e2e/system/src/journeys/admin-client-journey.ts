@@ -68,12 +68,11 @@ export async function runClientProtocolLifecycleAction(page: Page, action: Clien
   const procedure = "admin.clientSso.setEnabled";
   const response = page.waitForResponse((candidate) => isSuccessfulRpcResponse(candidate, procedure));
   await page.getByRole("button", { name: action === "启用" ? "启用 SSO" : "停用 SSO", exact: true }).click();
-  await expectRpcMutationResult(
-    await response,
-    procedure,
-    true,
-    expect.objectContaining({ ssoEnabled: action === "启用" }),
-  );
+  expect(await readRpcData(await response, procedure)).toMatchObject({
+    changed: true,
+    issuedSecret: null,
+    ssoEnabled: action === "启用",
+  });
 }
 export function isSuccessfulRpcResponse(response: Response, procedure: string) {
   return response.ok() && rpcProcedures(response.url()).includes(procedure);
@@ -89,7 +88,7 @@ export async function expectRpcMutationResult(
   expect(data).toEqual({ changed, result });
 }
 
-async function readRpcData(response: Response | APIResponse, procedure: string): Promise<unknown> {
+export async function readRpcData(response: Response | APIResponse, procedure: string): Promise<unknown> {
   expect(response.ok()).toBe(true);
   const procedureIndex = rpcProcedures(response.url()).indexOf(procedure);
   expect(procedureIndex).toBeGreaterThanOrEqual(0);
@@ -109,12 +108,12 @@ export async function saveUnchangedClientProtocolConfiguration(
   const procedure = "admin.clientSso.selectProtocol";
   const response = page.waitForResponse((candidate) => isSuccessfulRpcResponse(candidate, procedure));
   await page.getByRole("button", { name: "保存协议及配置", exact: true }).click();
-  await expectRpcMutationResult(
-    await response,
-    procedure,
-    false,
-    expect.objectContaining({ clientCode, ssoEnabled: expectedEnabled }),
-  );
+  expect(await readRpcData(await response, procedure)).toMatchObject({
+    changed: false,
+    issuedSecret: null,
+    clientCode,
+    ssoEnabled: expectedEnabled,
+  });
   expect((await readClientSsoDetail(page, clientCode)).ssoEnabled).toBe(expectedEnabled);
 }
 

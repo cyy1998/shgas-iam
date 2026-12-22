@@ -74,6 +74,33 @@ const publicOidc = {
 const confidentialOidc = { ...publicOidc, clientType: OidcClientType.Confidential };
 const nativeRedirect = "com.example.app:/callback";
 
+describe("OIDC Back-Channel Logout", () => {
+  const backchannelLogoutUri = "https://rp.example/logout?tenant=one";
+  it.each([
+    { backchannelLogoutUri },
+    { backchannelLogoutUri, backchannelLogoutSessionRequired: true },
+    { backchannelLogoutUri: "http://localhost:8000/logout", backchannelLogoutSessionRequired: false },
+  ])("accepts %j", (logout) => {
+    const input = { ...confidentialOidc, ...logout };
+    expect(ClientSsoConfigSchema.parse(input)).toStrictEqual(input);
+  });
+
+  it.each([
+    { backchannelLogoutSessionRequired: false },
+    { backchannelLogoutSessionRequired: true },
+    { backchannelLogoutUri, backchannelLogoutSessionRequired: "false" },
+    { backchannelLogoutUri: nativeRedirect },
+    { backchannelLogoutUri: "https:rp.example/logout" },
+    { backchannelLogoutUri: "HTTP://rp.example/logout" },
+    { backchannelLogoutUri: "https://user:pass@rp.example/logout" },
+    { backchannelLogoutUri: "https://*.example/logout" },
+    { backchannelLogoutUri: "https://rp.example/logout#fragment" },
+    { backchannelLogoutUri: "" },
+  ])("rejects %j even for public clients", (logout) => {
+    expect(ClientSsoConfigSchema.safeParse({ ...publicOidc, ...logout }).success).toBe(false);
+  });
+});
+
 describe("online Refresh Token configuration", () => {
   it.each([publicOidc, config])("is opt-in for $protocol", (base) => {
     expect(isClientSsoRefreshTokenEnabled(ClientSsoConfigSchema.parse(base))).toBe(false);

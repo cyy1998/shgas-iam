@@ -1,0 +1,423 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "9cc00c53-929a-469d-b7a5-5db996f4e3c7",
+  "prevIds": [
+    "5df3e215-87ca-448f-aaaf-4b40508ba3cb"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "client_sso_secret"
+      ],
+      "writes": [
+        "s|tbl|public.client_sso_secret",
+        "n|tbl|public.client_sso_secret",
+        "e|tbl|public.client_sso_secret",
+        "n|rel|public.client_sso_secret",
+        "n|type|public.client_sso_secret",
+        "n|rel|public.client_sso_secret_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "client"
+      ],
+      "writes": [
+        "s|ck|public.client.client_sso_credential_check",
+        "n|ck|public.client.client_sso_credential_check",
+        "e|ck|public.client.client_sso_credential_check",
+        "n|con|public.client.client_sso_credential_check"
+      ],
+      "reads": [
+        "n|tbl|public.client",
+        "n|sch|public",
+        "e|col|public.client.sso_secret",
+        "e|col|public.client.sso_credential_id",
+        "e|col|public.client.sso_secret_updated_at"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "client",
+        "sso_secret"
+      ],
+      "writes": [
+        "s|col|public.client.sso_secret",
+        "n|col|public.client.sso_secret",
+        "e|col|public.client.sso_secret"
+      ],
+      "reads": [
+        "n|tbl|public.client",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "client",
+        "sso_credential_id"
+      ],
+      "writes": [
+        "s|col|public.client.sso_credential_id",
+        "n|col|public.client.sso_credential_id",
+        "e|col|public.client.sso_credential_id"
+      ],
+      "reads": [
+        "n|tbl|public.client",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "client",
+        "sso_secret_updated_at"
+      ],
+      "writes": [
+        "s|col|public.client.sso_secret_updated_at",
+        "n|col|public.client.sso_secret_updated_at",
+        "e|col|public.client.sso_secret_updated_at"
+      ],
+      "reads": [
+        "n|tbl|public.client",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "client_sso_secret",
+        "client_sso_secret_active_slot_uq"
+      ],
+      "writes": [
+        "s|idx|public.client_sso_secret_active_slot_uq",
+        "n|idx|public.client_sso_secret_active_slot_uq",
+        "e|idx|public.client_sso_secret_active_slot_uq",
+        "n|rel|public.client_sso_secret_active_slot_uq"
+      ],
+      "reads": [
+        "n|tbl|public.client_sso_secret",
+        "n|sch|public",
+        "n|col|public.client_sso_secret.client_code",
+        "n|col|public.client_sso_secret.slot"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "client_sso_secret"
+      ],
+      "writes": [
+        "s|fk|public.client_sso_secret.client_sso_secret_client_code_client_client_code_fkey",
+        "n|fk|public.client_sso_secret.client_sso_secret_client_code_client_client_code_fkey",
+        "e|fk|public.client_sso_secret.client_sso_secret_client_code_client_client_code_fkey",
+        "n|con|public.client_sso_secret.client_sso_secret_client_code_client_client_code_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.client_sso_secret",
+        "n|sch|public",
+        "n|tbl|public.client",
+        "n|sch|public",
+        "n|col|public.client_sso_secret.client_code",
+        "n|col|public.client.client_code",
+        "e|uniqueness|public.client.client_code"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "client_sso_secret",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "credential_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_code",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "slot",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "digest",
+        "type": "bytea",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "pepper_version",
+        "type": "varchar(32)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "last_used_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_sso_secret_active_slot_uq",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "client_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "slot",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"revoked_at\" IS NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_sso_secret_client_code_client_client_code_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "client_code"
+        ],
+        "schemaTo": "public",
+        "tableTo": "client",
+        "columnsTo": [
+          "client_code"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_sso_secret_pkey",
+        "columns": [
+          "credential_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_sso_secret_slot_check",
+        "value": "\"slot\" IN ('current', 'previous')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_sso_secret_digest_length_check",
+        "value": "octet_length(\"digest\") = 32",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_sso_secret_pepper_version_check",
+        "value": "length(\"pepper_version\") > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "client_sso_secret",
+        "name": "client_sso_secret_slot_expiry_check",
+        "value": "(\"slot\" = 'current' AND \"expires_at\" IS NULL)\n      OR (\"slot\" = 'previous' AND \"expires_at\" IS NOT NULL AND \"expires_at\" > \"created_at\")",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"client\",\"sso_secret\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"client\",\"sso_credential_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"client\",\"sso_secret_updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"client\",\"client_sso_credential_check\"]"
+    }
+  ]
+}

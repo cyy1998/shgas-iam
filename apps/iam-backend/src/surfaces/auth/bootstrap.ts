@@ -37,7 +37,11 @@ import {
 } from "@backend/identity/credentials";
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
-import { createIamRootSessionService, createSubjectAccessSessionStack } from "@backend/identity/subject-access";
+import {
+  createIamRootSessionService,
+  createSubjectAccessSessionStack,
+  revokeAllUserSessions,
+} from "@backend/identity/subject-access";
 import {
   createDatabasePool,
   createSourceUnitOfWork,
@@ -236,6 +240,7 @@ function createAuthApiRoutes(options: {
   });
 
   const publicCredentials = createPublicCredentialOperations({
+    revokeAllUserSessions,
     auditLogWriter,
     humanVerification,
     users: userRepository,

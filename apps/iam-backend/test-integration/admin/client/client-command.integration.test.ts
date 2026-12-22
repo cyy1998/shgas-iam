@@ -6,7 +6,7 @@ import { createSourceUnitOfWork } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { clients } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedClient as seedClientRow, seedPosition, seedRole } from "@backend/platform/db/testing/seed";
+import { seedClient as seedClientRow, seedPosition, seedRole, testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdapter } from "@backend/surfaces/admin/routes/admin/client/client.adapter";
@@ -43,6 +43,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
   const roleService = createRoleCommands(uow);
   const service = createClientAdmin(
     {
+      clientSsoSecretPeppers: testSsoPeppers,
       clientRepository: createClientRepository(getPg().db),
       clientCache: {
         invalidateClient: async () => undefined,

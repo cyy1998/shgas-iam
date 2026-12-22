@@ -23,7 +23,4 @@ export type ClientSsoSave = z.infer<typeof ClientSsoSaveSchema>;
 export interface ClientSsoStorageUpdate extends ClientSsoSave {
   ssoConfig?: ClientSsoConfig | null;
   ssoEnabled?: boolean;
-  ssoSecret?: string;
-  ssoCredentialId?: string;
-  ssoSecretUpdatedAt?: string;
 }

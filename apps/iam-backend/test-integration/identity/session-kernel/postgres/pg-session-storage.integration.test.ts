@@ -20,6 +20,7 @@ import {
   readAuthorizationCode,
   readTransientState,
   reauthenticateUserSession,
+  recordOidcIssuer,
   renewClientSession,
   resolveClientSessionForUse,
   resolveUserSessionByBearer,
@@ -43,6 +44,8 @@ import {
   clientSessions,
   loginFailureEvents,
   loginRestrictions,
+  oidcBackchannelLogoutDeliveries,
+  oidcClientSessionIssuers,
   protocolTransientStates,
   refreshTokenFamilies,
   refreshTokens,
@@ -291,7 +294,7 @@ test("admin self-reset excludes the current session and revokes all other active
   const another = await session(self.userId);
   const other = await session();
   await openClientSession(db, { ...another.binding, clientCode: "second", ttlSeconds: 30 });
-  const totals = await revokeUserSessionsExcept(db, self.userId, self.binding.userSessionId, "reset");
+  const totals = await revokeUserSessionsExcept(db, self.userId, self.binding.userSessionId, "password_reset");
   expect(totals).toEqual({ userSessionsTerminated: 1, clientSessionsTerminated: 2 });
   expect(await resolveUserSessionByBearer(db, another.root.bearer)).toEqual({ status: "terminated" });
   expect((await resolveClientSessionForUse(db, self.binding)).status).toBe("resolved");
@@ -712,6 +715,18 @@ test("one-shot state checks browser, logout CSRF and expiry before a single atom
 async function populateStorage() {
   const { db } = harness();
   const { userId, binding, familyId } = await familySession();
+  await recordOidcIssuer(db, binding.clientSessionId, issuer);
+  await db.insert(oidcBackchannelLogoutDeliveries).values({
+    id: randomUUID(),
+    issuer,
+    clientCode: binding.clientCode,
+    subjectIdentifier: randomUUID(),
+    triggerReason: "admin_revoke",
+    backchannelLogoutUri: "https://rp.example/logout",
+    status: "failed",
+    createdAt: sql`now()`,
+    nextAttemptAt: sql`now()`,
+  });
   const access = grant();
   await saveAccessToken(db, { ...binding, ...access, refreshFamilyId: familyId });
   await saveAuthorizationCode(db, {
@@ -735,11 +750,13 @@ const sessionCounts = {
   protocol_transient_state: 1,
   refresh_token: 1,
   refresh_token_family: 1,
+  oidc_client_session_issuer: 1,
+  oidc_backchannel_logout_delivery: 1,
   client_session: 1,
   user_session: 1,
 };
 
-test("bounded child-first expiry sweeps all nine stores, reports backlog and keeps live rows", async () => {
+test("bounded child-first expiry sweeps all stores, reports backlog and keeps live rows", async () => {
   const { db } = harness();
   await populateStorage();
   await saveTransientState(db, { kind: "oidc_cont", ...stateKey(), payload: {}, ttlSeconds: 60 });
@@ -750,6 +767,7 @@ test("bounded child-first expiry sweeps all nine stores, reports backlog and kee
   await db.update(protocolTransientStates).set(age);
   await db.update(refreshTokens).set(issued);
   await db.update(refreshTokenFamilies).set({ ...age, replayRetentionExpiresAt: expired });
+  await db.update(oidcBackchannelLogoutDeliveries).set({ createdAt: sql`now()-interval '8 days'` });
   await db.update(clientSessions).set(age);
   await db.update(userSessions).set(age);
   await db.update(loginFailureEvents).set({ occurredAt: yesterday, expiresAt: expired });
@@ -768,6 +786,8 @@ test("bounded child-first expiry sweeps all nine stores, reports backlog and kee
     protocolTransientStates,
     refreshTokens,
     refreshTokenFamilies,
+    oidcClientSessionIssuers,
+    oidcBackchannelLogoutDeliveries,
     clientSessions,
     userSessions,
     loginFailureEvents,

@@ -137,3 +137,14 @@ test("Client runtime mappers remove current plaintext and credential identity", 
     ssoEnabled: true,
   });
 });
+
+test("back-channel logout defaults the session requirement only when a URI is configured", () => {
+  expect(normalizeClientSsoConfig({ ...oidc, backchannelLogoutUri: undefined })).toStrictEqual(oidc);
+  const configured = { ...oidc, backchannelLogoutUri: "https://rp.example/logout" };
+  expect(normalizeClientSsoConfig(configured)).toStrictEqual({
+    ...configured,
+    backchannelLogoutSessionRequired: false,
+  });
+  const required = { ...configured, backchannelLogoutSessionRequired: true };
+  expect(normalizeClientSsoConfig(required)).toStrictEqual(required);
+});

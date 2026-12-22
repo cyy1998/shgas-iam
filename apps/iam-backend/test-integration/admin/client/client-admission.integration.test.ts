@@ -21,6 +21,7 @@ import {
   seedPosition,
   seedRole,
   seedRoleAssignment,
+  testSsoPeppers,
 } from "@backend/platform/db/testing/seed";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createClientAdmissionAdapter } from "@backend/surfaces/admin/routes/admin/client-admission/client-admission.adapter";
@@ -71,6 +72,7 @@ function app(
 ) {
   const { db } = getPg();
   const { admission } = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(db),
     uow: createSourceUnitOfWork(db, logger),
     clientCache: {

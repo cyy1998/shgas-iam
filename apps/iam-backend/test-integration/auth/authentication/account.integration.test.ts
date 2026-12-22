@@ -17,7 +17,7 @@ import {
 } from "@backend/identity/subject-access";
 import { auditLogs, userDocumentOutboxEntries, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
+import { seedClient, seedUser, testSsoPeppers } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
 import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
@@ -103,8 +103,6 @@ async function fixture(
       clientSecret: internalSecret,
       ssoEnabled: true,
       ssoSecret: internalSecret,
-      ssoCredentialId: randomUUID(),
-      ssoSecretUpdatedAt: new Date().toISOString(),
       ssoConfig: {
         protocol: ClientSsoProtocol.CustomSso,
         callbackEndpoints: ["https://app.example/account"],
@@ -191,7 +189,7 @@ async function fixture(
       ...shared,
       projection,
       tokenTtlSeconds: 60,
-      credentials: createClientSecretAuthenticator(snapshots.credential),
+      credentials: createClientSecretAuthenticator(snapshots.credentials, testSsoPeppers),
     });
     const granted = await operations.run((operation) =>
       authorization.forOperation(operation).authorize({
@@ -1218,8 +1216,8 @@ test("a recovery code resets the password once and invalidates all existing user
   });
   const updated = await f.pg.db.query.users.findFirst({ where: { id: f.userId } });
   expect(updated?.accessVersion).toBe(2);
-  expect((await f.resolveRoot(root)).status).toBe("version_stale");
-  expect((await f.resolveRoot(secondRoot)).status).toBe("version_stale");
+  expect((await f.resolveRoot(root)).status).toBe("terminated");
+  expect((await f.resolveRoot(secondRoot)).status).toBe("terminated");
   const fromClient = await f.post(
     "/auth/account/password",
     { oldPassword: newPassword, newPassword: password },

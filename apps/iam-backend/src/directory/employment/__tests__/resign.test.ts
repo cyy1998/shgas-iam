@@ -9,6 +9,7 @@ test("a missing target stops resignation before Subject Access or transaction wo
   const useCase = createResignUser({
     clock: { nowDate: unexpectedTestCall },
     uow: { transaction },
+    revokeAllUserSessions: unexpectedTestCall,
     recordUserDocumentChanges: unexpectedTestCall,
     userReader: {
       getUserByUsernameForAdmin: async () => null,

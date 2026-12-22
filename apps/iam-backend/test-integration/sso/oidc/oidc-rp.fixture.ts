@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { expect } from "bun:test";
+import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
 import { createSessionKernel } from "@backend/identity/session-kernel";
@@ -10,9 +11,16 @@ import {
 } from "@backend/identity/subject-access";
 import { clients, customAttributeDefinitions } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { seedClient } from "@backend/platform/db/testing/seed";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
-import { type ClientSsoConfig, ClientSsoProtocol, OidcClientType, OidcScope } from "@iam/contracts-core";
+import {
+  type ClientSsoConfig,
+  ClientSsoConfigSchema,
+  ClientSsoProtocol,
+  OidcClientType,
+  OidcScope,
+} from "@iam/contracts-core";
 import { createTestResourceCleanupStack } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { createEntryEnvironment } from "../support/api-env.fixture";
@@ -21,6 +29,8 @@ import type { useSsoRedis } from "../support/sso-testkit";
 const entries = ["internal", "external"] as const;
 type Entry = (typeof entries)[number];
 type IdentityOptions = {
+  backchannelLogoutUri?: string;
+  backchannelLogoutSessionRequired?: boolean;
   publicClientAdmissionFilter?: Record<string, unknown>;
   refreshToken?: ClientSsoConfig["refreshToken"];
   confidentialSettings?: Pick<
@@ -63,7 +73,12 @@ export async function createOidcRpFixture(
     });
     const fixtureIdentities = new Map<string, string>();
     let nextMobileSuffix = 1;
-    async function seedIdentity({ confidentialSettings, refreshToken }: IdentityOptions) {
+    async function seedIdentity({
+      confidentialSettings,
+      refreshToken,
+      backchannelLogoutUri,
+      backchannelLogoutSessionRequired,
+    }: IdentityOptions) {
       const subjectIdentifier = randomUUID();
       const username = `oidc-${randomUUID()}`;
       const clientId = `oidc-${randomUUID()}`;
@@ -82,6 +97,8 @@ export async function createOidcRpFixture(
           clientType: code === publicClientId ? OidcClientType.Public : OidcClientType.Confidential,
           redirectUris: [redirectUri],
           postLogoutRedirectUris: [redirectUri],
+          backchannelLogoutUri,
+          backchannelLogoutSessionRequired,
           allowedScopes: [
             OidcScope.OpenId,
             OidcScope.Profile,
@@ -92,7 +109,14 @@ export async function createOidcRpFixture(
           refreshToken,
           ...(code === publicClientId ? {} : confidentialSettings),
         };
-        await sql`INSERT INTO client (client_code, client_name, client_secret, status, is_delete, ext_attributes, sso_enabled, sso_config, sso_secret, sso_credential_id, sso_secret_updated_at) VALUES (${code}, 'Conformance synthetic client', ${`internal-${code}`}, 1, FALSE, '{}'::jsonb, TRUE, ${JSON.stringify(config)}::text::jsonb, ${code === publicClientId ? null : secret}, ${code === publicClientId ? null : randomUUID()}, ${code === publicClientId ? null : new Date().toISOString()})`;
+        await seedClient(pg.db, {
+          clientCode: code,
+          clientName: "Conformance synthetic client",
+          clientSecret: `internal-${code}`,
+          ssoEnabled: true,
+          ssoConfig: ClientSsoConfigSchema.parse(config),
+          ssoSecret: code === publicClientId ? undefined : secret,
+        });
       }
       const fixtureLoginKey = randomUUID();
       fixtureIdentities.set(fixtureLoginKey, subjectIdentifier);
@@ -160,6 +184,7 @@ export async function createOidcRpFixture(
     return {
       origins,
       db: pg.db,
+      databaseUrl: pg.databaseUrl,
       redis,
       oidcNamespace,
       kernel,
@@ -195,4 +220,37 @@ export function createBrowserRequest() {
     return response;
   }
   return { cookies, request };
+}
+
+export async function verifyLogoutToken(
+  token: string,
+  expected: { issuer: string; clientId: string; subject: string; sid?: string },
+) {
+  const parts = token.split(".");
+  expect(parts).toHaveLength(3);
+  const [header = "", payload = "", signature = ""] = parts;
+  const meta = JSON.parse(Buffer.from(header, "base64url").toString());
+  expect(meta).toMatchObject({ typ: "logout+jwt", alg: "RS256" });
+  const jwks = await (await fetch(`${expected.issuer}/jwks`)).json();
+  const key = jwks.keys.find((jwk: { kid: string }) => jwk.kid === meta.kid);
+  expect(
+    verify(
+      "RSA-SHA256",
+      Buffer.from(`${header}.${payload}`),
+      createPublicKey({ key, format: "jwk" }),
+      Buffer.from(signature, "base64url"),
+    ),
+  ).toBe(true);
+  const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
+  expect(claims).toEqual({
+    iss: expected.issuer,
+    aud: expected.clientId,
+    sub: expected.subject,
+    ...(expected.sid ? { sid: expected.sid } : {}),
+    iat: expect.any(Number),
+    jti: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+    events: { "http://schemas.openid.net/event/backchannel-logout": {} },
+  });
+  expect(Math.abs(claims.iat - Date.now() / 1000)).toBeLessThan(30);
+  expect(claims).not.toHaveProperty("nonce");
 }

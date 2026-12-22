@@ -56,17 +56,12 @@ function change(
   });
 }
 
-test("回调增删保留声明和刷新令牌配置，重复操作仍驱逐四个缓存键", async () => {
+test("回调增删保留声明和刷新令牌配置，重复操作仍驱逐三个缓存键", async () => {
   const {
     clients: { writer },
     close,
   } = await redis.openScope("callbacks", ["writer"]);
-  const keys = [
-    "client-cache:v1:code:gds",
-    "client-cache:v1:secret:controlled-secret",
-    "client-cache:v1:client:gds",
-    "client-cache:v1:credential:gds",
-  ];
+  const keys = ["client-cache:v1:code:gds", "client-cache:v1:secret:controlled-secret", "client-cache:v1:client:gds"];
   try {
     for (const mode of ["add-callback", "remove-callback"] as const) {
       for (const changed of [true, false]) {

@@ -20,6 +20,7 @@ import type { Database } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { users } from "@backend/platform/db/schema/public";
 import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { testSsoPeppers, testSsoSlot } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
 import { createCustomSsoPostgresTestScope } from "@backend/protocols/custom-sso/testing";
@@ -444,22 +445,19 @@ export async function oidcFixture(
           state.sourceReads++;
           return code === clientId ? client : (otherClients.get(code) ?? null);
         },
-        async loadCredential() {
+      },
+    });
+    const credentials = createClientSecretAuthenticator(
+      {
+        async loadActiveSlots(code) {
+          if (state.secretFailure) throw new Error("Secret unavailable");
           state.credentialReads++;
-          return {
-            secret: "current secret:+",
-            credentialId,
-            updatedAt: new Date().toISOString(),
-          };
+          return [{ ...testSsoSlot(code, "current secret:+"), credentialId }];
         },
+        async recordPreviousSlotUsed() {},
       },
-    });
-    const credentials = createClientSecretAuthenticator({
-      async acquire(code) {
-        if (state.secretFailure) throw new Error("Secret unavailable");
-        return await snapshots.credential.acquire(code);
-      },
-    });
+      testSsoPeppers,
+    );
     oidcSigning ??= createOidcSigningKeys(ssoSigningKeyJson());
     const signing = oidcSigning;
     const reports: unknown[] = [];

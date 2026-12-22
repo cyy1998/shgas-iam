@@ -9,8 +9,9 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { auditLogs, clients, users } from "@backend/platform/db/schema/public";
+import { auditLogs, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { seedClient } from "@backend/platform/db/testing/seed";
 import { customSsoLocalSessionCookieName } from "@backend/platform/http/http";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
@@ -28,6 +29,7 @@ async function startCustomSso() {
   const { databaseUrl, db } = getDatabase();
   const env = parseSsoApiEnv({
     NODE_ENV: "production",
+    IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v1: "ab".repeat(32) }),
     IAM_SSO_API_DATABASE_URL: databaseUrl,
     IAM_SSO_API_REDIS_URL: redisHarness().url,
     IAM_SSO_API_SSO_ORIGIN: "https://iam.example",
@@ -50,15 +52,15 @@ async function startCustomSso() {
     .returning({ id: users.id });
   if (!user) throw new Error("Could not seed the Custom SSO identity");
   await publishUserDocument(db, user.id);
-  await db.insert(clients).values({
+  await seedClient(db, {
     clientCode,
     clientName: "Custom SSO delivery",
     clientSecret: randomUUID(),
     extAttributes: {},
     ssoEnabled: true,
     ssoSecret,
-    ssoCredentialId: randomUUID(),
-    ssoSecretUpdatedAt: new Date().toISOString(),
+    ssoSecretPeppers: env.clientSsoSecretPeppers,
+
     ssoConfig: {
       protocol: ClientSsoProtocol.CustomSso,
       callbackEndpoints: [redirectUrl],

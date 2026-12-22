@@ -9,7 +9,7 @@ import {
 import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db";
 import { clientDelegations, clients, roles } from "@backend/platform/db/schema/public";
 import { seedClient, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
-import { seedRole } from "@backend/platform/db/testing/seed";
+import { seedRole, testSsoPeppers } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
@@ -62,6 +62,7 @@ async function seed() {
 }
 async function facts() {
   return {
+    slots: await getPg().db.query.clientSsoSecrets.findMany({ orderBy: { credentialId: "asc" } }),
     clients: await getPg().db.query.clients.findMany(),
     audits: await getPg().db.query.auditLogs.findMany(),
   };
@@ -76,6 +77,7 @@ const noopCache = {
 function system() {
   const invalidateClient = mock(async (_code: string) => undefined);
   const service = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(getPg().db),
     uow: createSourceUnitOfWork(getPg().db, logger),
     clientCache: { ...noopCache, invalidateRuntimeSnapshot: invalidateClient },
@@ -104,6 +106,7 @@ test.each([
     .returning();
   const revokeClientSessions = mock(async (_code: string) => undefined);
   const command = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(getPg().db),
     uow: createSourceUnitOfWork(getPg().db, logger),
     clientCache: noopCache,
@@ -133,6 +136,7 @@ test("Client deletion rolls back when session termination fails", async () => {
     throw failure;
   });
   const command = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(getPg().db),
     uow: createSourceUnitOfWork(getPg().db, { warn }),
     clientCache: noopCache,
@@ -203,8 +207,20 @@ test("candidate selects/enables/switches with PG transactions and preserves busi
   });
   expect(selected.status).toBe(200);
   const configured = await facts();
-  expect(configured.clients[0]!.ssoSecret).not.toBe(original.ssoSecret);
-  expect(configured.clients[0]!.ssoSecret).toBeString();
+  expect(configured.slots).toHaveLength(1);
+  const issued = selected.body.result.data.issuedSecret;
+  expect(issued.credentialId).toBe(configured.slots[0]?.credentialId);
+  expect(issued.secret).toBeString();
+  expect(selected.body.result.data).toMatchObject({
+    ssoConfig: oidc,
+    hasSsoSecret: true,
+    ssoSecretState: {
+      current: { credentialId: issued.credentialId, createdAt: issued.createdAt },
+      previous: null,
+    },
+  });
+  expect(selected.body.result.data.ssoSecretState.current).not.toHaveProperty("secret");
+  expect(configured.slots[0]?.digest).toHaveLength(32);
   const enabled = await request(app, "setEnabled", {
     enabled: true,
   });
@@ -227,20 +243,19 @@ test("candidate selects/enables/switches with PG transactions and preserves busi
     clientSecret: "internal-stable",
     ssoConfig: custom,
     ssoEnabled: true,
-    ssoSecret: configured.clients[0]!.ssoSecret,
-    ssoCredentialId: configured.clients[0]!.ssoCredentialId,
   });
   const plain = JSON.stringify([
-    selected.body,
+    configured.slots,
     enabled.body,
     switched.body,
     saved.body,
     after.audits,
     await candidate.service.detail("portal"),
-    toClientAdminDetailDto({ ...after.clients[0], hasSsoSecret: after.clients[0]!.ssoSecret !== null }),
-    toAdminClientRecord({ ...after.clients[0], hasSsoSecret: after.clients[0]!.ssoSecret !== null }),
+    toClientAdminDetailDto({ ...after.clients[0], hasSsoSecret: after.slots.length > 0 }),
+    toAdminClientRecord({ ...after.clients[0], hasSsoSecret: after.slots.length > 0 }),
   ]);
-  expect(plain).not.toContain(configured.clients[0]!.ssoSecret!);
+  expect(plain).not.toContain(issued.secret);
+  expect(after.slots).toEqual(configured.slots);
   const paused = await request(app, "setEnabled", {
     enabled: false,
   });
@@ -254,10 +269,10 @@ test("candidate selects/enables/switches with PG transactions and preserves busi
   });
   expect(removed.status).toBe(200);
   const final = await facts();
+  expect(final.slots).toEqual(configured.slots);
   expect(final.clients[0]).toMatchObject({
     ssoConfig: null,
     ssoEnabled: false,
-    ssoSecret: configured.clients[0]!.ssoSecret,
     clientSecret: "internal-stable",
   });
   expect(candidate.invalidateClient).toHaveBeenCalledTimes(7);
@@ -333,11 +348,10 @@ test("no-op normalizes config, audits intent, preserves timestamps; cache invali
   expect(committedFacts.audits).toHaveLength(3);
 });
 
-test("PostgreSQL rejects invalid enabled, union and partial credential storage", async () => {
+test("PostgreSQL rejects invalid enabled and protocol configurations", async () => {
   await seed();
   for (const patch of [
     { ssoEnabled: true },
-    { ssoSecret: "only-secret" },
     { ssoConfig: { protocol: "other" } },
     { ssoConfig: { ...custom, mode: "gateway" } },
     { ssoConfig: { ...custom, unexpectedConfiguration: { enabled: true } } },
@@ -356,85 +370,69 @@ test("PostgreSQL rejects invalid enabled, union and partial credential storage",
 
 type ClientSsoTransactionPorts = ReturnType<typeof bindClientAdminTransaction>;
 
-function decoratedService(
-  decorate: (tx: ClientSsoTransactionPorts) => ClientSsoTransactionPorts,
-  generatedSecret = "new-current-secret",
-) {
+function decoratedService(decorate: (tx: ClientSsoTransactionPorts) => ClientSsoTransactionPorts) {
   return createClientAdmin(
     {
+      clientSsoSecretPeppers: testSsoPeppers,
       clientRepository: createClientRepository(getPg().db),
       clientCache: noopCache,
-      createCredential: () => ({
-        secret: generatedSecret,
-        id: "55dc321f-2be5-47e1-9873-9bf1f1651eac",
-        updatedAt: "2026-09-14T00:00:00Z",
-      }),
       uow: createSourceUnitOfWork(getPg().db, logger),
     },
     (tx) => decorate(bindClientAdminTransaction(tx)),
   ).sso;
 }
 
-async function secretRequest(app: ReturnType<typeof http>, operation: "readSecret" | "rotateSecret") {
-  const response = await requestAdminMutation(app, `admin.clientSso.${operation}`, { clientCode: "portal" });
-  return { status: response.status, text: await response.text() };
-}
-
-test("rotates only current credential and delivers plaintext only through independent audited read; HR denied", async () => {
+test("rotation requires explicit overlap replacement, protects mutations and audits only metadata", async () => {
   await seed();
   const candidate = system();
-  await candidate.service.selectProtocol("portal", oidc);
+  const { service } = candidate;
+  const target = { clientCode: "portal" };
+  const initial = await service.selectProtocol("portal", oidc);
+  const rotated = await service.rotateSecret(target);
+  if (!initial.issuedSecret || !rotated.previousCredential) throw new Error("Expected overlapping credentials");
+  expect(rotated.previousCredential.credentialId).toBe(initial.issuedSecret.credentialId);
+  expect(Date.parse(rotated.previousCredential.expiresAt) - Date.parse(rotated.createdAt)).toBe(24 * 3600_000);
   const before = await facts();
-  const app = http(candidate);
-  const rotated = await secretRequest(app, "rotateSecret");
-  const after = await facts();
-  const current = after.clients[0]!;
-  expect(rotated.status).toBe(200);
-  expect(current.ssoSecret).not.toBe(before.clients[0]!.ssoSecret);
-  expect(current.ssoCredentialId).not.toBe(before.clients[0]!.ssoCredentialId);
-  expect(current.clientSecret).toBe("internal-stable");
-  expect(rotated.text).not.toContain(current.ssoSecret!);
-  const invalidations = candidate.invalidateClient.mock.calls.length;
-  for (const operation of ["readSecret", "rotateSecret"] as const) {
-    const denied = await secretRequest(http(candidate, ["iam:hr-admin"]), operation);
+  expect(await captureRejection(service.rotateSecret(target))).toMatchObject({
+    code: DirectoryErrorCode.AdminClientSsoSecretOverlapActive,
+    httpStatus: 409,
+  });
+  for (const op of ["rotateSecret", "revokePreviousSecret", "revokeAllSecrets"]) {
+    const denied = await requestAdminMutation(http(candidate, ["iam:hr-admin"]), `admin.clientSso.${op}`, target);
     expect(denied.status).toBe(403);
-    expect(denied.text).not.toContain(current.ssoSecret!);
   }
-  // Discard the first successful response as if delivery was lost, then explicitly read again.
-  await secretRequest(app, "readSecret");
-  const response = await requestAdminMutation(app, "admin.clientSso.readSecret", { clientCode: "portal" });
-  expect(response.status).toBe(200);
-  expect(response.headers.get("Cache-Control")).toBe("no-store");
-  const read = await response.text();
-  expect(read).toContain(current.ssoSecret!);
-  expect(read).toContain(current.ssoCredentialId!);
-  const final = await facts();
-  expect(final.clients).toEqual(after.clients);
-  expect(final.audits.filter((row) => row.action === "admin.client.sso_secret_read")).toHaveLength(2);
-  expect(JSON.stringify(final.audits)).not.toContain(current.ssoSecret!);
-  expect(candidate.invalidateClient.mock.calls.length).toBe(invalidations);
-});
-
-test("actual audit failure never delivers secret or its driver-error cause", async () => {
-  await seed();
-  await system().service.selectProtocol("portal", oidc);
-  const before = await facts();
-  const secret = before.clients[0]!.ssoSecret!;
-  const broken = decoratedService((tx) => ({
-    ...tx,
-    auditService: {
-      async recordAuditLog() {
-        await getPg().sql`select cast(${secret} as integer)`;
-      },
-    },
-  }));
-  logger.error.mockClear();
-  const denied = await secretRequest(http(createClientSsoAdapter(broken)), "readSecret");
-  expect(denied.status).toBe(500);
-  expect(denied.text).toContain(DirectoryErrorCode.AdminClientSecretReadAuditFailed);
-  expect(denied.text).not.toContain(secret);
-  expect(JSON.stringify(logger.error.mock.calls)).not.toContain(secret);
   expect(await facts()).toEqual(before);
+  const forced = await service.rotateSecret({ ...target, forceReplacePrevious: true, overlapHours: 1 });
+  if (!forced.previousCredential) throw new Error("Expected replacement overlap");
+  expect(forced.previousCredential.credentialId).toBe(rotated.credentialId);
+  expect(Date.parse(forced.previousCredential.expiresAt) - Date.parse(forced.createdAt)).toBe(3600_000);
+  const after = await facts();
+  expect(after.slots.find((row) => row.credentialId === initial.issuedSecret?.credentialId)?.revokedAt).toBeString();
+  expect(after.audits.at(-1)?.details).toMatchObject({
+    credentialId: forced.credentialId,
+    previousCredentialId: rotated.credentialId,
+    overlapHours: 1,
+    forcedOverlapReplace: true,
+  });
+  expect(after.clients[0]?.clientSecret).toBe("internal-stable");
+  const audits = JSON.stringify(after.audits);
+  for (const secret of [initial.issuedSecret.secret, rotated.secret, forced.secret])
+    expect(audits).not.toContain(secret);
+  expect(audits).not.toContain("digest");
+  expect(await service.revokeAllSecrets(target)).toEqual({ revokedCount: 2 });
+  expect((await service.detail("portal")).hasSsoSecret).toBe(false);
+  const enabled = await service.setEnabled("portal", true);
+  expect(enabled.issuedSecret?.secret).toBeString();
+  expect((await service.setEnabled("portal", true)).issuedSecret).toBeNull();
+  const afterEnableRotate = await service.rotateSecret(target);
+  await getPg()
+    .sql`update client_sso_secret set created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' where client_code = 'portal' and slot = 'previous' and revoked_at is null`;
+  expect(await service.revokeAllSecrets(target)).toEqual({ revokedCount: 1 });
+  const finalFacts = await facts();
+  expect(finalFacts.audits.at(-1)?.details).toMatchObject({
+    revokedCredentialIds: [afterEnableRotate.credentialId],
+  });
+  expect(finalFacts.slots.filter((row) => row.revokedAt === null)).toEqual([]);
 });
 
 test("Secret rotation and profile save serialize on the same row without overwriting credentials; rotation audit rollback preserves old current", async () => {
@@ -464,29 +462,28 @@ test("Secret rotation and profile save serialize on the same row without overwri
       },
     },
   }));
-  const rotate = service.rotateSecret("portal");
+  const rotate = service.rotateSecret({ clientCode: "portal" });
   await locked;
   const save = service.save("portal", { clientName: "Concurrent edit" });
   release();
-  await Promise.all([rotate, save]);
+  const [rotation] = await Promise.all([rotate, save]);
   const before = await facts();
+  expect(before.slots.find((row) => row.slot === "current")?.credentialId).toBe(rotation.credentialId);
   expect(before.clients[0]).toMatchObject({
     clientName: "Concurrent edit",
-    ssoSecret: "new-current-secret",
     clientSecret: "internal-stable",
   });
-  const broken = decoratedService(
-    (tx) => ({
-      ...tx,
-      auditService: {
-        async recordAuditLog() {
-          throw new Error("audit unavailable");
-        },
+  const broken = decoratedService((tx) => ({
+    ...tx,
+    auditService: {
+      async recordAuditLog() {
+        throw new Error("audit unavailable");
       },
-    }),
-    "must-roll-back",
-  );
-  expect(await captureRejection(broken.rotateSecret("portal"))).toBeInstanceOf(Error);
+    },
+  }));
+  expect(
+    await captureRejection(broken.rotateSecret({ clientCode: "portal", forceReplacePrevious: true })),
+  ).toBeInstanceOf(Error);
   expect(await facts()).toEqual(before);
 });
 test("audit failure rolls configuration and initial secret back in the same transaction", async () => {
@@ -537,7 +534,8 @@ test("same-row lock serializes concurrent protocol selection and creates exactly
   expect(results.map((result) => result.changed)).toEqual([true, true]);
   const after = await facts();
   expect(after.clients[0]!.ssoConfig).toEqual(custom);
-  expect(after.clients[0]!.ssoSecret).toBe("new-current-secret");
+  expect(after.slots).toHaveLength(1);
+  expect(results.filter((row) => row.issuedSecret)).toHaveLength(1);
   expect(after.audits).toHaveLength(2);
 });
 
@@ -546,13 +544,9 @@ test("unknown COMMIT after actual PG commit preserves the original error without
   const originalError = new Error("commit acknowledgement lost");
   const invalidateClient = mock(async () => undefined);
   const service = createClientAdmin({
+    clientSsoSecretPeppers: testSsoPeppers,
     clientRepository: createClientRepository(getPg().db),
     clientCache: { ...noopCache, invalidateRuntimeSnapshot: invalidateClient },
-    createCredential: () => ({
-      secret: "new-current-secret",
-      id: "55dc321f-2be5-47e1-9873-9bf1f1651eac",
-      updatedAt: "2026-09-14T00:00:00Z",
-    }),
     uow: createUnitOfWork({
       db: {
         transaction: async <T>(command: (tx: DbTransaction) => Promise<T>): Promise<T> => {
@@ -576,14 +570,14 @@ test("Custom SSO generates credentials and preserves them when the callback list
   const candidate = system();
   await candidate.service.selectProtocol("portal", { ...oidc, clientType: OidcClientType.Public });
   await candidate.service.setEnabled("portal", true);
-  expect(await candidate.service.readSecret("portal")).toBeNull();
+  expect((await candidate.service.detail("portal")).ssoSecretState.current).toBeNull();
 
-  await candidate.service.selectProtocol("portal", custom);
-  const credential = await candidate.service.readSecret("portal");
+  const { issuedSecret: credential } = await candidate.service.selectProtocol("portal", custom);
+  if (!credential) throw new Error("Expected an initial credential");
   expect(credential).toEqual({
     secret: expect.stringMatching(/^[a-zA-Z0-9_-]{43}$/u),
     credentialId: expect.any(String),
-    updatedAt: expect.any(String),
+    createdAt: expect.any(String),
   });
   expect((await facts()).clients[0]?.ssoEnabled).toBe(true);
 
@@ -591,7 +585,10 @@ test("Custom SSO generates credentials and preserves them when the callback list
     ...custom,
     callbackEndpoints: ["https://other.example/callback"],
   });
-  expect(await candidate.service.readSecret("portal")).toEqual(credential);
+  expect((await candidate.service.detail("portal")).ssoSecretState.current).toEqual({
+    credentialId: credential.credentialId,
+    createdAt: credential.createdAt,
+  });
 });
 
 test("candidate HTTP detail serializes server capability without sensitive storage", async () => {
@@ -604,9 +601,9 @@ test("candidate HTTP detail serializes server capability without sensitive stora
   const body = await response.json();
   expect(response.status).toBe(200);
   expect(JSON.stringify(body)).toContain(
-    '"allowedActions":{"save":true,"selectProtocol":true,"setEnabled":true,"rotateSecret":true,"readSecret":true}',
+    '"allowedActions":{"save":true,"selectProtocol":true,"setEnabled":true,"rotateSecret":true,"revokePreviousSecret":true,"revokeAllSecrets":true}',
   );
-  expect(JSON.stringify(body)).not.toContain("ssoSecret");
+  expect(JSON.stringify(body)).not.toContain("issuedSecret");
   const denied = await read(http(candidate, ["iam:hr"]));
   expect(denied.status).toBe(403);
 });

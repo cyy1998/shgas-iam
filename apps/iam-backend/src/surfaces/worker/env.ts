@@ -23,11 +23,13 @@ import {
   repairStaleSecondsEnvOptions,
   repairStaleSecondsSchema,
 } from "@backend/platform/runtime/maintenance";
+import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "@backend/platform/runtime/oidc-signing";
 import type { RedisClientConfig } from "@backend/platform/runtime/redis/connection";
-import { knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/keys";
+import { BACKCHANNEL_LOGOUT_MODULE_KEY, knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/keys";
 import { z } from "zod";
 
 const moduleSelectionRule = "must be all, none, or a comma-separated list of known module keys";
+const logoutKeyRule = "is required for oidc-backchannel-logout";
 const routePathRule = "must not include a query or a fragment";
 const dashboardAuthRule = "must be true when dashboard is enabled in production";
 const dashboardCredentialsRule = "is required when dashboard is enabled in production";
@@ -87,6 +89,12 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_WORKER_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
     IAM_WORKER_ENABLED_MODULES: moduleSelection("all"),
+    IAM_WORKER_OIDC_CURRENT_JWK_JSON: optionalNonEmptyString(),
+    IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: optionalNonEmptyString(),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS: intString({ default: 1_000, min: 1, max: 2_147_483_647 }),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS: intString({ default: 5_000, min: 1, max: 2_147_483_647 }),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS: booleanString(false),
+    IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK: booleanString(false),
     IAM_WORKER_JOB_ATTEMPTS: intString({ default: DEFAULT_JOB_OPTIONS.attempts, min: 1 }),
     IAM_WORKER_JOB_BACKOFF_DELAY_MS: intString({ default: DEFAULT_JOB_OPTIONS.backoff.delay, min: 1 }),
     IAM_WORKER_JOB_REMOVE_ON_COMPLETE: intString({ default: DEFAULT_JOB_OPTIONS.removeOnComplete, min: 0 }),
@@ -128,6 +136,28 @@ const RawWorkerEnvSchema = z
     }),
   })
   .superRefine((raw, ctx) => {
+    const selected: WorkerModuleSelection = raw.IAM_WORKER_ENABLED_MODULES;
+    if (selected.mode === "all" || selected.keys.includes(BACKCHANNEL_LOGOUT_MODULE_KEY)) {
+      const currentJwkJson = raw.IAM_WORKER_OIDC_CURRENT_JWK_JSON;
+      if (!currentJwkJson) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["IAM_WORKER_OIDC_CURRENT_JWK_JSON"],
+          message: logoutKeyRule,
+        });
+      } else {
+        try {
+          createOidcSigningKeys({ currentJwkJson, previousJwkJson: raw.IAM_WORKER_OIDC_PREVIOUS_JWK_JSON });
+        } catch (error) {
+          if (!(error instanceof OidcSigningKeyConfigurationError)) throw error;
+          ctx.addIssue({
+            code: "custom",
+            path: [error.slot === "current" ? "IAM_WORKER_OIDC_CURRENT_JWK_JSON" : "IAM_WORKER_OIDC_PREVIOUS_JWK_JSON"],
+            message: error.message,
+          });
+        }
+      }
+    }
     for (const document of ["USER_DOCUMENT", "ORGANIZATION_DOCUMENT"] as const) {
       const intervalKey = `IAM_WORKER_${document}_REPAIR_INTERVAL_MS` as const;
       const deadlineKey = `IAM_WORKER_${document}_REPAIR_DEADLINE_MS` as const;
@@ -162,6 +192,13 @@ export interface WorkerEnv {
     level: RawWorkerEnv["IAM_WORKER_LOG_LEVEL"];
     format: "auto" | "json" | "pretty";
     extraRedactPaths?: string[];
+  };
+  oidc: { currentJwkJson?: string; previousJwkJson?: string };
+  backchannelLogout: {
+    pollIntervalMs: number;
+    requestTimeoutMs: number;
+    allowPrivateNetworks: boolean;
+    allowLoopback: boolean;
   };
   employmentSweepEnabled: boolean;
   bullMqLockDurationMs: number;
@@ -232,6 +269,16 @@ function toWorkerEnv(raw: RawWorkerEnv): WorkerEnv {
       format: raw.IAM_WORKER_LOG_FORMAT,
       extraRedactPaths: raw.IAM_WORKER_LOG_EXTRA_REDACT_PATHS,
     },
+    oidc: {
+      currentJwkJson: raw.IAM_WORKER_OIDC_CURRENT_JWK_JSON,
+      previousJwkJson: raw.IAM_WORKER_OIDC_PREVIOUS_JWK_JSON,
+    },
+    backchannelLogout: {
+      pollIntervalMs: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS,
+      requestTimeoutMs: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS,
+      allowPrivateNetworks: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS,
+      allowLoopback: raw.IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK,
+    },
     employmentSweepEnabled: raw.IAM_WORKER_EMPLOYMENT_SWEEP_ENABLED,
     bullMqLockDurationMs: raw.IAM_WORKER_BULLMQ_LOCK_DURATION_MS,
     jobOptions: {
@@ -296,6 +343,7 @@ export function parseWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerE
       label: "Worker",
       ruleDescriptions: [
         moduleSelectionRule,
+        logoutKeyRule,
         routePathRule,
         dashboardAuthRule,
         dashboardCredentialsRule,

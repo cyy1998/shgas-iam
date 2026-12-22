@@ -15,6 +15,13 @@ function fakeBullMqQueue() {
 function env(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
   return {
     dbPool: { max: 10 },
+    oidc: {},
+    backchannelLogout: {
+      pollIntervalMs: 1000,
+      requestTimeoutMs: 5000,
+      allowPrivateNetworks: false,
+      allowLoopback: false,
+    },
     employmentSweepEnabled: true,
     bullMqLockDurationMs: DEFAULT_BULLMQ_LOCK_DURATION_MS,
     jobOptions: DEFAULT_JOB_OPTIONS,
