@@ -35,6 +35,7 @@ export default function DelegationsPage() {
   return (
     <PageContainer title={false} breadcrumbRender={false}>
       <Space orientation="vertical" style={{ width: "100%" }} size="middle">
+        {saving && <span role="status">正在保存委托，请稍候。</span>}
         {warning && <Alert title={warning} type="warning" showIcon closable onClose={dismissWarning} />}
         {error && <Alert title={error} type="error" showIcon action={<Button onClick={refresh}>重试查询</Button>} />}
         <Card className={styles.surface} styles={{ body: { padding: 16 } }}>

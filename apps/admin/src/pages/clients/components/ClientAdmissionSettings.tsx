@@ -63,15 +63,43 @@ export function ClientAdmissionSettings({
   } = useClientAdmissionController({ clientCode, onDirtyChange });
 
   const conditionStatus = dirty ? "有未保存的更改" : policy?.filter ? "条件已保存" : "尚未保存条件";
-  const enableHint = dirty ? "保存条件后可更改策略状态。" : "先保存有效条件，再开启策略。";
-  const saveHint = !allowedActions?.save
-    ? "没有保存准入条件的权限。"
-    : !hasValidFilter && !invalidCondition
+  const enableHintId = useId();
+  const saveHintId = useId();
+  const statusId = useId();
+  const conditionId = useId();
+  const previewHintId = useId();
+  const busyId = useId();
+  const enableHint = !allowedActions?.setEnabled
+    ? "没有更改准入策略状态的权限。"
+    : dirty
+      ? "保存条件后可更改策略状态。"
+      : policy && !policy.enabled && policy.filter === null
+        ? "先保存有效条件，再开启策略。"
+        : undefined;
+  const invalidHint = invalidCondition
+    ? invalidConditionNotice
+    : !hasValidFilter
       ? "请填写完整且有效的条件。"
       : undefined;
+  const saveHint = !allowedActions?.save ? "没有保存准入条件的权限。" : undefined;
+  const previewHint = !allowedActions?.preview
+    ? "没有试算准入策略的权限。"
+    : !selectedUser
+      ? "请先选择试算用户。"
+      : undefined;
+  const pending = busy ? busyId : undefined;
+  const conditionError = invalidHint ? conditionId : undefined;
+  const editReason = pending ?? (!allowedActions?.save && !allowedActions?.preview ? saveHintId : undefined);
+  const saveReason = pending ?? (saveHint ? saveHintId : conditionError) ?? (!dirty ? statusId : undefined);
+  const previewReason = pending ?? (previewHint ? previewHintId : conditionError);
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+      {busy && (
+        <Typography.Text id={busyId} role="status">
+          正在处理准入策略，请稍候。
+        </Typography.Text>
+      )}
       {operationNotice && (
         <Alert
           type="error"
@@ -79,7 +107,7 @@ export function ClientAdmissionSettings({
           title={operationNotice}
           action={
             loadFailed ? undefined : (
-              <Button disabled={busy} onClick={() => void reload()}>
+              <Button disabled={busy} aria-describedby={pending} onClick={() => void reload()}>
                 重新加载
               </Button>
             )
@@ -92,7 +120,7 @@ export function ClientAdmissionSettings({
           showIcon
           title="无法加载应用准入策略"
           action={
-            <Button disabled={busy} onClick={() => void reload()}>
+            <Button disabled={busy} aria-describedby={pending} onClick={() => void reload()}>
               重新加载
             </Button>
           }
@@ -118,20 +146,21 @@ export function ClientAdmissionSettings({
                 </div>
                 <div className={styles["policy-action"]}>
                   <Button
-                    disabled={
-                      busy || !allowedActions?.setEnabled || dirty || (!policy.enabled && policy.filter === null)
-                    }
+                    disabled={busy || Boolean(enableHint)}
+                    aria-describedby={pending ?? (enableHint ? enableHintId : undefined)}
                     onClick={() => void setEnabled(!policy.enabled)}
                   >
                     {policy.enabled ? "关闭准入策略" : "开启准入策略"}
                   </Button>
-                  {allowedActions?.setEnabled && (dirty || (!policy.enabled && policy.filter === null)) && (
-                    <Typography.Text type="secondary">{enableHint}</Typography.Text>
+                  {!busy && enableHint && (
+                    <Typography.Text id={enableHintId} type="secondary">
+                      {enableHint}
+                    </Typography.Text>
                   )}
                 </div>
               </header>
               <div className={styles.columns}>
-                <section className={styles["editor-panel"]}>
+                <section className={styles["editor-panel"]} aria-label="准入条件" aria-describedby={editReason}>
                   <h3>准入条件</h3>
                   {typesError && (
                     <Button type="link" onClick={() => void reloadTypes()}>
@@ -142,23 +171,35 @@ export function ClientAdmissionSettings({
                     clientCode={clientCode}
                     scope={userScope}
                     draft={draft}
-                    disabled={busy || (!allowedActions?.save && !allowedActions?.preview)}
+                    disabled={Boolean(editReason)}
                     onChange={changeDraft}
                   />
-                  {invalidCondition && <Alert type="error" showIcon title={invalidConditionNotice} />}
+                  {invalidCondition && (
+                    <Alert type="error" showIcon title={<span id={conditionId}>{invalidHint}</span>} />
+                  )}
                   <div className={styles["editor-actions"]}>
-                    <span className={styles["editor-status"]} data-dirty={dirty} aria-live="polite">
+                    <span id={statusId} className={styles["editor-status"]} data-dirty={dirty} aria-live="polite">
                       {conditionStatus}
                     </span>
                     <Button
                       type="primary"
                       icon={<SaveOutlined aria-hidden="true" />}
-                      disabled={busy || !allowedActions?.save || !dirty || !hasValidFilter || invalidCondition}
+                      disabled={Boolean(saveReason)}
+                      aria-describedby={saveReason}
                       onClick={() => void save()}
                     >
                       保存条件
                     </Button>
-                    {!busy && saveHint && <Typography.Text type="secondary">{saveHint}</Typography.Text>}
+                    {!busy && saveHint && (
+                      <Typography.Text id={saveHintId} type="secondary">
+                        {saveHint}
+                      </Typography.Text>
+                    )}
+                    {!invalidCondition && invalidHint && (
+                      <Typography.Text id={conditionId} type="secondary">
+                        {invalidHint}
+                      </Typography.Text>
+                    )}
                   </div>
                 </section>
                 <section className={styles["preview-panel"]}>
@@ -182,19 +223,24 @@ export function ClientAdmissionSettings({
                         options={options}
                         value={selectedUser}
                         disabled={busy || !allowedActions?.preview}
+                        aria-describedby={pending ?? (!allowedActions?.preview ? previewHintId : undefined)}
                         onChange={selectUser}
                       />
                     </div>
                     <Button
                       aria-label="试算"
                       icon={<SearchOutlined aria-hidden="true" />}
-                      disabled={
-                        busy || !allowedActions?.preview || !selectedUser || !hasValidFilter || invalidCondition
-                      }
+                      disabled={Boolean(previewReason)}
+                      aria-describedby={previewReason}
                       onClick={() => void preview()}
                     >
                       试算
                     </Button>
+                    {!busy && previewHint && (
+                      <Typography.Text id={previewHintId} type="secondary">
+                        {previewHint}
+                      </Typography.Text>
+                    )}
                   </div>
                   <div role="status">{result && <PreviewResult result={result} />}</div>
                 </section>
