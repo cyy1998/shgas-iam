@@ -342,7 +342,7 @@ it("requires explicit forced rotation and confirms each revocation", async () =>
     expect(slot.getByText(/签发时间/)).toHaveTextContent(new Date(credential.createdAt).toLocaleString());
   }
   expect(screen.getByText(/到期时间/)).toHaveTextContent(new Date(previous.expiresAt).toLocaleString());
-  expect(screen.getByText(/明文.*遗忘请轮换/)).toBeVisible();
+  expect(screen.getByText(/已配置 SSO Secret.*明文.*遗忘请轮换/)).toBeVisible();
   const rotate = screen.getByRole("button", { name: "轮换 SSO Secret" });
   const hours = screen.getByLabelText("重叠期（小时）");
   await user.clear(hours);

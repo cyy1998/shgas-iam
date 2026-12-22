@@ -102,7 +102,7 @@ export function ClientSsoSecretPanel({ client, blockedBy, draftHint, onRotate, o
         {previous && <CredentialSlot credential={previous} />}
         {hasSecrets && (
           <Typography.Text type="secondary">
-            凭据编号不能用于认证。明文仅在签发或轮换时显示一次，遗忘请轮换。
+            {current ? "已配置 SSO Secret。" : "仅旧密钥仍在重叠期内。"}明文仅在签发或轮换时显示一次，遗忘请轮换。
           </Typography.Text>
         )}
         <div id="sso-secret-actions" hidden={collapsible && !expanded}>
