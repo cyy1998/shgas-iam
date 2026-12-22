@@ -117,6 +117,8 @@ it("retains the draft on rejected, unavailable and uncertain saves and locks con
   const previewUser = screen.getByRole("combobox", { name: "试算用户" });
   expect(enableButton()).toBeEnabled();
   expect(previewUser).toBeEnabled();
+  expect(screen.getByRole("button", { name: "试算" })).toHaveAccessibleDescription("请先选择试算用户。");
+  expect(saveButton()).toHaveAccessibleDescription("条件已保存");
   fill(condition, "draft");
 
   for (const { notice } of failures) {
@@ -138,6 +140,10 @@ it("retains the draft on rejected, unavailable and uncertain saves and locks con
   expect(conditionValue()).toHaveValue("draft");
   expect(enableButton()).toBeDisabled();
   expect(previewUser).toBeDisabled();
+  expect(enableButton()).toHaveAccessibleDescription("没有更改准入策略状态的权限。");
+  expect(saveButton()).toHaveAccessibleDescription("没有保存准入条件的权限。");
+  expect(screen.getByRole("button", { name: "试算" })).toHaveAccessibleDescription("没有试算准入策略的权限。");
+  expect(screen.getByText("没有试算准入策略的权限。")).toBeVisible();
   expect(rpc.collectMutationRequests()).toHaveLength(4);
 });
 
@@ -322,6 +328,8 @@ it("blocks saving and simulating a cleared reference, and debounces preview user
   expect(saveButton()).toBeDisabled();
   expect(screen.getByRole("button", { name: "试算" })).toBeDisabled();
   expect(screen.getByText("请填写完整且有效的条件。")).toBeVisible();
+  expect(saveButton()).toHaveAccessibleDescription("请填写完整且有效的条件。");
+  expect(screen.getByRole("button", { name: "试算" })).toHaveAccessibleDescription("请填写完整且有效的条件。");
   expect(rpc.requests.filter(({ procedure }) => procedure === "admin.position.detail")).toHaveLength(1);
   expect(rpc.requests.filter(({ procedure }) => procedure === "admin.user.search").map(({ input }) => input)).toEqual([
     {
