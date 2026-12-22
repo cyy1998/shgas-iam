@@ -7,7 +7,7 @@ import { Alert, Button, Card, Result, Space, Tabs, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import styles from "./ClientSettings.module.less";
-import BasicSettings from "./components/BasicSettings";
+import BasicSettings, { type ClientRefreshState } from "./components/BasicSettings";
 import { ClientAdmissionSettings } from "./components/ClientAdmissionSettings";
 import { ClientSsoSettings } from "./components/ClientSsoSettings";
 import { useClientSectionDraft } from "./hooks/useClientSectionDraft";
@@ -39,7 +39,7 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
   const [loadState, setLoadState] = useState<LoadState>({
     status: "loading",
   });
-  const [refreshState, setRefreshState] = useState<"idle" | "refreshing" | "error" | "retrying">("idle");
+  const [refreshState, setRefreshState] = useState<ClientRefreshState>("idle");
   const deleted = useRef(false);
   const mounted = useRef(false);
   const clientRequests = useRequestSequence();
@@ -96,7 +96,7 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
     }
   }, [clientCode, location.search, navigate]);
 
-  const { setDirty, discardRevision } = useClientSectionDraft(deleted);
+  const { setDirty, setSecretPending, discardRevision } = useClientSectionDraft(deleted);
 
   const goToSection = (nextSection: ClientSection) => {
     if (nextSection === section) return;
@@ -164,7 +164,7 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
       title={client.clientName}
       subTitle={
         <Space>
-          <Typography.Text type="secondary">{client.clientCode}</Typography.Text>
+          <Typography.Text type="secondary">应用编码 {client.clientCode}</Typography.Text>
           <StatusTag domain="client" status={client.status} />
         </Space>
       }
@@ -198,7 +198,7 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
               <BasicSettings
                 key={`${clientCode}:${discardRevision}`}
                 client={client}
-                mutationsDisabled={refreshState !== "idle"}
+                refreshState={refreshState}
                 onDirtyChange={setDirty}
                 onMutated={refreshClient}
                 onDeleted={leaveAfterDelete}
@@ -213,6 +213,7 @@ function ClientEditor({ clientCode }: { clientCode: string }) {
                 key={`${clientCode}:${discardRevision}`}
                 clientCode={clientCode}
                 onDirtyChange={setDirty}
+                onSecretPendingChange={setSecretPending}
               />
             ),
           },

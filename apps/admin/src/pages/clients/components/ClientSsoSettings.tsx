@@ -1,3 +1,5 @@
+import { confirmCredentialSaved } from "@admin/components/credentialConfirmation";
+import { type CopyStatus, OneTimeCredential } from "@admin/components/OneTimeCredential";
 import { type ClientSsoFormValues, parseClientSsoForm, readClientSsoForm } from "@admin/domain/client-sso-form";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
@@ -12,7 +14,6 @@ import {
   selectClientSsoProtocol,
   setClientSsoEnabled,
 } from "@admin/services/client-sso";
-import { copyTextToClipboard } from "@admin/utils/clipboard";
 import {
   ClientSsoProtocol,
   OidcClientType,
@@ -33,18 +34,21 @@ import {
   Space,
   Spin,
   Switch,
-  Tooltip,
   Typography,
 } from "antd";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "../ClientSettings.module.less";
+import { ClientSsoSecretPanel } from "./ClientSsoSecretPanel";
+import { disabledBy, usesSsoSecret } from "./settingsHelpers";
 
 export function ClientSsoSettings({
   clientCode,
   onDirtyChange,
+  onSecretPendingChange,
 }: {
   clientCode: string;
   onDirtyChange: (dirty: boolean) => void;
+  onSecretPendingChange: (pending: boolean) => void;
 }) {
   const [client, setClient] = useState<ClientSsoDetail>();
   const [error, setError] = useState(false);
@@ -55,9 +59,9 @@ export function ClientSsoSettings({
   const dirtyFields = dirtyFieldsRef.current;
   const { active: busy, tryAcquire } = useSingleFlight();
   const [refreshing, setRefreshing] = useState(false);
-  const [secret, setSecret] = useState<ClientSsoSecret>();
+  const [secret, setSecret] = useState<{ issued: ClientSsoSecret; status: CopyStatus }>();
+  const secretPending = Boolean(secret && secret.status !== "copied");
   const previousClientCodeRef = useRef(clientCode);
-  const [overlapHours, setOverlapHours] = useState<number | null>(24);
   const detailRequests = useRequestSequence();
   const mounted = useRef(false);
   const [form] = Form.useForm<ClientSsoFormValues>();
@@ -103,6 +107,7 @@ export function ClientSsoSettings({
   }, [refresh, detailRequests]);
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+  useLayoutEffect(() => onSecretPendingChange(secretPending), [secretPending, onSecretPendingChange]);
   useEffect(() => {
     if (previousClientCodeRef.current === clientCode) return;
     previousClientCodeRef.current = clientCode;
@@ -120,7 +125,7 @@ export function ClientSsoSettings({
     try {
       const result = await operation();
       if (!mounted.current) return;
-      if (result.issuedSecret) setSecret(result.issuedSecret);
+      if (result.issuedSecret) setSecret({ issued: result.issuedSecret, status: "idle" });
       message.success(result.changed ? "已保存" : "无需修改");
       await refresh(savedFields);
     } catch (failure) {
@@ -136,13 +141,20 @@ export function ClientSsoSettings({
     }
   }
 
-  function manualRefresh() {
-    setSecret(undefined);
-    void refresh();
+  function beforeSecretLoss(proceed: () => void) {
+    if (secretPending) confirmCredentialSaved(proceed);
+    else proceed();
   }
 
-  function confirmRotation() {
-    if (!client || overlapHours === null) return;
+  function manualRefresh() {
+    beforeSecretLoss(() => {
+      setSecret(undefined);
+      void refresh();
+    });
+  }
+
+  function confirmRotation(overlapHours: number) {
+    if (!client) return;
     const { current, previous } = client.ssoSecretState;
     Modal.confirm({
       title: `轮换应用 ${clientCode} 的 SSO Secret？`,
@@ -197,26 +209,32 @@ export function ClientSsoSettings({
       message.error(parsed.error.issues[0]?.message ?? "配置无效");
       return;
     }
-    void run(
-      () => selectClientSsoProtocol(clientCode, parsed.data),
-      [
-        "protocol",
-        "clientType",
-        "redirectUris",
-        "postLogoutRedirectUris",
-        "backchannelLogoutUri",
-        "backchannelLogoutSessionRequired",
-        "allowedScopes",
-        "tokenEndpointAuthMethods",
-        "pkceRequired",
-        "callbackEndpoints",
-        "validRedirectUrls",
-        "subjectClaims",
-        "refreshTokenEnabled",
-        "refreshTokenAccessTtlSeconds",
-        "refreshTokenTtlSeconds",
-      ],
-    );
+    const save = () =>
+      run(
+        () => selectClientSsoProtocol(clientCode, parsed.data),
+        [
+          "protocol",
+          "clientType",
+          "redirectUris",
+          "postLogoutRedirectUris",
+          "backchannelLogoutUri",
+          "backchannelLogoutSessionRequired",
+          "allowedScopes",
+          "tokenEndpointAuthMethods",
+          "pkceRequired",
+          "callbackEndpoints",
+          "validRedirectUrls",
+          "subjectClaims",
+          "refreshTokenEnabled",
+          "refreshTokenAccessTtlSeconds",
+          "refreshTokenTtlSeconds",
+        ],
+      );
+    if (usesSsoSecret(parsed.data)) {
+      beforeSecretLoss(save);
+    } else {
+      void save();
+    }
   }
 
   if (!client && !error) return <Spin aria-label="加载应用" />;
@@ -226,21 +244,28 @@ export function ClientSsoSettings({
     : client.ssoConfig === null
       ? "请先配置 SSO 协议。"
       : draftHint;
-  const rotateHint = !client?.allowedActions.rotateSecret ? "没有轮换 SSO Secret 的权限。" : draftHint;
-  const current = client?.ssoSecretState.current;
-  const previous = client?.ssoSecretState.previous;
-  const invalidHours =
-    overlapHours === null || !Number.isInteger(overlapHours) || overlapHours < 1 || overlapHours > 168;
-  const actionsDisabled = busy || error || refreshing;
+  const requestHint = refreshing ? "正在刷新 SSO 详情，请稍候。" : busy ? "正在处理 SSO 操作，请稍候。" : undefined;
+  const requestId = requestHint ? "sso-request" : undefined;
+  const blockedBy = requestId ?? (error ? "sso-load-error" : undefined);
+  const configHint = !client?.allowedActions.selectProtocol ? "没有配置 SSO 协议的权限。" : undefined;
+  const formHint = (busy ? requestHint : undefined) ?? (error ? "应用详情加载失败，请刷新后重试。" : configHint);
+  const configId = formHint ? "sso-config-hint" : undefined;
+  const removeHint = !configHint && !client?.ssoConfig ? "没有已保存的 SSO 配置可移除。" : undefined;
   return (
     <div className={styles["sso-layout"]}>
+      {requestHint && (
+        <div role="status" id={requestId} style={{ gridColumn: "1 / -1" }}>
+          {requestHint}
+        </div>
+      )}
       {operationNotice && <Alert type="error" showIcon title={operationNotice} />}
       {error && (
         <Alert
           type="error"
+          id="sso-load-error"
           title="应用详情加载失败"
           action={
-            <Button loading={refreshing} disabled={busy || refreshing} onClick={manualRefresh}>
+            <Button loading={refreshing} {...disabledBy(requestId)} onClick={manualRefresh}>
               刷新
             </Button>
           }
@@ -258,7 +283,7 @@ export function ClientSsoSettings({
                 size="small"
                 aria-label="刷新详情"
                 loading={refreshing}
-                disabled={busy || refreshing}
+                {...disabledBy(requestId)}
                 onClick={manualRefresh}
               >
                 刷新详情
@@ -268,7 +293,7 @@ export function ClientSsoSettings({
             <Form
               form={form}
               layout="vertical"
-              disabled={busy || error || !client.allowedActions.selectProtocol}
+              disabled={Boolean(formHint)}
               onValuesChange={(changed: Partial<ClientSsoFormValues>) => {
                 for (const field of Object.keys(changed) as (keyof ClientSsoFormValues)[]) dirtyFields.add(field);
                 if ("backchannelLogoutUri" in changed || "backchannelLogoutSessionRequired" in changed) {
@@ -281,7 +306,7 @@ export function ClientSsoSettings({
                 setDirty(true);
               }}
             >
-              <Form.Item name="protocol" label="SSO 协议">
+              <Form.Item name="protocol" label="SSO 协议" extra={formHint && <span id={configId}>{formHint}</span>}>
                 <Select
                   placeholder="请选择 SSO 协议"
                   options={[
@@ -297,6 +322,7 @@ export function ClientSsoSettings({
                 <>
                   <Form.Item name="clientType" label="OIDC 客户端类型">
                     <Select
+                      aria-describedby={configId}
                       options={[
                         {
                           value: OidcClientType.Public,
@@ -314,7 +340,10 @@ export function ClientSsoSettings({
                       <Form.Item
                         name="tokenEndpointAuthMethods"
                         label="令牌端点认证方式"
-                        extra="对于机密客户端，令牌端点默认同时接受 client_secret_basic 和 client_secret_post，方便直接接入 openid-client、oidc-client-ts 和 oauth2-proxy 等 OIDC 客户端。请至少选择一种认证方式。"
+                        extra={
+                          formHint ??
+                          "对于机密客户端，令牌端点默认同时接受 client_secret_basic 和 client_secret_post，方便直接接入 openid-client、oidc-client-ts 和 oauth2-proxy 等 OIDC 客户端。请至少选择一种认证方式。"
+                        }
                       >
                         <Select
                           mode="multiple"
@@ -335,7 +364,10 @@ export function ClientSsoSettings({
                         name="pkceRequired"
                         label="强制 PKCE（S256）"
                         valuePropName="checked"
-                        extra="为防止授权码被盗用，默认强制使用 PKCE（RFC 9700）。仅当存量机密客户端默认不发送 PKCE 参数且暂时无法启用时，才关闭此项。常见情况包括 Spring Security oauth2-client 的默认配置和 oauth2-proxy 的旧版配置。"
+                        extra={
+                          formHint ??
+                          "为防止授权码被盗用，默认强制使用 PKCE（RFC 9700）。仅当存量机密客户端默认不发送 PKCE 参数且暂时无法启用时，才关闭此项。常见情况包括 Spring Security oauth2-client 的默认配置和 oauth2-proxy 的旧版配置。"
+                        }
                       >
                         <Switch />
                       </Form.Item>
@@ -349,15 +381,18 @@ export function ClientSsoSettings({
                     </>
                   )}
                   <Form.Item name="redirectUris" label="登录Redirect URIs">
-                    <Select mode="tags" open={false} suffixIcon={null} />
+                    <Select mode="tags" open={false} suffix={null} aria-describedby={configId} />
                   </Form.Item>
                   <Form.Item name="postLogoutRedirectUris" label="登出Redirect URIs">
-                    <Select mode="tags" open={false} suffixIcon={null} />
+                    <Select mode="tags" open={false} suffix={null} aria-describedby={configId} />
                   </Form.Item>
                   <Form.Item
                     name="backchannelLogoutUri"
                     label="Back-Channel Logout 回调地址"
-                    extra="可选。用户退出登录或管理员撤销会话时，IAM 会通过异步 POST 请求向此地址发送已签名的 logout+jwt 通知。"
+                    extra={
+                      formHint ??
+                      "可选。用户退出登录或管理员撤销会话时，IAM 会通过异步 POST 请求向此地址发送已签名的 logout+jwt 通知。"
+                    }
                   >
                     <Input type="url" allowClear placeholder="https://app.example/logout" />
                   </Form.Item>
@@ -365,11 +400,15 @@ export function ClientSsoSettings({
                     name="backchannelLogoutSessionRequired"
                     label="要求携带会话标识 sid"
                     valuePropName="checked"
+                    extra={
+                      formHint ?? (!hasBackchannelLogoutUri ? "请先填写 Back-Channel Logout 回调地址。" : undefined)
+                    }
                   >
                     <Switch disabled={hasBackchannelLogoutUri ? undefined : true} />
                   </Form.Item>
                   <Form.Item name="allowedScopes" label="披露 scope">
                     <Select
+                      aria-describedby={configId}
                       mode="multiple"
                       options={Object.values(OidcScope).map((value) => ({
                         value,
@@ -382,13 +421,14 @@ export function ClientSsoSettings({
               {protocol === ClientSsoProtocol.CustomSso && (
                 <>
                   <Form.Item name="callbackEndpoints" label="回调地址" required>
-                    <Select mode="tags" open={false} suffixIcon={null} />
+                    <Select mode="tags" open={false} suffix={null} aria-describedby={configId} />
                   </Form.Item>
                   <Form.Item name="validRedirectUrls" label="Redirect URIs">
-                    <Select mode="tags" open={false} suffixIcon={null} />
+                    <Select mode="tags" open={false} suffix={null} aria-describedby={configId} />
                   </Form.Item>
                   <Form.Item name="subjectClaims" label="主体披露字段">
                     <Select
+                      aria-describedby={configId}
                       mode="multiple"
                       options={SUBJECT_CLAIMS.map((value) => ({
                         value,
@@ -404,7 +444,7 @@ export function ClientSsoSettings({
                     name="refreshTokenEnabled"
                     label="启用在线 Refresh Token"
                     valuePropName="checked"
-                    extra="仅在 IAM 根会话有效期内轮换续期，根会话退出或过期后自动失效。"
+                    extra={formHint ?? "仅在 IAM 根会话有效期内轮换续期，根会话退出或过期后自动失效。"}
                   >
                     <Switch />
                   </Form.Item>
@@ -413,7 +453,7 @@ export function ClientSsoSettings({
                       <Form.Item
                         name="refreshTokenAccessTtlSeconds"
                         label="Access Token 有效期（秒）"
-                        extra="留空使用服务端默认值，不得大于 Refresh Token 有效期。"
+                        extra={formHint ?? "留空使用服务端默认值，不得大于 Refresh Token 有效期。"}
                       >
                         <InputNumber
                           min={1}
@@ -426,7 +466,7 @@ export function ClientSsoSettings({
                       <Form.Item
                         name="refreshTokenTtlSeconds"
                         label="Refresh Token 有效期（秒）"
-                        extra="留空使用服务端默认值，实际期限受 IAM 根会话期限封顶。"
+                        extra={formHint ?? "留空使用服务端默认值，实际期限受 IAM 根会话期限封顶。"}
                       >
                         <InputNumber
                           min={1}
@@ -441,26 +481,22 @@ export function ClientSsoSettings({
                 </div>
               )}
               <Space wrap className={styles["config-actions"]}>
-                <Button
-                  type="primary"
-                  disabled={actionsDisabled || !client.allowedActions.selectProtocol}
-                  onClick={saveConfig}
-                >
+                <Button type="primary" {...disabledBy(blockedBy ?? configId)} onClick={saveConfig}>
                   保存协议及配置
                 </Button>
-                <Tooltip title={enabledHint}>
-                  <span>
-                    <Button
-                      disabled={actionsDisabled || Boolean(enabledHint)}
-                      onClick={() => void run(() => setClientSsoEnabled(clientCode, !client.ssoEnabled))}
-                    >
-                      {client.ssoEnabled ? "停用 SSO" : "启用 SSO"}
-                    </Button>
-                  </span>
-                </Tooltip>
+                <Button
+                  {...disabledBy(blockedBy ?? (enabledHint ? "sso-enabled-hint" : undefined))}
+                  onClick={() => {
+                    const change = () => run(() => setClientSsoEnabled(clientCode, !client.ssoEnabled));
+                    if (!client.ssoEnabled && usesSsoSecret(client.ssoConfig)) beforeSecretLoss(change);
+                    else void change();
+                  }}
+                >
+                  {client.ssoEnabled ? "停用 SSO" : "启用 SSO"}
+                </Button>
                 <Button
                   danger
-                  disabled={actionsDisabled || !client.allowedActions.selectProtocol || client.ssoConfig === null}
+                  {...disabledBy(blockedBy ?? configId ?? (removeHint ? "sso-remove-hint" : undefined))}
                   onClick={() => {
                     Modal.confirm({
                       title: "移除 SSO 配置？",
@@ -479,95 +515,44 @@ export function ClientSsoSettings({
                   移除 SSO 配置
                 </Button>
               </Space>
+              {!blockedBy && enabledHint && (
+                <div id="sso-enabled-hint">
+                  <Typography.Text type="secondary">{enabledHint}</Typography.Text>
+                </div>
+              )}
+              {!blockedBy && removeHint && (
+                <div id="sso-remove-hint">
+                  <Typography.Text type="secondary">{removeHint}</Typography.Text>
+                </div>
+              )}
             </Form>
           </Card>
-          <Card title="SSO Secret" size="small" className={styles["secret-panel"]}>
-            <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-              <Space orientation="vertical" size={4}>
-                <Typography.Text strong>当前密钥</Typography.Text>
-                {current ? (
-                  <>
-                    <Typography.Text code>{current.credentialId}</Typography.Text>
-                    <Typography.Text type="secondary">
-                      签发于 {new Date(current.createdAt).toLocaleString()}
-                    </Typography.Text>
-                  </>
-                ) : (
-                  <Typography.Text type="secondary">暂无有效密钥</Typography.Text>
-                )}
-              </Space>
-              {previous && (
-                <Space orientation="vertical" size={4}>
-                  <Typography.Text strong>旧密钥（重叠期内）</Typography.Text>
-                  <Typography.Text code>{previous.credentialId}</Typography.Text>
-                  <Typography.Text>到期时间 {new Date(previous.expiresAt).toLocaleString()}</Typography.Text>
-                  <Typography.Text type="secondary">
-                    {previous.lastUsedAt
-                      ? `最近调用 ${new Date(previous.lastUsedAt).toLocaleString()}`
-                      : "尚未观测到旧密钥调用"}
-                  </Typography.Text>
-                </Space>
-              )}
-              {secret && (
-                <Alert
-                  type="warning"
-                  title="新密钥只显示一次，请立即保存。关闭后无法再次查看。"
-                  description={
-                    <Space orientation="vertical">
-                      <Typography.Text code>{secret.secret}</Typography.Text>
-                      <Typography.Text>凭据编号 {secret.credentialId}</Typography.Text>
-                      <Space>
-                        <Button
-                          onClick={async () => {
-                            if (await copyTextToClipboard(secret.secret)) message.success("已复制 Secret");
-                            else message.error("复制失败，请手动复制");
-                          }}
-                        >
-                          复制 Secret
-                        </Button>
-                        <Button onClick={() => setSecret(undefined)}>隐藏 Secret</Button>
-                      </Space>
-                    </Space>
+          <ClientSsoSecretPanel
+            client={client}
+            blockedBy={blockedBy}
+            draftHint={draftHint}
+            onRotate={(hours) => beforeSecretLoss(() => confirmRotation(hours))}
+            onRevoke={(all) => beforeSecretLoss(() => confirmRevocation(all))}
+          >
+            {secret && (
+              <>
+                <OneTimeCredential
+                  kind="secret"
+                  value={secret.issued.secret}
+                  status={secret.status}
+                  onStatusChange={(status) =>
+                    setSecret((current) => (current?.issued === secret.issued ? { ...current, status } : current))
                   }
+                  onDismiss={() => setSecret((current) => (current?.issued === secret.issued ? undefined : current))}
                 />
-              )}
-              <Space wrap>
-                <label htmlFor="sso-overlap-hours">重叠期（小时）</label>
-                <InputNumber
-                  id="sso-overlap-hours"
-                  min={1}
-                  max={168}
-                  value={overlapHours}
-                  onChange={setOverlapHours}
-                  disabled={actionsDisabled || Boolean(rotateHint)}
-                  status={invalidHours ? "error" : undefined}
-                />
-                <Tooltip title={invalidHours ? "请输入 1 到 168 之间的整数" : rotateHint}>
-                  <span>
-                    <Button disabled={actionsDisabled || Boolean(rotateHint) || invalidHours} onClick={confirmRotation}>
-                      轮换 SSO Secret
-                    </Button>
-                  </span>
-                </Tooltip>
-              </Space>
-              <Space wrap>
-                <Button
-                  danger
-                  disabled={actionsDisabled || !previous || !client.allowedActions.revokePreviousSecret}
-                  onClick={() => confirmRevocation(false)}
-                >
-                  提前撤销旧密钥
-                </Button>
-                <Button
-                  danger
-                  disabled={actionsDisabled || !(current || previous) || !client.allowedActions.revokeAllSecrets}
-                  onClick={() => confirmRevocation(true)}
-                >
-                  紧急撤销全部密钥
-                </Button>
-              </Space>
-            </Space>
-          </Card>
+                {client.ssoSecretState.current?.credentialId !== secret.issued.credentialId && (
+                  <Typography.Text type="secondary">
+                    本次签发的凭据编号（仅用于标识，非 Secret 明文） <span>{secret.issued.credentialId}</span>
+                  </Typography.Text>
+                )}
+              </>
+            )}
+          </ClientSsoSecretPanel>
         </>
       )}
     </div>

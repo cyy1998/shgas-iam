@@ -108,7 +108,7 @@ export const hrManualSections: ManualSection[] = [
             text: "在「新密码已生成」弹窗点击「复制密码」，按组织规定安全交接给该用户。",
             image: "password-reset-result",
           },
-          "确认已复制密码后，点击「我已复制」。",
+          "安全保存密码后，点击「关闭」。若复制失败，请手动保存密码，再点击「已手动保存，继续」。",
         ],
         notes: [
           "新密码只显示一次，关闭弹窗前请复制。",

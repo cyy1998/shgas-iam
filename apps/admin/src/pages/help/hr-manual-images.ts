@@ -314,7 +314,7 @@ export const hrManualImages = {
       {
         x: 95,
         y: 80.8,
-        label: "我已复制",
+        label: "关闭",
       },
     ],
     alt: "复制新密码并确认交接（密码区域已遮挡）",
