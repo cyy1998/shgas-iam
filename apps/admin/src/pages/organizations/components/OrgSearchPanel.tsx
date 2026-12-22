@@ -2,6 +2,7 @@ import StatusTag from "@admin/components/StatusTag";
 import { type OrganizationVo, searchOrganizations } from "@admin/services/organization";
 import { Alert, Button, Empty, Input, List, Spin } from "antd";
 import { useEffect, useState } from "react";
+import styles from "../OrganizationsPage.module.less";
 
 type Props = {
   onSelect: (orgCode: string) => void;
@@ -95,7 +96,7 @@ function OrgSearchResults({ text, immediate, onRetry, onSelect }: ResultsProps) 
         marginTop: 8,
         maxHeight: 240,
         overflowY: "auto",
-        border: "1px solid #f0f0f0",
+        border: "1px solid var(--ant-color-border-secondary)",
       }}
     >
       {loading ? (
@@ -122,7 +123,7 @@ function OrgSearchResults({ text, immediate, onRetry, onSelect }: ResultsProps) 
               >
                 <span>
                   {r.orgName}
-                  <span style={{ color: "#596879", marginLeft: 6 }}>({r.orgCode})</span>
+                  <span className={styles["org-code"]}>({r.orgCode})</span>
                 </span>
                 <StatusTag domain="org" status={r.status} />
               </div>
