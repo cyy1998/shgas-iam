@@ -84,6 +84,7 @@ export function DelegationFormModal({
       confirmLoading={saving}
       destroyOnHidden
     >
+      {saving && <span role="status">正在保存委托，请稍候。</span>}
       {editing && (
         <Descriptions
           column={1}

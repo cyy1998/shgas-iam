@@ -74,6 +74,7 @@ export default function EntityDetailDrawer({
       title={title}
       extra={extra}
     >
+      {busy && <span role="status">正在保存，完成后可切换标签页或关闭详情。</span>}
       {loading && !hasDetail ? <Skeleton active /> : null}
       {loadError && (
         <Alert

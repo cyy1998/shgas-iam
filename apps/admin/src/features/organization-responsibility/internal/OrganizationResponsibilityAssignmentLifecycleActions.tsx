@@ -70,6 +70,7 @@ export default function OrganizationResponsibilityAssignmentLifecycleActions({
                 : undefined
             }
             disabled={loading}
+            title={loading ? "正在更新责任任命" : undefined}
             onClick={confirmEnd}
           >
             结束任命

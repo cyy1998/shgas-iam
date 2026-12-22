@@ -171,7 +171,7 @@ function UserDetailDrawerContent({ open, username, onClose, onChanged }: Props) 
             </AuthorizationActionButton>
             <Space size={8}>
               {changingStatus ? (
-                <Button disabled loading>
+                <Button disabled loading title="正在更新用户状态">
                   状态
                 </Button>
               ) : (

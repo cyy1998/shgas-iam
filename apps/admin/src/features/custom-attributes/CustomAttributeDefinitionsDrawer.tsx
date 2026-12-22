@@ -288,6 +288,7 @@ export default function CustomAttributeDefinitionsDrawer({
         )
       }
     >
+      {saving && <span role="status">正在保存属性定义，完成后可继续操作。</span>}
       {error && <Alert type="error" title={error} showIcon />}
       {editing ? (
         <DefinitionForm

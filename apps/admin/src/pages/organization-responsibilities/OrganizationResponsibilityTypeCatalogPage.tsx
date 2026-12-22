@@ -157,6 +157,7 @@ export default function OrganizationResponsibilityTypeCatalogPage() {
           )
         }
       >
+        {saving && <span role="status">正在保存责任类型，请稍候。</span>}
         {error ? (
           <Alert type="error" showIcon title={error} action={<Button onClick={() => void reload()}>重试</Button>} />
         ) : (
