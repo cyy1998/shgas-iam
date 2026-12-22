@@ -396,6 +396,7 @@ describe("Role mutations", () => {
       await user.hover(target);
       await user.click(await screen.findByRole("menuitem", { name: "切为「暂停」" }));
       await waitFor(() => expect(target).toBeDisabled());
+      expect(target).toHaveAccessibleDescription("正在更新角色状态");
       expect(other).toBeEnabled();
       await user.click(target);
     } finally {
