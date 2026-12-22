@@ -199,6 +199,7 @@ it.each([path, `/iam-admin/clients/${clientCode}/edit?section=sso`])(
     expect(beforeUnload.defaultPrevented).toBe(true);
     const leave = screen.queryByRole("tab", { name: "基础信息" }) ?? screen.getByRole("link", { name: /应用管理/ });
     await user.click(leave);
+    await waitFor(() => expect(screen.getByRole("button", { name: "返回复制" })).toHaveFocus());
     await confirmModal(savedTitle, "返回复制");
     await waitFor(() => expect(screen.queryByText(savedTitle)).not.toBeInTheDocument());
     expect(screen.getByText(issuedSecret.secret)).toBeVisible();
