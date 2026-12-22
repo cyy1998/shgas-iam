@@ -39,7 +39,7 @@ export default function ClientsPage() {
       title: "SSO 启用",
       dataIndex: "ssoEnabled",
       render: (_, row) => (
-        <Tag color={row.ssoEnabled ? "green" : "default"}>{row.ssoEnabled ? "已启用" : "已停用"}</Tag>
+        <Tag color={row.ssoEnabled ? "success" : "default"}>{row.ssoEnabled ? "已启用" : "已停用"}</Tag>
       ),
     },
     {

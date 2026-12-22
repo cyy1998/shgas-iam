@@ -48,7 +48,7 @@ const columns: TableColumnsType<OrganizationResponsibilityTypeView> = [
   {
     title: "状态",
     key: "enabled",
-    render: (_, { enabled }) => <Tag color={enabled ? "green" : "default"}>{enabled ? "启用" : "停用"}</Tag>,
+    render: (_, { enabled }) => <Tag color={enabled ? "success" : "default"}>{enabled ? "启用" : "停用"}</Tag>,
   },
 ];
 

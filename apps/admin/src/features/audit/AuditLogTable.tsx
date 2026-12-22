@@ -106,7 +106,7 @@ export default function AuditLogTable({ fixedConditions = {}, pageSize = 20, sea
       dataIndex: "outcome",
       width: 90,
       render: (_, row) => (
-        <Tag color={row.outcome === "success" ? "green" : "red"}>{outcomeLabels[row.outcome] ?? row.outcome}</Tag>
+        <Tag color={row.outcome === "success" ? "success" : "error"}>{outcomeLabels[row.outcome] ?? row.outcome}</Tag>
       ),
     },
     {
