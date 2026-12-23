@@ -1,6 +1,6 @@
 import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import { UNAUTHORIZED } from "@iam/contracts-core/http";
-import { type LoginContinuation, loginContinuationQuery } from "@sso/domain/login-continuation";
+import { type LoginContinuation, loginGuardTarget } from "@sso/domain/login-continuation";
 import type { LoginPageGuardOutcome } from "@sso/domain/login-entry-controller";
 
 function getProperty(value: unknown, property: string): unknown {
@@ -29,10 +29,9 @@ export async function checkLoginPageGuard(
   continuation: LoginContinuation,
   signal?: AbortSignal,
 ): Promise<LoginPageGuardOutcome> {
-  const isOidc = continuation.protocol === "oidc";
-  const path = isOidc ? "/oidc/login-guard" : "/sso/login-guard";
+  const { url, guardEnvelope } = loginGuardTarget(continuation);
   try {
-    const response = await fetch(`${path}?${loginContinuationQuery(continuation)}`, {
+    const response = await fetch(url, {
       credentials: "include",
       signal,
     });
@@ -41,7 +40,7 @@ export async function checkLoginPageGuard(
       return { status: response.status >= 400 && response.status < 500 ? "invalid_request" : "unavailable" };
     }
     const body: unknown = await response.json();
-    return parseGuardResult(isOidc ? body : getProperty(body, "data"));
+    return parseGuardResult(guardEnvelope ? getProperty(body, "data") : body);
   } catch {
     return { status: "unavailable" };
   }

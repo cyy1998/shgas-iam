@@ -18,10 +18,22 @@ describe("auth service", () => {
     createPasswordLoginCredential.mockReset();
   });
 
+  it("rejects unknown password decisions and binding suggestions from SMS login", async () => {
+    createPasswordLoginCredential.mockResolvedValue("credential");
+    const session = { token: "session", isMobileSet: false };
+    request.mockResolvedValueOnce({ ...session, nextStep: "unexpected" });
+    await expect(login({ username: "zhangsan", password: "secret" })).rejects.toThrow();
+
+    request.mockResolvedValueOnce({ ...session, nextStep: "suggest_mobile_binding" });
+    await expect(mobileLogin({ phoneNumber: "13800000000", code: "123456" })).rejects.toThrow();
+  });
+
   it("posts encrypted password login payload", async () => {
     createPasswordLoginCredential.mockResolvedValue("credential");
 
-    await login({ username: "zhangsan", password: "secret", capToken: "cap-token" });
+    const result = { token: "session", isMobileSet: false, nextStep: "suggest_mobile_binding" };
+    request.mockResolvedValue(result);
+    await expect(login({ username: "zhangsan", password: "secret", capToken: "cap-token" })).resolves.toEqual(result);
 
     expect(createPasswordLoginCredential).toHaveBeenCalledWith({
       username: "zhangsan",
@@ -36,8 +48,10 @@ describe("auth service", () => {
     });
   });
 
-  it("posts mobile login payload as-is", () => {
-    mobileLogin({ phoneNumber: "13800000000", code: "123456" });
+  it("posts mobile login payload as-is", async () => {
+    const result = { token: "session", isMobileSet: true, nextStep: "continue" };
+    request.mockResolvedValue(result);
+    await expect(mobileLogin({ phoneNumber: "13800000000", code: "123456" })).resolves.toEqual(result);
 
     expect(request).toHaveBeenCalledWith("/auth/login/mobile", {
       method: "POST",

@@ -14,6 +14,14 @@ async function openLogin(page: Page, runtime: E2ERunContext) {
   await expect(page).toHaveURL((url) => url.origin === runtime.origin && url.pathname === "/portal/login");
 }
 
+test("password login with a bound phone returns directly to the application", async ({ page, runtime }) => {
+  await openLogin(page, runtime);
+  await page.getByLabel("工号 / 账号").fill(smsBindingUsername);
+  await page.getByPlaceholder("请输入登录密码").fill(runtime.adminPassword);
+  await page.getByRole("button", { name: "安全登录" }).click();
+  await expect(page).toHaveURL(`${runtime.origin}/e2e/custom-sso/callback`);
+});
+
 test("SMS login consumes the delivered code through APISIX and opens an IAM root session", async ({
   page,
   runtime,

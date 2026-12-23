@@ -221,6 +221,8 @@ it("serializes submissions and keeps the lock through browser replacement", asyn
   });
   expect(submission.isSubmitting()).toBe(true);
   expect(await submission.run(duplicate)).toBe(false);
+  submission.continueNow();
+  expect(port.replaceLocation).not.toHaveBeenCalled();
   operation.resolve();
   expect(await running).toBe(true);
 

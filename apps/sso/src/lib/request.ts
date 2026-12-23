@@ -1,8 +1,9 @@
-import { AuthErrorCode, CONTINUATION_HANDLE_REGEX, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
+import { AuthErrorCode, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 import { CommonErrorCode, splitFirstPartySsoNavigation } from "@iam/contracts-core";
 import { type ApiEnvelope, UNAUTHORIZED } from "@iam/contracts-core/http";
 import { API_PREFIX, SSO_AUTHORIZE_URL, SSO_CLIENT_CODE } from "@sso/constants/config";
 import { portalBase } from "@sso/constants/paths";
+import { loginContinuationQuery, parseLoginContinuation } from "@sso/domain/login-continuation";
 import { ServiceError } from "@sso/domain/service-error";
 import { replaceBrowserLocation, replacePortalLocation } from "@sso/utils/navigation";
 import { currentSearchParams } from "@sso/utils/url";
@@ -18,15 +19,9 @@ function preserveQuery(): string {
 }
 
 function gotoLogin() {
-  const search = currentSearchParams();
-  const oidcReturn = search.get("oidcReturn");
-  const ssoReturn = search.get("ssoReturn");
-  if (oidcReturn !== null && ssoReturn === null && CONTINUATION_HANDLE_REGEX.test(oidcReturn)) {
-    replacePortalLocation(`/login?oidcReturn=${encodeURIComponent(oidcReturn)}`);
-    return;
-  }
-  if (ssoReturn !== null && oidcReturn === null && CONTINUATION_HANDLE_REGEX.test(ssoReturn)) {
-    replacePortalLocation(`/login?ssoReturn=${encodeURIComponent(ssoReturn)}`);
+  const entry = parseLoginContinuation(window.location.search);
+  if (entry.kind === "ready") {
+    replacePortalLocation(`/login?${loginContinuationQuery(entry.continuation)}`);
     return;
   }
 

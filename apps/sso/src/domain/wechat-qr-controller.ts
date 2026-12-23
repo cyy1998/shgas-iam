@@ -1,7 +1,7 @@
 import type { WechatQrRequest, WechatQrStatus } from "@iam/contracts-auth";
 import type { HumanVerificationAction } from "@sso/types/api";
 import { smsSendErrorMessage } from "./feedback-policy";
-import type { SubmissionCoordinator } from "./login-entry-controller";
+import type { SubmissionAttempt, SubmissionCoordinator } from "./login-entry-controller";
 import { HumanVerificationCancelled, ServiceError } from "./service-error";
 
 type PasswordValues = { username: string; password: string };
@@ -187,31 +187,37 @@ export function createWechatQrController(
     });
   }
 
+  function applyCompletion(request: WechatQrRequest, attempt: SubmissionAttempt, { decision }: Completion) {
+    if (!attempt.isCurrent() || state.kind !== "scan" || state.request !== request) return;
+    if (decision === "restart") {
+      setState({ kind: "renew" });
+      return;
+    }
+    if (!active) {
+      if (state.completion === "attempted") setState({ ...state, completion: "unattempted" });
+      return;
+    }
+    if (decision === "pending") return;
+    if (state.completion !== "attempted") setState({ ...state, completion: "attempted" });
+    attempt.continueNow();
+  }
+
   async function complete(scan: ScanState) {
     if (!active) return;
     const { request } = scan;
-    await submission.run(async ({ isCurrent, continueNow }) => {
+    await submission.run(async (attempt) => {
       updateScan(request, (current) => ({ ...current, completion: "attempted" }));
       try {
         let result: Completion;
         try {
           result = await transport.complete(request.requestId);
         } catch (error) {
-          if (error instanceof ServiceError || !active || !isCurrentScan(request)) throw error;
+          if (error instanceof ServiceError || !active || !attempt.isCurrent() || !isCurrentScan(request)) throw error;
           result = await transport.complete(request.requestId);
         }
-        if (!isCurrent() || !isCurrentScan(request)) return;
-        if (result.decision === "restart") {
-          setState({ kind: "renew" });
-          return;
-        }
-        if (!active) {
-          updateScan(request, (current) => ({ ...current, completion: "unattempted" }));
-          return;
-        }
-        if (result.decision === "continue") continueNow();
+        applyCompletion(request, attempt, result);
       } catch (error) {
-        if (!isCurrent() || !isCurrentScan(request)) return;
+        if (!attempt.isCurrent() || !isCurrentScan(request)) return;
         if (!active) {
           updateScan(request, (current) => ({ ...current, completion: "unattempted" }));
           return;
@@ -226,31 +232,22 @@ export function createWechatQrController(
     const scan = bindingScan();
     if (!active || !scan || sending) return;
     const { request } = scan;
-    await submission.run(async ({ isCurrent, continueNow }) => {
+    await submission.run(async (attempt) => {
       setBindingError(request);
       try {
         let result: Completion;
         try {
           result = await operation(request.requestId);
         } catch (error) {
-          if (error instanceof ServiceError || !active || !isCurrentScan(request)) throw error;
+          if (error instanceof ServiceError || !active || !attempt.isCurrent() || !isCurrentScan(request)) throw error;
           result = await transport.complete(request.requestId);
-          if (active && isCurrentScan(request) && result.decision === "pending") {
+          if (active && attempt.isCurrent() && isCurrentScan(request) && result.decision === "pending") {
             setBindingError(request, "暂时无法确认绑定结果，请重试");
           }
         }
-        if (!isCurrent() || !isCurrentScan(request)) return;
-        if (result.decision === "restart") {
-          setState({ kind: "renew" });
-          return;
-        }
-        if (!active) return;
-        if (result.decision === "continue") {
-          updateScan(request, (current) => ({ ...current, completion: "attempted" }));
-          continueNow();
-        }
+        applyCompletion(request, attempt, result);
       } catch (error) {
-        if (active && isCurrent() && isCurrentScan(request) && !(error instanceof HumanVerificationCancelled)) {
+        if (active && attempt.isCurrent() && isCurrentScan(request) && !(error instanceof HumanVerificationCancelled)) {
           setBindingError(
             request,
             error instanceof ServiceError ? error.message : "暂时无法验证并绑定企业微信，请重试",

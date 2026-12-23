@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { CustomSsoStateUnavailableError } from "@backend/protocols/custom-sso/authorization.error";
-import { loginPassword } from "@backend/surfaces/auth/routes/auth/auth.routes";
+import { loginMobile, loginPassword } from "@backend/surfaces/auth/routes/auth/auth.routes";
 import { createImageCaptchaRoutes } from "@backend/surfaces/auth/routes/open/image-captcha.routes";
 import { capChallenge, capRedeem } from "@backend/surfaces/auth/routes/open/open.routes";
 import { createRootSsoHandlers } from "@backend/surfaces/auth/routes/sso/sso.handlers";
 import { loginOA, loginWX } from "@backend/surfaces/auth/routes/sso/sso.routes";
 import { CommonErrorCode } from "@iam/contracts-core";
-import { HttpStatusCodes } from "@iam/contracts-core/http";
+import { HttpStatusCodes, ok } from "@iam/contracts-core/http";
 import pino from "pino";
 
 const loginPasswordSchema = loginPassword.request.body.content["application/json"].schema;
@@ -83,6 +83,20 @@ function expectCommonErrorResponses(route: { responses: Record<number, unknown> 
 }
 
 describe("auth routes", () => {
+  test("login responses require the next step and only password can suggest binding", () => {
+    const password = getJsonSchema(loginPassword, HttpStatusCodes.OK);
+    const mobile = getJsonSchema(loginMobile, HttpStatusCodes.OK);
+    const data = { token: "session-id", isMobileSet: false };
+    for (const schema of [password, mobile]) {
+      expect(schema.safeParse(ok(data)).success).toBe(false);
+      expect(schema.safeParse(ok({ ...data, nextStep: "unknown" })).success).toBe(false);
+      expect(schema.safeParse(ok({ ...data, nextStep: "continue" })).success).toBe(true);
+    }
+    const suggestion = ok({ ...data, nextStep: "suggest_mobile_binding" });
+    expect(password.safeParse(suggestion).success).toBe(true);
+    expect(mobile.safeParse(suggestion).success).toBe(false);
+  });
+
   test("password login accepts encrypted credential payload", () => {
     expect(
       loginPasswordSchema.safeParse({

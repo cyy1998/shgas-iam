@@ -1,6 +1,6 @@
 import type { AuthCapabilities, LoginPageGuardResult } from "@iam/contracts-auth";
 import { APP_TITLE } from "@sso/constants/config";
-import { type LoginContinuation, type LoginEntry, loginContinuationQuery } from "./login-continuation";
+import { type LoginContinuation, type LoginEntry, loginResumeUrl } from "./login-continuation";
 
 type LoginGuardApplication = Readonly<Pick<LoginPageGuardResult, "clientCode" | "clientName">>;
 
@@ -66,12 +66,11 @@ export function createLoginEntryController(entry: LoginEntry, port: LoginEntryPo
     for (const listener of submissionListeners) listener();
   }
 
-  function continueNow() {
-    if (!lifetime || !continuation || submissionPhase === "continuing") return;
+  function resume() {
+    if (!lifetime || !continuation) return;
     submissionPhase = "continuing";
     publishSubmission();
-    const path = continuation.protocol === "oidc" ? "/oidc/resume" : "/sso/resume";
-    port.replaceLocation(`${path}?${loginContinuationQuery(continuation)}`);
+    port.replaceLocation(loginResumeUrl(continuation));
   }
 
   const submission: SubmissionCoordinator = {
@@ -86,7 +85,7 @@ export function createLoginEntryController(entry: LoginEntry, port: LoginEntryPo
         await operation({
           isCurrent,
           continueNow() {
-            if (isCurrent()) continueNow();
+            if (isCurrent()) resume();
           },
         });
         return true;
@@ -97,7 +96,9 @@ export function createLoginEntryController(entry: LoginEntry, port: LoginEntryPo
         }
       }
     },
-    continueNow,
+    continueNow() {
+      if (submissionPhase === "idle") resume();
+    },
     subscribe(listener) {
       submissionListeners.add(listener);
       return () => submissionListeners.delete(listener);

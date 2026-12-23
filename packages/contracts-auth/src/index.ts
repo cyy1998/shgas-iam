@@ -1,5 +1,6 @@
 export * from "./auth/capabilities";
 export * from "./auth/image-captcha";
+export * from "./auth/login";
 export * from "./auth/login-page-guard";
 export * from "./auth/navigation";
 export * from "./auth/password-reset";

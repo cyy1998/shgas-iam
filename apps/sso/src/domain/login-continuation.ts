@@ -1,8 +1,14 @@
 import { CONTINUATION_HANDLE_REGEX } from "@iam/contracts-auth";
 
-export type LoginContinuation =
-  | { readonly protocol: "oidc"; readonly handle: string }
-  | { readonly protocol: "custom_sso"; readonly handle: string };
+const protocols = ["oidc", "custom_sso"] as const;
+type Protocol = (typeof protocols)[number];
+
+const routes = {
+  oidc: { parameter: "oidcReturn", prefix: "/oidc", guardEnvelope: false },
+  custom_sso: { parameter: "ssoReturn", prefix: "/sso", guardEnvelope: true },
+} satisfies Record<Protocol, { parameter: string; prefix: string; guardEnvelope: boolean }>;
+
+export type LoginContinuation = { readonly protocol: Protocol; readonly handle: string };
 
 export type LoginEntry =
   | { readonly kind: "unsafe" }
@@ -11,18 +17,24 @@ export type LoginEntry =
 
 export function parseLoginContinuation(search: string): LoginEntry {
   const params = new URLSearchParams(search);
-  const oidcReturn = params.get("oidcReturn");
-  const ssoReturn = params.get("ssoReturn");
-  if (oidcReturn !== null && ssoReturn !== null) return { kind: "unsafe" };
+  const [protocol, other] = protocols.filter((key) => params.has(routes[key].parameter));
+  if (!protocol || other) return { kind: "unsafe" };
 
-  const handle = oidcReturn ?? ssoReturn;
+  const handle = params.get(routes[protocol].parameter);
   if (!handle) return { kind: "unsafe" };
   if (!CONTINUATION_HANDLE_REGEX.test(handle)) return { kind: "invalid" };
-  const protocol = oidcReturn !== null ? "oidc" : "custom_sso";
   return { kind: "ready", continuation: { protocol, handle } };
 }
 
 export function loginContinuationQuery({ protocol, handle }: LoginContinuation): string {
-  const parameter = protocol === "oidc" ? "oidcReturn" : "ssoReturn";
-  return `${parameter}=${encodeURIComponent(handle)}`;
+  return `${routes[protocol].parameter}=${encodeURIComponent(handle)}`;
+}
+
+export function loginGuardTarget(continuation: LoginContinuation) {
+  const { prefix, guardEnvelope } = routes[continuation.protocol];
+  return { url: `${prefix}/login-guard?${loginContinuationQuery(continuation)}`, guardEnvelope };
+}
+
+export function loginResumeUrl(continuation: LoginContinuation) {
+  return `${routes[continuation.protocol].prefix}/resume?${loginContinuationQuery(continuation)}`;
 }

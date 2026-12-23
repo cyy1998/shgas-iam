@@ -91,6 +91,7 @@ describe("authentication HTTP handlers", () => {
       resp.ok({
         token: "session-id",
         isMobileSet: true,
+        nextStep: "continue",
       }),
     );
 
@@ -116,6 +117,18 @@ describe("authentication HTTP handlers", () => {
     expect(context.responseHeaders[0]?.[0]).toBe("Set-Cookie");
     expect(context.responseHeaders[0]?.[1]).toContain("global_session=session-id");
     expect(context.responseHeaders[0]?.[1]).toContain("; Secure");
+  });
+
+  test("only password login suggests binding when the account has no mobile", async () => {
+    const handlers = createHandlers();
+    const account = { token: "session-id", isMobileSet: false };
+    loginPasswordService.mockResolvedValueOnce(account);
+    loginMobileService.mockResolvedValueOnce(account);
+
+    const password: unknown = await handlers.loginPassword(makeLoginContext() as never, undefined as never);
+    const sms: unknown = await handlers.loginMobile(makeMobileLoginContext() as never, undefined as never);
+    expect(password).toEqual(resp.ok({ ...account, nextStep: "suggest_mobile_binding" }));
+    expect(sms).toEqual(resp.ok({ ...account, nextStep: "continue" }));
   });
 
   test("password login stops before the workflow when credential parsing fails", async () => {
@@ -145,6 +158,7 @@ describe("authentication HTTP handlers", () => {
       resp.ok({
         token: "mobile-session-id",
         isMobileSet: true,
+        nextStep: "continue",
       }),
     );
     expect(loginMobileService).toHaveBeenCalledWith(
