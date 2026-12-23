@@ -4,7 +4,7 @@ import jsonContentRequired from "@backend/platform/http/core/openapi/helpers/jso
 import createSuccessResponseSchema from "@backend/platform/http/core/openapi/schemas/create-success-schema";
 import { sensitiveNoStore } from "@backend/platform/http/http";
 import { createRoute, z } from "@hono/zod-openapi";
-import { SMS_CODE_REGEX } from "@iam/contracts-auth";
+import { LoginResultSchema, MobileLoginResultSchema, SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const routePrefix = "";
@@ -28,15 +28,7 @@ export const loginPassword = createRoute({
   },
   responses: {
     ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(
-      createSuccessResponseSchema(
-        z.object({
-          token: z.string().openapi({ example: "ed5776f0-5d5d-44a7-b44b-9505f5799a12" }),
-          isMobileSet: z.boolean(),
-        }),
-      ),
-      "登录成功",
-    ),
+    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(LoginResultSchema), "登录成功"),
   },
 });
 
@@ -57,14 +49,6 @@ export const loginMobile = createRoute({
   },
   responses: {
     ...commonErrorResponses,
-    [HttpStatusCodes.OK]: jsonContent(
-      createSuccessResponseSchema(
-        z.object({
-          token: z.string().openapi({ example: "ed5776f0-5d5d-44a7-b44b-9505f5799a12" }),
-          isMobileSet: z.boolean(),
-        }),
-      ),
-      "登录成功",
-    ),
+    [HttpStatusCodes.OK]: jsonContent(createSuccessResponseSchema(MobileLoginResultSchema), "登录成功"),
   },
 });
