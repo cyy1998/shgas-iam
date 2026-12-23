@@ -17,7 +17,8 @@ const emptyCapabilities = { ...hrAdminCapabilitySummary, visibleModules: [] };
 it("routes unavailable links to forbidden and omits the retired system-log item", async () => {
   server.use(mockCurrentAdminUser(), mockAdminRpc().handler);
   const { router } = renderAdminApp("/iam-admin/unknown");
-  await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/403"));
+  await screen.findByText("当前页面无权访问或不存在");
+  expect(router.state.location.pathname).toBe("/iam-admin/403");
   await act(async () => router.navigate("/system-logs"));
   await waitFor(() => expect(router.state.location.pathname).toBe("/iam-admin/403"));
   const destinations = within(await screen.findByRole("menu"))
