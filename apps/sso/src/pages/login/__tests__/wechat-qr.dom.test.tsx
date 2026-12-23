@@ -199,6 +199,32 @@ async function startQr(entry = login) {
   return { ...view, sources };
 }
 
+it("closes the old QR stream when password login suggests phone binding", async () => {
+  const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  const complete = vi.fn(() => ok({ decision: "continue" }));
+  server.use(
+    http.post(`*${basePath}`, () => scan()),
+    http.post(`*${basePath}/${requestId}/complete`, complete),
+    http.post("*/api/iam/auth/login/password", () =>
+      ok({ token: "session", isMobileSet: false, nextStep: "suggest_mobile_binding" }),
+    ),
+  );
+  const { sources } = await startQr();
+  await screen.findByRole("link", { name: "企业微信扫码链接" });
+  fireEvent.click(screen.getByRole("button", { name: "账号登录" }));
+  fireEvent.change(screen.getByLabelText("工号 / 账号"), { target: { value: "zhangsan" } });
+  fireEvent.change(screen.getByPlaceholderText("请输入登录密码"), { target: { value: "secret123" } });
+  fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
+
+  const skip = await screen.findByRole("button", { name: "跳过" });
+  expect(sources[0].readyState).toBe(EventSource.CLOSED);
+  await act(async () => sources[0].emit({ status: "confirmed" }));
+  expect(complete).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  fireEvent.click(skip);
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(resumed));
+});
+
 it("locks the page and QR controls together while completing a scan and releases both on rejection", async () => {
   const completion = Promise.withResolvers<void>();
   server.use(

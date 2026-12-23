@@ -85,8 +85,7 @@ it.each([false, true])("continues the original login after the mobile binding st
   expect(writes).toEqual(skip ? [] : [{ phoneNumber, code: "004217" }]);
 });
 
-it("keeps login and binding SMS cooldowns separate and discards the suggestion on a new target", async () => {
-  const replace = observeContinuation();
+it("keeps login and binding SMS cooldowns separate", async () => {
   const sends: unknown[] = [];
   server.use(
     suggestBinding,
@@ -105,9 +104,23 @@ it("keeps login and binding SMS cooldowns separate and discards the suggestion o
   await submitPassword();
   await screen.findByRole("button", { name: "跳过" });
   expect(screen.getByRole("button", { name: "获取验证码" })).toBeEnabled();
+});
 
-  await act(async () => navigation.replacePortalLocation(`/login?oidcReturn=${"b".repeat(43)}`));
+it("drops the phone prompt when another continuation requires reauthentication", async () => {
+  const replace = observeContinuation();
+  server.use(
+    suggestBinding,
+    http.get("*/oidc/login-guard", () =>
+      HttpResponse.json({ decision: "login", clientCode: "expense", clientName: "费用报销", reauth: true }),
+    ),
+  );
+  renderSsoApp(loginPath);
+  await submitPassword();
+  expect(await screen.findByRole("button", { name: "跳过" })).toBeVisible();
+
+  await act(async () => navigation.replacePortalLocation(`/login?oidcReturn=${ssoReturn}`));
   expect(await screen.findByPlaceholderText(usernamePlaceholder)).toBeEnabled();
+  expect(screen.getByText(/「费用报销」要求重新验证身份/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "跳过" })).not.toBeInTheDocument();
   expect(replace).not.toHaveBeenCalled();
 });

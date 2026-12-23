@@ -18,6 +18,16 @@ describe("auth service", () => {
     createPasswordLoginCredential.mockReset();
   });
 
+  it("rejects unknown password decisions and binding suggestions from SMS login", async () => {
+    createPasswordLoginCredential.mockResolvedValue("credential");
+    const session = { token: "session", isMobileSet: false };
+    request.mockResolvedValueOnce({ ...session, nextStep: "unexpected" });
+    await expect(login({ username: "zhangsan", password: "secret" })).rejects.toThrow();
+
+    request.mockResolvedValueOnce({ ...session, nextStep: "suggest_mobile_binding" });
+    await expect(mobileLogin({ phoneNumber: "13800000000", code: "123456" })).rejects.toThrow();
+  });
+
   it("posts encrypted password login payload", async () => {
     createPasswordLoginCredential.mockResolvedValue("credential");
 
