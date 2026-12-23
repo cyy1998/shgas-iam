@@ -16,10 +16,9 @@ import {
   userRecord,
 } from "./model";
 import {
-  assertSessionObservation,
   type ClientSessionObservation,
+  createObservationRegistry,
   type Observation,
-  owners,
   type UserSessionObservation,
 } from "./observations";
 
@@ -38,8 +37,7 @@ function lifetime(observedAt: number, user: UserSession, client?: ClientSession,
 
 export function createSessionKernel<Operation extends object>(options: SessionKernelOptions<Operation>) {
   const { readSessionTtls } = options;
-  const observations = new WeakSet<Observation>();
-  const sidSeeds = new WeakMap<ClientSessionObservation, Buffer | null>();
+  const observations = createObservationRegistry();
   function forOperation(operation: Operation, db: pg.SessionDb = options.db) {
     const active = () => options.assertOperationActive(operation);
     active();
@@ -53,8 +51,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
     }
     function requireObservation(observation: Observation) {
       active();
-      if (!observations.has(observation)) throw new SessionObservationRequiredError();
-      assertSessionObservation(operation, observation);
+      return observations.require(operation, observation);
     }
     function observe(observedAt: number, userSession: UserSession): UserSessionObservation;
     function observe(
@@ -78,9 +75,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
         observedAt,
         remainingSeconds,
       }) as Observation;
-      if ("clientSession" in result) sidSeeds.set(result, sidSeed);
-      observations.add(result);
-      owners.set(result, operation);
+      observations.register(operation, result, sidSeed);
       return result;
     }
     function observeAccessToken(result: Awaited<ReturnType<typeof pg.verifyAccessToken>>) {
@@ -201,8 +196,7 @@ export function createSessionKernel<Operation extends object>(options: SessionKe
       recordOidcIssuer: (clientSessionId: string, issuer: string) =>
         read(() => pg.recordOidcIssuer(db, clientSessionId, issuer)),
       deriveExternalSid(observation: ClientSessionObservation, issuer: string): string | null {
-        requireObservation(observation);
-        const sidSeed = sidSeeds.get(observation);
+        const { sidSeed } = requireObservation(observation);
         return sidSeed ? deriveOidcExternalSid(sidSeed, issuer, observation.clientSession.clientId) : null;
       },
       async verifyAccessToken(input: Parameters<typeof pg.verifyAccessToken>[1]) {

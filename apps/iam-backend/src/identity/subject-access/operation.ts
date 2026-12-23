@@ -6,7 +6,6 @@ import {
 import { z } from "zod";
 import { SubjectAccessDisabledError } from "./errors";
 
-const permissionBrand = Symbol("SubjectAccessPermission");
 const operations = new WeakMap<object, () => void>();
 const SubjectIdentifierSchema = z.uuid();
 
@@ -15,9 +14,6 @@ export type SubjectAccessRecord =
   | { kind: "present"; userId: number; enabled: boolean; accessVersion: number };
 export interface SubjectAccessReadPort {
   read(subjectIdentifier: string): Promise<SubjectAccessRecord>;
-}
-export interface SubjectAccessPermission {
-  readonly [permissionBrand]: true;
 }
 
 export class SubjectAccessPermissionRequiredError extends Error {
@@ -39,7 +35,6 @@ export function createSubjectAccessOperations({ store }: { store: SubjectAccessR
     let closed = false;
     let subject: string | undefined;
     let pending: Promise<SubjectAccessRecord> | undefined;
-    const permission: SubjectAccessPermission = Object.freeze<SubjectAccessPermission>({ [permissionBrand]: true });
     let granted = false;
 
     function assertOpen() {
@@ -80,13 +75,11 @@ export function createSubjectAccessOperations({ store }: { store: SubjectAccessR
         if (subject !== undefined) assertIdentity(subjectIdentifier);
         subject = subjectIdentifier;
         granted = true;
-        return permission;
       },
-      requirePermission(subjectIdentifier: string): SubjectAccessPermission {
+      requirePermission(subjectIdentifier: string): void {
         assertOpen();
         if (!granted) throw new SubjectAccessPermissionRequiredError();
         assertIdentity(subjectIdentifier);
-        return permission;
       },
       close() {
         closed = true;

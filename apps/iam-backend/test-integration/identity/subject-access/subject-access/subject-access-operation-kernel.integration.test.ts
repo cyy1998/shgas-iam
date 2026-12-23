@@ -22,7 +22,7 @@ test("an in-flight permission remains valid while subsequent reads observe disab
     .update(users)
     .set({ status: UserStatus.Disable, accessVersion: sql`${users.accessVersion}+1` })
     .where(eq(users.id, user.id));
-  expect(op.requirePermission(user.subjectIdentifier)).toBeDefined();
+  expect(() => op.requirePermission(user.subjectIdentifier)).not.toThrow();
   expect(await resolve()).toEqual({ status: "user_disabled" });
   await db.update(users).set({ status: UserStatus.Enable }).where(eq(users.id, user.id));
   expect(await resolve()).toEqual({ status: "version_stale" });
