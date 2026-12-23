@@ -14,6 +14,7 @@ import { adminRoutes } from "./routes";
 export function mountAdmin() {
   restoreLoginRedirectState();
   dayjs.locale("zh-cn");
+  document.documentElement.classList.add(adminTheme.cssVar.key);
 
   ConfigProvider.config({
     holderRender: (children) => (

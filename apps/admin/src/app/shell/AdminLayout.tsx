@@ -4,6 +4,7 @@ import { HR_MANUAL_PATH } from "@admin/domain/route-registry";
 import { useAccess } from "@admin/hooks/useAccess";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { ProLayout } from "@ant-design/pro-components";
+import { theme } from "antd";
 import { isValidElement, useMemo } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { buildAdminMenu } from "../navigation";
@@ -23,6 +24,7 @@ function Brand() {
 }
 
 export default function AdminLayout() {
+  const { token } = theme.useToken();
   const location = useLocation();
   const navigate = useNavigate();
   const access = useAccess();
@@ -44,7 +46,29 @@ export default function AdminLayout() {
       siderWidth={256}
       fixSiderbar
       fixedHeader
-      token={{ header: { heightLayoutHeader: 64 } }}
+      token={{
+        bgLayout: token.colorBgLayout,
+        header: {
+          heightLayoutHeader: 64,
+          colorBgHeader: token.colorBgContainer,
+          colorBgScrollHeader: token.colorBgContainer,
+          colorHeaderTitle: token.colorText,
+          colorTextRightActionsItem: token.colorTextSecondary,
+          colorBgRightActionsItemHover: token.colorPrimaryBg,
+        },
+        sider: {
+          colorMenuBackground: token.colorBgContainer,
+          colorTextCollapsedButton: token.colorTextSecondary,
+          colorTextCollapsedButtonHover: token.colorPrimaryHover,
+          colorTextMenu: token.colorTextSecondary,
+          colorTextMenuItemHover: token.colorPrimaryHover,
+          colorTextMenuSelected: token.colorPrimary,
+          colorTextSubMenuSelected: token.colorPrimary,
+          colorBgMenuItemSelected: token.controlItemBgActive,
+          colorBgMenuItemHover: token.controlItemBgActiveHover,
+          colorBgMenuItemActive: token.controlItemBgActiveHover,
+        },
+      }}
       headerTitleRender={() => <Brand />}
       menuHeaderRender={(_logo, _title, props) => (props?.isMobile === false ? null : <Brand />)}
       menu={{ locale: false }}

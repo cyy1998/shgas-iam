@@ -48,7 +48,7 @@ const columns: TableColumnsType<OrganizationResponsibilityTypeView> = [
   {
     title: "状态",
     key: "enabled",
-    render: (_, { enabled }) => <Tag color={enabled ? "green" : "default"}>{enabled ? "启用" : "停用"}</Tag>,
+    render: (_, { enabled }) => <Tag color={enabled ? "success" : "default"}>{enabled ? "启用" : "停用"}</Tag>,
   },
 ];
 
@@ -157,6 +157,7 @@ export default function OrganizationResponsibilityTypeCatalogPage() {
           )
         }
       >
+        {saving && <span role="status">正在保存责任类型，请稍候。</span>}
         {error ? (
           <Alert type="error" showIcon title={error} action={<Button onClick={() => void reload()}>重试</Button>} />
         ) : (

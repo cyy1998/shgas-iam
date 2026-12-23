@@ -127,12 +127,11 @@ export function RoleInclusionEditor({
 
   const options = results?.result
     .filter((role) => role.id !== containerId)
-    .map((role) => ({
-      value: role.id,
-      label: `${role.roleName}（${role.roleCode}） · ${ownership(role)} · ${roleStatusToString[role.status]}`,
-      disabled: memberIds.has(role.id),
-      role,
-    }));
+    .map((role) => {
+      const included = memberIds.has(role.id);
+      const label = `${role.roleName}（${role.roleCode}） · ${ownership(role)} · ${roleStatusToString[role.status]}`;
+      return { value: role.id, label: included ? `${label} · 已是直接成员` : label, disabled: included, role };
+    });
 
   function keepPickerOpen(event: MouseEvent<HTMLButtonElement>) {
     event.preventDefault();

@@ -1,9 +1,5 @@
 /* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules uses :global for scoped Ant Design overrides. */
 .page {
-  --users-ink: #182535;
-  --users-muted: #596879;
-  --users-border: #e4e8ed;
-
   :global(.ant-page-header-no-children) {
     display: none;
   }
@@ -23,7 +19,7 @@
     border-radius: 8px;
     box-shadow: none;
     backdrop-filter: none;
-    background: #fff;
+    background: var(--ant-color-bg-container);
   }
 
   :global(.ant-pro-table-list-toolbar) {
@@ -53,23 +49,17 @@
     min-width: 0;
     overflow: visible;
     margin: 0;
-    color: var(--users-muted);
+    color: var(--ant-color-text-description);
     font-size: 13px;
     font-weight: 400;
   }
 
   :global(.ant-pro-table-list-toolbar-setting-item) {
-    color: var(--users-muted);
+    color: var(--ant-color-text-description);
   }
 
   :global(.ant-pro-table > .ant-pro-card > .ant-pro-card-body) {
     padding: 0 16px 8px;
-  }
-
-  :global(.ant-table-thead > tr > th) {
-    font-size: 13px;
-    font-weight: 500 !important;
-    background: #fff !important;
   }
 
   :global(.ant-table-cell::before) {
@@ -80,11 +70,6 @@
     font-weight: 400;
   }
 
-  :global(.ant-input::placeholder),
-  :global(.ant-select-placeholder) {
-    color: #657282;
-  }
-
   :global(.ant-alert) {
     margin-bottom: 16px;
   }
@@ -93,8 +78,8 @@
 .surface {
   // One fluid content column; the toolbar and table share 16px inner gutters.
   min-width: 0;
-  background: #fff;
-  border: 1px solid var(--users-border);
+  background: var(--ant-color-bg-container);
+  border: 1px solid var(--ant-color-border-secondary);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -139,7 +124,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--users-ink);
+  color: var(--ant-color-text);
   font-size: 14px;
   font-weight: 500;
 }
@@ -148,13 +133,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--users-muted);
+  color: var(--ant-color-text-description);
   font-size: 12px;
 }
 
 .mobile-summary {
   display: none;
-  color: var(--users-muted);
+  color: var(--ant-color-text-description);
   font-size: 12px;
 }
 

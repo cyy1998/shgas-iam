@@ -35,7 +35,7 @@ export default function AuditLogDetailDrawer({ open, auditLog, onClose }: Props)
           <Descriptions column={2} size="small" bordered>
             <Descriptions.Item label="时间">{formatDate(auditLog.eventTime)}</Descriptions.Item>
             <Descriptions.Item label="结果">
-              <Tag color={auditLog.outcome === "success" ? "green" : "red"}>
+              <Tag color={auditLog.outcome === "success" ? "success" : "error"}>
                 {outcomeLabels[auditLog.outcome] ?? auditLog.outcome}
               </Tag>
             </Descriptions.Item>
@@ -106,7 +106,7 @@ export default function AuditLogDetailDrawer({ open, auditLog, onClose }: Props)
           <Divider titlePlacement="start">Details</Divider>
           <Typography.Paragraph
             style={{
-              background: "#f6f8fa",
+              background: "var(--ant-color-fill-alter)",
               borderRadius: 8,
               marginBottom: 0,
               padding: 12,

@@ -5,6 +5,7 @@ import { createPosition, type PositionDetailVo, updatePosition } from "@admin/se
 import { ModalForm, ProFormSelect, ProFormText, ProFormTextArea } from "@ant-design/pro-components";
 import { getPositionStatusOptions } from "@iam/contracts-core";
 import { Alert, Button, Form, message } from "antd";
+import { useId } from "react";
 
 type Props = {
   open: boolean;
@@ -25,6 +26,7 @@ export default function PositionFormModal({
   afterClose,
   onSuccess,
 }: Props) {
+  const codeHintId = useId();
   const isEdit = !!initialValues;
   const [form] = Form.useForm<Parameters<typeof createPosition>[0]>();
   const loadDefinitions = open && canManageCustomAttributes && !isEdit;
@@ -96,6 +98,8 @@ export default function PositionFormModal({
       <ProFormText
         name="posCode"
         label="岗位编码"
+        extra={isEdit && <span id={codeHintId}>岗位编码创建后不可修改。</span>}
+        fieldProps={{ "aria-describedby": isEdit ? codeHintId : undefined }}
         disabled={isEdit}
         rules={[
           {

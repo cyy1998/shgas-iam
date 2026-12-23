@@ -191,6 +191,15 @@ export default function OrgDetailPanel({
         </fieldset>
       </div>
 
+      {actionsDisabled && (
+        <span role="status">
+          {statusLoading
+            ? "正在更新组织状态。"
+            : loading
+              ? "正在加载组织详情。"
+              : "当前详情与所选组织不一致，请重新加载。"}
+        </span>
+      )}
       <Tabs
         items={[
           {

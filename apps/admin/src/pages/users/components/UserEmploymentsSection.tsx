@@ -36,6 +36,8 @@ type Props = {
 export default function UserEmploymentsSection({ detail, saving, onChanged }: Props) {
   const access = useAccess();
   const { token } = theme.useToken();
+  const createHint =
+    detail.status === UserStatus.Disable ? "用户已停用，请由有权限的管理员恢复账号后再新增任职" : undefined;
   const [employmentFormOpen, setEmploymentFormOpen] = useState(false);
   const [transferEmployment, setTransferEmployment] = useState<EmploymentRow | null>(null);
   const [showEndedEmployments, setShowEndedEmployments] = useState(false);
@@ -198,18 +200,13 @@ export default function UserEmploymentsSection({ detail, saving, onChanged }: Pr
               {visibleEmployments.length} / {employments.length} 条
             </Typography.Text>
             {access.canCreateEmployment && (
-              <Tooltip
-                title={
-                  detail.status === UserStatus.Disable
-                    ? "用户已停用，请由有权限的管理员恢复账号后再新增任职"
-                    : undefined
-                }
-              >
+              <Tooltip title={createHint}>
                 <span>
                   <Button
                     size="small"
                     type="primary"
-                    disabled={detail.status === UserStatus.Disable}
+                    title={createHint}
+                    disabled={Boolean(createHint)}
                     onClick={() => setEmploymentFormOpen(true)}
                   >
                     + 新增雇佣

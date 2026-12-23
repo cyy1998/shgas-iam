@@ -61,7 +61,13 @@ test("Admin prepares Custom SSO in Maintenance and existing access resumes after
     typeof credential.secret !== "string"
   )
     throw new Error("Custom SSO configuration did not provision a Secret");
-  await expect(page.getByText(credential.secret, { exact: true })).toBeVisible();
+  const plaintext = page.getByRole("region", { name: "新 SSO Secret 明文" });
+  await expect(plaintext.getByText(credential.secret, { exact: true })).toBeVisible();
+  await plaintext.getByRole("button", { name: "隐藏 Secret" }).click();
+  const confirmation = page.getByRole("dialog", { name: "确认已保存明文？" });
+  await expect(confirmation.getByRole("button", { name: "返回复制" })).toBeFocused();
+  await confirmation.getByRole("button", { name: "已手动保存，继续" }).click();
+  await expect(plaintext).toHaveCount(0);
   await saveUnchangedClientProtocolConfiguration(page, customSsoClientCode, "custom-sso", false);
   await runClientProtocolLifecycleAction(page, "启用");
   const transportClientCode = encodeURIComponent(customSsoClientCode);

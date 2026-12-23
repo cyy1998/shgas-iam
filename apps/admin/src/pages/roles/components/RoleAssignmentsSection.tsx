@@ -139,6 +139,7 @@ export default function RoleAssignmentsSection({ roleCode, assignmentCount, savi
               type="link"
               size="small"
               loading={assignmentScopeLock.isLocked(row.id)}
+              title={assignmentScopeLock.isLocked(row.id) ? "正在更新组织范围" : undefined}
               disabled={assignmentScopeLock.isLocked(row.id)}
               style={{ paddingInline: 0, fontSize: 13, fontWeight: 400 }}
               onClick={() => onToggleScope(row)}

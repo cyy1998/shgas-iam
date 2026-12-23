@@ -208,7 +208,8 @@ async function copyPassword(user: ReturnType<typeof render>["user"], password: s
   expect(await screen.findByText(password)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "复制密码" }));
   expect(await navigator.clipboard.readText()).toBe(password);
-  await user.click(screen.getByRole("button", { name: "我已复制" }));
+  const credential = within(screen.getByRole("region", { name: "用户新密码" }));
+  await user.click(credential.getByRole("button", { name: /^关\s*闭$/ }));
   await waitFor(() => expect(screen.queryByText(password)).not.toBeInTheDocument());
 }
 

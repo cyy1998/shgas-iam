@@ -113,6 +113,8 @@ it("shows granted roots and disables status changes in the HR edit dialog", asyn
   await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
   const dialog = within(await screen.findByRole("dialog"));
   expect(await dialog.findByLabelText(/^状态/)).toBeDisabled();
+  expect(dialog.getByRole("textbox", { name: "组织编码" })).toHaveAccessibleDescription("组织编码创建后不可修改。");
+  expect(dialog.getByRole("combobox", { name: /^状态/ })).toHaveAccessibleDescription(/不可管理的开放责任任命/);
   fillField(dialog.getByRole("textbox", { name: "组织名称" }), "范围内重命名");
   await user.click(dialog.getByRole("button", { name: /确\s*定/ }));
   expect(await screen.findByText("更新成功")).toBeVisible();

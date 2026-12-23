@@ -28,6 +28,7 @@ export default function RevokeButton(props: RevokeButtonProps) {
           size="small"
           style={{ paddingInline: 0, fontWeight: 500 }}
           danger
+          title={disabledReason}
           disabled={Boolean(disabledReason)}
           loading={loading}
           onClick={onClick}

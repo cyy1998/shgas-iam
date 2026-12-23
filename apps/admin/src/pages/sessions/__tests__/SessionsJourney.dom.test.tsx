@@ -297,6 +297,7 @@ it("blocks overlapping login restriction releases and returns to the preceding p
     await app.click("确认解除");
     await waitFor(() => expect(app.inputs("releaseLoginRestriction")).toEqual([{ userId: 43 }]));
     expect(other.getByRole("button", { name: "解除限制" })).toBeDisabled();
+    expect(other.getByRole("button", { name: "解除限制" })).toHaveAccessibleDescription("正在解除登录限制，请稍候。");
   } finally {
     gate.resolve({ changed: true, result: { failureStateCleared: true } });
   }

@@ -78,6 +78,7 @@ it("loads the six sections and saves an edited value using its loaded version", 
   }
   expect(passwordField(account)).toHaveValue("12");
   expect(saveButton(account)).toBeDisabled();
+  expect(saveButton(account)).toHaveAccessibleDescription("修改配置后可保存。");
 
   fillField(passwordField(account), "16");
   await submit(account);
@@ -95,6 +96,7 @@ it("loads the six sections and saves an edited value using its loaded version", 
     ]),
   );
   expect(saveButton(account)).toBeDisabled();
+  expect(saveButton(account)).toHaveAccessibleDescription("正在保存配置。");
   saving.resolve({ changed: true, result: accountPolicy(16, 4) });
   expect(await account.findByText("版本 4")).toBeVisible();
   expect(await screen.findByText("配置已保存")).toBeVisible();

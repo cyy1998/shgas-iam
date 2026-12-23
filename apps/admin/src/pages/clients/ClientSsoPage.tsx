@@ -4,9 +4,14 @@ import { useClientSectionDraft } from "./hooks/useClientSectionDraft";
 
 export default function ClientSsoPage() {
   const { clientCode = "" } = useParams<{ clientCode: string }>();
-  const { setDirty, discardRevision } = useClientSectionDraft();
+  const { setDirty, setSecretPending, discardRevision } = useClientSectionDraft();
 
   return (
-    <ClientSsoSettings key={`${clientCode}:${discardRevision}`} clientCode={clientCode} onDirtyChange={setDirty} />
+    <ClientSsoSettings
+      key={`${clientCode}:${discardRevision}`}
+      clientCode={clientCode}
+      onDirtyChange={setDirty}
+      onSecretPendingChange={setSecretPending}
+    />
   );
 }

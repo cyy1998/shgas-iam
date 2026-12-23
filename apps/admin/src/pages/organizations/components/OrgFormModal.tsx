@@ -6,6 +6,7 @@ import { getAdminAuthorizationReasonText } from "@admin/utils/authorization-reas
 import { ModalForm, ProFormSelect, ProFormText } from "@ant-design/pro-components";
 import { getOrganizationStatusOptions, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { Alert, Button, Form, message } from "antd";
+import { useId } from "react";
 
 type Props = {
   open: boolean;
@@ -37,6 +38,8 @@ export default function OrgFormModal({
   onOpenChange,
   onSuccess,
 }: Props) {
+  const codeHintId = useId();
+  const statusHintId = useId();
   const isEdit = mode === "edit";
   const [form] = Form.useForm<Parameters<typeof createOrganization>[0]>();
   const loadDefinitions = open && canManageCustomAttributes && !isEdit;
@@ -124,6 +127,8 @@ export default function OrgFormModal({
       <ProFormText
         name="orgCode"
         label="组织编码"
+        extra={isEdit && <span id={codeHintId}>组织编码创建后不可修改。</span>}
+        fieldProps={{ "aria-describedby": isEdit ? codeHintId : undefined }}
         disabled={isEdit}
         rules={[
           {
@@ -158,7 +163,8 @@ export default function OrgFormModal({
         name="status"
         label="状态"
         disabled={!canChangeStatus}
-        tooltip={changeStatusReason}
+        extra={changeStatusReason && <span id={statusHintId}>{changeStatusReason}</span>}
+        fieldProps={{ "aria-describedby": changeStatusReason ? statusHintId : undefined }}
         options={getOrganizationStatusOptions()
           .filter((o) => isEdit || o.value === OrganizationStatus.Enable)
           .map((o) => ({

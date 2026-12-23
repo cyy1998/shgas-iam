@@ -14,12 +14,14 @@ import { test } from "../../src/runtime/e2e-test.ts";
 
 test.use({ trace: "off", video: "off", screenshot: "off" });
 
-async function readIssuedSecret(page: Page) {
-  const alert = page.getByRole("alert").filter({ hasText: "新密钥只显示一次" });
-  await expect(alert).toBeVisible();
-  const secret = await alert.locator("code").textContent();
+async function copyIssuedSecret(page: Page) {
+  const plaintext = page.getByRole("region", { name: "新 SSO Secret 明文" });
+  const value = plaintext.getByText(/^[\w-]{43}$/u);
+  await expect(value).toBeVisible();
+  const secret = await value.textContent();
   if (!secret) throw new Error("Missing one-time SSO secret");
-  expect(secret).toMatch(/^[\w-]{43}$/u);
+  await plaintext.getByRole("button", { name: "复制 Secret" }).click();
+  await expect(plaintext.getByRole("status", { name: "复制结果" })).toHaveText("已复制到剪贴板");
   return secret;
 }
 
@@ -46,7 +48,7 @@ async function createClient(page: Page, runtime: E2ERunContext) {
   await page.getByLabel("要求携带会话标识 sid").click();
   await page.getByLabel("启用在线 Refresh Token").click();
   await page.getByRole("button", { name: "保存协议及配置" }).click();
-  const secret = await readIssuedSecret(page);
+  const secret = await copyIssuedSecret(page);
   await runClientProtocolLifecycleAction(page, "启用");
   expect(await readClientSsoDetail(page, clientCode)).toMatchObject({
     ssoEnabled: true,
@@ -115,9 +117,10 @@ test("T6 Admin rotates a confidential RP secret and revocation takes effect on t
   await expect(page.getByLabel("重叠期（小时）")).toHaveValue("24");
   await rotate.click();
   await page.getByRole("button", { name: "确认轮换" }).click();
-  const current = await readIssuedSecret(page);
+  const current = await copyIssuedSecret(page);
   expect(current).not.toBe(secret);
-  await expect(page.getByText("旧密钥（重叠期内）")).toBeVisible();
+  const previous = page.getByRole("region", { name: "旧凭据" });
+  await expect(previous.getByText("旧凭据（重叠期内）")).toBeVisible();
   await expect(page.getByText("尚未观测到旧密钥调用")).toBeVisible();
   let refreshToken = tokens.refreshToken;
   async function refresh(credential: string, status: 200 | 401) {
@@ -163,7 +166,7 @@ test("T6 Admin rotates a confidential RP secret and revocation takes effect on t
     page.getByRole("button", { name: "确认撤销旧密钥" }).click(),
   ]);
   await refresh(secret, 401);
-  await expect(page.getByText("旧密钥（重叠期内）")).toHaveCount(0);
+  await expect(previous).toHaveCount(0);
   await refresh(current, 200);
   await page.getByRole("button", { name: "紧急撤销全部密钥" }).click();
   await Promise.all([

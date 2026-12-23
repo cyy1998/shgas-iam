@@ -67,6 +67,7 @@ describe("Role inline profile", () => {
       await user.click(profile().getByRole("button", { name: /保\s*存/ }));
       await waitFor(() => expect(requests).toHaveLength(1));
       expect(profile().getByRole("button", { name: /取\s*消/ })).toBeDisabled();
+      expect(screen.getByText("正在保存，完成后可切换标签页或关闭详情。")).toHaveAttribute("role", "status");
       expect(profile().getByRole("textbox", { name: "角色名称" })).toBeDisabled();
       expect(screen.getByRole("region", { name: "分配对象" })).toHaveAttribute("inert");
       expect(screen.getByRole("tab", { name: "操作日志" })).toHaveAttribute("aria-disabled", "true");

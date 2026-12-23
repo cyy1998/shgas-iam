@@ -71,7 +71,7 @@ export default function ClientFormModal({ open, onOpenChange, onSuccess }: Props
         <ProFormText
           name="clientSecret"
           label="通用应用密钥"
-          tooltip="不用于 Custom SSO 或 OIDC"
+          extra="仅用于内部 API 访问，不能作为 SSO Secret 使用。"
           width="md"
           fieldProps={{
             type: "password",

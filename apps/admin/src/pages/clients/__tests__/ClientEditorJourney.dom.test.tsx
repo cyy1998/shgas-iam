@@ -37,6 +37,7 @@ it("opens the created editor with persisted facts", async () => {
   const { user, router } = renderAdminApp(listPath);
   await user.click(await screen.findByRole("button", { name: /新建应用/ }));
   const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/仅用于内部 API.*SSO Secret/)).toBeVisible();
   fill(dialog.getByLabelText("应用编码"), "portal cn");
   fill(dialog.getByLabelText("应用名称"), "门户");
   fill(dialog.getByLabelText("通用应用密钥"), "basic-secret");
@@ -44,6 +45,8 @@ it("opens the created editor with persisted facts", async () => {
 
   await screen.findByRole("tab", { name: "基础信息" });
   expect(screen.getByLabelText("应用名称")).toHaveValue("新门户");
+  expect(screen.getByText(/应用编码.*portal cn/)).toBeVisible();
+  expect(screen.getByText(/仅用于内部 API.*SSO Secret/)).toBeVisible();
   expect(router.state.location).toMatchObject({
     pathname: `${listPath}/portal%20cn/edit`,
     search: "?section=basic",
@@ -206,6 +209,7 @@ it("keeps saved values visible while details refresh and offers a read-only retr
     expect(await within(save).findByRole("img", { name: "loading" })).toBeVisible();
     expect(within(saveSecret).queryByRole("img", { name: "loading" })).not.toBeInTheDocument();
     expect(saveSecret).toBeDisabled();
+    expect(saveSecret).toHaveAccessibleDescription(/正在刷新应用详情/);
     expect(screen.getByRole("button", { name: "删除应用" })).toBeDisabled();
   } finally {
     reply.resolve();
@@ -221,10 +225,21 @@ it("allows navigation after restoring the original profile and credential values
   const { router } = renderEditor();
   const name = await screen.findByLabelText("应用名称");
   const secret = screen.getByLabelText("通用应用密钥");
+  const saveSecret = screen.getByRole("button", { name: "保存内部 API 凭据" });
+  const updateStatus = screen.getByRole("button", { name: "更新全局状态" });
+  expect(updateStatus).toHaveAccessibleDescription(/全局状态未变更/);
   fill(name, "临时名称");
   fill(secret, "temporary-secret");
+  expect(saveSecret).toBeDisabled();
+  expect(saveSecret).toHaveAccessibleDescription(/先保存或还原应用资料/);
+  expect(updateStatus).toHaveAccessibleDescription(/先保存或还原应用资料/);
+  expect(screen.getByRole("button", { name: "删除应用" })).toBeEnabled();
   fill(name, adminClientDetail.clientName);
+  expect(saveSecret).toBeEnabled();
+  expect(screen.getByRole("button", { name: "保存基础信息" })).toBeEnabled();
+  expect(updateStatus).toHaveAccessibleDescription(/先保存或还原内部 API 凭据/);
   fill(secret, adminClientDetail.clientSecret);
+  expect(updateStatus).toHaveAccessibleDescription(/全局状态未变更/);
   await act(async () => router.navigate("/clients"));
   expect(router.state.location.pathname).toBe("/clients");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

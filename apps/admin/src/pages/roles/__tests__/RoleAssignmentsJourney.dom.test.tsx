@@ -94,6 +94,7 @@ describe("Role assignments", () => {
     try {
       await user.click(toggle);
       await waitFor(() => expect(toggle).toBeDisabled());
+      expect(toggle).toHaveAccessibleDescription("正在更新组织范围");
       await waitFor(() => expect(rpc.collectMutationRequests()).toHaveLength(1));
       await user.click(toggle);
       expect(rpc.collectMutationRequests()).toHaveLength(1);

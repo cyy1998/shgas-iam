@@ -1,4 +1,3 @@
-import { adminTheme } from "@admin/constants/theme";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import type { OrganizationChildrenPage, OrganizationTreeNode } from "@admin/services/organization";
 import type { RequestToken } from "@admin/utils/request-sequence";
@@ -6,6 +5,7 @@ import { getOrganizationStatusOptions } from "@iam/contracts-core";
 import { Alert, Badge, Button, Empty, message, Spin, Tree } from "antd";
 import type { DataNode } from "antd/es/tree";
 import { useCallback, useEffect, useRef, useState } from "react";
+import styles from "../OrganizationsPage.module.less";
 
 type Props = {
   loadChildrenPage: (parentOrgCode: string | null, pageNum: number) => Promise<OrganizationChildrenPage>;
@@ -26,12 +26,7 @@ type Level = {
   remaining: number;
 };
 
-const statusColorMap = Object.fromEntries(
-  getOrganizationStatusOptions().map((o) => [
-    o.value,
-    o.color === "success" ? "green" : o.color === "warning" ? "gold" : "default",
-  ]),
-) as Record<number, "green" | "gold" | "default">;
+const statuses = new Map(getOrganizationStatusOptions().map((option) => [option.value, option]));
 
 function loadMoreKey(parentOrgCode: string | null, nextPage: number): string {
   return `__loadmore__:${parentOrgCode ?? ""}:${nextPage}`;
@@ -58,8 +53,13 @@ function buildLevel(
     key: node.orgCode,
     title: (
       <span>
-        <Badge color={statusColorMap[node.status] ?? "default"} /> {node.orgName}
-        <span style={{ color: "#999", marginLeft: 6 }}>({node.orgCode})</span>
+        <Badge
+          status={statuses.get(node.status)?.color ?? "default"}
+          role="img"
+          aria-label={statuses.get(node.status)?.label ?? "未知状态"}
+        />{" "}
+        {node.orgName}
+        <span className={styles["org-code"]}>({node.orgCode})</span>
       </span>
     ),
     isLeaf: node.isLeaf,
@@ -74,7 +74,7 @@ function buildLevel(
       title: loadingMoreKeys.has(key) ? (
         <Spin size="small" aria-label="正在加载更多组织" />
       ) : (
-        <span style={{ color: adminTheme.token.colorLink }}>{`加载更多（剩余 ${level.remaining} 条）`}</span>
+        <span style={{ color: "var(--ant-color-link)" }}>{`加载更多（剩余 ${level.remaining} 条）`}</span>
       ),
       isLeaf: true,
       item: { kind: "more", parentOrgCode, nextPage },

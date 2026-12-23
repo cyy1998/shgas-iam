@@ -150,6 +150,7 @@ export default function RolesPage() {
             size="small"
             style={{ paddingInline: 0 }}
             loading={statusLock.isLocked(row.roleCode)}
+            title={statusLock.isLocked(row.roleCode) ? "正在更新角色状态" : undefined}
             disabled={statusLock.isLocked(row.roleCode)}
           >
             状态

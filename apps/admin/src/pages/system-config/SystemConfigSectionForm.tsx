@@ -118,7 +118,9 @@ function SectionEditor({
     }
   }
 
+  const reasonId = useId();
   const recovering = status.kind === "recovery" || status.kind === "reloading";
+  const saveHint = status.kind === "saving" ? "正在保存配置。" : !dirty ? "修改配置后可保存。" : undefined;
   return (
     <Card
       title={
@@ -166,14 +168,25 @@ function SectionEditor({
               title="修改欢迎短信签名或门户链接后，短信内容须匹配外部短信网关已审核的模板白名单。"
             />
           )}
-          <Flex gap="small" justify="end" wrap>
-            <Button onClick={() => fillFields(section.defaultValue)}>恢复默认</Button>
+          <Flex gap="small" align="center" justify="end" wrap>
+            {!recovering && saveHint && (
+              <Typography.Text id={reasonId} type="secondary" role="status">
+                {saveHint}
+              </Typography.Text>
+            )}
+            <Button
+              aria-describedby={status.kind !== "editing" ? reasonId : undefined}
+              onClick={() => fillFields(section.defaultValue)}
+            >
+              恢复默认
+            </Button>
             <Button
               type="primary"
               htmlType="submit"
               aria-label="保存"
               loading={status.kind === "saving"}
               disabled={!dirty || status.kind !== "editing"}
+              aria-describedby={recovering || saveHint ? reasonId : undefined}
             >
               保存
             </Button>
@@ -185,7 +198,7 @@ function SectionEditor({
           style={{ marginTop: 16 }}
           type="warning"
           showIcon
-          title={recoveryMessages[status.reason]}
+          title={<span id={reasonId}>{recoveryMessages[status.reason]}</span>}
           action={
             <Button loading={status.kind === "reloading"} onClick={reload}>
               重新加载

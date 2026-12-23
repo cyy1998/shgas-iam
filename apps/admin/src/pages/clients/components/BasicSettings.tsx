@@ -5,9 +5,11 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import styles from "../ClientSettings.module.less";
 import { confirmClientSettingAction } from "./settingsHelpers";
 
+export type ClientRefreshState = "idle" | "refreshing" | "error" | "retrying";
+
 type Props = {
   client: ClientDetailVo;
-  mutationsDisabled: boolean;
+  refreshState: ClientRefreshState;
   onDirtyChange: (dirty: boolean) => void;
   onMutated: () => Promise<void>;
   onDeleted: () => void;
@@ -28,7 +30,7 @@ function hasBasicChanges(values: BasicFormValues, client: ClientDetailVo) {
   );
 }
 
-export default function BasicSettings({ client, mutationsDisabled, onDirtyChange, onMutated, onDeleted }: Props) {
+export default function BasicSettings({ client, refreshState, onDirtyChange, onMutated, onDeleted }: Props) {
   const [form] = Form.useForm<BasicFormValues>();
   const [secretForm] = Form.useForm<{ clientSecret: string }>();
   const [secretDirty, setSecretDirty] = useState(false);
@@ -37,6 +39,7 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
   const [activeAction, setActiveAction] = useState<ActiveAction>(null);
   const actionInFlight = useRef<ActiveAction>(null);
   const confirmedAction = useRef<ActiveAction>(null);
+  const mutationsDisabled = refreshState !== "idle";
   const status = pendingStatus ?? client.status;
   const statusDirty = pendingStatus !== null && pendingStatus !== client.status;
 
@@ -97,17 +100,35 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
     await onMutated();
   }
 
+  const busyHint =
+    refreshState === "error"
+      ? "应用详情刷新失败，请重新加载详情。"
+      : mutationsDisabled
+        ? "正在刷新应用详情，请稍候。"
+        : activeAction
+          ? "正在处理应用更改，请稍候。"
+          : undefined;
+  const busyId = busyHint ? "client-operation" : undefined;
   const disabled = mutationsDisabled || activeAction !== null;
   const actionDisabled = (action: NonNullable<ActiveAction>) =>
     mutationsDisabled || (activeAction !== null && activeAction !== action);
+  const profileHint = formDirty ? "请先保存或还原应用资料。" : undefined;
+  const statusHint =
+    profileHint ?? (secretDirty ? "请先保存或还原内部 API 凭据。" : !statusDirty ? "全局状态未变更。" : undefined);
 
   return (
     <div className={styles["basic-layout"]}>
       <Card title="应用资料" size="small" className={styles.panel}>
+        {busyHint && (
+          <div role="status" id={busyId}>
+            {busyHint}
+          </div>
+        )}
         <Form<BasicFormValues>
           form={form}
           layout="vertical"
           disabled={disabled}
+          aria-describedby={busyId}
           onValuesChange={(_, values) => setFormDirty(hasBasicChanges(values, client))}
           onFinish={(values) =>
             runAction("basic", async () => {
@@ -122,19 +143,20 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
           }
         >
           <Form.Item name="clientName" label="应用名称" rules={[{ required: true, message: "请输入应用名称" }]}>
-            <Input />
+            <Input aria-describedby={busyId} />
           </Form.Item>
           <Form.Item name="url" label="访问地址">
-            <Input />
+            <Input aria-describedby={busyId} />
           </Form.Item>
           <Form.Item name="description" label="描述">
-            <Input.TextArea rows={3} />
+            <Input.TextArea rows={3} aria-describedby={busyId} />
           </Form.Item>
           <Button
             type="primary"
             htmlType="submit"
             loading={activeAction === "basic"}
             disabled={actionDisabled("basic")}
+            aria-describedby={busyId}
           >
             保存基础信息
           </Button>
@@ -146,6 +168,7 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
           form={secretForm}
           layout="vertical"
           disabled={disabled}
+          aria-describedby={busyId}
           onValuesChange={(_, values) => setSecretDirty(values.clientSecret !== client.clientSecret)}
           onFinish={({ clientSecret }) => {
             if (formDirty) return;
@@ -160,7 +183,7 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
           <Form.Item
             name="clientSecret"
             label="通用应用密钥"
-            extra="用于内部 API 访问，独立保存。"
+            extra={`仅用于内部 API 访问。修改此项不会轮换 SSO Secret。${busyHint ?? ""}`}
             rules={[{ required: true, message: "请输入应用密钥" }]}
           >
             <Input.Password />
@@ -169,9 +192,15 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
             htmlType="submit"
             loading={activeAction === "secret"}
             disabled={formDirty || actionDisabled("secret")}
+            aria-describedby={busyId ?? (profileHint ? "client-profile-draft" : undefined)}
           >
             保存内部 API 凭据
           </Button>
+          {!busyHint && profileHint && (
+            <div id="client-profile-draft">
+              <Typography.Text type="secondary">{profileHint}</Typography.Text>
+            </div>
+          )}
         </Form>
       </Card>
       <Card title="全局状态" size="small" className={styles["setting-row"]}>
@@ -179,6 +208,7 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
           <Select
             aria-label="全局状态"
             disabled={disabled}
+            aria-describedby={busyId}
             value={status}
             style={{ width: 180 }}
             options={getClientStatusOptions().map((option) => ({
@@ -189,6 +219,7 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
           />
           <Button
             disabled={formDirty || secretDirty || !statusDirty || actionDisabled("status")}
+            aria-describedby={busyId ?? (statusHint ? "client-status-hint" : undefined)}
             loading={activeAction === "status"}
             onClick={() =>
               runAction("status", async () => {
@@ -208,6 +239,11 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
           >
             更新全局状态
           </Button>
+          {!busyHint && statusHint && (
+            <Typography.Text id="client-status-hint" type="secondary">
+              {statusHint}
+            </Typography.Text>
+          )}
         </Space>
       </Card>
 
@@ -221,6 +257,7 @@ export default function BasicSettings({ client, mutationsDisabled, onDirtyChange
             danger
             loading={activeAction === "delete"}
             disabled={actionDisabled("delete")}
+            aria-describedby={busyId}
             onClick={() =>
               runAction("delete", async () => {
                 const confirmed = await confirmClientSettingAction(

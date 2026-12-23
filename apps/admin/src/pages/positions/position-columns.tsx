@@ -75,6 +75,7 @@ export function createPositionColumns(
                 size="small"
                 style={{ paddingInline: 0 }}
                 loading={isChangingStatus(row.posCode)}
+                title={isChangingStatus(row.posCode) ? "正在更新岗位状态" : undefined}
                 disabled={isChangingStatus(row.posCode)}
               >
                 状态

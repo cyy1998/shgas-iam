@@ -118,10 +118,20 @@ function DefinitionForm({
         <Form.Item name="displayName" label="显示名称" rules={[{ required: true, whitespace: true, max: 128 }]}>
           <Input />
         </Form.Item>
-        <Form.Item name="code" label="属性编码" rules={[{ required: true, validator: codeRule }]}>
+        <Form.Item
+          name="code"
+          label="属性编码"
+          extra={definition ? "属性编码创建后不可修改。" : undefined}
+          rules={[{ required: true, validator: codeRule }]}
+        >
           <Input disabled={definition !== undefined} />
         </Form.Item>
-        <Form.Item name="valueType" label="属性类型" rules={[{ required: true }]}>
+        <Form.Item
+          name="valueType"
+          label="属性类型"
+          extra={definition ? "属性类型创建后不可修改。" : undefined}
+          rules={[{ required: true }]}
+        >
           <Select
             disabled={definition !== undefined}
             options={CustomAttributeValueTypeSchema.options.map((value) => ({ value, label: valueTypeLabels[value] }))}
@@ -157,7 +167,12 @@ function DefinitionForm({
               {fields.map(({ key, name }) => (
                 <div key={key} className={styles["option-row"]}>
                   <div className={styles["option-fields"]}>
-                    <Form.Item name={[name, "code"]} label="选项编码" rules={[{ required: true, validator: codeRule }]}>
+                    <Form.Item
+                      name={[name, "code"]}
+                      label="选项编码"
+                      extra={name < (definition?.options.length ?? 0) ? "选项编码创建后不可修改。" : undefined}
+                      rules={[{ required: true, validator: codeRule }]}
+                    >
                       <Input disabled={name < (definition?.options.length ?? 0)} />
                     </Form.Item>
                     <Form.Item
@@ -273,6 +288,7 @@ export default function CustomAttributeDefinitionsDrawer({
         )
       }
     >
+      {saving && <span role="status">正在保存属性定义，完成后可继续操作。</span>}
       {error && <Alert type="error" title={error} showIcon />}
       {editing ? (
         <DefinitionForm

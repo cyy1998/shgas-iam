@@ -13,7 +13,7 @@ import {
 } from "@admin/services/session-management";
 import { type ActionType, type ProColumns, ProFormSelect, ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Modal, message, Space } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 const triggerMethodDisplay = {
   password: "密码",
@@ -56,6 +56,7 @@ export default function LoginRestrictionsTab() {
         ? "登录状态服务暂时不可用"
         : "临时登录限制加载失败",
   });
+  const releaseHintId = useId();
   const releasingUserIdRef = useRef<number | null>(null);
   const [restrictionRows, setRestrictionRows] = useState<LoginRestrictionListItem[]>([]);
   const [releasingUserId, setReleasingUserId] = useState<number | null>(null);
@@ -149,6 +150,7 @@ export default function LoginRestrictionsTab() {
           style={{ paddingInline: 0, fontWeight: 500 }}
           danger
           disabled={releasingUserId !== null}
+          aria-describedby={releasingUserId !== null ? releaseHintId : undefined}
           loading={releasingUserId === restriction.user.id}
           onClick={() => confirmRelease(restriction)}
         >
@@ -161,6 +163,11 @@ export default function LoginRestrictionsTab() {
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
       <Alert showIcon type="info" message="临时登录限制只阻止新的认证，不影响任何已有有效会话。" />
+      {releasingUserId !== null && (
+        <span role="status" id={releaseHintId}>
+          正在解除登录限制，请稍候。
+        </span>
+      )}
       {table.loadError ? (
         <Alert showIcon type="error" message={table.loadError} description="请稍后手动刷新。" />
       ) : null}

@@ -128,6 +128,7 @@ it("protects the current root and locks other revoke actions while a confirmed r
   const other = within(screen.getByRole("row", { name: /已删除用户/ }));
   const protectedButton = own.getByRole("button", { name: "强制下线本次" });
   expect(protectedButton).toBeDisabled();
+  expect(protectedButton).toHaveAccessibleDescription("当前管理会话受保护");
   await app.user.hover(protectedButton.parentElement ?? protectedButton);
   expect(await screen.findByText("当前管理会话受保护")).toBeVisible();
   await app.user.click(protectedButton);

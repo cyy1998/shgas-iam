@@ -103,7 +103,7 @@ export default function EmploymentLifecycleActions({
           暂停
         </AuthorizationActionButton>
       ) : resuming ? (
-        <Button disabled loading style={buttonStyle} type={buttonType}>
+        <Button disabled loading title="正在恢复任职" style={buttonStyle} type={buttonType}>
           恢复
         </Button>
       ) : (

@@ -304,17 +304,17 @@ export const hrManualImages = {
   "password-reset-result": {
     file: "password-reset-result.png",
     width: 480,
-    height: 292,
+    height: 298,
     marks: [
       {
-        x: 92.3,
-        y: 46.2,
+        x: 39,
+        y: 55,
         label: "复制密码",
       },
       {
-        x: 95,
-        y: 80.8,
-        label: "我已复制",
+        x: 53.6,
+        y: 55,
+        label: "关闭",
       },
     ],
     alt: "复制新密码并确认交接（密码区域已遮挡）",
