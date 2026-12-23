@@ -1,72 +1,39 @@
 import {
-  type CreateOrganizationDocumentInvalidationInput,
-  createOrganizationDocumentInvalidation,
+  type OrganizationDocumentSourceChange,
+  organizationDocumentSources,
 } from "@backend/documents/core/organization/producer";
-import {
-  ORGANIZATION_DOCUMENT_QUEUE_NAME,
-  ORGANIZATION_OUTBOX_JOB_NAME,
-  ORGANIZATION_REBUILD_JOB_NAME,
-  type OrganizationDocumentJobProducerPort,
-  type OrganizationOutboxJobPayload,
-  OrganizationOutboxJobPayloadSchema,
-  type OrganizationRebuildJobPayload,
-  OrganizationRebuildJobPayloadSchema,
-} from "@backend/documents/core/organization/work.types";
-import { createJobWakeUpProducer, type JobWakeUpQueuePort } from "../../index";
-import {
-  createDocumentRecorder,
-  createDocumentWriteResources,
-  type DocumentWriteResourcesOptions,
-} from "../document-write-resources";
+import { DocumentTraceSchema } from "@backend/documents/core/trace";
+import { registerRebuilds } from "@backend/documents/core/update";
+import type { SourceTx } from "@backend/platform/db";
+import { documentQueues } from "../../options";
+import { type DocumentQueue, enqueueDocuments, enqueueRebuilds } from "../../queue";
 
-export type OrganizationDocumentJobName = typeof ORGANIZATION_OUTBOX_JOB_NAME | typeof ORGANIZATION_REBUILD_JOB_NAME;
-export type OrganizationDocumentJobPayload = OrganizationOutboxJobPayload | OrganizationRebuildJobPayload;
-export type OrganizationDocumentQueueProducerPort = JobWakeUpQueuePort<
-  OrganizationDocumentJobPayload,
-  OrganizationDocumentJobName
->;
-
-export function createOrganizationDocumentJobProducer(
-  queue: OrganizationDocumentQueueProducerPort,
-  options: { wakeUpTimeoutMs?: number } = {},
-): OrganizationDocumentJobProducerPort {
-  const transport = createJobWakeUpProducer(queue, {
-    label: "Organization Document",
-    timeoutErrorName: "OrganizationDocumentWakeUpTimeoutError",
-    wakeUpTimeoutMs: options.wakeUpTimeoutMs,
-  });
-  return {
-    async enqueueOutboxEntries(payloads) {
-      const result = await transport.enqueue(
-        ORGANIZATION_OUTBOX_JOB_NAME,
-        payloads.map((payload) => OrganizationOutboxJobPayloadSchema.parse(payload)),
-      );
-      return { enqueued: result.enqueued };
-    },
-    async enqueueRebuilds(payloads) {
-      const result = await transport.enqueue(
-        ORGANIZATION_REBUILD_JOB_NAME,
-        payloads.map((payload) => OrganizationRebuildJobPayloadSchema.parse(payload)),
-      );
-      return { enqueued: result.enqueued };
-    },
+export function createOrganizationDocumentRecorder({
+  boss,
+  clock,
+}: {
+  boss: DocumentQueue;
+  clock: { nowDate(): Date };
+}) {
+  return async ({ db, observability }: SourceTx, changes: readonly OrganizationDocumentSourceChange[]) => {
+    const trace = DocumentTraceSchema.parse({
+      requestId: observability?.requestId ?? undefined,
+      traceId: observability?.traceId ?? undefined,
+    });
+    const direct: number[] = [];
+    const expand = [];
+    for (const source of organizationDocumentSources(changes)) {
+      if ("organizationId" in source && source.scope === "self") direct.push(source.organizationId);
+      else expand.push({ ...source, ...trace });
+    }
+    await enqueueDocuments(boss, db, documentQueues.organization.expand, expand);
+    if (!direct.length) return;
+    const requests = await registerRebuilds(db, "organization", direct, clock.nowDate());
+    await enqueueRebuilds(
+      boss,
+      db,
+      "organization",
+      requests.map((request) => ({ ...request, ...trace })),
+    );
   };
-}
-
-export type OrganizationDocumentJobProducer = ReturnType<typeof createOrganizationDocumentJobProducer>;
-
-export function createOrganizationDocumentRecorder(
-  options: Pick<CreateOrganizationDocumentInvalidationInput, "jobProducer" | "clock">,
-) {
-  return createDocumentRecorder(options, createOrganizationDocumentInvalidation);
-}
-
-export function createOrganizationDocumentWriteResources(options: DocumentWriteResourcesOptions) {
-  return createDocumentWriteResources(options, {
-    name: ORGANIZATION_DOCUMENT_QUEUE_NAME,
-    errorMessage: "organization document write queue error",
-    createJobProducer: (queue: OrganizationDocumentQueueProducerPort, wakeUpTimeoutMs) =>
-      createOrganizationDocumentJobProducer(queue, { wakeUpTimeoutMs }),
-    createInvalidation: createOrganizationDocumentInvalidation,
-  });
 }

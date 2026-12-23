@@ -8,6 +8,7 @@ import { createEmploymentService } from "@backend/directory/employment/admin";
 import { createRoleCommands, createRoleQueries } from "@backend/directory/role/admin";
 import { createAdminUserCommands, createAdminUserQueries } from "@backend/directory/user/admin";
 import { revokeAllUserSessions } from "@backend/identity/session-kernel/postgres";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedClient,
@@ -38,8 +39,10 @@ import {
   UserType,
 } from "@iam/contracts-core";
 import { Hono } from "hono";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getHarness);
 
 test("User and Employment details preserve effective roles with the current complete response shape", async () => {
   const seeded = await seedRoleDetailGraph();
@@ -231,15 +234,9 @@ function createSubjects() {
   const repositories = createAdminApiRepositories(getHarness().db);
   const roleAssignmentResolver = createRoleAssignmentResolver(getHarness().db);
   const source = createAdminDirectoryCommandDependencies({
-    db: getHarness().db,
-    logger: { warn: mock(() => undefined) },
+    uow: createSourceUnitOfWork(getHarness().db, { warn: mock(() => undefined) }),
     clock: { nowDate: () => new Date("2026-09-22T00:00:00Z") },
-    jobProducer: { enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })) },
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
+    boss: getBoss(),
   });
   const employmentService = createEmploymentService({
     employmentRepository: repositories.employment,

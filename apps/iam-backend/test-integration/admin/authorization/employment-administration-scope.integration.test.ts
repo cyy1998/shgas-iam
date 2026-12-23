@@ -31,10 +31,12 @@ import {
   grantAdminRoleToEmployment,
   seedHrActor,
 } from "../support/admin-harness";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 let seeded: Awaited<ReturnType<typeof seedEmploymentGraph>>;
 
 const getPg = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getPg);
 beforeEach(async () => {
   await seedDefaultOrganizationResponsibilityTypes(getPg().db);
   seeded = await seedEmploymentGraph(getPg().db);
@@ -267,11 +269,11 @@ describe("HR Employment administration scope", () => {
         { action: "admin.employment.end" },
       ]),
     );
-    expect(await getPg().db.query.userDocumentRebuildStates.findMany({ columns: { userId: true } })).toEqual(
+    expect(await getPg().db.query.userDocuments.findMany({ columns: { userId: true } })).toEqual(
       expect.arrayContaining([{ userId: seeded.inScopeEnabledUserId }, { userId: seeded.inScopePausedUserId }]),
     );
     expect(
-      await getPg().db.query.userDocumentRebuildStates.findMany({
+      await getPg().db.query.userDocuments.findMany({
         columns: { userId: true },
         where: { userId: seeded.outOfScopeUserId },
       }),
@@ -331,7 +333,7 @@ describe("HR Employment administration scope", () => {
     });
     expect(employmentFactsAfterDenials).toEqual(employmentFactsBeforeDenials);
     expect(await getPg().db.query.auditLogs.findMany({ columns: { action: true } })).toEqual([]);
-    expect(await getPg().db.query.userDocumentRebuildStates.findMany({ columns: { userId: true } })).toEqual([]);
+    expect(await getPg().db.query.userDocuments.findMany({ columns: { userId: true } })).toEqual([]);
     expect(
       await getPg().db.query.organizationResponsibilityAssignments.findMany({
         columns: { status: true },
@@ -416,7 +418,7 @@ describe("HR Employment administration scope", () => {
       ]),
     );
     expect(
-      await getPg().db.query.userDocumentRebuildStates.findMany({
+      await getPg().db.query.userDocuments.findMany({
         columns: { userId: true },
         where: { userId: seeded.inScopeEnabledUserId },
       }),
@@ -505,9 +507,9 @@ function createSubject() {
   });
   const { employment } = createAdminApiCommands({
     source: createTestSourceCommandDependencies({
+      boss: getBoss(),
       sourceDb: getPg().db,
       clock,
-      enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
     }),
     userReader: repositories.user,
   });

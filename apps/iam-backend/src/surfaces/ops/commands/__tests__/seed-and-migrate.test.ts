@@ -138,9 +138,10 @@ describe("ops db migrate", () => {
 });
 
 describe("ops seed init", () => {
-  test("按序执行初始化、等待回填与双核验", async () => {
+  test("未配置 Redis 时仍可按序执行初始化、等待回填与双核验", async () => {
     const spy: PipelineSpy = { order: [], fail: new Set() };
-    const context = createRecordingContext(baseEnv);
+    const { IAM_OPS_REDIS_URL, ...withoutRedis } = baseEnv;
+    const context = createRecordingContext(withoutRedis);
     await runSeedInit(["--input", validSeedInput], pipelineCompositions(spy), context);
     expect(context.exitCode).toBeUndefined();
     expect(spy.order).toEqual(["initialize", "drain", "user-verify", "org-verify"]);

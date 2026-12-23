@@ -1,12 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { DbClient } from "@backend/platform/db";
-import {
-  UserDocumentWorkStatus,
-  userDocumentRebuildStates,
-  userDocuments,
-  users,
-} from "@backend/platform/db/schema/public";
+import { userDocuments, users } from "@backend/platform/db/schema/public";
 import { asc, eq, gt, sql } from "drizzle-orm";
+import { validatedPublicationChecks } from "../../publication-constraints";
 import type { PublishedUserDocument } from "../document";
 import {
   parsePublishedUserDocumentRow,
@@ -15,7 +11,7 @@ import {
 } from "../publication/user-document-columns";
 import type { UserDocumentProjectionBundle } from "../worker/user-document-projection";
 import type { UserDocumentReadinessPageRow } from "./user-document-readiness";
-import { verifyUserDocumentWork } from "./user-document-work-verification";
+
 export function createUserDocumentReadinessRepository<TDocument extends PublishedUserDocument>(
   db: DbClient,
   options: { projection: UserDocumentProjectionBundle<TDocument>; buildBatchSize: number },
@@ -29,15 +25,32 @@ export function createUserDocumentReadinessRepository<TDocument extends Publishe
         documentSubjectCount: number;
         distinctDocumentSubjectCount: number;
         orphanDocumentCount: number;
+        deletedUsers: number;
+        tombstones: number;
+        placeholders: number;
       }>(sql`SELECT
-        (SELECT COUNT(*)::int FROM ${users}) AS "userCount",
-        (SELECT COUNT(*)::int FROM ${userDocuments}) AS "documentCount",
-        (SELECT COUNT(${userDocuments.subjectIdentifier})::int FROM ${userDocuments}) AS "documentSubjectCount",
-        (SELECT COUNT(DISTINCT ${userDocuments.subjectIdentifier})::int FROM ${userDocuments}) AS "distinctDocumentSubjectCount",
-        (SELECT COUNT(*)::int FROM ${userDocuments} LEFT JOIN ${users} ON ${users.id}=${userDocuments.userId} WHERE ${users.id} IS NULL) AS "orphanDocumentCount"`);
+        COUNT(${users.id})::int AS "userCount",
+        COUNT(*) FILTER (WHERE ${users.isDelete})::int AS "deletedUsers",
+        COUNT(${userDocuments.userId})::int AS "documentCount",
+        COUNT(${userDocuments.sourceVersion}) FILTER (WHERE NOT ${userDocuments.searchVisible})::int AS "tombstones",
+        COUNT(${userDocuments.userId}) FILTER (WHERE ${userDocuments.sourceVersion} IS NULL)::int AS "placeholders",
+        COUNT(${userDocuments.subjectIdentifier})::int AS "documentSubjectCount",
+        COUNT(DISTINCT ${userDocuments.subjectIdentifier})::int AS "distinctDocumentSubjectCount",
+        COUNT(*) FILTER (WHERE ${users.id} IS NULL)::int AS "orphanDocumentCount"
+        FROM ${users} FULL JOIN ${userDocuments} ON ${users.id} = ${userDocuments.userId}`);
       if (!summary) throw new Error("User Document readiness summary is incomplete");
       signal?.throwIfAborted();
-      return { ...summary, ...(await verifyUserDocumentWork(db, signal)) };
+      const validated = await validatedPublicationChecks(db, "user_document");
+      const missingConstraints = [
+        "user_document_requested_version_check",
+        "user_document_dirty_at_check",
+        "user_document_publication_check",
+        "user_document_source_version_positive_check",
+        "user_document_v2_visibility_check",
+        "user_document_custom_attributes_check",
+        "user_document_responsibility_target_org_attrs_check",
+      ].filter((name) => !validated.has(name));
+      return { ...summary, missingConstraints };
     },
     async scanPage(input: {
       afterUserId: number;
@@ -52,12 +65,10 @@ export function createUserDocumentReadinessRepository<TDocument extends Publishe
           userStatus: users.status,
           userDeleted: users.isDelete,
           publication: publishedUserDocumentColumns,
-          requiredVersion: userDocumentRebuildStates.version,
-          rebuildStatus: userDocumentRebuildStates.status,
+          requestedVersion: userDocuments.requestedVersion,
         })
         .from(users)
         .leftJoin(userDocuments, eq(userDocuments.userId, users.id))
-        .leftJoin(userDocumentRebuildStates, eq(userDocumentRebuildStates.userId, users.id))
         .where(gt(users.id, input.afterUserId))
         .orderBy(asc(users.id))
         .limit(input.limit);
@@ -74,6 +85,8 @@ export function createUserDocumentReadinessRepository<TDocument extends Publishe
         });
         const publication = row.publication;
         if (publication === null) return issue("document-missing");
+        if (publication.sourceVersion === null || publication.sourceVersion !== row.requestedVersion)
+          return issue("unpublished-version");
         if (publication.schemaVersion !== options.projection.schemaVersion) return issue("document-version-mismatch");
         if (publication.subjectIdentifier !== row.userSubjectIdentifier) return issue("document-identity-mismatch");
         let currentDocument: TDocument;
@@ -87,11 +100,6 @@ export function createUserDocumentReadinessRepository<TDocument extends Publishe
           (currentDocument.document !== null && currentDocument.document.status !== row.userStatus)
         )
           return issue("document-identity-mismatch");
-        if (
-          row.rebuildStatus !== UserDocumentWorkStatus.Processed ||
-          row.requiredVersion !== currentDocument.sourceVersion
-        )
-          return issue("document-not-current");
         return {
           ...base,
           currentDocument,

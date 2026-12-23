@@ -47,13 +47,13 @@ export const entrypointRoles: Readonly<Record<string, RoleAuditRule>> = {
       `${backendSource}/directory/delegation`,
       `${backendSource}/documents/core/user/subject-facts`,
       `${backendSource}/documents/filter-engine`,
-      "worker-module",
+      `${backendSource}/documents/jobs/worker.ts`,
     ],
     allowedPaths: [
       { prefix: `${backendSource}/protocols/oidc`, modules: oidcContinuationModules },
       { prefix: `${backendSource}/protocols/custom-sso`, modules: customSsoAuthModules },
     ],
-    imports: ["oidc-provider", "jose", "@trpc/server", "@bull-board/*"],
+    imports: ["oidc-provider", "jose", "@trpc/server"],
   },
   sso: {
     entry: `${backendSource}/entry/sso.ts`,
@@ -64,17 +64,17 @@ export const entrypointRoles: Readonly<Record<string, RoleAuditRule>> = {
       `${backendSource}/documents/core/user/producer`,
       `${backendSource}/documents/core/organization`,
     ],
-    imports: [...loginSecurity, "bullmq", "@trpc/server", "@bull-board/*"],
+    imports: [...loginSecurity, "pg-boss", "@trpc/server"],
   },
   integration: {
     entry: `${backendSource}/entry/integration.ts`,
-    paths: [...protocolPaths, "worker-module"],
-    imports: [...loginSecurity, "@trpc/server", "@bull-board/*"],
+    paths: [...protocolPaths, `${backendSource}/documents/jobs/worker.ts`],
+    imports: [...loginSecurity, "@trpc/server"],
   },
   admin: {
     entry: `${backendSource}/entry/admin.ts`,
-    paths: [...protocolPaths, `${backendSource}/identity/sms`, "worker-module"],
-    imports: ["sm-crypto", "@cap.js/server", "pngjs", "@bull-board/*"],
+    paths: [...protocolPaths, `${backendSource}/identity/sms`, `${backendSource}/documents/jobs/worker.ts`],
+    imports: ["sm-crypto", "@cap.js/server", "pngjs"],
   },
   worker: {
     entry: `${backendSource}/entry/worker.ts`,
@@ -89,7 +89,6 @@ export const entrypointRoles: Readonly<Record<string, RoleAuditRule>> = {
       "@hono/zod-openapi",
       "@scalar/hono-api-reference",
       "@trpc/server",
-      "@bull-board/*",
       "sm-crypto",
       "@cap.js/server",
       "pngjs",
@@ -98,7 +97,7 @@ export const entrypointRoles: Readonly<Record<string, RoleAuditRule>> = {
   gateway: {
     entry: "apps/gateway/src/main.ts",
     paths: [backendSource],
-    imports: ["ioredis", "bullmq", ...loginSecurity, "@trpc/server", "@hono/zod-openapi", "drizzle-orm"],
+    imports: ["ioredis", "pg-boss", ...loginSecurity, "@trpc/server", "@hono/zod-openapi", "drizzle-orm"],
   },
 };
 

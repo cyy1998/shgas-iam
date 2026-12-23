@@ -5,22 +5,17 @@ import { createOrganizationRecords, type OrganizationRecords } from "@backend/di
 import { createInternalOrganizationCommands } from "@backend/directory/organization/internal-commands";
 import { hasEnabledOrganizationByCode } from "@backend/directory/organization/internal-queries";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
-import { createOrganizationDocumentInvalidation } from "@backend/documents/core/organization/producer";
-import {
-  createOrganizationDocumentProcessor,
-  type OrganizationOutboxJobPayload,
-  type OrganizationRebuildJobPayload,
-} from "@backend/documents/core/organization/worker";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
-import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db";
+import { type DocumentQueue, documentQueues } from "@backend/documents/jobs";
+import { createOrganizationDocumentRecorder } from "@backend/documents/jobs/documents/organization";
+import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/user";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import {
   auditLogs,
   organizationClosures,
-  organizationDocumentOutboxEntries,
+  organizationDocuments,
   organizationResponsibilityAssignments,
   organizations,
-  userDocumentOutboxEntries,
 } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -47,6 +42,7 @@ import {
 } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import pino from "pino";
+import { drainDocuments, getDocumentQueue, resetDocumentQueue } from "../../support/document-queue";
 
 const now = new Date("2026-09-22T00:00:00.000Z");
 const internalClient: GenericClientRuntimeDto = {
@@ -64,15 +60,18 @@ const internalClient: GenericClientRuntimeDto = {
 };
 
 let harness: DrizzlePostgresTestHarness;
+let boss: DocumentQueue;
 let app: ReturnType<typeof createOrganizationApp>;
 
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness();
+  boss = await getDocumentQueue(harness.db);
   app = createOrganizationApp();
 });
 
 beforeEach(async () => {
   await harness.reset();
+  await resetDocumentQueue(harness.db);
   await seedDefaultOrganizationResponsibilityTypes(harness.db);
   await seedOrganization(harness.db, { orgCode: "GY", orgName: "供应商根组织", orgType: OrganizationType.Company });
 });
@@ -90,28 +89,17 @@ interface OrganizationAppOptions {
 function createWriteServices(options: OrganizationAppOptions = {}) {
   const auditLogWriter = createAuditLogWriter({ sourceApp: "iam", auditRepository: createAuditRepository(harness.db) });
   const clock = { nowDate: () => now };
+  const recordOrganization = createOrganizationDocumentRecorder({ boss, clock });
   const organizationService = {
     hasEnabledOrganizationByCode: (code: string) => hasEnabledOrganizationByCode(harness.db, code),
     ...createInternalOrganizationCommands(
       {
         uow: createSourceUnitOfWork(harness.db, { warn() {} }),
         async recordOrganizationDocumentChanges(tx, changes) {
-          await createOrganizationDocumentInvalidation({
-            db: tx.db as DbTransaction,
-            lifecycle: tx,
-            clock,
-            jobProducer: { enqueueOutboxEntries: async () => ({ enqueued: 0 }) },
-          }).recordChanges(changes);
+          await recordOrganization(tx, changes);
           options.afterRecordOrganizationChanges?.();
         },
-        async recordUserDocumentChanges(tx, changes) {
-          await createUserDocumentInvalidation({
-            db: tx.db,
-            lifecycle: tx,
-            clock,
-            jobProducer: { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) },
-          }).recordChanges(changes);
-        },
+        recordUserDocumentChanges: createUserDocumentRecorder({ boss, clock }),
       },
       (db) => {
         const repository = createOrganizationRecords(db);
@@ -199,42 +187,13 @@ async function organizationWriteState() {
   return {
     organizations: await harness.db.select().from(organizations).orderBy(organizations.id),
     audits: await harness.db.select().from(auditLogs).orderBy(auditLogs.id),
-    userOutbox: await harness.db.select().from(userDocumentOutboxEntries).orderBy(userDocumentOutboxEntries.id),
-    organizationOutbox: await harness.db
-      .select()
-      .from(organizationDocumentOutboxEntries)
-      .orderBy(organizationDocumentOutboxEntries.id),
+    userChanges: await boss.findJobs(documentQueues.user.expand, { queued: true }),
+    organizationChanges: [
+      ...(await boss.findJobs(documentQueues.organization.expand, { queued: true })),
+      ...(await boss.findJobs(documentQueues.organization.rebuild, { queued: true })),
+    ],
+    documents: await harness.db.select().from(organizationDocuments).orderBy(organizationDocuments.organizationId),
   };
-}
-
-async function publishOrganizationChanges(mode: "ordinary" | "repair" = "ordinary") {
-  const rebuilds: OrganizationRebuildJobPayload[] = [];
-  const sourceJobs: OrganizationOutboxJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        sourceJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuilds.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
-  if (mode === "repair") {
-    await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 100 });
-  } else {
-    const changes = await harness.db
-      .select()
-      .from(organizationDocumentOutboxEntries)
-      .where(eq(organizationDocumentOutboxEntries.status, "pending"));
-    sourceJobs.push(...changes.map((change) => ({ outboxId: change.id })));
-  }
-  for (const payload of sourceJobs) await processor.processOutbox(payload);
-  for (const payload of rebuilds) await processor.processRebuild(payload);
-  if (mode === "repair") return await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 100 });
 }
 
 async function reassignCode(mode: "replace" | "rename-only") {
@@ -295,8 +254,8 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       const after = await organizationWriteState();
       expect(result).toMatchObject({ status: 200, body: { data: true } });
       expect(after.organizations.find(({ orgCode }) => orgCode === "TARGET")).toMatchObject({ status });
-      expect(after.userOutbox).toHaveLength(before.userOutbox.length + 1);
-      expect(after.organizationOutbox).toHaveLength(before.organizationOutbox.length + 1);
+      expect(after.userChanges).toHaveLength(before.userChanges.length + 1);
+      expect(after.organizationChanges).toHaveLength(before.organizationChanges.length + 1);
     },
   );
 
@@ -351,7 +310,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
 
   test("publishes the actual updated organization and its descendants after a concurrent code reassignment", async () => {
     await request("POST", "/purveyors", { orgCode: "A", orgName: "Original" });
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const [original] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "A"));
     if (!original) throw new Error("Missing original organization");
     const prechecked = Promise.withResolvers<void>();
@@ -375,7 +334,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     try {
       await Promise.race([prechecked.promise, pending]);
       await reassignCode("replace");
-      await publishOrganizationChanges();
+      await drainDocuments(harness.db, "organization");
       const publishedBefore = await request("POST", "/search-dsl", {
         filter: { field: "code", op: "in", value: ["A", "A-CHILD"] },
       });
@@ -389,9 +348,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
           },
         },
       });
-      userSourcesBefore = (
-        await harness.db.select({ id: userDocumentOutboxEntries.id }).from(userDocumentOutboxEntries)
-      ).map(({ id }) => id);
+      userSourcesBefore = (await organizationWriteState()).userChanges.map(({ id }) => id);
     } finally {
       release.resolve();
       await pending;
@@ -401,11 +358,11 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     const [actualTarget] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "A"));
     expect(actualTarget).toMatchObject({ orgName: "Actual updated name" });
     expect(actualTarget?.id).not.toBe(original.id);
-    const userSources = await harness.db.select().from(userDocumentOutboxEntries);
+    const userSources = (await organizationWriteState()).userChanges;
     expect(userSources.filter(({ id }) => !userSourcesBefore.includes(id))).toMatchObject([
-      { source: { change: { kind: "organization", organizationId: actualTarget!.id } } },
+      { data: { change: { kind: "organization", organizationId: actualTarget!.id } } },
     ]);
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const publishedAfter = await request("POST", "/search-dsl", {
       filter: { field: "code", op: "in", value: ["A", "A-CHILD"] },
     });
@@ -429,7 +386,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
 
   test("keeps a successful zero-row Internal update from registering phantom search work after a concurrent writer renames its code", async () => {
     await request("POST", "/purveyors", { orgCode: "A", orgName: "Original" });
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const prechecked = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const pending = request(
@@ -447,42 +404,20 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
         }),
       },
     );
-    let committedChanges: (typeof organizationDocumentOutboxEntries.$inferSelect)[] = [];
-    let committedSource: (typeof organizations.$inferSelect)[] = [];
-    let committedUserSources: (typeof userDocumentOutboxEntries.$inferSelect)[] = [];
+    let committed: Awaited<ReturnType<typeof organizationWriteState>>;
     try {
       await Promise.race([prechecked.promise, pending]);
       await reassignCode("rename-only");
-      await publishOrganizationChanges();
-      committedChanges = await harness.db
-        .select()
-        .from(organizationDocumentOutboxEntries)
-        .orderBy(organizationDocumentOutboxEntries.id);
-      committedSource = await harness.db.select().from(organizations).orderBy(organizations.id);
-      committedUserSources = await harness.db
-        .select()
-        .from(userDocumentOutboxEntries)
-        .orderBy(userDocumentOutboxEntries.id);
+      await drainDocuments(harness.db, "organization");
+      committed = await organizationWriteState();
     } finally {
       release.resolve();
       await pending;
     }
     const result = await pending;
-    const afterChanges = await harness.db
-      .select()
-      .from(organizationDocumentOutboxEntries)
-      .orderBy(organizationDocumentOutboxEntries.id);
-    const afterSource = await harness.db.select().from(organizations).orderBy(organizations.id);
     expect(result).toMatchObject({ status: 200, body: { data: true } });
-    expect(afterChanges).toEqual(committedChanges);
-    expect(afterSource).toEqual(committedSource);
-    const afterUserSources = await harness.db
-      .select()
-      .from(userDocumentOutboxEntries)
-      .orderBy(userDocumentOutboxEntries.id);
-    expect(afterUserSources).toEqual(committedUserSources);
-    const completedRepair = await publishOrganizationChanges("repair");
-    expect(completedRepair).toMatchObject({ enqueued: 0, failed: 0 });
+    expect(await organizationWriteState()).toEqual(committed);
+    expect((await drainDocuments(harness.db, "organization")).organization).toEqual([]);
     const retained = await request("POST", "/search-dsl", {
       filter: { field: "code", op: "eq", value: "B" },
     });
@@ -499,7 +434,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       filter: { field: "code", op: "eq", value: "SUPPLIER" },
     });
     expect(beforePublication).toMatchObject({ status: 200, body: { data: { items: [] } } });
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const published = await request("POST", "/search-dsl", {
       filter: { field: "code", op: "eq", value: "SUPPLIER" },
     });
@@ -537,7 +472,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       expect(response.status).toBe(404);
     }
     await request("PUT", "/GY", { orgName: "Published root" });
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const detail = await request("GET", "/GY");
     const published = detail.body;
     const search = await request("POST", "/search-dsl", {
@@ -572,7 +507,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
   test("publishes status and mixed ancestor patches", async () => {
     const created = await request("POST", "/purveyors", { orgCode: "CHILD", orgName: "Child" });
     expect(created.status).toBe(200);
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const changed = await request("PUT", "/GY", {
       orgCode: "RENAMED",
       orgName: "Renamed supplier",
@@ -587,7 +522,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       status: 200,
       body: { data: { items: [{ status: OrganizationStatus.Enable }] } },
     });
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const published = await request("POST", "/search-dsl", {
       filter: { field: "code", op: "in", value: ["RENAMED", "CHILD"] },
     });
@@ -624,7 +559,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
 
   test("registers an explicitly written same-value patch that overwrites a concurrent update", async () => {
     await request("POST", "/purveyors", { orgCode: "SUPPLIER", orgName: "Original" });
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const prechecked = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const pending = request(
@@ -646,7 +581,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     try {
       const changed = await request("PUT", "/SUPPLIER", { orgName: "Concurrent" });
       expect(changed.status).toBe(200);
-      await publishOrganizationChanges();
+      await drainDocuments(harness.db, "organization");
       const intermediate = await request("POST", "/search-dsl", {
         filter: { field: "code", op: "eq", value: "SUPPLIER" },
       });
@@ -657,7 +592,7 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     }
     const result = await pending;
     expect(result).toMatchObject({ status: 200, body: { data: true } });
-    await publishOrganizationChanges();
+    await drainDocuments(harness.db, "organization");
     const final = await request("POST", "/search-dsl", {
       filter: { field: "code", op: "eq", value: "SUPPLIER" },
     });
@@ -669,9 +604,8 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     async (operation) => {
       if (operation === "update") await request("POST", "/purveyors", { orgCode: "SUPPLIER", orgName: "Original" });
       const before = {
-        source: await harness.db.select().from(organizations),
         closures: await harness.db.select().from(organizationClosures),
-        changes: await harness.db.select().from(organizationDocumentOutboxEntries),
+        ...(await organizationWriteState()),
       };
       const result = await request(
         operation === "create" ? "POST" : "PUT",
@@ -685,9 +619,8 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
       );
       expect(result.status).toBe(500);
       const after = {
-        source: await harness.db.select().from(organizations),
         closures: await harness.db.select().from(organizationClosures),
-        changes: await harness.db.select().from(organizationDocumentOutboxEntries),
+        ...(await organizationWriteState()),
       };
       expect(after).toEqual(before);
     },

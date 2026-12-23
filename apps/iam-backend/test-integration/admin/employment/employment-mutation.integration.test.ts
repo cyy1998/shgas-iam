@@ -10,6 +10,7 @@ import {
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
 } from "@backend/directory/organization-responsibility/admin";
+import { documentQueues } from "@backend/documents/jobs";
 import type { SourceTx } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
@@ -18,8 +19,7 @@ import {
   employments,
   organizations,
   positions,
-  userDocumentOutboxEntries,
-  userDocumentRebuildStates,
+  userDocuments,
   users,
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -67,9 +67,10 @@ import {
   seedHrActor,
 } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
-import { expectCompletedUserDocumentSources } from "../support/user-document-workflow";
+import { expectUserRebuild, useDocumentQueue } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getHarness);
 beforeEach(async () => {
   await seedDefaultOrganizationResponsibilityTypes(getHarness().db);
 });
@@ -122,12 +123,11 @@ function commands({
   afterDocumentChange?: () => void;
   clock?: { nowDate: () => Date };
 } = {}) {
-  const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["employment-job"] }));
   const repositories = createAdminApiRepositories(getHarness().db);
   const sourceDependencies = createTestSourceCommandDependencies({
+    boss: getBoss(),
     sourceDb: getHarness().db,
     clock,
-    enqueueRebuildJobs,
   });
   const source = {
     ...sourceDependencies,
@@ -149,7 +149,6 @@ function commands({
   );
   const { employment, organizationResponsibility } = useCases;
   return {
-    enqueueRebuildJobs,
     availability: employment.changeEmploymentAvailability,
     create: employment.createEmployment,
     end: employment.endEmployment,
@@ -269,8 +268,8 @@ async function facts() {
       .orderBy(employments.id),
     assignments: await getHarness().db.select().from(assignments).orderBy(assignments.id),
     audits: await getHarness().db.select().from(auditLogs).orderBy(auditLogs.id),
-    dirty: await getHarness().db.select().from(userDocumentRebuildStates),
-    outbox: await getHarness().db.select().from(userDocumentOutboxEntries).orderBy(userDocumentOutboxEntries.id),
+    dirty: await getHarness().db.select().from(userDocuments),
+    jobs: await getBoss().findJobs(documentQueues.user.rebuild, { queued: true }),
   };
 }
 
@@ -463,10 +462,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
       { action: "admin.organization_responsibility_assignment.pause", targetId: children[0]!.id, eventTime: now },
       { action: "admin.employment.update", targetId: id, eventTime: now },
     ]);
-    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
-      "employment",
-      "organization-responsibility-assignment",
-    ]);
+    await expectUserRebuild(getHarness().db, fixture.user.id);
 
     const clearEnd = await updateEmploymentRequest(app, id, { endTime: null });
     expect(clearEnd.status).toBe(200);
@@ -531,10 +527,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
         finalPeriod: { startTime: "2026-08-30", endTime: today },
       },
     });
-    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
-      "employment",
-      "organization-responsibility-assignment",
-    ]);
+    await expectUserRebuild(getHarness().db, fixture.user.id);
   });
 
   test("A note edit leaves an overdue Enable Employment and its responsibilities unchanged", async () => {
@@ -571,7 +564,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     const id = fixture.employmentId;
     await seedAssignments(id, fixture.org.id);
     const before = await facts();
-    for (const stage of ["cascade", "audit", "outbox"] as const) {
+    for (const stage of ["cascade", "audit", "enqueue"] as const) {
       const sentinel = new Error(`period ${stage} failure`);
       const subject = commands({
         decorateEmployment({ assignmentStore, auditLogWriter }) {
@@ -588,7 +581,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
           };
         },
         afterDocumentChange() {
-          if (stage === "outbox") throw sentinel;
+          if (stage === "enqueue") throw sentinel;
         },
       });
 
@@ -596,7 +589,6 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
         await captureRejection(subject.update.execute({ employmentId: id, endTime: today, description: "Abort" })),
       ).toBe(sentinel);
       expect(await facts()).toEqual(before);
-      expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
@@ -736,7 +728,7 @@ describe("Employment period edits through production PostgreSQL UnitOfWork", () 
     await expectEmploymentDetail(app, id, { status: EmploymentStatus.Pending, startTime: "2026-09-09" });
     const after = await facts();
     expect(after.audits).toMatchObject([{ action: "admin.employment.update", details: { changed: true } }]);
-    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id);
+    await expectUserRebuild(getHarness().db, fixture.user.id);
   });
 });
 describe("Employment mutations through production PostgreSQL UnitOfWork", () => {
@@ -965,7 +957,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             message: "用户已停用，不能新增任职或转岗",
           });
           expect(await facts()).toEqual(before);
-          expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
         } else {
           const result = await operation();
           expect(result).toEqual({ changed: true, result: { id: expect.any(Number) } });
@@ -1003,7 +994,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         await captureRejection(subject.transfer.execute(transferInput(id, true), { authorization })),
       ).toMatchObject({ httpStatus: 409, message: "用户已停用，不能新增任职或转岗" });
       expect(await facts()).toEqual(before);
-      expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
     });
   }
 
@@ -1151,11 +1141,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       { status: AssignmentStatus.Disable, endTime: now },
       { status: AssignmentStatus.Disable, endTime: now },
     ]);
-    await expectCompletedUserDocumentSources(getHarness().db, fixture.user.id, [
-      "employment",
-      "organization-responsibility-assignment",
-      "user",
-    ]);
+    await expectUserRebuild(getHarness().db, fixture.user.id);
   });
 
   test(`uses the current User status for stale create/transfer requests and returns a stable rejection`, async () => {
@@ -1231,7 +1217,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(after.employments).toEqual(established.employments);
     expect(after.dirty).toEqual(established.dirty);
     expect(after.audits.at(-1)!.details).toMatchObject({ changed: false });
-    expect(subject.enqueueRebuildJobs).toHaveBeenCalledTimes(1);
   });
 
   for (const command of ["primary", "transfer"] as const) {
@@ -1337,8 +1322,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       "admin.employment.transfer",
     ]);
     expect(after.audits.map((row) => row.details)).toMatchObject([{ changed: true }, { changed: true }]);
-    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
-    expect(subject.enqueueRebuildJobs).toHaveBeenCalledTimes(2);
+    await expectUserRebuild(getHarness().db, after.dirty[0]!.userId);
   });
 
   test.each([false, true])(
@@ -1407,7 +1391,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     ]) {
       expect(await captureRejection(command())).toBe(sentinel);
       expect(await facts()).toEqual(before);
-      expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
@@ -1450,7 +1433,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       else expect(error).toBe(sentinel);
       const after = await facts();
       expect({ ...after, employments: after.employments.filter((row) => row.id !== contenderId) }).toEqual(before);
-      expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
@@ -1481,7 +1463,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     });
     expect(after.assignments.map((row) => row.endTime)).toEqual([historicalEnd, now]);
     expect(after.audits).toHaveLength(2);
-    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
+    await expectUserRebuild(getHarness().db, after.dirty[0]!.userId);
     expect(await captureRejection(subject.transfer.execute(input))).toBeInstanceOf(EmploymentNotEditableError);
     expect(await facts()).toEqual(after);
   });
@@ -1529,7 +1511,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       });
       expect(after.audits).toHaveLength(2);
       expect(after.audits[1]!.details).toMatchObject({ changed: secondCommand !== "pause" });
-      await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
+      await expectUserRebuild(getHarness().db, after.dirty[0]!.userId);
     });
   }
 
@@ -1597,7 +1579,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const before = await facts();
       expect(await captureRejection(subject.end.execute({ employmentId: fixture.employmentId }))).toBe(sentinel);
       expect(await facts()).toEqual(before);
-      expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
@@ -1711,7 +1692,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
             targetType === "organization_responsibility_assignment" && targetId === children[0]!.id,
         )?.eventTime,
       ).toEqual(now);
-      await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
+      await expectUserRebuild(getHarness().db, after.dirty[0]!.userId);
     });
   }
 
@@ -1736,7 +1717,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         endTime: today,
         isPrimary: false,
       });
-      const enqueuedBeforeRetry = subject.enqueueRebuildJobs.mock.calls.length;
       expect(await subject.resign.execute({ username: "holder" }, { authorization })).toEqual({
         changed: false,
         result: null,
@@ -1748,7 +1728,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
         details: { changed: false },
       });
       expect(repeated.users[0]?.accessVersion).toBe(committed.users[0]?.accessVersion);
-      expect(subject.enqueueRebuildJobs).toHaveBeenCalledTimes(enqueuedBeforeRetry);
     });
   }
 
@@ -1769,7 +1748,6 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
       const before = await facts();
       expect(await captureRejection(subject.resign.execute({ username: "holder" }))).toBe(sentinel);
       expect(await facts()).toEqual(before);
-      expect(subject.enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
@@ -1789,7 +1767,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     expect(after.users[0]!.status).toBe(UserStatus.Disable);
     expect(after.employments[0]!.endTime).toEqual(today);
     expect(after.audits).toMatchObject([{ action: "admin.employment.resign_user", details: { changed: true } }]);
-    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
+    await expectUserRebuild(getHarness().db, after.dirty[0]!.userId);
   });
 
   test("Resignation waits for User lock before locking Employments", async () => {
@@ -1883,7 +1861,7 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     const after = await facts();
     expect(after.employments).toMatchObject([{ status: EmploymentStatus.Pending }]);
     expect(after.audits).toMatchObject([{ details: { changed: true } }]);
-    await expectCompletedUserDocumentSources(getHarness().db, after.dirty[0]!.userId);
+    await expectUserRebuild(getHarness().db, after.dirty[0]!.userId);
     const raw = await captureRejection(getHarness().db.insert(employments).values(fixture.value));
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)).toEqual({

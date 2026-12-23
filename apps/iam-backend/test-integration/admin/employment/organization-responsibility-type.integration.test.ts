@@ -5,12 +5,13 @@ import {
   createOrganizationResponsibilityService,
 } from "@backend/directory/organization-responsibility/admin";
 import { createCurrentUserDocumentPostgresReadiness } from "@backend/documents/core/user/worker";
+import { documentQueues } from "@backend/documents/jobs";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   organizationResponsibilityAssignments as assignments,
   auditLogs,
   organizationResponsibilityTypes as types,
-  userDocumentOutboxEntries,
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
@@ -44,9 +45,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
-import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
+import { createUserDocumentPublicationFixture, useDocumentQueue } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getHarness);
 const now = new Date("2026-08-20T00:00:00.000Z");
 const code = "safety_owner";
 const name = "安全负责人";
@@ -58,13 +60,10 @@ beforeEach(async () => {
 
 function adminClient(hr?: Awaited<ReturnType<typeof seedHrActor>>) {
   const { db } = getHarness();
-  const deferJobs = { enqueueOutboxEntries: async () => ({ enqueued: 0 }) };
   const source = createAdminDirectoryCommandDependencies({
-    db,
-    logger: { warn() {} },
+    uow: createSourceUnitOfWork(db, { warn() {} }),
     clock: { nowDate: () => now },
-    jobProducer: deferJobs,
-    organizationDocumentJobProducer: deferJobs,
+    boss: getBoss(),
   });
   const commands = createOrganizationResponsibilityAdminCommands(source);
   const responsibility = createOrganizationResponsibilityAdapter({
@@ -170,7 +169,7 @@ test("lists database types and grants only full administrators type management",
     result: null,
   });
   expect(await db.select().from(auditLogs)).toHaveLength(1);
-  expect(await db.select().from(userDocumentOutboxEntries)).toEqual([]);
+  expect(await getBoss().findJobs(documentQueues.user.expand, { queued: true })).toEqual([]);
 
   expect(await readAdminResult(await hr.listTypes())).toMatchObject([
     { code, name, enabled: true },
@@ -276,7 +275,6 @@ test("expands name and order changes into User Document rebuilds and passes read
   const { employment, user } = await seedEndpoints();
   const admin = adminClient();
   const publication = createUserDocumentPublicationFixture(db);
-  const countOutbox = () => db.$count(userDocumentOutboxEntries);
   const update = async (patch: object) => expect((await admin.mutate("updateType", { code, patch })).status).toBe(200);
   const facts = async () => {
     const record = await publication.facts.read(user.subjectIdentifier);
@@ -293,9 +291,7 @@ test("expands name and order changes into User Document rebuilds and passes read
     { code: "head", name: "负责人" },
   ]);
 
-  const initialCount = await countOutbox();
   await update({ description: "说明", assignmentCardinality: Cardinality.Multiple });
-  expect(await countOutbox()).toBe(initialCount);
   expect(await publication.publishPending()).toEqual([]);
   expect(await readAdminResult(await admin.listTypes())).toMatchObject([
     { code, description: "说明", assignmentCardinality: Cardinality.Multiple },
@@ -304,7 +300,6 @@ test("expands name and order changes into User Document rebuilds and passes read
   ]);
 
   await update({ name: "安全责任人" });
-  expect(await countOutbox()).toBe(initialCount + 1);
   expect(await publication.publishPending()).toEqual([user.id]);
   expect(await facts()).toEqual([
     { code, name: "安全责任人" },
@@ -312,7 +307,6 @@ test("expands name and order changes into User Document rebuilds and passes read
   ]);
 
   await update({ displayOrder: 30 });
-  expect(await countOutbox()).toBe(initialCount + 2);
   expect(await publication.publishPending()).toEqual([user.id]);
   expect(await facts()).toEqual([
     { code: "head", name: "负责人" },

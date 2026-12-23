@@ -11,9 +11,9 @@ const rowCount = 1_200;
 beforeEach(async () => {
   const { sql } = getHarness();
   await sql`INSERT INTO organization_document
-    (organization_id, schema_version, source_version, search_visible, code, name, type, level,
+    (organization_id, schema_version, source_version, requested_version, rebuilt_at, search_visible, code, name, type, level,
       status, is_virtual, is_entity, path, custom_attributes, path_codes)
-    SELECT id, 2, 1, true, facts.code, facts.name, '部门', 5, CASE WHEN id % 16 = 0 THEN 2 ELSE 1 END, false, true,
+    SELECT id, 2, 1, 1, now(), true, facts.code, facts.name, '部门', 5, CASE WHEN id % 16 = 0 THEN 2 ELSE 1 END, false, true,
       (SELECT jsonb_agg(jsonb_build_object(
         'code', codes.code, 'name', CASE WHEN depth = 5 THEN facts.name ELSE 'Ancestor ' || depth END,
         'type', '部门', 'level', depth, 'distanceToTarget', 5 - depth

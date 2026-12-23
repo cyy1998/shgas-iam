@@ -41,15 +41,9 @@ import {
 import { createUserFacts, type UserFacts } from "@backend/directory/user/facts";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
-import {
-  createOrganizationDocumentRecorder,
-  createOrganizationDocumentWriteResources,
-  type OrganizationDocumentJobProducer,
-} from "@backend/documents/jobs/documents/organization/write-resources";
-import {
-  createUserDocumentRecorder,
-  createUserDocumentWriteResources,
-} from "@backend/documents/jobs/documents/user/write-resources";
+import { createDocumentSource, type DocumentQueue } from "@backend/documents/jobs";
+import { createOrganizationDocumentRecorder } from "@backend/documents/jobs/documents/organization/write-resources";
+import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/user/write-resources";
 import { createClientCacheInvalidationRuntime, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createLoginRestriction, type LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
@@ -68,13 +62,7 @@ import {
   revokeUserSessionsExcept,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import {
-  createDatabasePool,
-  createSourceUnitOfWork,
-  type Database,
-  type DbClient,
-  verifyDatabaseConnection,
-} from "@backend/platform/db";
+import { createDatabasePool, type Database, type DbClient, type SourceUnitOfWork } from "@backend/platform/db";
 import { createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -84,7 +72,6 @@ import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger"
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock, createRuntimeRandom } from "@backend/platform/runtime/runtime-primitives";
-import type { AfterCommitLoggerPort } from "@backend/platform/unit-of-work";
 import { createAdminTrpcOperationSurface } from "@backend/surfaces/admin/lib/admin-trpc-operation.surface";
 import {
   type CreateAdminRootAuthenticationHandlersDeps,
@@ -129,15 +116,11 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
       extraRedactPaths: compositionEnv.log.extraRedactPaths,
       sourceApp: LoggerSourceApp.AdminApi,
     });
-  const cleanups: Array<() => void | Promise<void>> = [];
+  const cleanups = new AsyncDisposableStack();
   let closing: Promise<void> | undefined;
 
   function close() {
-    closing ??= (async () => {
-      const results = await Promise.allSettled(cleanups.map(async (cleanup) => cleanup()));
-      const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
-      if (failures.length) throw new AggregateError(failures, "Admin API resource shutdown failed");
-    })();
+    closing ??= cleanups.disposeAsync();
     return closing;
   }
 
@@ -147,11 +130,11 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
     let compositionDb = options.db;
     if (!compositionDb) {
       const owned = createDatabasePool(compositionEnv.databaseUrl, compositionEnv.dbPool, "iam-admin-api");
-      cleanups.push(owned.close);
+      cleanups.defer(owned.close);
       compositionDb = owned.db;
     }
     const redis = createOwnedRedisClient(compositionEnv.redis);
-    cleanups.push(() => redis.disconnect());
+    cleanups.defer(() => redis.disconnect());
     redis.on("error", (error) =>
       compositionLogger.warn(
         { event: "admin.redis.connection_failed", errorType: error.name },
@@ -172,24 +155,9 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
       hrAdministrationScopeResolver,
       logger: runtime.logger,
     });
-    const userDocumentWrites = createUserDocumentWriteResources({
-      redis: compositionEnv.redis,
-      logger: runtime.logger,
-    });
-    cleanups.push(userDocumentWrites.close);
-    const userDocumentJobProducer = userDocumentWrites.jobProducer;
-    const organizationDocumentWrites = createOrganizationDocumentWriteResources({
-      redis: compositionEnv.redis,
-      logger: runtime.logger,
-    });
-    cleanups.push(organizationDocumentWrites.close);
-    const source = createAdminDirectoryCommandDependencies({
-      db: compositionDb,
-      logger: runtime.logger,
-      jobProducer: userDocumentJobProducer,
-      organizationDocumentJobProducer: organizationDocumentWrites.jobProducer,
-      clock: runtime.clock,
-    });
+    const documents = createDocumentSource(compositionDb, runtime.logger);
+    cleanups.defer(documents.close);
+    const source = createAdminDirectoryCommandDependencies({ ...documents, clock: runtime.clock });
     const services = createAdminApiServices({
       db: compositionDb,
       auditService,
@@ -210,7 +178,7 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
       runtime,
       services,
       useCases,
-      verifyDatabase: () => verifyDatabaseConnection(db),
+      verifyDatabase: documents.verifyDatabase,
     });
 
     const config = createAdminAppConfig({
@@ -381,30 +349,23 @@ export function createAdminApiRepositories(client: DbClient) {
 export type AdminApiRepositories = ReturnType<typeof createAdminApiRepositories>;
 
 export function createAdminSourceCommandDependencies(options: {
-  db: Database;
-  logger: AfterCommitLoggerPort;
-  jobProducer: Parameters<typeof createUserDocumentRecorder>[0]["jobProducer"];
+  uow: SourceUnitOfWork;
+  boss: DocumentQueue;
   clock: Parameters<typeof createUserDocumentRecorder>[0]["clock"];
 }): AdminSourceCommandDeps {
-  const { db, logger, jobProducer, clock } = options;
   return {
-    clock,
-    uow: createSourceUnitOfWork(db, logger),
-    recordUserDocumentChanges: createUserDocumentRecorder({ jobProducer, clock }),
+    clock: options.clock,
+    uow: options.uow,
+    recordUserDocumentChanges: createUserDocumentRecorder(options),
   };
 }
 
 export function createAdminDirectoryCommandDependencies(
-  options: Parameters<typeof createAdminSourceCommandDependencies>[0] & {
-    organizationDocumentJobProducer: Pick<OrganizationDocumentJobProducer, "enqueueOutboxEntries">;
-  },
+  options: Parameters<typeof createAdminSourceCommandDependencies>[0],
 ) {
   return {
     ...createAdminSourceCommandDependencies(options),
-    recordOrganizationDocumentChanges: createOrganizationDocumentRecorder({
-      jobProducer: options.organizationDocumentJobProducer,
-      clock: options.clock,
-    }),
+    recordOrganizationDocumentChanges: createOrganizationDocumentRecorder(options),
   };
 }
 

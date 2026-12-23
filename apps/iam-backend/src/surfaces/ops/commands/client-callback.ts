@@ -7,7 +7,7 @@ import {
 import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import { type CommandContext, createCommandLogger } from "../command-context";
-import { parseDocumentRedisEnv, parseEmploymentCommandEnv } from "../env";
+import { parseEmploymentCommandEnv, parseOpsRedisEnv } from "../env";
 import { reportCommandFailure } from "./command-failure";
 import { parseCommandDeadline } from "./deadline-option";
 
@@ -49,7 +49,7 @@ async function main(args: string[], createComposition: CreateClientCallbackCompo
   const deadlineMs = parseCommandDeadline(values["deadline-ms"], 60_000);
   const env = {
     ...parseEmploymentCommandEnv(context.env, context.stderr),
-    redis: parseDocumentRedisEnv(context.env, context.stderr),
+    redis: parseOpsRedisEnv(context.env, context.stderr),
   };
   const logger = createCommandLogger(context, env);
   let composition: ReturnType<CreateClientCallbackComposition> | undefined;

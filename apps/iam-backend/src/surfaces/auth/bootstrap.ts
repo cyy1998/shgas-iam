@@ -1,11 +1,8 @@
 import { createSystemConfigReader } from "@backend/directory/system-config/runtime";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
 import { createUserLoginQuery } from "@backend/documents/core/user/login-query";
-import {
-  createUserDocumentRecorder,
-  createUserDocumentWriteResources,
-  type UserDocumentJobProducer,
-} from "@backend/documents/jobs/documents/user/write-resources";
+import { createDocumentSource } from "@backend/documents/jobs";
+import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/user/write-resources";
 import { createHumanVerification } from "@backend/identity/authentication/human-verification";
 import {
   createLoginCredentialParser,
@@ -42,12 +39,7 @@ import {
   createSubjectAccessSessionStack,
   revokeAllUserSessions,
 } from "@backend/identity/subject-access";
-import {
-  createDatabasePool,
-  createSourceUnitOfWork,
-  type Database,
-  verifyDatabaseConnection,
-} from "@backend/platform/db";
+import { createDatabasePool, type Database } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -122,14 +114,17 @@ export async function createAuthApiComposition(options: AuthApiOptions = {}) {
     enableOfflineQueue: false,
     maxRetriesPerRequest: 0,
   });
-  const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger });
+  const source = createDocumentSource(database.db, logger);
 
-  async function close() {
-    const results = await Promise.allSettled([userDocuments.close(), database.close()]);
-    smsChallengeRedis.disconnect();
-    redis.disconnect();
-    const failures = results.filter((result) => result.status === "rejected").map((result) => result.reason);
-    if (failures.length) throw new AggregateError(failures, "Auth API resource shutdown failed");
+  const cleanups = new AsyncDisposableStack();
+  cleanups.defer(database.close);
+  cleanups.defer(() => redis.disconnect());
+  cleanups.defer(() => smsChallengeRedis.disconnect());
+  cleanups.defer(source.close);
+  let closing: Promise<void> | undefined;
+  function close() {
+    closing ??= cleanups.disposeAsync();
+    return closing;
   }
 
   return runWithCleanupOnError(compose, close, "Auth API startup and shutdown failed");
@@ -139,14 +134,13 @@ export async function createAuthApiComposition(options: AuthApiOptions = {}) {
       env,
       logger,
       runtime: { redis, smsChallengeRedis },
-      userDocumentQueue: userDocuments.queue,
       config: composeAuthHttp({
         env,
         db: database.db,
         logger,
         redis,
         smsChallengeRedis,
-        userDocumentJobProducer: userDocuments.jobProducer,
+        source,
         integrationFetch: options.integrationFetch,
       }),
       close,
@@ -160,10 +154,10 @@ function composeAuthHttp(options: {
   logger: Logger;
   redis: ReturnType<typeof createOwnedRedisClient>;
   smsChallengeRedis: ReturnType<typeof createOwnedRedisClient>;
-  userDocumentJobProducer: UserDocumentJobProducer;
+  source: ReturnType<typeof createDocumentSource>;
   integrationFetch: AuthApiOptions["integrationFetch"];
 }) {
-  const { env, db, logger, redis, smsChallengeRedis, integrationFetch, userDocumentJobProducer } = options;
+  const { env, db, logger, redis, smsChallengeRedis, integrationFetch, source } = options;
   const clock = createRuntimeClock();
   const systemConfig = createSystemConfigReader({ db, redis, logger });
   const readSessionTtls = () => systemConfig.readSection("session");
@@ -192,10 +186,10 @@ function composeAuthHttp(options: {
     },
   });
   const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(db) });
-  const uow = createSourceUnitOfWork(db, logger);
+  const { uow, boss } = source;
   const userRepository = createAuthUserFacts(db);
 
-  const recordUserDocumentChanges = createUserDocumentRecorder({ jobProducer: userDocumentJobProducer, clock });
+  const recordUserDocumentChanges = createUserDocumentRecorder({ boss, clock });
 
   const { kernel, operations } = createSubjectAccessSessionStack({ db, readSessionTtls });
   const clientService = createGenericClientRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
@@ -359,7 +353,7 @@ function composeAuthHttp(options: {
   });
   health.get("/ready", async (c) => {
     try {
-      await Promise.all([redis.ping(), smsChallengeRedis.ping(), verifyDatabaseConnection(db)]);
+      await Promise.all([redis.ping(), smsChallengeRedis.ping(), source.verifyDatabase()]);
       return c.json({ status: "ok" }, OK);
     } catch {
       return c.json({ status: "unavailable" }, SERVICE_UNAVAILABLE);

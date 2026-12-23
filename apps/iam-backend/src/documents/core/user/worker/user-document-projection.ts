@@ -5,7 +5,6 @@ import type { DocumentBuildResult } from "../build/document-builder.service";
 import { createUserDocumentBuilder } from "../build/user-document-builder";
 import type { PublishedUserDocument } from "../document";
 import { PublishedUserDocumentSchema, USER_DOCUMENT_SCHEMA_VERSION } from "../document";
-import { createUserDocumentRowRepository } from "../publication/user-document-row.repository";
 export interface UserDocumentProjectionBundle<TDocument extends PublishedUserDocument> {
   readonly schemaVersion: number;
   readonly parseDocumentRow: (input: unknown) => TDocument;
@@ -21,7 +20,6 @@ export interface UserDocumentProjectionBundle<TDocument extends PublishedUserDoc
       targets: Array<{ userId: number; sourceVersion: string }>,
     ) => Promise<DocumentBuildResult<TDocument>[]>;
   };
-  readonly createRowRepository: typeof createUserDocumentRowRepository;
 }
 
 export function createUserDocumentProjectionBundle<TDocument extends PublishedUserDocument>(input: {
@@ -33,7 +31,6 @@ export function createUserDocumentProjectionBundle<TDocument extends PublishedUs
     schemaVersion: input.schemaVersion,
     parseDocumentRow: input.parseDocumentRow,
     createBuilder: input.createBuilder,
-    createRowRepository: createUserDocumentRowRepository,
   };
 }
 

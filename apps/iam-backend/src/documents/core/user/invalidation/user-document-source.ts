@@ -1,16 +1,16 @@
 import { type UserDocumentSourceChange, UserDocumentSourceChangeSchema } from "@backend/directory/source-changes";
 import { UserDocumentRebuildReason } from "@backend/platform/db/schema/public";
 import { z } from "zod";
+import { DocumentTraceSchema } from "../../trace";
 
 export { type UserDocumentSourceChange, UserDocumentSourceChangeSchema } from "@backend/directory/source-changes";
 
-export const UserDocumentOutboxSourceSchema = z.strictObject({
+export const UserDocumentSourceSchema = z.strictObject({
   change: UserDocumentSourceChangeSchema,
   reason: z.enum(UserDocumentRebuildReason).optional(),
-  requestId: z.string().min(1).max(128).optional(),
-  traceId: z.string().min(1).max(128).optional(),
+  ...DocumentTraceSchema.shape,
 });
-export type UserDocumentOutboxSource = z.infer<typeof UserDocumentOutboxSourceSchema>;
+export type UserDocumentSource = z.infer<typeof UserDocumentSourceSchema>;
 
 export function userDocumentSourceReason(kind: UserDocumentSourceChange["kind"]): UserDocumentRebuildReason {
   switch (kind) {

@@ -1,223 +1,45 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
-import { connect, createServer, type Socket } from "node:net";
 import { OrganizationCreateDtoSchema } from "@backend/directory/domain/organization";
 import { createOrganizationCommands } from "@backend/directory/organization/admin";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
-import {
-  createOrganizationDocumentProcessor,
-  type OrganizationRebuildJobPayload,
-} from "@backend/documents/core/organization/worker";
-import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization";
-import { organizationDocumentOutboxEntries, organizations } from "@backend/platform/db/schema/public";
+import { createSourceUnitOfWork } from "@backend/platform/db";
+import { organizationDocuments, organizations } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationType } from "@iam/contracts-core";
-import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
-import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import { drainDocuments } from "../../support/document-queue";
+import { rejectDocumentJobs, useDocumentQueue } from "../support/user-document-workflow";
 
 const getPg = useDrizzlePostgresTestHarness();
-const getRedis = useExclusiveRedisTestHarness();
 
-function createWriteResources(
-  redis: Parameters<typeof createOrganizationDocumentWriteResources>[0]["redis"],
-  prefix: string,
-) {
-  return createOrganizationDocumentWriteResources({
-    redis,
-    prefix: `${prefix}-${randomUUID()}`,
-    wakeUpTimeoutMs: 100,
-    retryStrategy: () => 25,
-    logger: { error() {} },
+const getBoss = useDocumentQueue(getPg);
+
+test("organization creation rolls back on enqueue failure and publishes after retry", async () => {
+  const repositories = createAdminApiRepositories(getPg().db);
+  const uow = createAdminDirectoryCommandDependencies({
+    uow: createSourceUnitOfWork(getPg().db, { warn() {} }),
+    clock: { nowDate: () => new Date() },
+    boss: getBoss(),
   });
-}
+  const service = createOrganizationCommands({ ...uow, organizationRepository: repositories.organization });
 
-async function withDeadline<T>(pending: Promise<T>, milliseconds: number) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      pending,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error("Test operation did not finish before its deadline")), milliseconds);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function createPausedRedisProxy() {
-  const redis = new URL(getRedis().url);
-  if (redis.protocol !== "redis:") throw new Error("This TCP fault fixture requires a dedicated redis: URL");
-  const sockets = new Set<Socket>();
-  const fronts = new Set<Socket>();
-  let restored = false;
-  function bridge(front: Socket) {
-    const back = connect({ host: redis.hostname, port: Number(redis.port || 6379) });
-    sockets.add(back);
-    back.on("error", () => front.destroy());
-    back.once("connect", () => {
-      front.pipe(back);
-      back.pipe(front);
-      front.resume();
-    });
-    back.once("close", () => {
-      sockets.delete(back);
-      front.destroy();
-    });
-    front.once("close", () => back.destroy());
-  }
-  const server = createServer((front) => {
-    front.pause();
-    sockets.add(front);
-    fronts.add(front);
-    front.on("error", () => undefined);
-    front.once("close", () => {
-      sockets.delete(front);
-      fronts.delete(front);
-    });
-    if (restored) bridge(front);
+  const input = OrganizationCreateDtoSchema.parse({
+    orgCode: "RESTORED",
+    orgName: "Restored",
+    orgType: OrganizationType.Company,
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+  await rejectDocumentJobs(getPg().db, () => service.setOrganization(input));
+  expect(await getPg().db.select().from(organizations)).toEqual([]);
+  expect(await getPg().db.select().from(organizationDocuments)).toEqual([]);
+  expect(await service.setOrganization(input)).toMatchObject({ changed: true, result: { orgCode: "RESTORED" } });
+  expect(await getPg().db.select().from(organizationDocuments)).toMatchObject([
+    { requestedVersion: "1", sourceVersion: null, searchVisible: false },
+  ]);
+  await service.updateOrganization("RESTORED", { orgName: "Recovered" });
+  await drainDocuments(getPg().db, "organization");
+  const { items: documents } = await createOrganizationDocumentQuery(getPg().db).search({
+    filter: { field: "code", op: "in", value: ["RESTORED"] },
+    select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
   });
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Redis proxy port was not allocated");
-  return {
-    redis: {
-      host: "127.0.0.1",
-      port: address.port,
-      db: Number(redis.pathname.slice(1) || "0"),
-      username: redis.username || undefined,
-      password: redis.password || undefined,
-    },
-    restore() {
-      if (restored) return;
-      restored = true;
-      for (const front of fronts) bridge(front);
-    },
-    stall() {
-      restored = false;
-      for (const socket of sockets) socket.destroy();
-    },
-    async close() {
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
-}
-
-test("a stalled real Redis wake preserves committed source work and the same queue wakes again after recovery", async () => {
-  await runWithOwnedTestResources(async (lifecycle) => {
-    const proxy = await createPausedRedisProxy();
-    const closeProxy = getRedis().registerStopExecutor(() => proxy.close());
-    lifecycle.registerCleanup(closeProxy);
-    const resources = createWriteResources(proxy.redis, "org-write");
-    const closeResources = getRedis().registerStopExecutor(() => resources.close());
-    lifecycle.registerCleanup(closeResources);
-    const pending: Promise<unknown>[] = [];
-    function trackMutation<T>(work: Promise<T>) {
-      pending.push(work);
-      return work;
-    }
-    lifecycle.registerCleanup(
-      getRedis().registerStopExecutor(async () => {
-        proxy.restore();
-        await withDeadline(Promise.allSettled(pending), 5_000);
-      }),
-    );
-    const repositories = createAdminApiRepositories(getPg().db);
-    const warnings: unknown[] = [];
-    const uow = createAdminDirectoryCommandDependencies({
-      db: getPg().db,
-      logger: {
-        warn(value: unknown) {
-          warnings.push(value);
-        },
-      },
-      clock: { nowDate: () => new Date() },
-      jobProducer: {
-        async enqueueOutboxEntries() {
-          return { enqueued: 0, jobIds: [] };
-        },
-      },
-      organizationDocumentJobProducer: resources.jobProducer,
-    });
-    const service = createOrganizationCommands({ ...uow, organizationRepository: repositories.organization });
-    const createOrganization = (orgCode: string, orgName: string) =>
-      trackMutation(
-        service.setOrganization(
-          OrganizationCreateDtoSchema.parse({ orgCode, orgName, orgType: OrganizationType.Company }),
-        ),
-      );
-    const writing = createOrganization("OUTAGE", "Outage");
-    const result = await withDeadline(writing, 3_500);
-    expect(result).toMatchObject({ changed: true, result: { orgCode: "OUTAGE" } });
-    const committed = await getPg().db.select().from(organizations);
-    const durable = await getPg().db.select().from(organizationDocumentOutboxEntries);
-    expect(committed).toMatchObject([{ orgCode: "OUTAGE" }]);
-    expect(durable).toMatchObject([{ status: "pending", scope: "self" }]);
-    expect(warnings).not.toEqual([]);
-
-    proxy.restore();
-    await withDeadline(resources.queue.waitUntilReady(), 5_000);
-    expect(await createOrganization("RESTORED", "Restored")).toMatchObject({
-      changed: true,
-      result: { orgCode: "RESTORED" },
-    });
-    proxy.stall();
-    expect(
-      await withDeadline(trackMutation(service.updateOrganization("RESTORED", { orgName: "After disconnect" })), 3_500),
-    ).toEqual({ changed: true, result: null });
-    proxy.restore();
-    const recoveredClient = await resources.queue.getBackend().client;
-    if (recoveredClient.status !== "ready") {
-      await withDeadline(new Promise<void>((resolve) => recoveredClient.once("ready", resolve)), 5_000);
-    }
-    expect(
-      await withDeadline(trackMutation(service.updateOrganization("RESTORED", { orgName: "Recovered" })), 3_500),
-    ).toEqual({ changed: true, result: null });
-    const changes = await getPg().db.select().from(organizationDocumentOutboxEntries);
-    const jobs = await resources.queue.getJobs(["wait"]);
-    expect(jobs.map((job) => job.data)).toContainEqual({ outboxId: changes.at(-1)!.id });
-    const rebuilds: OrganizationRebuildJobPayload[] = [];
-    const processor = createOrganizationDocumentProcessor({
-      db: getPg().db,
-      jobProducer: {
-        async enqueueOutboxEntries() {
-          return { enqueued: 0 };
-        },
-        async enqueueRebuilds(payloads) {
-          rebuilds.push(...payloads);
-          return { enqueued: payloads.length };
-        },
-      },
-    });
-    for (const change of changes) await processor.processOutbox({ outboxId: change.id });
-    for (const rebuild of rebuilds) await processor.processRebuild(rebuild);
-    const { items: documents } = await createOrganizationDocumentQuery(getPg().db).search({
-      filter: { field: "code", op: "in", value: ["OUTAGE", "RESTORED"] },
-      select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
-    });
-    expect(documents).toMatchObject([{ code: "OUTAGE" }, { code: "RESTORED", name: "Recovered" }]);
-  });
-}, 15_000);
-
-test("closes organization write resources while the first Redis connection has never become ready", async () => {
-  await runWithOwnedTestResources(async (lifecycle) => {
-    const proxy = await createPausedRedisProxy();
-    lifecycle.registerCleanup(getRedis().registerStopExecutor(() => proxy.close()));
-    const resources = createWriteResources(proxy.redis, "org-close");
-    const closeResources = getRedis().registerStopExecutor(() => resources.close());
-    lifecycle.registerCleanup(closeResources);
-    const wake = resources.jobProducer.enqueueOutboxEntries([{ outboxId: randomUUID() }]);
-    lifecycle.registerCleanup(
-      getRedis().registerStopExecutor(async () => {
-        await withDeadline(Promise.allSettled([wake]), 3_000);
-      }),
-    );
-    await withDeadline(closeResources(), 1_500);
-    expect(await withDeadline(Promise.allSettled([wake]), 3_000)).toMatchObject([{ status: "rejected" }]);
-  });
+  expect(documents).toMatchObject([{ code: "RESTORED", name: "Recovered" }]);
 });

@@ -1,16 +1,7 @@
 export * from "../work.types";
 export { createOrganizationDocumentSourceReader } from "./builder";
-export type {
-  CreateOrganizationDocumentProcessorInput,
-  OrganizationDocumentProcessor,
-  PreparedOrganizationDocumentPublication,
-} from "./processor";
+export { expandOrganizationDocumentSource } from "./expand-organization-document-source";
 export { createOrganizationDocumentProcessor } from "./processor";
-export type {
-  OrganizationDocumentRepairOptions,
-  OrganizationDocumentRepairReport,
-  OrganizationDocumentRepairStageReport,
-} from "./repair";
 export type {
   OrganizationDocumentVerificationFailure,
   OrganizationDocumentVerificationReport,

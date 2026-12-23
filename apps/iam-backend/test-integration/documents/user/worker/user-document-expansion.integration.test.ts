@@ -1,137 +1,25 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
-import type { RebuildUserDocumentJobPayload } from "@backend/documents/core/user/worker";
-import {
-  createCurrentUserDocumentProjectionBundle,
-  createUserDocumentUpdateProcessor,
-} from "@backend/documents/core/user/worker";
+import { registerRebuilds } from "@backend/documents/core/update";
+import { expandUserDocumentSource } from "@backend/documents/core/user/worker";
 import { createUserDocumentAffectedUserRepository } from "@backend/documents/core/user/worker/affected-user.repository";
-import { UserDocumentRebuildReason } from "@backend/platform/db/schema/public";
-import { resetUserDocuments, seedUserOutbox, useDocumentsPostgres } from "../../support/documents-testkit";
+import { resetUserDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
 
 const observedAt = new Date("2026-10-26T10:00:00Z");
 const pg = useDocumentsPostgres({ reset: resetUserDocuments });
 
-function runtime() {
-  const jobs: RebuildUserDocumentJobPayload[] = [];
-  const processor = createUserDocumentUpdateProcessor({
-    db: pg.db,
-    clock: { nowDate: () => observedAt },
-    batchSize: 10,
-    projection: createCurrentUserDocumentProjectionBundle(),
-    subjectFactsCache: { invalidate: async () => {} },
-    jobProducer: {
-      async enqueueOutboxEntries(entries) {
-        return { enqueued: entries.length, jobIds: entries.map(() => randomUUID()) };
-      },
-      async enqueueRebuildJobs(requests) {
-        jobs.push(...requests);
-        return { enqueued: requests.length, jobIds: requests.map(() => randomUUID()) };
-      },
-    },
-  });
-  return { processor, jobs };
-}
-
-test("a large completed receipt replays every target with its original version and current metadata", async () => {
+test("a large position expansion registers every affected user and no unrelated employment", async () => {
   const count = 1_002;
-  await pg.sql`INSERT INTO user_document_rebuild_state
-    (user_id, version, reason_codes, dirty_at, request_id, trace_id)
-    SELECT id, 2, ${JSON.stringify([UserDocumentRebuildReason.OrganizationUpdated])}::text::jsonb,
-      ${observedAt.toISOString()}, 'large-request', 'large-trace'
-    FROM generate_series(1, ${count}) AS id`;
-  const id = await seedUserOutbox(pg.db, {
-    source: { change: { kind: "user", userId: 1 } },
-    status: "processed",
-    rebuildRequests: Array.from({ length: count }, (_, index) => ({ targetId: index + 1, version: "1" })),
+  await seedEmployments(count + 1);
+  await pg.sql`UPDATE employment SET pos_id=2 WHERE id=${count + 1}`;
+  const requests = await pg.db.transaction(async (tx) => {
+    const ids = await expandUserDocumentSource(tx, { kind: "position", positionId: 1 }, observedAt);
+    return registerRebuilds(tx, "user", ids, observedAt);
   });
-  const { processor, jobs } = runtime();
-  const result = await processor.processOutbox({ outboxId: id });
-  expect(result).toEqual({ status: "replayed" });
-  expect(jobs.length).toBe(count);
-  expect(new Set(jobs.map(({ userId }) => userId)).size).toBe(count);
-  expect(
-    jobs.every(
-      (job) =>
-        job.version === "1" &&
-        job.requestId === "large-request" &&
-        job.traceId === "large-trace" &&
-        job.reason === UserDocumentRebuildReason.OrganizationUpdated &&
-        job.requestedAt === observedAt.toISOString(),
-    ),
-  ).toBe(true);
-  expect(jobs.at(-1)?.userId).toBe(count);
-});
-
-test("a large position expansion commits every requirement with its source metadata", async () => {
-  const count = 1_002;
-  await seedEmployments(count);
-  const id = await seedUserOutbox(pg.db, {
-    source: {
-      change: { kind: "position", positionId: 1 },
-      requestId: "position-request",
-      traceId: "position-trace",
-    },
-  });
-  const { processor, jobs } = runtime();
-  const result = await processor.processOutbox({ outboxId: id });
-  const [coverage] = await pg.sql`SELECT count(*)::integer AS count,
-    bool_and(version=1 AND reason_codes=${JSON.stringify([UserDocumentRebuildReason.PositionUpdated])}::text::jsonb
-      AND request_id='position-request' AND trace_id='position-trace') AS complete
-    FROM user_document_rebuild_state`;
-  const [receipt] = await pg.sql`SELECT status, jsonb_array_length(rebuild_requests) AS count
-    FROM user_document_outbox WHERE id=${id}`;
-  expect(result).toEqual({ status: "expanded", registered: count });
-  expect(coverage).toEqual({ count, complete: true });
-  expect(receipt).toEqual({ status: "processed", count });
-  expect(new Set(jobs.map(({ userId }) => userId)).size).toBe(count);
-  expect(
-    jobs.every(
-      (job) =>
-        job.version === "1" &&
-        job.requestId === "position-request" &&
-        job.traceId === "position-trace" &&
-        job.reason === UserDocumentRebuildReason.PositionUpdated,
-    ),
-  ).toBe(true);
-});
-
-test("a later registration metadata failure rolls back earlier batches and their receipt before retry", async () => {
-  const count = 1_002;
-  await seedEmployments(count);
-  await pg.sql`INSERT INTO user_document_rebuild_state (user_id, version, request_id)
-    SELECT id, 7, 'original-request' FROM generate_series(1, ${count}) AS id`;
-  const id = await seedUserOutbox(pg.db, {
-    source: { change: { kind: "position", positionId: 1 }, requestId: "rejected-request" },
-  });
-  const { processor, jobs } = runtime();
-  await pg.sql.unsafe(`CREATE FUNCTION reject_later_metadata() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN IF NEW.user_id=1001 AND NEW.request_id='rejected-request'
-      THEN RAISE EXCEPTION 'LaterMetadataRejected'; END IF; RETURN NEW; END $$`);
-  await pg.sql.unsafe(
-    "CREATE TRIGGER reject_later_metadata BEFORE UPDATE ON user_document_rebuild_state FOR EACH ROW EXECUTE FUNCTION reject_later_metadata()",
-  );
-  let failure: unknown;
-  try {
-    await processor.processOutbox({ outboxId: id });
-  } catch (error) {
-    failure = error;
-  } finally {
-    await pg.sql.unsafe("DROP TRIGGER reject_later_metadata ON user_document_rebuild_state");
-    await pg.sql.unsafe("DROP FUNCTION reject_later_metadata()");
-  }
-  const [rolledBack] = await pg.sql`SELECT count(*)::integer AS count,
-    bool_and(version=7 AND request_id='original-request' AND reason_codes='[]'::jsonb) AS unchanged
-    FROM user_document_rebuild_state`;
-  const [receipt] = await pg.sql`SELECT status, rebuild_requests FROM user_document_outbox WHERE id=${id}`;
-  expect(failure).toBeInstanceOf(Error);
-  expect(rolledBack).toEqual({ count, unchanged: true });
-  expect(receipt).toEqual({ status: "failed", rebuild_requests: [] });
-  expect(jobs).toEqual([]);
-  const result = await processor.processOutbox({ outboxId: id });
-  expect(result).toEqual({ status: "expanded", registered: count });
-  expect(jobs.length).toBe(count);
-  expect(jobs.every((job) => job.version === "8" && job.requestId === "rejected-request")).toBe(true);
+  expect(requests).toEqual(Array.from({ length: count }, (_, i) => ({ targetId: i + 1, version: "1" })));
+  const [coverage] = await pg.sql`SELECT count(*)::int AS count, bool_and(
+    source_version IS NULL AND requested_version=1 AND dirty_at IS NOT NULL AND subject_identifier IS NULL
+    AND schema_version IS NULL AND published_at IS NULL AND NOT search_visible) AS pending FROM user_document`;
+  expect(coverage).toEqual({ count, pending: true });
 });
 
 test("large responsibility employment lists retain every distinct affected user", async () => {

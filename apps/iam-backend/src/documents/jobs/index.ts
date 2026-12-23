@@ -1,5 +1,9 @@
-export * from "./connection";
-export * from "./job-id";
-export * from "./options";
-export * from "./producer";
-export * from "./queue";
+export { DOCUMENT_RETENTION_SECONDS, documentDeadLetter, documentQueues } from "./options";
+export {
+  clearDocumentJobs,
+  createDocumentSource,
+  type DocumentQueue,
+  enqueueRebuilds,
+  migrateDocumentQueues,
+  startDocumentQueue,
+} from "./queue";

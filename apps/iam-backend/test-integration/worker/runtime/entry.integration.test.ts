@@ -31,8 +31,6 @@ test("Worker starts its consumer, reports readiness and shuts down", async () =>
             IAM_WORKER_HTTP_ENABLED: "true",
             IAM_WORKER_HTTP_HOSTNAME: context.hostname,
             IAM_WORKER_HTTP_PORT: String(context.port),
-            IAM_WORKER_BULL_BOARD_ENABLED: "false",
-            IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: "false",
             IAM_WORKER_LOG_FORMAT: "json",
           },
         }),

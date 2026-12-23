@@ -108,7 +108,6 @@ test("重导运行配置（Redis）缺失时退出码 2 且不清库", async () 
 test.each([
   ["IAM_OPS_PASSWORD_HASH_ROUNDS", "3"],
   ["IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE", "bad"],
-  ["IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX", "invalid"],
   ["IAM_INITIAL_ADMIN_PASSWORD", ""],
 ])("非法 %s 在清库前拒绝", async (key, value) => {
   await seedApplicationRows();
@@ -143,8 +142,6 @@ test("在生产镜像默认 NODE_ENV 下重置、恢复迁移预置数据并等�
     IAM_WORKER_DATABASE_URL: harness.databaseUrl,
     IAM_WORKER_REDIS_URL: redis.url,
     IAM_WORKER_ENABLED_MODULES: "user-document,organization-document",
-    IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "false",
-    IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: "false",
   });
   try {
     const result = await runOpsCommand({

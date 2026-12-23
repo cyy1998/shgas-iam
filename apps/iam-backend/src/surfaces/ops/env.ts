@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs/options";
 import {
   backendEnvFields,
   intString,
@@ -68,7 +67,7 @@ function toPostgresCommandEnv(raw: z.output<typeof RawOpsEnvSchema>) {
   };
 }
 
-export function parseDocumentRedisEnv(source: NodeJS.ProcessEnv, stderr: CommandContext["stderr"] = process.stderr) {
+export function parseOpsRedisEnv(source: NodeJS.ProcessEnv, stderr: CommandContext["stderr"] = process.stderr) {
   return parse(z.object(redis), source, stderr).IAM_OPS_REDIS_URL;
 }
 export function parseEmploymentCommandEnv(
@@ -144,7 +143,6 @@ export function parseUserDocumentCommandEnv(
   );
   return {
     ...base,
-    redis: parseDocumentRedisEnv(source, stderr),
     userDocument: { ...base.userDocument, repairStaleSeconds: raw.IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS },
   };
 }
@@ -162,7 +160,6 @@ export function parseOrganizationDocumentBackfillCommandEnv(
 ) {
   const raw = parse(
     z.object({
-      IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: z.literal(DEFAULT_QUEUE_PREFIX).optional(),
       IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE: intString({ default: 500, min: 1 }),
       IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: intString(repairStaleSecondsEnvOptions),
     }),
@@ -171,7 +168,6 @@ export function parseOrganizationDocumentBackfillCommandEnv(
   );
   return {
     ...parseEmploymentCommandEnv(source, stderr),
-    redis: parseDocumentRedisEnv(source, stderr),
     organizationDocument: {
       backfillBatchSize: raw.IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE,
       repairStaleSeconds: raw.IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS,

@@ -2,14 +2,17 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import { createOrganizationCommands, createOrganizationQueries } from "@backend/directory/organization/admin";
 import type { DbClient } from "@backend/platform/db";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree } from "@backend/platform/db/testing/seed";
 import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 const getPg = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getPg);
 beforeEach(async () => {
   await seedOrganizationForest(getPg().db);
 });
@@ -190,16 +193,8 @@ describe("HR Organization administration scope", () => {
 function createService() {
   const repositories = createAdminApiRepositories(getPg().db);
   const source = createAdminDirectoryCommandDependencies({
-    db: getPg().db,
-    logger: { warn: mock(() => undefined) },
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-    },
-    jobProducer: {
-      enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })),
-    } as never,
+    uow: createSourceUnitOfWork(getPg().db, { warn: mock(() => undefined) }),
+    boss: getBoss(),
     clock: { nowDate: () => new Date("2026-08-23T00:00:00Z") },
   });
   return {

@@ -2,8 +2,12 @@ import { sql } from "drizzle-orm";
 import { type MaintenanceDatabaseOptions, withMaintenanceDatabase } from "./maintenance";
 import { defaultResponsibilityTypes, defaultSystemConfigSections } from "./reset-presets";
 import { organizationResponsibilityTypes, systemConfigSections } from "./schema/public";
+import type { SqlSession } from "./source-unit-of-work";
 
-export async function truncateApplicationData(options: MaintenanceDatabaseOptions) {
+export async function truncateApplicationData(
+  options: MaintenanceDatabaseOptions,
+  clearJobs: (tx: SqlSession) => Promise<void>,
+) {
   const { signal } = options;
   return withMaintenanceDatabase("seed-reset", options, (db) =>
     db.transaction(async (tx) => {
@@ -14,6 +18,7 @@ export async function truncateApplicationData(options: MaintenanceDatabaseOption
       );
       if (!tables.length) throw new Error("No public tables to reset");
       signal?.throwIfAborted();
+      await clearJobs(tx);
       const list = tables.map(({ quoted }) => quoted).join(", ");
       await tx.execute(sql`truncate table ${sql.raw(list)} restart identity cascade`);
       signal?.throwIfAborted();

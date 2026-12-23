@@ -1,9 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import {
-  createOrganizationDocumentProcessor,
-  type OrganizationOutboxJobPayload,
-  type OrganizationRebuildJobPayload,
-} from "@backend/documents/core/organization/worker";
+import { createOrganizationDocumentProcessor } from "@backend/documents/core/organization/worker";
+import { registerRebuilds } from "@backend/documents/core/update";
+import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import { OrganizationType } from "@iam/contracts-core";
 import { createOpsPostgresTestHarness, waitForOpsPostgresLock } from "../support/postgres-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
@@ -110,8 +108,7 @@ async function inventory() {
     (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY id), '[]') FROM organization t) AS organizations,
     (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY id), '[]') FROM organization_closure t) AS closures,
     (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY organization_id), '[]') FROM organization_document t) AS documents,
-    (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY organization_id), '[]') FROM organization_document_rebuild_state t) AS dirty,
-    (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY id), '[]') FROM organization_document_outbox t) AS changes`;
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM pgboss.job t) AS jobs`;
   return row;
 }
 
@@ -123,24 +120,10 @@ async function sessionsAfter(output: string) {
 }
 
 async function publishAll() {
-  const changes: OrganizationOutboxJobPayload[] = [];
-  const rebuilds: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        changes.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuilds.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
-  await processor.backfillAllOrganizations();
-  for (const payload of changes) await processor.processOutbox(payload);
-  for (const payload of rebuilds) await processor.processRebuild(payload);
+  const processor = createOrganizationDocumentProcessor({ db: harness.db, clock: createRuntimeClock() });
+  const requests = await harness.db.transaction((tx) => registerRebuilds(tx, "organization", [1], new Date()));
+  const result = await processor.rebuild(requests, async () => {});
+  expect(result.published).toEqual([1]);
 }
 
 async function runVerify(

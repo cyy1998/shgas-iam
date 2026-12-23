@@ -331,7 +331,6 @@ services:
     environment:
       <<: *worker-env
       IAM_WORKER_ENABLED_MODULES: ${IAM_WORKER_USER_DOCUMENT_ENABLED_MODULES:-user-document}
-      IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: ${IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED:-true}
     depends_on:
       db:
         condition: service_healthy
@@ -346,7 +345,6 @@ services:
     environment:
       <<: *worker-env
       IAM_WORKER_ENABLED_MODULES: organization-document
-      IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED: ${IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED:-true}
     depends_on:
       db:
         condition: service_healthy
@@ -370,25 +368,6 @@ services:
       IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS: ${IAM_WORKER_BACKCHANNEL_LOGOUT_REQUEST_TIMEOUT_MS:-5000}
       IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS: ${IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_NETWORKS:-false}
       IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK: ${IAM_WORKER_BACKCHANNEL_LOGOUT_ALLOW_LOOPBACK:-false}
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-
-  # Dashboard-only service; it shows known queues and does not consume jobs.
-  worker-dashboard:
-    <<: *backend
-    command: ["worker"]
-    restart: unless-stopped
-    ports:
-      - "${IAM_WORKER_DASHBOARD_PUBLISHED_PORT:-30016}:30003"
-    environment:
-      <<: *worker-env
-      IAM_WORKER_ENABLED_MODULES: "none"
-      IAM_WORKER_BULL_BOARD_ENABLED: "true"
-      IAM_WORKER_BULL_BOARD_USERNAME: ${IAM_WORKER_BULL_BOARD_USERNAME:-iam-worker}
-      IAM_WORKER_BULL_BOARD_PASSWORD: ${IAM_WORKER_BULL_BOARD_PASSWORD:-iam-worker-dev}
     depends_on:
       db:
         condition: service_healthy

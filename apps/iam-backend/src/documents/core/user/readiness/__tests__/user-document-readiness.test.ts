@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createUserDocumentPostgresGate } from "@backend/documents/core/user/worker";
 import { publication } from "../../__tests__/document-fixture";
 import type { DocumentBuildResult } from "../../build/document-builder.service";
+import { createUserDocumentPostgresGate } from "../user-document-readiness";
 
 const observedAt = new Date("2026-08-22T04:00:00.000Z");
 
@@ -65,7 +65,7 @@ describe("version-independent User Document readiness gates", () => {
       gate: "postgres",
       verifiedAt: observedAt.toISOString(),
       status: "failed",
-      counts: { users: 1, documents: 1, verifiedUsers: 1 },
+      counts: { users: 1, documents: 1, verifiedUsers: 1, deletedUsers: 0, tombstones: 0, placeholders: 0 },
       failures: [
         {
           code: "document-authoritative-mismatch",
@@ -82,10 +82,8 @@ describe("version-independent User Document readiness gates", () => {
       schemaVersion: 1,
       repository: {
         readVerificationSummary: mock(async () => ({
+          ...summary(2),
           userCount: 1,
-          documentCount: 2,
-          documentSubjectCount: 2,
-          distinctDocumentSubjectCount: 2,
           orphanDocumentCount: 1,
         })),
         scanPage: mock(async ({ afterUserId }: { afterUserId: number }) =>
@@ -208,6 +206,10 @@ function summary(count: number) {
     documentSubjectCount: count,
     distinctDocumentSubjectCount: count,
     orphanDocumentCount: 0,
+    missingConstraints: [],
+    deletedUsers: 0,
+    tombstones: 0,
+    placeholders: 0,
   };
 }
 

@@ -1,53 +1,32 @@
+import type { DbTransaction } from "@backend/platform/db";
+import { isDocumentVersion } from "../version";
+
+export type DocumentKind = "user" | "organization";
+
 export interface DocumentRebuildRequest {
   readonly targetId: number;
   readonly version: string;
 }
 
-export interface DocumentRebuildClaim extends DocumentRebuildRequest {
-  readonly processingToken: string;
+export function assertDocumentRebuildRequest(value: DocumentRebuildRequest): DocumentRebuildRequest {
+  if (!Number.isSafeInteger(value.targetId) || value.targetId < 1 || !isDocumentVersion(value.version))
+    throw new TypeError("Document rebuild requires a positive target and canonical version");
+  return value;
 }
 
-export interface DocumentOutboxJob {
-  readonly outboxId: string;
+export class DocumentAttemptLostError extends Error {
+  constructor() {
+    super("Document attempt no longer active");
+  }
 }
 
-export interface DocumentUpdateClock {
-  nowDate(): Date;
+export type DocumentPublicationGuard = (tx: DbTransaction, batch: readonly DocumentRebuildRequest[]) => Promise<void>;
+
+export interface DocumentRebuildResult {
+  published: number[];
+  stale: number[];
+  failed: { targetId: number; error: unknown }[];
 }
 
-export interface DocumentRebuildEnqueueContext<Source> {
-  readonly source: Source;
-  readonly observedAt: Date;
-}
-
-export interface DocumentUpdateJobs<Source = unknown> {
-  enqueueOutboxEntries(entries: DocumentOutboxJob[]): Promise<{ enqueued: number }>;
-  enqueueRebuilds(
-    requests: DocumentRebuildRequest[],
-    context?: DocumentRebuildEnqueueContext<Source>,
-  ): Promise<{ enqueued: number }>;
-}
-
-export interface PreparedDocumentPublication<Document> extends DocumentRebuildClaim {
-  readonly document: Document;
-  readonly rebuiltAt: Date;
-}
-
-export interface DocumentBatchPublicationResult<Document> {
-  readonly published: PreparedDocumentPublication<Document>[];
-  readonly stale: PreparedDocumentPublication<Document>[];
-  readonly failed: Array<{ prepared: PreparedDocumentPublication<Document>; error: unknown }>;
-  stopped: boolean;
-}
-
-export interface DocumentRepairOptions {
-  readonly staleBefore: Date;
-  readonly limit: number;
-  readonly signal?: AbortSignal;
-}
-
-export interface DocumentRepairStageReport {
-  readonly selected: number;
-  readonly enqueued: number;
-  readonly failed: number;
-}
+export type DocumentBuildResult<Row> = DocumentRebuildRequest &
+  ({ status: "built"; row: Row } | { status: "failed"; error: unknown });

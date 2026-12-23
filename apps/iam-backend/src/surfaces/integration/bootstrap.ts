@@ -11,8 +11,9 @@ import { createSystemConfigReader } from "@backend/directory/system-config/runti
 import { resolveDelegationAccount } from "@backend/directory/user/purveyor-facts";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
-import { createOrganizationDocumentWriteResources } from "@backend/documents/jobs/documents/organization/write-resources";
-import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
+import { createDocumentSource } from "@backend/documents/jobs";
+import { createOrganizationDocumentRecorder } from "@backend/documents/jobs/documents/organization/write-resources";
+import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/user/write-resources";
 import {
   type ClientSnapshotReader,
   createClientSnapshotRuntime,
@@ -24,12 +25,7 @@ import {
   createSubjectAccessSessionStack,
   IamRootClientUnauthorizedError,
 } from "@backend/identity/subject-access";
-import {
-  createDatabasePool,
-  createSourceUnitOfWork,
-  type DbTransaction,
-  verifyDatabaseConnection,
-} from "@backend/platform/db";
+import { createDatabasePool, type DbTransaction } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
@@ -170,14 +166,10 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       extraRedactPaths: env.log.extraRedactPaths,
       sourceApp: LoggerSourceApp.IntegrationApi,
     });
-  const cleanups: Array<() => void | Promise<void>> = [];
+  const cleanups = new AsyncDisposableStack();
   let closing: Promise<void> | undefined;
   function close() {
-    closing ??= (async () => {
-      const results = await Promise.allSettled(cleanups.map(async (cleanup) => cleanup()));
-      const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
-      if (failures.length) throw new AggregateError(failures, "Integration API resource shutdown failed");
-    })();
+    closing ??= cleanups.disposeAsync();
     return closing;
   }
 
@@ -185,9 +177,9 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
 
   function createRuntime() {
     const primary = createDatabaseResource(env.databaseUrl, "iam-integration-api", env.dbPool);
-    cleanups.push(primary.close);
+    cleanups.defer(primary.close);
     const redis = createOwnedRedisClient(env.redis);
-    cleanups.push(() => redis.disconnect());
+    cleanups.defer(() => redis.disconnect());
     redis.on("error", (error) =>
       logger.warn({ event: "integration.redis.connection_failed", errorType: error.name }, "Redis connection failed"),
     );
@@ -199,40 +191,37 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     };
     const handlerBudgetMs = options.handlerBudgetMs ?? env.internal.handlerTimeoutMs;
     const userQuery = createDatabaseResource(env.databaseUrl, "iam-integration-api-internal-user", readPool);
-    cleanups.push(userQuery.close);
+    cleanups.defer(userQuery.close);
     const organizationQuery = createDatabaseResource(
       env.databaseUrl,
       "iam-integration-api-internal-organization",
       readPool,
     );
-    cleanups.push(organizationQuery.close);
+    cleanups.defer(organizationQuery.close);
     const delegationQuery = createDatabaseResource(
       env.databaseUrl,
       "iam-integration-api-internal-delegation",
       readPool,
     );
-    cleanups.push(delegationQuery.close);
+    cleanups.defer(delegationQuery.close);
     const clock = { nowDate: () => new Date() };
-    const userDocuments = createUserDocumentWriteResources({ redis: env.redis, logger, clock });
-    cleanups.push(userDocuments.close);
-    const organizationDocuments = createOrganizationDocumentWriteResources({ redis: env.redis, logger, clock });
-    cleanups.push(organizationDocuments.close);
+    const source = createDocumentSource(primary.db, logger);
+    cleanups.defer(source.close);
+    const { boss, uow } = source;
+    const recordUserDocumentChanges = createUserDocumentRecorder({ boss, clock });
+    const recordOrganizationDocumentChanges = createOrganizationDocumentRecorder({ boss, clock });
 
     const router = createRouter().route(
       "/",
-      createProbeRoutes(
-        async () => {
-          if (redis.status !== "ready") throw new Error("Redis is unavailable");
-          await redis.ping();
-        },
-        () => verifyDatabaseConnection(primary.db),
-      ),
+      createProbeRoutes(async () => {
+        if (redis.status !== "ready") throw new Error("Redis is unavailable");
+        await redis.ping();
+      }, source.verifyDatabase),
     );
     const auditLogWriter = createAuditLogWriter({
       sourceApp: "iam",
       auditRepository: createAuditRepository(primary.db),
     });
-    const uow = createSourceUnitOfWork(primary.db, logger);
     const systemConfig = createSystemConfigReader({ db: primary.db, redis, logger });
     const readPurveyorConfig = () => systemConfig.readSection("purveyor_registration");
     const client = createGenericClientRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
@@ -258,7 +247,7 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       uow,
       uuid: randomUUID,
       recordAuditLog: auditLogWriter.recordAuditLog,
-      recordUserDocumentChanges: userDocuments.recordChanges,
+      recordUserDocumentChanges,
 
       readDefaultPositionCode: async () => (await readPurveyorConfig()).defaultPositionCode,
       sendWelcomeSms: createPurveyorWelcomeSms(env, readPurveyorConfig, options.smsFetch),
@@ -268,8 +257,8 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       hasEnabledOrganizationByCode: (code: string) => hasEnabledOrganizationByCode(primary.db, code),
       ...createInternalOrganizationCommands({
         uow,
-        recordOrganizationDocumentChanges: organizationDocuments.recordChanges,
-        recordUserDocumentChanges: userDocuments.recordChanges,
+        recordOrganizationDocumentChanges,
+        recordUserDocumentChanges,
       }),
     };
     const organizations = createOrganizationHandlers({

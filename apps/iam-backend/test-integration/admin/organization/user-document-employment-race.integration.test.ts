@@ -2,17 +2,21 @@ import { beforeEach, expect, test } from "bun:test";
 import { createCreateEmploymentUseCase } from "@backend/directory/employment/internal/create";
 import { createOrganizationCommands } from "@backend/directory/organization/admin";
 import { createInternalUserDocumentQuery } from "@backend/documents/core/user";
-import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user";
+import { enqueueRebuilds } from "@backend/documents/jobs";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrgTree, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createAdminApiRepositories, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { OrganizationType } from "@iam/contracts-core";
+import { drainDocuments } from "../../support/document-queue";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 const observedAt = new Date("2026-10-26T12:00:00Z");
 const clock = { nowDate: () => observedAt };
 const logger = { info() {}, warn() {}, error() {} };
 const getHarness = useDrizzlePostgresTestHarness();
 
+const getBoss = useDocumentQueue(getHarness);
 beforeEach(async () => {
   const { db } = getHarness();
   await seedUser(db, { username: "holder", name: "Holder" });
@@ -27,26 +31,10 @@ beforeEach(async () => {
 });
 
 function runtime(pause?: { reached: () => void; released: Promise<void> }) {
-  const jobs: Array<{ id: string; name: string; data: unknown }> = [];
-  const queue = {
-    async addBulk(batch: Array<{ name: string; data: unknown; opts: { jobId: string } }>) {
-      const added = batch.map(({ name, data, opts }) => ({ id: opts.jobId, name, data }));
-      jobs.push(...added);
-      return added;
-    },
-    async close() {},
-  };
-  const jobProducer = createUserDocumentJobProducer(queue);
   const source = createAdminDirectoryCommandDependencies({
-    db: getHarness().db,
-    logger,
+    uow: createSourceUnitOfWork(getHarness().db, logger),
     clock,
-    jobProducer,
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries(entries) {
-        return { enqueued: entries.length };
-      },
-    },
+    boss: getBoss(),
   });
   const repositories = createAdminApiRepositories(getHarness().db);
   const organization = createOrganizationCommands({
@@ -59,38 +47,11 @@ function runtime(pause?: { reached: () => void; released: Promise<void> }) {
     },
   });
   const employment = createCreateEmploymentUseCase(source);
-  let processJob: ((job: { id: string; name: string; data: unknown }) => Promise<unknown>) | undefined;
-  const worker = createUserDocumentWorkerModule({
-    db: getHarness().db,
-    redis: { host: "localhost", port: 6379, db: 0 },
-    subjectFactsRedis: { get: async () => null, setex: async () => "OK", del: async () => 0 },
-    logger,
-    clock,
-    config: { concurrency: 1, rebuildBatchSize: 10, backfillBatchSize: 10 },
-    factories: {
-      createQueue: (() => queue) as never,
-      createWorker: ((input: { processor: typeof processJob }) => {
-        processJob = input.processor;
-        return { async close() {}, on() {} };
-      }) as never,
-    },
-  });
+
   return {
     organization,
     employment,
-    worker,
-    async flush() {
-      const consumed = [];
-      for (let next = jobs.shift(); next; next = jobs.shift()) {
-        if (!processJob) throw new Error("Worker has not started");
-        await processJob(next);
-        consumed.push(next);
-      }
-      return consumed;
-    },
-    async replay(consumed: typeof jobs) {
-      for (const job of consumed) await processJob!(job);
-    },
+    flush: () => drainDocuments(getHarness().db, "user"),
     detail: createInternalUserDocumentQuery(getHarness().db),
   };
 }
@@ -99,29 +60,27 @@ test("a committed ancestor change repairs the old document published by a concur
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const context = runtime({ reached: () => reached.resolve(), released: release.promise });
-  await context.worker.startConsumers();
   const update = context.organization.updateOrganization("ANCESTOR", { orgName: "New ancestor" });
   try {
     await reached.promise;
     await context.employment.execute({ username: "holder", orgCode: "CHILD", posCode: "POSITION" });
-    const consumed = await context.flush();
+    await context.flush();
+    const [older] = await getHarness().db.query.userDocuments.findMany();
     const before = await context.detail.getDetailByUsername("holder", "internal");
     expect(before.employments[0]?.organization.path[0]?.name).toBe("Old ancestor");
     release.resolve();
     await update;
-    await context.worker.maintenance.repairFailedOrStale({
-      staleBefore: new Date(observedAt.getTime() + 1),
-      limit: 10,
-    });
     await context.flush();
-    await context.replay(consumed);
+    if (!older) throw new Error("Missing initial publication");
+    await getHarness().db.transaction((tx) =>
+      enqueueRebuilds(getBoss(), tx, "user", [{ targetId: older.userId, version: older.requestedVersion }]),
+    );
     await context.flush();
     const after = await context.detail.getDetailByUsername("holder", "internal");
     expect(after.employments[0]?.organization.path[0]?.name).toBe("New ancestor");
   } finally {
     release.resolve();
     await Promise.allSettled([update]);
-    await context.worker.close();
   }
 }, 15_000);
 
@@ -129,22 +88,17 @@ test.each(["organization-first", "employment-first"])(
   "serial %s updates publish the same committed ancestor name",
   async (order) => {
     const context = runtime();
-    await context.worker.startConsumers();
-    try {
-      if (order === "organization-first") {
-        await context.organization.updateOrganization("ANCESTOR", { orgName: "New ancestor" });
-        await context.flush();
-      }
-      await context.employment.execute({ username: "holder", orgCode: "CHILD", posCode: "POSITION" });
+    if (order === "organization-first") {
+      await context.organization.updateOrganization("ANCESTOR", { orgName: "New ancestor" });
       await context.flush();
-      if (order === "employment-first") {
-        await context.organization.updateOrganization("ANCESTOR", { orgName: "New ancestor" });
-        await context.flush();
-      }
-      const result = await context.detail.getDetailByUsername("holder", "internal");
-      expect(result.employments[0]?.organization.path[0]?.name).toBe("New ancestor");
-    } finally {
-      await context.worker.close();
     }
+    await context.employment.execute({ username: "holder", orgCode: "CHILD", posCode: "POSITION" });
+    await context.flush();
+    if (order === "employment-first") {
+      await context.organization.updateOrganization("ANCESTOR", { orgName: "New ancestor" });
+      await context.flush();
+    }
+    const result = await context.detail.getDetailByUsername("holder", "internal");
+    expect(result.employments[0]?.organization.path[0]?.name).toBe("New ancestor");
   },
 );

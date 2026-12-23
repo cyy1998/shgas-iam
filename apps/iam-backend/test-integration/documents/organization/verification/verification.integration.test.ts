@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization/query";
-import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/worker";
+import {
+  createOrganizationDocumentProcessor,
+  createOrganizationDocumentVerifier,
+} from "@backend/documents/core/organization/worker";
+import { registerRebuilds } from "@backend/documents/core/update";
 import { seedOrgTree } from "@backend/platform/db/testing/seed";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
-import {
-  createOrganizationDocumentTestRuntime,
-  snapshotOrganizationDocuments,
-  useDocumentsPostgres,
-} from "../../support/documents-testkit";
+import { snapshotOrganizationDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
 
 let restore: () => Promise<void>;
 const harness = useDocumentsPostgres({
@@ -28,18 +27,15 @@ const harness = useDocumentsPostgres({
 });
 
 test("full verification rejects every missing publication and deletion tombstone before first build", async () => {
-  await clearPublications();
+  await harness.sql`DELETE FROM organization_document`;
   const report = await verify();
 
   expect(report.status).toBe("failed");
-  expect(report.counts).toMatchObject({ organizations: 2, deletedOrganizations: 1, documents: 0, rebuildStates: 0 });
-  expect(report.failures).toEqual([
-    { code: "missing-document", count: 2, organizationIds: [1, 2], outboxIds: [] },
-    { code: "missing-rebuild-state", count: 2, organizationIds: [1, 2], outboxIds: [] },
-  ]);
+  expect(report.counts).toMatchObject({ organizations: 2, deletedOrganizations: 1, documents: 0 });
+  expect(report.failures).toEqual([{ code: "missing-document", count: 2, organizationIds: [1, 2] }]);
 });
 
-test("normal first build passes a complete independent inventory including processed deletion tombstones", async () => {
+test("normal first build passes a complete independent inventory including deletion tombstones", async () => {
   const report = await verify();
 
   expect(report).toMatchObject({
@@ -51,8 +47,6 @@ test("normal first build passes a complete independent inventory including proce
       documents: 2,
       visibleDocuments: 1,
       tombstones: 1,
-      rebuildStates: 2,
-      outbox: 2,
     },
     failures: [],
   });
@@ -68,7 +62,7 @@ test("valid publications still require a validated, enforced v2 CHECK", async ()
     code: "document-constraint-missing",
     count: 1,
     organizationIds: [],
-    outboxIds: [],
+
     constraints: ["organization_document_v2_visibility_check"],
   };
   await harness.sql`ALTER TABLE organization_document DROP CONSTRAINT organization_document_v2_visibility_check`;
@@ -91,31 +85,24 @@ test("valid publications still require a validated, enforced v2 CHECK", async ()
   }
 });
 
-test("backfill publishes past both missing and lagging Rebuild State versions", async () => {
-  await clearPublications();
-  await harness.sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible)
-    VALUES (1, 1, 7, false), (2, 1, 11, false)`;
-  await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id, version) VALUES (2, 3)`;
+test("rebuilding upgrades legacy publications and tombstones past their existing versions", async () => {
+  await harness.sql`UPDATE organization_document SET schema_version=1, source_version=7, requested_version=7`;
   await publishAll();
   const rows = await harness.sql`SELECT organization_id, schema_version, source_version, search_visible
     FROM organization_document ORDER BY organization_id`;
   expect([...rows]).toEqual([
     { organization_id: 1, schema_version: 2, source_version: "8", search_visible: true },
-    { organization_id: 2, schema_version: 2, source_version: "12", search_visible: false },
+    { organization_id: 2, schema_version: 2, source_version: "8", search_visible: false },
   ]);
-  const report = await verify();
-  expect(report.status).toBe("passed");
+  expect((await verify()).status).toBe("passed");
 });
 
 async function publishAll() {
-  const { processor, drain } = createOrganizationDocumentTestRuntime(harness.db);
-  await processor.backfillAllOrganizations({ batchSize: 1 });
-  await drain();
-}
-
-async function clearPublications() {
-  await harness.sql`DELETE FROM organization_document;
-    DELETE FROM organization_document_rebuild_state; DELETE FROM organization_document_outbox`.simple();
+  const clock = { nowDate: () => new Date() };
+  const requests = await harness.db.transaction((tx) => registerRebuilds(tx, "organization", [1, 2], clock.nowDate()));
+  const processor = createOrganizationDocumentProcessor({ db: harness.db, clock });
+  const result = await processor.rebuild(requests, async () => {});
+  expect(result.published).toEqual([1, 2]);
 }
 
 function verify() {
@@ -128,7 +115,7 @@ test("verification rejects old schema rows including tombstones while online sea
   const search = createOrganizationDocumentQuery(harness.db);
   const visible = await search.search({ filter: { field: "code", op: "eq", value: "ROOT" } });
 
-  expect(report.failures).toContainEqual({ code: "schema-mismatch", count: 2, organizationIds: [1, 2], outboxIds: [] });
+  expect(report.failures).toContainEqual({ code: "schema-mismatch", count: 2, organizationIds: [1, 2] });
   expect(report.status).toBe("failed");
   expect(visible.items).toEqual([]);
 });
@@ -163,10 +150,9 @@ for (const [column, mutation, invalid] of [
         code: "invalid-document",
         count: 1,
         organizationIds: [1],
-        outboxIds: [],
       });
     }
-    expect(report.failures).toContainEqual({ code: "source-mismatch", count: 1, organizationIds: [1], outboxIds: [] });
+    expect(report.failures).toContainEqual({ code: "source-mismatch", count: 1, organizationIds: [1] });
     expect(Array.from(after)).toEqual(Array.from(before));
   });
 }
@@ -177,7 +163,7 @@ test("verification compares full source facts and deletion state rather than tru
   const report = await verify();
 
   expect(report.status).toBe("failed");
-  expect(report.failures).toContainEqual({ code: "source-mismatch", count: 2, organizationIds: [1, 2], outboxIds: [] });
+  expect(report.failures).toContainEqual({ code: "source-mismatch", count: 2, organizationIds: [1, 2] });
 });
 
 test("verification reports all invalid source paths without aborting the remaining organization scan", async () => {
@@ -190,127 +176,34 @@ test("verification reports all invalid source paths without aborting the remaini
     code: "invalid-source-path",
     count: 2,
     organizationIds: [1, 2],
-    outboxIds: [],
   });
 });
 
-for (const status of ["pending", "processing", "failed"] as const) {
-  test(`full verification rejects ${status} work in both durable stages`, async () => {
-    const token = status === "processing" ? randomUUID() : null;
-    const startedAt = status === "processing" ? new Date().toISOString() : null;
-    await harness.sql`UPDATE organization_document_outbox SET status = ${status}, processing_token = ${token}, processing_started_at = ${startedAt}, processed_at = NULL`;
-    await harness.sql`UPDATE organization_document_rebuild_state SET status = ${status}, processing_token = ${token}, processing_started_at = ${startedAt}, processed_at = NULL`;
-    const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
-    const report = await verify();
-
-    expect(report.status).toBe("failed");
-    expect(report.failures).toContainEqual({
-      code: "unprocessed-rebuild-state",
-      count: 2,
-      organizationIds: [1, 2],
-      outboxIds: [],
-    });
-    expect(report.failures).toContainEqual({
-      code: "unprocessed-outbox",
-      count: 2,
-      organizationIds: [1, 2],
-      outboxIds: changes.map((row) => row.id),
-    });
-  });
-}
-
-test("verification rejects publication versions that differ from processed work for live rows and tombstones", async () => {
-  await harness.sql`UPDATE organization_document SET source_version = 9`;
+test("unpublished requests block verification for live documents and deletion tombstones", async () => {
+  await harness.db.transaction((tx) => registerRebuilds(tx, "organization", [1, 2], new Date()));
   const report = await verify();
-
   expect(report.status).toBe("failed");
-  expect(report.failures).toContainEqual({
-    code: "version-mismatch",
-    count: 2,
-    organizationIds: [1, 2],
-    outboxIds: [],
-  });
+  expect(report.failures).toContainEqual({ code: "unpublished-version", count: 2, organizationIds: [1, 2] });
 });
 
-test("processed status cannot replace completion receipts for either durable stage", async () => {
-  await harness.sql`UPDATE organization_document_outbox SET processed_at = NULL`;
-  await harness.sql`UPDATE organization_document_rebuild_state SET processed_at = NULL`;
-  const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
+test("a placeholder for a deleted organization cannot stand in for its tombstone", async () => {
+  await harness.sql`DELETE FROM organization_document WHERE organization_id = 2`;
+  await harness.db.transaction((tx) => registerRebuilds(tx, "organization", [2], new Date()));
   const report = await verify();
-
   expect(report.status).toBe("failed");
-  expect(report.failures).toContainEqual({
-    code: "invalid-rebuild-receipt",
-    count: 2,
-    organizationIds: [1, 2],
-    outboxIds: [],
-  });
-  expect(report.failures).toContainEqual({
-    code: "invalid-outbox-receipt",
-    count: 2,
-    organizationIds: [1, 2],
-    outboxIds: changes.map((row) => row.id),
-  });
+  expect(report.counts.tombstones).toBe(0);
+  expect(report.failures).toContainEqual({ code: "unpublished-version", count: 1, organizationIds: [2] });
 });
 
-test("verification rejects completed source events whose recorded rebuild versions were never fulfilled", async () => {
-  await harness.sql`UPDATE organization_document_outbox SET rebuild_requests = jsonb_build_array(jsonb_build_object('targetId', organization_id, 'version', '9'))`;
-  const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
+test("verification rejects orphan publications outside the source inventory", async () => {
+  await harness.sql`INSERT INTO organization_document (organization_id, schema_version, source_version, requested_version, rebuilt_at, search_visible)
+    VALUES (999, 2, 1, 1, now(), false)`;
   const report = await verify();
-
   expect(report.status).toBe("failed");
-  expect(report.failures).toContainEqual({
-    code: "unfulfilled-outbox",
-    count: 2,
-    organizationIds: [1, 2],
-    outboxIds: changes.map((row) => row.id),
-  });
+  expect(report.failures).toContainEqual({ code: "orphan-document", count: 1, organizationIds: [999] });
 });
 
-for (const corruption of ["empty", "invalid-version"] as const) {
-  test(`verification diagnoses ${corruption} expansion receipts instead of trusting processed status`, async () => {
-    if (corruption === "empty")
-      await harness.sql`UPDATE organization_document_outbox SET rebuild_requests = '[]'::jsonb`;
-    else
-      await harness.sql`UPDATE organization_document_outbox SET rebuild_requests = jsonb_build_array(jsonb_build_object('targetId', organization_id, 'version', 'invalid'))`;
-    const report = await verify();
-    const changes = await harness.sql<{ id: string }[]>`SELECT id FROM organization_document_outbox ORDER BY id`;
-
-    expect(report.status).toBe("failed");
-    expect(report.failures).toContainEqual({
-      code: "invalid-outbox-receipt",
-      count: 2,
-      organizationIds: [1, 2],
-      outboxIds: changes.map((row) => row.id),
-    });
-  });
-}
-
-test("full verification rejects orphan publications and durable work outside the source inventory", async () => {
-  const outboxId = randomUUID();
-  await harness.sql`INSERT INTO organization_document (organization_id, schema_version, source_version, search_visible) VALUES (999, 2, 1, false)`;
-  await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id, version, status, processed_at) VALUES (999, 1, 'processed', now())`;
-  await harness.sql`INSERT INTO organization_document_outbox (id, organization_id, scope, status, processed_at, rebuild_requests)
-    VALUES (${outboxId}, 999, 'self', 'processed', now(), '[{"targetId":999,"version":"1"}]'::jsonb)`;
-  const report = await verify();
-
-  expect(report.status).toBe("failed");
-  expect(report.failures).toContainEqual({ code: "orphan-document", count: 1, organizationIds: [999], outboxIds: [] });
-  expect(report.failures).toContainEqual({
-    code: "orphan-rebuild-state",
-    count: 1,
-    organizationIds: [999],
-    outboxIds: [],
-  });
-  expect(report.failures).toContainEqual({
-    code: "orphan-outbox",
-    count: 1,
-    organizationIds: [999],
-    outboxIds: [outboxId],
-  });
-});
-
-test("source reader, publications, deletion counts and both work stages share one repeatable-read snapshot", async () => {
+test("source reader, publications and deletion counts share one repeatable-read snapshot", async () => {
   const locked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const writer = harness.sql.begin(async (tx) => {
@@ -318,9 +211,7 @@ test("source reader, publications, deletion counts and both work stages share on
     locked.resolve();
     await release.promise;
     await tx`UPDATE organization SET is_delete = true WHERE id = 1`;
-    await tx`UPDATE organization_document SET code = NULL, name = NULL, type = NULL, level = NULL, status = NULL, is_virtual = NULL, is_entity = NULL, path = NULL, custom_attributes = NULL, path_codes = NULL, search_visible = false, source_version = 2 WHERE organization_id = 1`;
-    await tx`UPDATE organization_document_rebuild_state SET version = 2 WHERE organization_id = 1`;
-    await tx`UPDATE organization_document_outbox SET rebuild_requests = '[{"targetId":1,"version":"2"}]'::jsonb WHERE organization_id = 1`;
+    await tx`UPDATE organization_document SET code = NULL, name = NULL, type = NULL, level = NULL, status = NULL, is_virtual = NULL, is_entity = NULL, path = NULL, custom_attributes = NULL, path_codes = NULL, search_visible = false, requested_version = 2, source_version = 2 WHERE organization_id = 1`;
   });
   await locked.promise;
   const verifying = verify();

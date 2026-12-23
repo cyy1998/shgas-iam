@@ -10,7 +10,14 @@ export async function createDrizzlePostgresTestHarness(options: PostgresTestHarn
   const resources = createTestResourceCleanupStack();
   resources.registerCleanup(harness.close);
   try {
-    return { ...harness, db: createDrizzle(harness.sql) };
+    return {
+      ...harness,
+      db: createDrizzle(harness.sql),
+      async reset() {
+        await harness.reset();
+        await harness.sql`DELETE FROM pgboss.job`;
+      },
+    };
   } catch (error) {
     return await resources.cleanupAfterFailure(error);
   }

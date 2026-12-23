@@ -4,14 +4,17 @@ import { createAdminUserCommands } from "@backend/directory/user/admin";
 import { bindAdminUserParticipants } from "@backend/directory/user/internal/admin-user-participants";
 import { revokeAllUserSessions } from "@backend/identity/session-kernel/postgres";
 import type { DbClient } from "@backend/platform/db";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedEmployment, seedOrganization, seedPosition, seedUser } from "@backend/platform/db/testing/seed";
 import { createAdminApiRepositories, createAdminSourceCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { EmploymentStatus, PositionStatus, UserStatus, UserType } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createTestAdminPolicy, hrFixtureUsernamePrefix, seedHrActor } from "../support/admin-harness";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getHarness);
 
 describe("User administration PostgreSQL authorization", () => {
   test("commits an HR-managed profile and password before revoking Sessions", async () => {
@@ -182,9 +185,8 @@ describe("User administration PostgreSQL authorization", () => {
 function createService(revokeUserSessions: () => Promise<void>) {
   const repositories = createAdminApiRepositories(getHarness().db);
   const source = createAdminSourceCommandDependencies({
-    db: getHarness().db,
-    logger: { warn: mock(() => undefined) },
-    jobProducer: { enqueueOutboxEntries: mock(async () => ({ enqueued: 0, jobIds: [] })) },
+    uow: createSourceUnitOfWork(getHarness().db, { warn: mock(() => undefined) }),
+    boss: getBoss(),
     clock: { nowDate: () => new Date("2026-08-24T00:00:00Z") },
   });
   const random = {

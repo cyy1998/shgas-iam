@@ -97,7 +97,7 @@ describe("single-field secrets", () => {
       IAM_INITIAL_ADMIN_PASSWORD_FILE: file("password", " pass \r\n"),
       IAM_GATEWAY_APISIX_ADMIN_KEY_FILE: file("key", "key\n\n"),
       IAM_CERT_FILE: file("cert", pem),
-      IAM_WORKER_BULL_BOARD_PASSWORD_FILE: "",
+      IAM_WORKER_OIDC_CURRENT_JWK_JSON_FILE: "",
       OTHER_FILE: "missing",
       IAM_DB_PASSWORD_FILE: "missing",
     };
@@ -105,7 +105,7 @@ describe("single-field secrets", () => {
     expect(env.IAM_INITIAL_ADMIN_PASSWORD).toBe(" pass ");
     expect(env.IAM_GATEWAY_APISIX_ADMIN_KEY).toBe("key\n");
     expect(env.IAM_CERT).toBe(pem);
-    expect(env.IAM_WORKER_BULL_BOARD_PASSWORD).toBeUndefined();
+    expect(env.IAM_WORKER_OIDC_CURRENT_JWK_JSON).toBeUndefined();
     expect(env.OTHER).toBeUndefined();
     expect(env.IAM_DB_PASSWORD).toBeUndefined();
   });
@@ -121,11 +121,11 @@ describe("single-field secrets", () => {
     const workerEnv = assembled("worker", {
       IAM_AUTH_API_CAP_SECRET_FILE: capFile,
       IAM_INITIAL_ADMIN_PASSWORD_FILE: initFile,
-      IAM_WORKER_BULL_BOARD_PASSWORD_FILE: file("bull", "bull-pass\n"),
+      IAM_WORKER_OIDC_CURRENT_JWK_JSON_FILE: file("jwk", "worker-key\n"),
     });
     expect(workerEnv.IAM_AUTH_API_CAP_SECRET).toBeUndefined();
     expect(workerEnv.IAM_INITIAL_ADMIN_PASSWORD).toBeUndefined();
-    expect(workerEnv.IAM_WORKER_BULL_BOARD_PASSWORD).toBe("bull-pass");
+    expect(workerEnv.IAM_WORKER_OIDC_CURRENT_JWK_JSON).toBe("worker-key");
 
     const opsEnv = assembled("ops", {
       IAM_AUTH_API_CAP_SECRET_FILE: "missing",

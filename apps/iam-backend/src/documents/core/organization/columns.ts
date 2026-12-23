@@ -8,13 +8,22 @@ import {
   parseStoredOrganizationDocument,
 } from "./schema";
 
+const {
+  requestedVersion: _requestedVersion,
+  dirtyAt: _dirtyAt,
+  ...publicationColumns
+} = getColumns(organizationDocuments);
+
 export const organizationDocumentRowSelection = {
-  ...getColumns(organizationDocuments),
+  ...publicationColumns,
   attributesPresent: sql<boolean>`CASE WHEN ${organizationDocuments.organizationId} IS NULL THEN NULL ELSE ${organizationDocuments.customAttributes} IS NOT NULL END`,
   pathJsonNullAbsent: sql<boolean>`CASE WHEN ${organizationDocuments.organizationId} IS NULL THEN NULL ELSE ${organizationDocuments.path} IS DISTINCT FROM 'null'::jsonb END`,
 };
 
-export type OrganizationDocumentRow = typeof organizationDocuments.$inferSelect & {
+export type OrganizationDocumentRow = Omit<
+  typeof organizationDocuments.$inferSelect,
+  "requestedVersion" | "dirtyAt"
+> & {
   readonly attributesPresent: boolean;
   readonly pathJsonNullAbsent: boolean;
 };

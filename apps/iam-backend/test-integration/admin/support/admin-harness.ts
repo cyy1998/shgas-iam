@@ -12,7 +12,8 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import type { DbClient, DbTransaction } from "@backend/platform/db";
+import type { Database, DbClient, DbTransaction } from "@backend/platform/db";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { employments } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -24,34 +25,30 @@ import {
   seedRoleAssignment,
   seedUser,
 } from "@backend/platform/db/testing/seed";
+import type { AfterCommitLoggerPort } from "@backend/platform/unit-of-work";
 import { createAdminApiComposition, createAdminDirectoryCommandDependencies } from "@backend/surfaces/admin/bootstrap";
 import { readAdminApiEnv } from "@backend/surfaces/admin/env";
 import { EmploymentStatus, RoleAssignmentTargetType } from "@iam/contracts-core";
 import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
-import { createUserDocumentSourceConsumer } from "./user-document-workflow";
 
 type DirectoryCommandOptions = Parameters<typeof createAdminDirectoryCommandDependencies>[0];
 
 export function createTestSourceCommandDependencies({
   sourceDb,
   clock,
-  enqueueRebuildJobs,
+  boss,
   warn = mock(() => undefined),
-  organizationDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0 }) },
 }: {
-  sourceDb: DirectoryCommandOptions["db"];
+  sourceDb: Database;
   clock: DirectoryCommandOptions["clock"];
-  enqueueRebuildJobs: Parameters<typeof createUserDocumentSourceConsumer>[1];
-  warn?: DirectoryCommandOptions["logger"]["warn"];
-  organizationDocumentJobProducer?: DirectoryCommandOptions["organizationDocumentJobProducer"];
+  boss: DirectoryCommandOptions["boss"];
+  warn?: AfterCommitLoggerPort["warn"];
 }) {
   return createAdminDirectoryCommandDependencies({
-    db: sourceDb,
+    uow: createSourceUnitOfWork(sourceDb, { warn }),
     clock,
-    logger: { warn },
-    organizationDocumentJobProducer,
-    jobProducer: createUserDocumentSourceConsumer(sourceDb, enqueueRebuildJobs, clock),
+    boss,
   });
 }
 

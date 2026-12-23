@@ -1,17 +1,16 @@
 import { parseArgs } from "node:util";
 import type { createDocumentBackfillDrainProbe } from "@backend/documents/jobs/documents/drain";
-import type { RedisConfig } from "@backend/platform/runtime/redis/config";
 import type { CommandContext } from "../../command-context";
+import { parseOpsRedisEnv } from "../../env";
 import { reportCommandFailure } from "../command-failure";
 import { parseCommandDeadline } from "../deadline-option";
 import { type InitializationRun, prepareInitialization, runInitialization } from "../initialization/initialize";
 
-type Drain = ReturnType<typeof createDocumentBackfillDrainProbe>;
 type Verify = (args: string[], context: CommandContext) => Promise<void>;
 
 export interface SeedPipelineCompositions {
   initialize: (run: InitializationRun) => Promise<void>;
-  drain: (redis: RedisConfig) => Drain;
+  drain: typeof createDocumentBackfillDrainProbe;
   userDocumentVerify: Verify;
   organizationDocumentVerify: Verify;
 }
@@ -50,6 +49,7 @@ export async function runSeedPipeline(
   let prepared: InitializationRun["prepared"];
   try {
     prepared = await prepareInitialization(values.input, context);
+    if (reset) parseOpsRedisEnv(context.env, context.stderr);
   } catch {
     context.stderr.write(
       reset ? "种子文件、机密或运行配置未通过校验，拒绝清库\n" : "种子文件、机密或运行配置未通过校验\n",
@@ -57,17 +57,19 @@ export async function runSeedPipeline(
     context.exitCode = 2;
     return;
   }
-  const { env, userEnv, logger } = prepared;
+  const { env, logger } = prepared;
   await runInitialization(context, prepared, deadlineMs, async (run) => {
     const { signal, shutdowns } = run;
-    const drain = compositions.drain(userEnv.redis);
+    const drain = compositions.drain({ databaseUrl: env.databaseUrl, deadlineMs });
     shutdowns.push(drain.close);
     // Capture failures before publishing. A fast worker can finish while initialization is still enqueueing.
-    const baseline = await drain.baseline();
+    let baseline = await drain.baseline();
     signal.throwIfAborted();
     if (reset) {
       const report = await reset({ databaseUrl: env.databaseUrl, statementTimeoutMs: deadlineMs, signal });
       logger.info(report, "IAM application data truncated");
+      signal.throwIfAborted();
+      baseline = await drain.baseline();
       signal.throwIfAborted();
     }
     await compositions.initialize(run);

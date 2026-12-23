@@ -1,13 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
-import {
-  auditLogs,
-  employments,
-  organizationDocumentOutboxEntries,
-  organizations,
-  userDocumentOutboxEntries,
-  users,
-} from "@backend/platform/db/schema/public";
+import { auditLogs, employments, organizations, users } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedOrganization, seedPosition } from "@backend/platform/db/testing/seed";
 import { createIntegrationApiApp } from "@backend/surfaces/integration/bootstrap";
@@ -20,7 +13,7 @@ import { testEnvironment } from "../support/resources.fixture";
 
 afterEach(resetIntegrationRedisTestDatabase);
 
-test("legacy writes persist source facts, audit and Outbox before sending the synchronous production welcome SMS", async () => {
+test("legacy writes persist source facts, audit and document jobs before sending the synchronous production welcome SMS", async () => {
   const pg = await createDrizzlePostgresTestHarness();
   const observed: unknown[] = [];
   const api = await createIntegrationApiApp({
@@ -32,7 +25,7 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
     logger: pino({ enabled: false }),
     smsFetch: async (url, init) => {
       const [contact] = await pg.db.select().from(users).where(eq(users.username, "contact-one"));
-      const jobs = await pg.db.select().from(userDocumentOutboxEntries);
+      const jobs = await pg.sql`SELECT data FROM pgboss.job WHERE name='user-rebuild'`;
       const audits = await pg.db
         .select()
         .from(auditLogs)
@@ -59,7 +52,8 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
     expect(updated.status).toBe(200);
     const [supplier] = await pg.db.select().from(organizations).where(eq(organizations.orgCode, "SUP"));
     expect(supplier?.orgName).toBe("Supplier updated");
-    const orgWork = await pg.db.select().from(organizationDocumentOutboxEntries);
+    const orgWork =
+      await pg.sql`SELECT data FROM pgboss.job WHERE name IN ('organization-expand','organization-rebuild')`;
     expect(orgWork.length).toBeGreaterThanOrEqual(2);
 
     const response = await write("POST", "users/purveyor/contacts", {
@@ -69,6 +63,8 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
       mobile: "13800000001",
     });
     expect(response.status).toBe(500);
+    const [contact] = await pg.db.select().from(users).where(eq(users.username, "contact-one"));
+    if (!contact) throw new Error("Missing committed contact");
     expect(observed).toMatchObject([
       {
         url: "https://sms.example.test/send",
@@ -79,7 +75,9 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
           signature: expect.any(String),
         },
         contact: { username: "contact-one" },
-        jobs: expect.any(Array),
+        jobs: expect.arrayContaining([
+          expect.objectContaining({ data: expect.objectContaining({ targetId: contact.id }) }),
+        ]),
         audits: [
           {
             actorClientCode: "directory",
@@ -91,11 +89,8 @@ test("legacy writes persist source facts, audit and Outbox before sending the sy
         ],
       },
     ]);
-    const contact = await pg.db.select().from(users).where(eq(users.username, "contact-one"));
     const assignments = await pg.db.select().from(employments).where(eq(employments.orgId, supplier!.id));
-    expect(assignments).toMatchObject([{ userId: contact[0]!.id }]);
-    const userWork = await pg.db.select().from(userDocumentOutboxEntries);
-    expect(userWork.length).toBeGreaterThanOrEqual(2);
+    expect(assignments).toMatchObject([{ userId: contact.id }]);
     const orgAudit = await pg.db.select().from(auditLogs).where(eq(auditLogs.action, "internal.purveyor.register"));
     expect(orgAudit).toMatchObject([{ actorClientCode: "directory", targetCode: "SUP" }]);
   } finally {

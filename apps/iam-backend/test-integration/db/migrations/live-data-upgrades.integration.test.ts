@@ -7,6 +7,7 @@ import { migrateThrough, migrationJournal } from "../support/migration-fixture";
 
 const beforeEmploymentDates = "20261110135337_role_inclusion";
 const beforeRegisteredIdentifiers = "20261113091724_client_admission";
+const dualSlot = "20261216075719_client_sso_secret_dual_slot";
 const beforeDocumentV2 = "20261122134251_directory_custom_attribute_publication";
 const baseline95dc4871 = "20261021120501_retire_privilege";
 
@@ -208,7 +209,7 @@ test("identifier normalization rolls back either conflict, then preserves tombst
     }
   }
 
-  await migrateThrough(harness.sql);
+  await migrateThrough(harness.sql, "20261114121721_user_registered_identifiers");
 
   expect([...(await registeredValues())]).toEqual([
     { username: "owner", mobile: "12345678", wxId: "Member-A", is_delete: false },
@@ -344,7 +345,7 @@ test("both December Document v2 migrations rewrite every legacy physical row as 
   const organizationsBefore = await organizationPublications();
   const usersBefore = await userPublications();
 
-  await migrateThrough(harness.sql);
+  await migrateThrough(harness.sql, "20261201123353_user_document_v2");
 
   expect([...(await organizationPublications())]).toEqual(
     organizationsBefore.map(({ row_transaction, ...row }) => ({
@@ -457,7 +458,7 @@ test("both December Document v2 migrations rewrite every legacy physical row as 
   }
 });
 
-test("the fixed 95dc4871 inventory upgrades through the complete chain without changing sources, credentials or earlier receipts", async () => {
+test("the fixed 95dc4871 inventory preserves sources and receipts and blocks cutover while work is in flight", async () => {
   await migrateThrough(harness.sql, baseline95dc4871);
   await harness.sql`INSERT INTO "user"(id,subject_identifier,username,name,password,status,is_delete)
     VALUES(1,'10000000-0000-4000-8000-000000000001','enabled','Enabled','credential-unchanged',${UserStatus.Enable},FALSE),
@@ -537,13 +538,17 @@ test("the fixed 95dc4871 inventory upgrades through the complete chain without c
   expect([...documents]).toEqual([]);
   await assertDualSlotUpgrade();
   const latest = await migrationJournal(harness.sql);
-  await migrateThrough(harness.sql);
+  const failure = await captureRejection(migrateThrough(harness.sql));
+  expect(extractPostgresError(failure)).toMatchObject({ code: "P0001" });
   expect(await migrationJournal(harness.sql)).toEqual(latest);
+  expect([
+    ...(await harness.sql`SELECT user_id,version,status,processing_token FROM user_document_rebuild_state ORDER BY user_id`),
+  ]).toEqual([...states]);
 });
 
 const beforeDualSlot = "20261216074222_oidc_backchannel_logout_foundations";
 async function assertDualSlotUpgrade() {
-  await migrateThrough(harness.sql);
+  await migrateThrough(harness.sql, dualSlot);
   const columns =
     await harness.sql`select column_name from information_schema.columns where table_schema=current_schema() and table_name='client'
     and column_name in ('sso_secret','sso_credential_id','sso_secret_updated_at')`;

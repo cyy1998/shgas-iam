@@ -2,7 +2,7 @@
 
 ## 共享发布与恢复
 
-队列通知可能丢失或重复，未发布的数据库版本才是恢复依据。重新领取任务会使旧处理者失去发布资格，即使它更晚完成构建。见[批量发布测试](../../../test-integration/documents/update/processing)与[恢复手册](../../../../../docs/releases/data-maintenance.md)。
+展开前，变更仅存于 pg-boss。展开后，文档行的目标版本与已发布版本决定是否需要补发。首次发布前没有已发布版本，删除后保留带版本的墓碑。重新领取任务会使旧处理者失去发布资格，即使它更晚完成构建。见[批量发布测试](../../../test-integration/documents/update/processing)与[恢复手册](../../../../../docs/releases/data-maintenance.md)。
 
 ## Organization Search 发布与核验
 

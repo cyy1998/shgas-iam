@@ -60,9 +60,14 @@ import {
   seedHrActor,
 } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
-import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
+import {
+  createUserDocumentPublicationFixture,
+  expectUserRebuild,
+  useDocumentQueue,
+} from "../support/user-document-workflow";
 
 const getPg = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getPg);
 
 type UserPortOverrides = {
   [K in "userRepository" | "auditService" | "userDocumentInvalidation"]?: Partial<AdminUserParticipants[K]>;
@@ -97,11 +102,10 @@ function createCommand({
 } = {}) {
   const repositories = createAdminApiRepositories(getPg().db);
   const warn = mock(() => undefined);
-  const enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["user-job"] }));
   const revokeUserSessions = mock(async () => {});
   const clock = { nowDate: () => new Date("2026-09-07T00:00:00Z") };
   const random = { uuid: randomUUID, password: mock(async () => "Random123!") };
-  const source = createTestSourceCommandDependencies({ sourceDb: getPg().db, clock, enqueueRebuildJobs, warn });
+  const source = createTestSourceCommandDependencies({ boss: getBoss(), sourceDb: getPg().db, clock, warn });
   const { employment } = createAdminApiCommands({
     source,
     userReader: repositories.user,
@@ -115,7 +119,6 @@ function createCommand({
   return {
     employment: employment.createEmployment,
     endEmployment: employment.endEmployment,
-    enqueueRebuildJobs,
     revokeUserSessions,
     warn,
     random,
@@ -262,7 +265,7 @@ async function facts() {
       orderBy: { id: "asc" },
     }),
     audits: await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } }),
-    dirty: await getPg().db.query.userDocumentRebuildStates.findMany({ orderBy: { userId: "asc" } }),
+    dirty: await getPg().db.query.userDocuments.findMany({ orderBy: { userId: "asc" } }),
   };
 }
 
@@ -397,7 +400,6 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     const message = "该用户存在未结束的委托，无法删除；请先结束相关委托";
     expect(body).toMatchObject({ serviceCode: "USER.HAS_OPEN_CLIENT_DELEGATION", serviceMessage: message });
     expect(await deletionFacts()).toEqual(before);
-    expect(command.enqueueRebuildJobs).not.toHaveBeenCalled();
     expect(command.revokeUserSessions).not.toHaveBeenCalled();
   });
 
@@ -405,7 +407,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
     const { db } = getPg();
     const user = await seedUser();
     const delegation = await seedDelegation(user.id, "delegator", ClientDelegationStatus.Enable, "current");
-    const { service, enqueueRebuildJobs, revokeUserSessions } = createCommand();
+    const { service, revokeUserSessions } = createCommand();
 
     for (const [delegatorUserId, delegateeUserId] of [
       [delegation.delegatorUserId, delegation.delegateeUserId],
@@ -426,7 +428,6 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
           const failure = await captureRejection(service.deleteUser("user"));
           expect(failure).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
           expect(await deletionFacts()).toEqual(before);
-          expect(enqueueRebuildJobs).not.toHaveBeenCalled();
           expect(revokeUserSessions).not.toHaveBeenCalled();
         }
       }
@@ -445,7 +446,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       expect(after.users[0]).toMatchObject({ id: user.id, isDelete: true });
       expect(after.delegations).toEqual(before.delegations);
       expect(after.audits).toMatchObject([{ action: "admin.user.delete", details: { changed: true } }]);
-      expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
+      expect(after.dirty).toMatchObject([{ userId: user.id, requestedVersion: "1" }]);
       expect(revokeUserSessions).not.toHaveBeenCalled();
       expect(after.users[0]?.accessVersion).toBe(2);
     });
@@ -481,14 +482,13 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
   for (const status of [UserStatus.Enable, UserStatus.Pause, UserStatus.Disable]) {
     test(`same status ${status} records intent audit without dirty or awaiting publication`, async () => {
       const user = await seedUser(status);
-      const { service, enqueueRebuildJobs, revokeUserSessions } = createCommand();
+      const { service, revokeUserSessions } = createCommand();
       const result = await service.updateUserStatus("user", status);
       const after = await facts();
       expect(result).toEqual({ changed: false, result: null });
       expect(after.users).toEqual([user]);
       expect(after.audits).toMatchObject([{ action: "admin.user.status_update", details: { changed: false } }]);
       expect(after.dirty).toEqual([]);
-      expect(enqueueRebuildJobs).not.toHaveBeenCalled();
       expect(revokeUserSessions).not.toHaveBeenCalled();
     });
   }
@@ -504,7 +504,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       await seedUser();
       for (const stage of ["audit", "dirty", "zero-row"] as const) {
         const sentinel = new Error(`injected ${stage}`);
-        const { service, enqueueRebuildJobs, revokeUserSessions } = createCommand({
+        const { service, revokeUserSessions } = createCommand({
           decorate: (tx) => ({
             ...(stage === "audit"
               ? {
@@ -531,7 +531,6 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
         else expect(error).toBe(sentinel);
         const after = await facts();
         expect(after).toEqual(before);
-        expect(enqueueRebuildJobs).not.toHaveBeenCalled();
         expect(revokeUserSessions).not.toHaveBeenCalled();
       }
     });
@@ -543,7 +542,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
       const after = await facts();
       expect(result).toEqual({ changed: true, result: null });
       expect(after.audits).toMatchObject([{ action, details: { changed: true } }]);
-      expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
+      expect(after.dirty).toMatchObject([{ userId: user.id, requestedVersion: "1" }]);
       expect(revokeUserSessions).not.toHaveBeenCalled();
       expect(after.users[0]?.accessVersion).toBe(2);
       expect(warn).not.toHaveBeenCalled();
@@ -581,7 +580,7 @@ describe("User lifecycle mutations through production PostgreSQL UnitOfWork", ()
         ...(operation === "status" ? { status: UserStatus.Disable } : { isDelete: true }),
       });
       expect(after.audits.map((audit) => audit.action)).toEqual(["admin.user.update", action]);
-      expect(after.dirty).toMatchObject([{ version: "2" }]);
+      expect(after.dirty).toMatchObject([{ requestedVersion: "2" }]);
     });
   }
 });
@@ -949,7 +948,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       })),
     );
     expect(JSON.stringify(after.audits)).not.toContain("Private-Member");
-    expect(after.dirty).toMatchObject([{ userId: target.id, version: "1" }]);
+    expect(after.dirty).toMatchObject([{ userId: target.id, requestedVersion: "1" }]);
     expect(command.revokeUserSessions).not.toHaveBeenCalled();
 
     const newOwner = await requestUserCreate(app, {
@@ -1060,7 +1059,6 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
 
     expect((await requestUserUnlinkWecom(app, target.username)).status).toBe(500);
     expect(await facts()).toEqual(before);
-    expect(command.enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
   test("ordinary profile edits cannot replace or clear a WeCom binding", async () => {
@@ -1208,7 +1206,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     const after = await facts();
     expect(after.users).toMatchObject([{ username, name: `${suffix} Name`, mobile: "12345678", wxId: "Mixed-Wx" }]);
     expect(after.audits).toMatchObject([{ action: "admin.user.create" }]);
-    expect(after.dirty).toMatchObject([{ version: "1" }]);
+    expect(after.dirty).toMatchObject([{ requestedVersion: "1" }]);
   });
 
   test.each([
@@ -1256,7 +1254,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     const after = await facts();
     expect(after.users).toHaveLength(1);
     expect(after.audits).toHaveLength(1);
-    expect(after.dirty).toMatchObject([{ version: "1" }]);
+    expect(after.dirty).toMatchObject([{ requestedVersion: "1" }]);
   });
 
   test("transaction precheck catches a tombstone appearing after the root precheck", async () => {
@@ -1282,7 +1280,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
 
   test("create failure before commit preserves the original failure and rolls back", async () => {
     const sentinel = new Error("audit unavailable");
-    const { service, enqueueRebuildJobs } = createCommand({
+    const { service } = createCommand({
       decorate: (tx) => ({
         auditService: {
           recordAuditLog: failAfter(tx.auditService.recordAuditLog, sentinel),
@@ -1294,7 +1292,6 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     );
     expect(error).toBe(sentinel);
     expect(await facts()).toEqual({ users: [], audits: [], dirty: [] });
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
   test("zero-row create fails closed", async () => {
@@ -1331,7 +1328,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     expect(after.audits).toMatchObject([
       { action: "admin.user.create", targetCode: "user", details: { changed: true, passwordProvided: false } },
     ]);
-    expect(after.dirty).toMatchObject([{ userId: after.users[0]!.id, version: "1" }]);
+    expect(after.dirty).toMatchObject([{ userId: after.users[0]!.id, requestedVersion: "1" }]);
     expect(JSON.stringify(after.audits)).not.toContain("Random123!");
     expect(JSON.stringify(result)).not.toContain("hash:");
   });
@@ -1359,7 +1356,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
 
   test("empty/missing updates fail and equal profile values do not write audit or dirty", async () => {
     await seedUser();
-    const { service, enqueueRebuildJobs } = createCommand();
+    const { service } = createCommand();
     const before = await facts();
     expect(await captureRejection(service.updateUser("missing", {}))).toBeInstanceOf(BadRequestError);
     const missing = await captureRejection(service.updateUser("missing", { name: "Name" }));
@@ -1367,14 +1364,13 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
     const same = await service.updateUser("user", { name: "Original", mobile: "13800000000" });
     expect(same).toEqual({ changed: false, result: null });
     expect(await facts()).toEqual(before);
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
   test("User profile edits roll back source, audit and publication at each failure site", async () => {
     await seedUser();
     for (const stage of ["audit", "dirty"] as const) {
       const sentinel = new Error(`injected ${stage}`);
-      const { service, enqueueRebuildJobs } = createCommand({
+      const { service } = createCommand({
         decorate: (tx) => ({
           ...(stage === "audit"
             ? {
@@ -1392,24 +1388,20 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
       const before = await facts();
       expect(await captureRejection(service.updateUser("user", { name: "Changed" }))).toBe(sentinel);
       expect(await facts()).toEqual(before);
-      expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
-  test("profile update commits before queue notification and masks contacts in audit", async () => {
+  test("profile update commits with a rebuild job and masks contacts in audit", async () => {
     const user = await seedUser();
-    const { service, enqueueRebuildJobs } = createCommand();
-    let observed: Awaited<ReturnType<typeof facts>> | undefined;
-    enqueueRebuildJobs.mockImplementation(async () => {
-      observed = await facts();
-      return { enqueued: 1, jobIds: ["user-job"] };
-    });
+    const { service } = createCommand();
     const result = await service.updateUser("user", { mobile: "13912345678" });
     expect(result).toEqual({ changed: true, result: null });
-    expect(observed?.users[0]).toMatchObject({ mobile: "13912345678" });
-    expect(observed?.audits).toMatchObject([{ action: "admin.user.update", details: { changed: true } }]);
-    expect(observed?.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
-    expect(JSON.stringify(observed?.audits)).not.toContain("13912345678");
+    const observed = await facts();
+    await expectUserRebuild(getPg().db, user.id);
+    expect(observed.users[0]).toMatchObject({ mobile: "13912345678" });
+    expect(observed.audits).toMatchObject([{ action: "admin.user.update", details: { changed: true } }]);
+    expect(observed.dirty).toMatchObject([{ userId: user.id, requestedVersion: "1" }]);
+    expect(JSON.stringify(observed.audits)).not.toContain("13912345678");
   });
 
   test("zero-row User updates and password resets leave no audit, publication or session effect", async () => {
@@ -1497,7 +1489,7 @@ describe("User mutations through production PostgreSQL UnitOfWork", () => {
         status: UserStatus.Enable,
       });
       expect(after.audits).toHaveLength(secondOperation === "other-field" ? 2 : 1);
-      expect(after.dirty).toMatchObject([{ version: secondOperation === "other-field" ? "2" : "1" }]);
+      expect(after.dirty).toMatchObject([{ requestedVersion: secondOperation === "other-field" ? "2" : "1" }]);
     });
   }
 });

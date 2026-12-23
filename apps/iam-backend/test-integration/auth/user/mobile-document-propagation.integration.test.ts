@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import { createAuthUserFacts } from "@backend/directory/user/auth-facts";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
+import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/user";
 import { createSmsChallengeService } from "@backend/identity/authentication/sms-challenge";
 import { createUserSelfCommands, type UserSelfCommandsDeps } from "@backend/identity/credentials";
 import { createSourceUnitOfWork } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import { auditLogs, userDocumentOutboxEntries, users } from "@backend/platform/db/schema/public";
+import { auditLogs, userDocuments, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedUser } from "@backend/platform/db/testing/seed";
 import { createAuditLogWriter } from "@backend/platform/runtime/audit";
@@ -15,6 +15,7 @@ import { UserStatus } from "@iam/contracts-core";
 import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { eq } from "drizzle-orm";
 import Redis from "ioredis";
+import { getDocumentQueue } from "../../support/document-queue";
 import { authTestEnv, useAuthRedis } from "../support/auth-testkit";
 
 const getDatabase = useDrizzlePostgresTestHarness();
@@ -33,7 +34,7 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
   const scope = { purpose: "bind_mobile", userId: user.id, phone } as const;
   const code = "004217";
   const { smsChallenge, redis, closeRedis } = createSmsFixture();
-  const service = makeUserService(
+  const service = await makeUserService(
     {
       ...smsChallenge,
       async consume(...args) {
@@ -67,7 +68,7 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
     }
     const account = await pg.db.query.users.findFirst({ where: { id: user.id } });
     const audits = await pg.db.select().from(auditLogs);
-    const work = await pg.db.select().from(userDocumentOutboxEntries);
+    const work = await pg.db.select().from(userDocuments);
     expect(account?.mobile).toBe("13800000000");
     expect(audits).toEqual([]);
     expect(work).toEqual([]);
@@ -85,28 +86,25 @@ test("a failed mobile write leaves the code spent and keeps the sending cooldown
   }
 });
 
-function makeUserService(smsChallenge: UserSelfCommandsDeps["smsChallenge"], redis: UserSelfCommandsDeps["redis"]) {
+async function makeUserService(
+  smsChallenge: UserSelfCommandsDeps["smsChallenge"],
+  redis: UserSelfCommandsDeps["redis"],
+) {
   const { db } = getDatabase();
   const userRepository = createAuthUserFacts(db);
   const auditLogWriter = createAuditLogWriter({ sourceApp: "auth-api", auditRepository: createAuditRepository(db) });
   const uow = createSourceUnitOfWork(db, { warn() {} });
+  const record = createUserDocumentRecorder({
+    boss: await getDocumentQueue(db),
+    clock: { nowDate: () => new Date("2026-10-26T12:00:00Z") },
+  });
   return createUserSelfCommands({
     auditLogWriter,
     userRepository,
     smsChallenge,
     redis,
     passwordHelper: { assertStrongPassword: unused, hashUserPassword: unused, verifyUserPassword: unused },
-    recordUserDocumentChange: (tx, change) =>
-      createUserDocumentInvalidation({
-        db: tx.db,
-        lifecycle: tx,
-        clock: { nowDate: () => new Date("2026-10-26T12:00:00Z") },
-        jobProducer: {
-          async enqueueOutboxEntries(entries) {
-            return { enqueued: entries.length, jobIds: [] };
-          },
-        },
-      }).recordChanges([change]),
+    recordUserDocumentChange: (tx, change) => record(tx, [change]),
     uow,
   });
 }

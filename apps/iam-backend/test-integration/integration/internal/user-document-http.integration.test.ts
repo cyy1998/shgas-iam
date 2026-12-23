@@ -1,31 +1,25 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { userDocumentPublicationValues } from "@backend/documents/core/testing";
+import { registerRebuilds } from "@backend/documents/core/update";
 import {
   createInternalUserDocumentQuery,
   type PublishedUserDocument,
   USER_DOCUMENT_SCHEMA_VERSION,
 } from "@backend/documents/core/user";
-import { createUserDocumentInvalidation } from "@backend/documents/core/user/producer";
 import {
   createDocumentFactsReader,
   createSubjectFactsReader,
   createSubjectFactsRedisCache,
 } from "@backend/documents/core/user/subject-facts";
-import type { RebuildUserDocumentJobPayload, UserDocumentOutboxJobPayload } from "@backend/documents/core/user/worker";
 import {
   createCurrentUserDocumentProjectionBundle,
   createUserDocumentUpdateProcessor,
 } from "@backend/documents/core/user/worker";
+import { type DocumentQueue, documentQueues, enqueueRebuilds } from "@backend/documents/jobs";
+import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/user";
 import { createGenericClientRuntime } from "@backend/identity/client-snapshot";
-import {
-  roleInclusions,
-  roles,
-  UserDocumentWorkStatus,
-  userDocumentOutboxEntries,
-  userDocuments,
-  users,
-} from "@backend/platform/db/schema/public";
+import { roleInclusions, roles, userDocuments, users } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
@@ -59,15 +53,18 @@ import {
 import { and, eq, inArray, or } from "drizzle-orm";
 import Redis from "ioredis";
 import pino from "pino";
+import { drainDocuments, getDocumentQueue, resetDocumentQueue } from "../../support/document-queue";
 import { integrationRedis, resetIntegrationRedisTestDatabase } from "../support/fixture-lifecycle";
 import { testReadTimeouts } from "../support/resources.fixture";
 
 const now = new Date("2026-10-26T10:00:00Z");
 let pg: DrizzlePostgresTestHarness;
+let boss: DocumentQueue;
 let query: ReturnType<typeof createDatabaseResource>;
 let request: ReturnType<typeof createUserRequest>;
 beforeAll(async () => {
   pg = await createDrizzlePostgresTestHarness();
+  boss = await getDocumentQueue(pg.db);
   query = createDatabaseResource(pg.databaseUrl, "test-user-query", {
     readOnly: true,
     statementTimeoutMs: testReadTimeouts.statementTimeoutMs,
@@ -76,6 +73,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await pg.reset();
+  await resetDocumentQueue(pg.db);
   await pg.sql`TRUNCATE position, role_assignment RESTART IDENTITY`;
 });
 afterAll(async () => {
@@ -478,73 +476,25 @@ function createPublicationFixture() {
   const redis = new Redis(integrationRedis.url, { maxRetriesPerRequest: 0, retryStrategy: () => null });
   const close = integrationRedis.registerClient(redis);
   const logger = { info() {}, warn() {}, error() {} };
-  const outboxJobs: UserDocumentOutboxJobPayload[] = [];
-  const rebuilds: RebuildUserDocumentJobPayload[] = [];
-  const jobProducer = {
-    async enqueueOutboxEntries(payloads: UserDocumentOutboxJobPayload[]) {
-      outboxJobs.push(...payloads);
-      return { enqueued: payloads.length, jobIds: [] };
-    },
-    async enqueueRebuildJobs(payloads: RebuildUserDocumentJobPayload[]) {
-      rebuilds.push(...payloads);
-      return { enqueued: payloads.length, jobIds: [] };
-    },
-  };
-  const clock = { nowDate: () => now };
+  const record = createUserDocumentRecorder({ boss, clock: { nowDate: () => now } });
   const uow = createUnitOfWork({
     db: pg.db,
     logger,
-    createTxPorts: (db, lifecycle) => ({
-      db,
-      invalidation: createUserDocumentInvalidation({ db, lifecycle, jobProducer, clock }),
-    }),
+    createTxPorts: (db, { observability }) => ({ db, observability }),
   });
   const cache = createSubjectFactsRedisCache(redis);
-  const processor = createUserDocumentUpdateProcessor({
-    db: pg.db,
-    projection: createCurrentUserDocumentProjectionBundle(),
-    jobProducer,
-    subjectFactsCache: cache,
-    clock,
-    batchSize: 10,
-  });
-  async function expandPending() {
-    outboxJobs.length = 0;
-    const pending = await pg.db
-      .select({ outboxId: userDocumentOutboxEntries.id })
-      .from(userDocumentOutboxEntries)
-      .where(eq(userDocumentOutboxEntries.status, UserDocumentWorkStatus.Pending))
-      .orderBy(userDocumentOutboxEntries.id);
-    for (const job of pending) await processor.processOutbox(job);
-  }
-  async function drain() {
-    await expandPending();
-    for (const job of rebuilds.splice(0)) await processor.process(job);
-  }
-  async function recoverOutbox() {
-    const report = await processor.repairFailedOrStale({ staleBefore: now, limit: 10 });
-    expect(report.failed).toBe(0);
-    return outboxJobs.splice(0);
-  }
-  async function preparePendingRebuild() {
-    await expandPending();
-    const [job] = rebuilds.splice(0);
-    if (!job) throw new Error("Expected a pending User Document rebuild");
-    const prepared = await processor.prepareRebuild({ targetId: job.userId, version: job.version });
-    if (!prepared) throw new Error("Expected a prepared User Document");
-    return prepared;
-  }
-  return { redis, close, uow, cache, drain, recoverOutbox, preparePendingRebuild, processor };
+  const drain = () => drainDocuments(pg.db, "user", cache);
+  return { redis, close, uow, cache, drain, record };
 }
 
-test("source commit, durable Outbox, formal processor, Redis Facts and authenticated HTTP converge to one document", async () => {
-  const { close, uow, cache, drain } = createPublicationFixture();
+test("source commit, transactional jobs, formal processor, Redis Facts and authenticated HTTP converge to one document", async () => {
+  const { close, uow, record, cache, drain } = createPublicationFixture();
   const facts = createSubjectFactsReader({ db: pg.db, cache });
   const subject = publication(1).subjectIdentifier;
   try {
     await uow.transaction(async (tx) => {
       await seedUser(tx.db, { id: 1, subjectIdentifier: subject, username: "user-1", name: "First published" });
-      await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
+      await record(tx, [{ kind: "user", userId: 1 }]);
     });
     const unpublished = await request("/user-1");
     expect(unpublished.status).toBe(404);
@@ -556,7 +506,7 @@ test("source commit, durable Outbox, formal processor, Redis Facts and authentic
     expect(first.body.data.name).toBe(firstFacts?.profile.name);
     await uow.transaction(async (tx) => {
       await tx.db.update(users).set({ name: "Second published" }).where(eq(users.id, 1));
-      await tx.invalidation.recordChanges([{ kind: "user", userId: 1 }]);
+      await record(tx, [{ kind: "user", userId: 1 }]);
     });
     const before = await request("/user-1");
     expect(before.body.data).toEqual(first.body.data);
@@ -606,7 +556,8 @@ function createCompositeRolePublicationFixture() {
     await seedEmployment(pg.db, { id: 1, userId: 1, orgId: 2, posId: 1, startTime, isPrimary: true });
     await seedEmployment(pg.db, { id: 2, userId: 1, orgId: 1, posId: 2, startTime });
 
-    await fixture.uow.transaction(async ({ db, invalidation }) => {
+    await fixture.uow.transaction(async (tx) => {
+      const { db } = tx;
       const reader = await seedRole(db, { roleCode: "alpha:reader", roleType: RoleType.Client, clientId: alpha.id });
       const editor = await seedRole(db, { roleCode: "beta:editor", roleType: RoleType.Client, clientId: beta.id });
       const root = await seedRole(db, {
@@ -637,12 +588,13 @@ function createCompositeRolePublicationFixture() {
       ] as const) {
         await seedRoleAssignment(db, { roleId, targetId, targetType: RoleAssignmentTargetType.Employment });
       }
-      await invalidation.recordChanges([{ kind: "user", userId: 1 }]);
+      await fixture.record(tx, [{ kind: "user", userId: 1 }]);
     });
   }
 
   async function setInclusions(container: string, change: "add" | "remove", ...members: string[]) {
-    await fixture.uow.transaction(async ({ db, invalidation }) => {
+    await fixture.uow.transaction(async (tx) => {
+      const { db } = tx;
       const rows = await db
         .select()
         .from(roles)
@@ -659,20 +611,22 @@ function createCompositeRolePublicationFixture() {
           .delete(roleInclusions)
           .where(and(eq(roleInclusions.containerRoleId, owner.id), inArray(roleInclusions.memberRoleId, memberIds)));
       }
-      await invalidation.recordChanges([{ kind: "role", roleId: owner.id }]);
+      await fixture.record(tx, [{ kind: "role", roleId: owner.id }]);
     });
   }
 
   async function setBridgeStatus(status: RoleStatus) {
-    await fixture.uow.transaction(async ({ db, invalidation }) => {
+    await fixture.uow.transaction(async (tx) => {
+      const { db } = tx;
       const [bridge] = await db.update(roles).set({ status }).where(eq(roles.roleCode, "beta:bridge")).returning();
       if (!bridge) throw new Error("Missing fixture Role");
-      await invalidation.recordChanges([{ kind: "role", roleId: bridge.id }]);
+      await fixture.record(tx, [{ kind: "role", roleId: bridge.id }]);
     });
   }
 
   async function updateAssignment(targetType: RoleAssignmentTargetType, change: "assign" | "narrow" | "revoke") {
-    await fixture.uow.transaction(async ({ db, invalidation }) => {
+    await fixture.uow.transaction(async (tx) => {
+      const { db } = tx;
       const [root] = await db.select().from(roles).where(eq(roles.roleCode, "beta:root"));
       if (!root) throw new Error("Missing fixture Role");
       const targetId = 1;
@@ -688,12 +642,13 @@ function createCompositeRolePublicationFixture() {
       } else {
         await db.delete(roleAssignments).where(condition);
       }
-      await invalidation.recordChanges([{ kind: "role-assignment", targetId, targetType }]);
+      await fixture.record(tx, [{ kind: "role-assignment", targetId, targetType }]);
     });
   }
 
   async function deleteBridge() {
-    await fixture.uow.transaction(async ({ db, invalidation }) => {
+    await fixture.uow.transaction(async (tx) => {
+      const { db } = tx;
       const [bridge] = await db
         .update(roles)
         .set({ isDelete: true })
@@ -705,7 +660,10 @@ function createCompositeRolePublicationFixture() {
         .where(or(eq(roleInclusions.memberRoleId, bridge.id), eq(roleInclusions.containerRoleId, bridge.id)))
         .returning();
       const affected = new Set([bridge.id, ...removed.map(({ containerRoleId }) => containerRoleId)]);
-      await invalidation.recordChanges([...affected].map((roleId) => ({ kind: "role", roleId })));
+      await fixture.record(
+        tx,
+        [...affected].map((roleId) => ({ kind: "role", roleId })),
+      );
     });
   }
 
@@ -804,18 +762,19 @@ test("Changes to nested Roles publish employment-scoped visibility to both authe
   }
 }, 30_000);
 
-test("recovered, replayed and late Role Inclusion work converges to the newer published facts", async () => {
-  const {
-    close,
-    drain,
-    recoverOutbox,
-    preparePendingRebuild,
-    processor,
-    searchPage,
-    readRedisFacts,
-    seed,
-    setInclusions,
-  } = createCompositeRolePublicationFixture();
+test("out-of-order and replayed Role Inclusion work converges to the newer published facts", async () => {
+  const { close, drain, searchPage, readRedisFacts, seed, setInclusions, cache } =
+    createCompositeRolePublicationFixture();
+  const prepared = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const processor = createUserDocumentUpdateProcessor({
+    db: pg.db,
+    clock: { nowDate: () => now },
+    batchSize: 1,
+    projection: createCurrentUserDocumentProjectionBundle(),
+    subjectFactsCache: cache,
+  });
+  let late: ReturnType<typeof processor.rebuild> | undefined;
   try {
     await seed();
     await setInclusions("beta:bridge", "add", ...alphaInheritedRoles);
@@ -823,30 +782,38 @@ test("recovered, replayed and late Role Inclusion work converges to the newer pu
     const inherited = await searchPage("alpha", role(globalRole));
     expect(inherited.body.data.items).toEqual([{ employments: [{ roles: alphaInheritedRoles }, { roles: [] }] }]);
 
-    // This rebuild still holds the inherited grants when the later removals commit.
     await setInclusions("beta:bridge", "remove", "alpha:reader");
-    const olderDocument = await preparePendingRebuild();
+    await drain();
+    const older = await readRedisFacts();
+    const requests = await pg.db.transaction((tx) => registerRebuilds(tx, "user", [1], now));
+    late = processor.rebuild(requests, async () => {
+      prepared.resolve();
+      await release.promise;
+    });
+    expect(await Promise.race([prepared.promise, late])).toBeUndefined();
+    const queue = documentQueues.user.expand;
     await setInclusions("beta:bridge", "remove", globalRole, "alpha:approver");
-    const [memberRemoval] = await recoverOutbox();
-    if (!memberRemoval) throw new Error("Repair did not recover the member removal");
+    const [memberRemoval] = await boss.findJobs(queue, { queued: true });
+    if (!memberRemoval) throw new Error("Missing member removal");
+    await boss.cancel(queue, memberRemoval.id);
     await setInclusions("beta:root", "remove", "beta:bridge");
-    const [rootRemoval] = (await recoverOutbox()).filter(({ outboxId }) => outboxId !== memberRemoval.outboxId);
-    if (!rootRemoval) throw new Error("Repair did not recover the root removal");
-    await processor.processOutbox(rootRemoval);
-    await processor.processOutbox(memberRemoval);
+    await drain();
+    await boss.resume(queue, memberRemoval.id);
     await drain();
     const afterRemoval = await searchPage("alpha", role(globalRole));
     expect(afterRemoval.body.data.total).toBe(0);
     const independent = await searchPage("alpha", role("alpha:reader"));
     expect(independent.body.data.items).toEqual([{ employments: [{ roles: ["alpha:reader"] }, { roles: [] }] }]);
     const removedFacts = await readRedisFacts();
-    const late = await processor.publishPrepared(olderDocument);
-    expect(late.status).toBe("stale");
-    await processor.processOutbox(rootRemoval);
-    await processor.processOutbox(memberRemoval);
-    await drain();
+    expect(BigInt(removedFacts.sourceVersion)).toBeGreaterThan(BigInt(older.sourceVersion));
+    release.resolve();
+    expect(await late).toEqual({ published: [], stale: [1], failed: [] });
+    await pg.db.transaction((tx) => enqueueRebuilds(boss, tx, "user", requests));
+    expect((await drain()).user).toEqual([]);
     expect(await readRedisFacts()).toEqual(removedFacts);
   } finally {
+    release.resolve();
+    await late;
     await close();
   }
 }, 30_000);

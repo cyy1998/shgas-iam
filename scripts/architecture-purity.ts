@@ -6,7 +6,7 @@ export const reactPackages = new Set(["react", "react-dom", "react-router", "rea
 export const isAntDesign = (pkg: string) => pkg === "antd" || pkg.startsWith("@ant-design/");
 const isHono = (pkg: string) => pkg === "hono" || pkg.startsWith("@hono/");
 const isRuntime = (pkg: string) => pkg === "bun" || pkg.startsWith("node:") || pkg.startsWith("bun:");
-const storagePackages = new Set(["drizzle-orm", "drizzle-zod", "postgres", "ioredis", "bullmq"]);
+const storagePackages = new Set(["drizzle-orm", "drizzle-zod", "postgres", "ioredis", "pg-boss"]);
 
 export function forbiddenContractPackage(pkg: string) {
   return (

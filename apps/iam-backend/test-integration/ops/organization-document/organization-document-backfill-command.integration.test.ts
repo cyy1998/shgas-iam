@@ -1,14 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
-import { DEFAULT_QUEUE_PREFIX } from "@backend/documents/jobs";
-import { createOrganizationDocumentWorkerModule } from "@backend/documents/jobs/documents/organization";
-import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
-import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
-import { PROCESS_SMOKE_TEST_TIMEOUT_MS } from "@iam/test-support/process-smoke-harness";
+import { resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
+import { createOpsDocumentWorker } from "../support/document-worker";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
-import { createOrganizationFixtureRuntime } from "./organization-worker-runtime";
 
 let harness: Awaited<ReturnType<typeof createOpsPostgresTestHarness>>;
 let stopExecutors: Array<() => Promise<void> | void>;
@@ -31,32 +27,9 @@ afterEach(async () => {
 });
 
 test("organization backfill uses the normal consumer to publish complete documents without users or cache state", async () => {
-  const prefix = DEFAULT_QUEUE_PREFIX;
-  const runtime = createOrganizationFixtureRuntime(
-    {
-      NODE_ENV: "test",
-      IAM_OPS_DATABASE_URL: harness.databaseUrl,
-      IAM_OPS_REDIS_URL: requireDedicatedRedisTestUrl(),
-    },
-    createLogger({ nodeEnv: "test", logLevel: "silent", logFormat: "json", sourceApp: LoggerSourceApp.Ops }),
-  );
-  stopExecutors.push(async () => {
-    try {
-      await runtime.redis.quit();
-    } finally {
-      runtime.redis.disconnect();
-    }
-  });
-  const module = createOrganizationDocumentWorkerModule({
-    db: harness.db,
-    redis: runtime.config.redis,
-    logger: runtime.logger,
-    clock: runtime.clock,
-    config: runtime.config.organizationDocument,
-  });
-  stopExecutors.push(module.close);
+  const worker = await createOpsDocumentWorker(harness, stopExecutors);
   const search = createOrganizationDocumentQuery(harness.db);
-  const result = await runBackfillCLI(prefix);
+  const result = await runBackfillCLI();
   const { items: beforeConsumption } = await search.search({
     filter: { field: "code", op: "eq", value: "CHILD" },
     select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
@@ -65,7 +38,7 @@ test("organization backfill uses the normal consumer to publish complete documen
   expect(result.output).toContain('"enqueued":2');
   expect(result.output).toContain('"publication":"not-verified"');
   expect(beforeConsumption).toEqual([]);
-  await module.startConsumers();
+  await worker.startConsumers("organization");
   const published = await waitForPublishedChild(search);
   expect(published).toEqual([
     {
@@ -84,42 +57,24 @@ test("organization backfill uses the normal consumer to publish complete documen
   ]);
 }, 15_000);
 
-test(
-  "the real backfill CLI retains committed changes and closes resources when Redis wakeup fails",
-  async () => {
-    const pending = runOpsCommand({
-      args: ["organization-document", "backfill", "--batch-size", "1", "--deadline-ms", "200"],
-      env: {
-        ...process.env,
-
-        NODE_ENV: "test",
-        IAM_OPS_DATABASE_URL: harness.databaseUrl,
-        IAM_OPS_REDIS_URL: "redis://127.0.0.1:1/15",
-        IAM_OPS_LOG_LEVEL: "info",
-        IAM_OPS_LOG_FORMAT: "json",
-        FORCE_COLOR: "0",
-        NO_COLOR: "1",
-      },
-      expectedExitCode: 1,
-    });
-    stopExecutors.push(async () => {
-      await pending;
-    });
-    void pending.catch(() => {});
-    const result = await pending;
-    const changes =
-      await harness.sql`SELECT organization_id, status FROM organization_document_outbox ORDER BY organization_id`;
-    const search = createOrganizationDocumentQuery(harness.db);
-    const { items: published } = await search.search({
-      filter: { field: "code", op: "eq", value: "ROOT" },
-      select: ["code", "name", "type", "status", "level", "isVirtual", "isEntity", "path"],
-    });
-    expect(result.output).toContain("Organization document command shutting down");
-    expect(Array.from(changes)).toEqual([{ organization_id: 1, status: "pending" }]);
-    expect(published).toEqual([]);
-  },
-  PROCESS_SMOKE_TEST_TIMEOUT_MS,
-);
+test("an enqueue error rolls back the page's document registration", async () => {
+  const jobsBefore = await harness.sql`SELECT id FROM pgboss.job WHERE name='organization-rebuild' ORDER BY id`;
+  await harness.sql`CREATE FUNCTION reject_rebuild() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'controlled enqueue failure'; END $$`;
+  try {
+    await harness.sql`CREATE TRIGGER reject_rebuild BEFORE INSERT ON pgboss.job
+      FOR EACH ROW WHEN (NEW.name = 'organization-rebuild') EXECUTE FUNCTION reject_rebuild()`;
+    const result = await runBackfillCLI(1);
+    expect(result.output).not.toContain('"publication":"not-verified"');
+    expect(await harness.sql`SELECT organization_id FROM organization_document`).toHaveLength(0);
+    const jobsAfter = await harness.sql`SELECT id FROM pgboss.job WHERE name='organization-rebuild' ORDER BY id`;
+    expect([...jobsAfter]).toEqual([...jobsBefore]);
+  } finally {
+    await harness.sql`DROP TRIGGER IF EXISTS reject_rebuild ON pgboss.job`;
+    await harness.sql`DROP FUNCTION reject_rebuild()`;
+  }
+  expect((await runBackfillCLI()).output).toContain('"registered":2');
+}, 15_000);
 
 async function waitForPublishedChild(search: ReturnType<typeof createOrganizationDocumentQuery>) {
   const deadline = Date.now() + 8_000;
@@ -134,22 +89,20 @@ async function waitForPublishedChild(search: ReturnType<typeof createOrganizatio
   throw new Error("Organization consumer did not publish the child document");
 }
 
-async function runBackfillCLI(prefix: string) {
+async function runBackfillCLI(expectedExitCode = 0) {
   const pending = runOpsCommand({
     args: ["organization-document", "backfill", "--batch-size", "1"],
     env: {
       ...process.env,
-
       NODE_ENV: "test",
       IAM_OPS_DATABASE_URL: harness.databaseUrl,
-      IAM_OPS_REDIS_URL: requireDedicatedRedisTestUrl(),
-      IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: prefix,
+      IAM_OPS_REDIS_URL: "redis://127.0.0.1:1/15",
       IAM_OPS_LOG_LEVEL: "info",
       IAM_OPS_LOG_FORMAT: "json",
       FORCE_COLOR: "0",
       NO_COLOR: "1",
     },
-    expectedExitCode: 0,
+    expectedExitCode,
   });
   stopExecutors.push(async () => {
     await pending;

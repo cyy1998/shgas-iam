@@ -24,6 +24,6 @@ test("directory policies and DTOs can load without server or persistence depende
   const { metafile } = await Bun.build({ entrypoints, target: "bun", metafile: true });
   if (!metafile) throw new Error("Missing directory dependency graph");
   const infrastructure =
-    /(?:^|\/)(?:drizzle-orm|drizzle-zod|postgres|ioredis|bullmq|hono|@trpc\/server|platform\/(?:db|runtime\/redis|http))(?:\/|$)/;
+    /(?:^|\/)(?:drizzle-orm|drizzle-zod|postgres|ioredis|pg-boss|hono|@trpc\/server|platform\/(?:db|runtime\/redis|http))(?:\/|$)/;
   expect(Object.keys(metafile.inputs).filter((file) => infrastructure.test(file))).toEqual([]);
 });

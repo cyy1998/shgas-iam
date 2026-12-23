@@ -25,6 +25,8 @@ const publication = {
   ...organizationDocumentColumns(document),
   schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
   sourceVersion: "1",
+  requestedVersion: "1",
+  rebuiltAt: new Date(),
 };
 
 test("exact detail and complete search return the same paused publication", async () => {

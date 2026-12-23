@@ -6,13 +6,11 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import pino from "pino";
 import postgres from "postgres";
 
-export const parseFixtureWorkerEnv = parseWorkerEnv;
-
 export async function startWorker(
   source: NodeJS.ProcessEnv,
   clock?: Parameters<typeof createWorkerComposition>[0]["clock"],
 ) {
-  const env = parseFixtureWorkerEnv({ ...source, IAM_WORKER_HTTP_ENABLED: "false" });
+  const env = parseWorkerEnv({ ...source, IAM_WORKER_HTTP_ENABLED: "false" });
   const sql = postgres(env.databaseUrl);
   const database = { db: drizzle({ client: sql, relations }), close: () => sql.end({ timeout: 2 }) };
   let output = "";
@@ -38,21 +36,4 @@ export async function waitFor<T>(
     await Bun.sleep(20);
   }
   throw new Error(`Timed out waiting for ${description}${details ? `\n${details()}` : ""}`);
-}
-
-export async function observeWorker<T>(options: {
-  label: string;
-  start: () => ReturnType<typeof startWorker>;
-  probe: (output: string) => Promise<T | undefined>;
-  timeoutMs?: number;
-  allowShutdownFailure?: boolean;
-}) {
-  const worker = await options.start();
-  try {
-    return await waitFor(options.label, () => options.probe(worker.output()), worker.output, options.timeoutMs);
-  } finally {
-    const stopped = worker.stop();
-    if (options.allowShutdownFailure) await Promise.allSettled([stopped]);
-    else await stopped;
-  }
 }

@@ -2,7 +2,8 @@ import { type E2EComposeRun, runComposeCommand } from "./compose-runtime.ts";
 
 const snapshot = "/tmp/iam-e2e-seed.sql";
 const database = "iam_e2e";
-const truncatePublicTables = `SET LOCAL lock_timeout = '10s';
+const resetTestData = `SET LOCAL lock_timeout = '10s';
+DELETE FROM pgboss.job;
 DO $$
 DECLARE
   tables text;
@@ -32,7 +33,7 @@ export async function capturePostgresSnapshot(run: E2EComposeRun, signal: AbortS
 } > "$1"`,
       "capture-postgres-snapshot",
       snapshot,
-      truncatePublicTables,
+      resetTestData,
       database,
     ],
     { signal, timeoutMs: 30_000 },

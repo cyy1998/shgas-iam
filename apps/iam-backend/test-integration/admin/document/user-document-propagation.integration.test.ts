@@ -8,7 +8,8 @@ import {
   createSubjectFactsRedisCache,
   DocumentFactsCacheRecordSchema,
 } from "@backend/documents/core/user/subject-facts";
-import { createUserDocumentJobProducer, createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user";
+import { documentQueues, enqueueRebuilds } from "@backend/documents/jobs";
+import { createSourceUnitOfWork } from "@backend/platform/db";
 import { employments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
@@ -40,6 +41,8 @@ import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { drainDocuments } from "../../support/document-queue";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 type RoleParticipants = ReturnType<typeof bindRoleParticipants>;
 
@@ -47,6 +50,7 @@ const observedAt = new Date("2026-10-26T12:00:00Z");
 const logger = { info() {}, warn() {}, error() {} };
 
 const getPg = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getPg);
 beforeEach(async () => {
   await seedDefaultOrganizationResponsibilityTypes(getPg().db);
   await seedClient(getPg().db, {
@@ -84,26 +88,10 @@ function runtime(
 ) {
   let currentTime = observedAt;
   const runtimeClock = { nowDate: () => currentTime };
-  const jobs: Array<{ id: string; name: string; data: unknown }> = [];
-  const queue = {
-    async addBulk(batch: Array<{ name: string; data: unknown; opts: { jobId: string } }>) {
-      const added = batch.map(({ name, data, opts }) => ({ id: opts.jobId, name, data }));
-      jobs.push(...added);
-      return added;
-    },
-    async close() {},
-  };
-  const jobProducer = createUserDocumentJobProducer(queue);
   const source = createAdminDirectoryCommandDependencies({
-    db: getPg().db,
-    logger,
+    uow: createSourceUnitOfWork(getPg().db, logger),
     clock: runtimeClock,
-    jobProducer,
-    organizationDocumentJobProducer: {
-      async enqueueOutboxEntries(entries) {
-        return { enqueued: entries.length };
-      },
-    },
+    boss: getBoss(),
   });
   const repositories = createAdminApiRepositories(getPg().db);
   const role = {
@@ -131,22 +119,7 @@ function runtime(
       await options.pauseOrganization?.released;
     },
   });
-  let processJob: ((job: { id: string; name: string; data: unknown }) => Promise<unknown>) | undefined;
-  const worker = createUserDocumentWorkerModule({
-    db: getPg().db,
-    redis: { host: "localhost", port: 6379, db: 0 },
-    subjectFactsRedis: options.factsRedis ?? { get: async () => null, setex: async () => "OK", del: async () => 0 },
-    logger,
-    clock: runtimeClock,
-    config: { concurrency: 1, rebuildBatchSize: 10, backfillBatchSize: 10 },
-    factories: {
-      createQueue: (() => queue) as never,
-      createWorker: ((input: { processor: typeof processJob }) => {
-        processJob = input.processor;
-        return { async close() {}, on() {} };
-      }) as never,
-    },
-  });
+
   const factsReader = createSubjectFactsReader({
     db: getPg().db,
     cache: options.factsRedis
@@ -176,24 +149,16 @@ function runtime(
     responsibility: organizationResponsibility.createAssignment,
     responsibilityLifecycle: organizationResponsibility.manageAssignmentLifecycle,
     endEmployment: employment.endEmployment,
-    worker,
     observeAt(value: Date) {
       currentTime = value;
     },
     readFacts,
-    async flush() {
-      const consumed = [];
-      for (let next = jobs.shift(); next; next = jobs.shift()) {
-        if (!processJob) throw new Error("Worker has not started");
-        await processJob(next);
-        consumed.push(next);
-      }
-      return consumed;
-    },
-    async replay(consumed: typeof jobs) {
-      if (!processJob) throw new Error("Worker has not started");
-      for (const job of consumed) await processJob(job);
-    },
+    flush: () =>
+      drainDocuments(
+        getPg().db,
+        "user",
+        options.factsRedis ? createSubjectFactsRedisCache(options.factsRedis) : undefined,
+      ),
     async readRoles(username = "holder") {
       const facts = await readFacts(username);
       return facts.employments.flatMap((employment) => Object.values(employment.clientRoles).flat());
@@ -244,7 +209,6 @@ test("an Organization change expands at processing time to a later cross-tree re
   const context = runtime(undefined, {
     pauseOrganization: { reached: () => reached.resolve(), released: release.promise },
   });
-  await context.worker.startConsumers();
   const updating = context.organization.updateOrganization("TARGET_ROOT", { orgName: "New target ancestor" });
   try {
     await Promise.race([reached.promise, updating]);
@@ -268,7 +232,6 @@ test("an Organization change expands at processing time to a later cross-tree re
   } finally {
     release.resolve();
     await Promise.allSettled([updating]);
-    await context.worker.close();
   }
 }, 15_000);
 
@@ -277,35 +240,30 @@ test.each(["responsibility", "employment"] as const)(
   async (operation) => {
     await seedResponsibilityTarget();
     const context = runtime();
-    await context.worker.startConsumers();
-    try {
-      const created = await context.responsibility.execute(
-        {
-          employmentId: 30,
-          targetOrganizationCode: "TARGET",
-          typeCode: "head",
-        },
+    const created = await context.responsibility.execute(
+      {
+        employmentId: 30,
+        targetOrganizationCode: "TARGET",
+        typeCode: "head",
+      },
+      { authorization: testFullOrganizationResponsibilityAuthorization },
+    );
+    await context.flush();
+    const before = await context.readFacts();
+    expect(before.employments[0]?.responsibilities).toHaveLength(1);
+    context.observeAt(new Date(observedAt.getTime() + 1000));
+    if (operation === "responsibility")
+      await context.responsibilityLifecycle.execute(
+        { id: created.result.id, command: "end" },
         { authorization: testFullOrganizationResponsibilityAuthorization },
       );
-      await context.flush();
-      const before = await context.readFacts();
-      expect(before.employments[0]?.responsibilities).toHaveLength(1);
-      context.observeAt(new Date(observedAt.getTime() + 1000));
-      if (operation === "responsibility")
-        await context.responsibilityLifecycle.execute(
-          { id: created.result.id, command: "end" },
-          { authorization: testFullOrganizationResponsibilityAuthorization },
-        );
-      else await context.endEmployment.execute({ employmentId: 30 });
-      await context.flush();
-      const after = await context.readFacts();
-      if (operation === "responsibility") {
-        expect(after.employments).toHaveLength(1);
-        expect(after.employments[0]?.responsibilities).toEqual([]);
-      } else expect(after.employments).toEqual([]);
-    } finally {
-      await context.worker.close();
-    }
+    else await context.endEmployment.execute({ employmentId: 30 });
+    await context.flush();
+    const after = await context.readFacts();
+    if (operation === "responsibility") {
+      expect(after.employments).toHaveLength(1);
+      expect(after.employments[0]?.responsibilities).toEqual([]);
+    } else expect(after.employments).toEqual([]);
   },
 );
 
@@ -317,38 +275,35 @@ test.each([
   async ({ operation, rootRoles }) => {
     await seedDescendantHolder();
     const context = runtime();
-    await context.worker.startConsumers();
-    try {
-      const created = await context.role.createAssignment("ROLE", {
-        targetType: RoleAssignmentTargetType.Organization,
-        orgCode: "ROOT",
-        includeDescendants: true,
-      });
-      await context.flush();
-      const before = await context.readRoles();
-      expect(before).toEqual(["ROLE"]);
-      if (operation === "narrow") await context.role.updateAssignmentScope("ROLE", created.result.id, false);
-      else await context.role.deleteAssignment("ROLE", created.result.id);
-      const consumed = await context.flush();
-      const descendantRoles = await context.readRoles();
-      const remainingRootRoles = await context.readRoles("root-holder");
-      expect(descendantRoles).toEqual([]);
-      expect(remainingRootRoles).toEqual([...rootRoles]);
-      const settled = await getPg().db.query.userDocumentRebuildStates.findMany({
-        columns: { userId: true, version: true, status: true },
-        orderBy: { userId: "asc" },
-      });
-      expect(settled.every(({ status }) => status === "processed")).toBe(true);
-      await context.replay(consumed);
-      await context.flush();
-      const replayed = await getPg().db.query.userDocumentRebuildStates.findMany({
-        columns: { userId: true, version: true, status: true },
-        orderBy: { userId: "asc" },
-      });
-      expect(replayed).toEqual(settled);
-    } finally {
-      await context.worker.close();
-    }
+    const created = await context.role.createAssignment("ROLE", {
+      targetType: RoleAssignmentTargetType.Organization,
+      orgCode: "ROOT",
+      includeDescendants: true,
+    });
+    await context.flush();
+    const before = await context.readRoles();
+    expect(before).toEqual(["ROLE"]);
+    if (operation === "narrow") await context.role.updateAssignmentScope("ROLE", created.result.id, false);
+    else await context.role.deleteAssignment("ROLE", created.result.id);
+    await context.flush();
+    const descendantRoles = await context.readRoles();
+    const remainingRootRoles = await context.readRoles("root-holder");
+    expect(descendantRoles).toEqual([]);
+    expect(remainingRootRoles).toEqual([...rootRoles]);
+    const db = getPg().db;
+    const settled = await db.query.userDocuments.findMany({ orderBy: { userId: "asc" } });
+    expect(settled.map(({ userId }) => userId)).toEqual([1, 2]);
+    for (const row of settled) expect(row.sourceVersion).toBe(row.requestedVersion);
+    await db.transaction((tx) =>
+      enqueueRebuilds(
+        getBoss(),
+        tx,
+        "user",
+        settled.map(({ userId, requestedVersion }) => ({ targetId: userId, version: requestedVersion })),
+      ),
+    );
+    expect((await context.flush()).user).toEqual([]);
+    expect(await db.query.userDocuments.findMany({ orderBy: { userId: "asc" } })).toEqual(settled);
   },
 );
 
@@ -358,34 +313,29 @@ test.each([
   RoleAssignmentTargetType.Organization,
 ])("Role state changes propagate through the %s assignment target and physical deletion", async (targetType) => {
   const context = runtime();
-  await context.worker.startConsumers();
-  try {
-    const created = await context.role.createAssignment("ROLE", {
-      targetType,
-      ...(targetType === RoleAssignmentTargetType.Employment
-        ? { employmentId: 30 }
-        : targetType === RoleAssignmentTargetType.Position
-          ? { posCode: "POSITION" }
-          : { orgCode: "ROOT", includeDescendants: false }),
-    });
-    await context.flush();
-    const initial = await context.readRoles();
-    expect(initial).toEqual(["ROLE"]);
-    await context.role.updateRoleStatus("ROLE", RoleStatus.Pause);
-    await context.flush();
-    const paused = await context.readRoles();
-    expect(paused).toEqual([]);
-    await context.role.updateRoleStatus("ROLE", RoleStatus.Enable);
-    await context.flush();
-    const enabled = await context.readRoles();
-    expect(enabled).toEqual(["ROLE"]);
-    await context.role.deleteAssignment("ROLE", created.result.id);
-    await context.flush();
-    const deleted = await context.readRoles();
-    expect(deleted).toEqual([]);
-  } finally {
-    await context.worker.close();
-  }
+  const created = await context.role.createAssignment("ROLE", {
+    targetType,
+    ...(targetType === RoleAssignmentTargetType.Employment
+      ? { employmentId: 30 }
+      : targetType === RoleAssignmentTargetType.Position
+        ? { posCode: "POSITION" }
+        : { orgCode: "ROOT", includeDescendants: false }),
+  });
+  await context.flush();
+  const initial = await context.readRoles();
+  expect(initial).toEqual(["ROLE"]);
+  await context.role.updateRoleStatus("ROLE", RoleStatus.Pause);
+  await context.flush();
+  const paused = await context.readRoles();
+  expect(paused).toEqual([]);
+  await context.role.updateRoleStatus("ROLE", RoleStatus.Enable);
+  await context.flush();
+  const enabled = await context.readRoles();
+  expect(enabled).toEqual(["ROLE"]);
+  await context.role.deleteAssignment("ROLE", created.result.id);
+  await context.flush();
+  const deleted = await context.readRoles();
+  expect(deleted).toEqual([]);
 });
 
 test.each(["create", "resume"] as const)(
@@ -398,7 +348,6 @@ test.each(["create", "resume"] as const)(
     const context = runtime(undefined, {
       pausePosition: { reached: () => reached.resolve(), released: release.promise },
     });
-    await context.worker.startConsumers();
     const updating = context.position.updatePosition("POSITION", { posName: "New position" });
     try {
       await Promise.race([reached.promise, updating]);
@@ -416,13 +365,12 @@ test.each(["create", "resume"] as const)(
     } finally {
       release.resolve();
       await Promise.allSettled([updating]);
-      await context.worker.close();
     }
   },
   15_000,
 );
 
-test("Role deletion rolls back its source fact and audit when Outbox registration fails", async () => {
+test("Role deletion rolls back its source fact and audit when job registration fails", async () => {
   const sentinel = new Error("Injected source registration failure");
   const context = runtime((tx) => ({
     ...tx,
@@ -435,12 +383,11 @@ test("Role deletion rolls back its source fact and audit when Outbox registratio
   }));
   expect(await captureRejection(context.role.deleteRole("ROLE"))).toBe(sentinel);
   const role = await context.role.getRoleDetailByCode("ROLE");
-  const work = await getPg().db.query.userDocumentOutboxEntries.findMany();
+  const work = await getBoss().findJobs(documentQueues.user.expand, { queued: true });
   const audits = await getPg().db.query.auditLogs.findMany();
   expect(role.roleCode).toBe("ROLE");
   expect(work).toEqual([]);
   expect(audits).toEqual([]);
-  await context.worker.close();
 });
 
 test.each([
@@ -453,8 +400,6 @@ test.each([
     lifecycle.registerCleanup(() => redis.close());
     const { clients: scope } = await redis.openScope("admin-api", ["redis", "observer"]);
     const context = runtime(undefined, { factsRedis: scope.redis });
-    lifecycle.registerCleanup(() => context.worker.close());
-    await context.worker.startConsumers();
 
     await seedOrganization(getPg().db, {
       id: 11,

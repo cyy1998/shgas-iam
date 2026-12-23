@@ -2,13 +2,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { publishUserDocument, seedUserDocumentV2 } from "@backend/documents/core/testing";
 import { organization, publication } from "@backend/documents/core/user/__tests__/document-fixture";
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
-import { UserDocumentRebuildReason, UserDocumentWorkStatus, userDocuments } from "@backend/platform/db/schema/public";
+import { userDocuments } from "@backend/platform/db/schema/public";
 import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
 import {
   createPermittedClientSubjectProjectionService,
   SUBJECT_CLAIM_CATALOG,
 } from "@iam/contracts-core/subject-projection";
-import { resetUserDocuments, seedProcessedUserRebuilds, seedUserPublications } from "../../support/documents-testkit";
+import { resetUserDocuments, seedUserPublications } from "../../support/documents-testkit";
 import { createPostgresTestHarness } from "../support/postgres-test-harness";
 import { createRedisTestHarness } from "../support/redis-test-harness";
 
@@ -117,52 +117,45 @@ describe("Subject Facts PostgreSQL reader", () => {
     }
   });
 
-  test.each([
-    UserDocumentWorkStatus.Pending,
-    UserDocumentWorkStatus.Processing,
-    UserDocumentWorkStatus.Failed,
-    UserDocumentWorkStatus.Processed,
-    null,
-  ])("delivers published authorization from PostgreSQL and cache while Dirty is %s", async (status) => {
-    await seedPublishedSubject(harness, "22");
-    if (status === null) {
-      await harness.sql`DELETE FROM user_document_rebuild_state WHERE user_id = 1`;
-    } else {
-      await harness.sql`UPDATE user_document_rebuild_state SET version = 23, status = ${status},
-        processing_token = CASE WHEN ${status} = 'processing' THEN gen_random_uuid() ELSE NULL END,
-        processing_started_at = CASE WHEN ${status} = 'processing' THEN NOW() ELSE NULL END WHERE user_id = 1`;
-    }
-    let cached: string | null = null;
-    const reader = createSubjectFactsReader({
-      db: harness.db,
-      cache: {
-        read: async () => cached,
-        write: async (record) => {
-          cached = JSON.stringify(record);
-          return { status: "published" };
+  test.each([false, true])(
+    "delivers published authorization from PostgreSQL and cache while dirty=%s",
+    async (dirty) => {
+      await seedPublishedSubject(harness, "22");
+      if (dirty) {
+        await harness.sql`UPDATE user_document SET requested_version=23, dirty_at=now() WHERE user_id=1`;
+      }
+      let cached: string | null = null;
+      const reader = createSubjectFactsReader({
+        db: harness.db,
+        cache: {
+          read: async () => cached,
+          write: async (record) => {
+            cached = JSON.stringify(record);
+            return { status: "published" };
+          },
         },
-      },
-    });
-    const project = forSubject(reader);
-    const input = {
-      subjectIdentifier: SUBJECT_IDENTIFIER,
-      clientCode: "console",
-      selection: {
-        catalogVersion: SUBJECT_CLAIM_CATALOG.version,
-        optionalClaims: ["profile:name", "iam:authorization"],
-      },
-    } as const;
-    const fromDatabase = await project(input);
-    const fromCache = await project(input);
-    expect(fromDatabase).toMatchObject({
-      name: "Alice",
-      authorization: { roles: ["operator"] },
-    });
-    expect(fromCache).toEqual(fromDatabase);
-    const facts = await reader.read(SUBJECT_IDENTIFIER);
-    expect(facts?.sourceVersion).toBe("22");
-    expect(facts?.employments[0]?.responsibilities).toEqual([headAssignment]);
-  });
+      });
+      const project = forSubject(reader);
+      const input = {
+        subjectIdentifier: SUBJECT_IDENTIFIER,
+        clientCode: "console",
+        selection: {
+          catalogVersion: SUBJECT_CLAIM_CATALOG.version,
+          optionalClaims: ["profile:name", "iam:authorization"],
+        },
+      } as const;
+      const fromDatabase = await project(input);
+      const fromCache = await project(input);
+      expect(fromDatabase).toMatchObject({
+        name: "Alice",
+        authorization: { roles: ["operator"] },
+      });
+      expect(fromCache).toEqual(fromDatabase);
+      const facts = await reader.read(SUBJECT_IDENTIFIER);
+      expect(facts?.sourceVersion).toBe("22");
+      expect(facts?.employments[0]?.responsibilities).toEqual([headAssignment]);
+    },
+  );
 });
 
 function forSubject(subjectFacts: Pick<ReturnType<typeof createSubjectFactsReader>, "read">) {
@@ -188,28 +181,16 @@ const headAssignment = {
 
 type Harness = Awaited<ReturnType<typeof createPostgresTestHarness>>;
 
-function seedProcessedWork(harness: Harness, version: string) {
-  return seedProcessedUserRebuilds(harness.db, [
-    {
-      userId: 1,
-      version,
-      reasonCodes: [UserDocumentRebuildReason.UserUpdated],
-      dirtyAt: REBUILT_AT,
-      processedAt: REBUILT_AT,
-    },
-  ]);
-}
-
 async function seedLegacyPublishedSubject(harness: Harness, version: string) {
   await harness.db.insert(userDocuments).values({
     userId: 1,
     subjectIdentifier: SUBJECT_IDENTIFIER,
     schemaVersion: 1,
     sourceVersion: version,
+    requestedVersion: version,
     publishedAt: REBUILT_AT,
     searchVisible: false,
   });
-  await seedProcessedWork(harness, version);
 }
 
 async function seedPublishedSubject(harness: Harness, version: string) {
@@ -238,5 +219,4 @@ async function seedPublishedSubject(harness: Harness, version: string) {
       document,
     },
   ]);
-  await seedProcessedWork(harness, version);
 }

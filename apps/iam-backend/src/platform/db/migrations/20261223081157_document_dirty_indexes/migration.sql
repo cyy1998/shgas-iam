@@ -1,0 +1,2 @@
+CREATE INDEX "organization_document_dirty_at_idx" ON "organization_document" ("dirty_at","organization_id") WHERE "dirty_at" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "user_document_dirty_at_idx" ON "user_document" ("dirty_at","user_id") WHERE "dirty_at" IS NOT NULL;

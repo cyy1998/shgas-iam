@@ -17,14 +17,30 @@ import { z } from "zod";
 import { baseColumns } from "../_shared/base-columns";
 import { byteOrderedVarchar } from "../_shared/byte-ordered-columns";
 
+export enum UserDocumentRebuildReason {
+  UserUpdated = "user-updated",
+  EmploymentUpdated = "employment-updated",
+  OrganizationResponsibilityAssignmentUpdated = "organization-responsibility-assignment-updated",
+  OrganizationUpdated = "organization-updated",
+  PositionUpdated = "position-updated",
+  CustomAttributeDefinitionUpdated = "custom-attribute-definition-updated",
+  RoleUpdated = "role-updated",
+  ManualRebuild = "manual-rebuild",
+  Backfill = "backfill",
+}
+
+export const UserDocumentRebuildReasonSchema = z.enum(UserDocumentRebuildReason);
+
 export const userDocuments = snakeCase.table(
   "user_document",
   {
     userId: integer().primaryKey(),
-    subjectIdentifier: uuid().notNull(),
-    schemaVersion: integer().notNull(),
-    sourceVersion: bigint({ mode: "string" }).notNull(),
-    publishedAt: timestamp().notNull(),
+    subjectIdentifier: uuid(),
+    requestedVersion: bigint({ mode: "string" }).notNull(),
+    dirtyAt: timestamp(),
+    schemaVersion: integer(),
+    sourceVersion: bigint({ mode: "string" }),
+    publishedAt: timestamp(),
     searchVisible: boolean().notNull(),
     username: byteOrderedVarchar({ length: 64 }),
     name: byteOrderedVarchar({ length: 64 }),
@@ -42,12 +58,28 @@ export const userDocuments = snakeCase.table(
     updateTime: baseColumns.updateTime,
   },
   (table) => [
+    index("user_document_dirty_at_idx").on(table.dirtyAt, table.userId).where(sql`${table.dirtyAt} IS NOT NULL`),
     uniqueIndex("user_document_subject_identifier_idx").on(table.subjectIdentifier),
     index("user_document_username_idx").on(table.username, table.userId).where(sql`${table.searchVisible}`),
     index("user_document_schema_version_idx").on(table.schemaVersion),
     index("user_document_org_path_codes_gin_idx").using("gin", table.orgPathCodes),
     index("user_document_role_keys_gin_idx").using("gin", table.roleKeys),
     index("user_document_public_employments_gin_idx").using("gin", table.publicEmployments.op("jsonb_path_ops")),
+    check(
+      "user_document_requested_version_check",
+      sql`${table.requestedVersion} > 0 AND ${table.sourceVersion} <= ${table.requestedVersion}`,
+    ),
+    check(
+      "user_document_dirty_at_check",
+      sql`(${table.dirtyAt} IS NOT NULL) = (${table.sourceVersion} IS DISTINCT FROM ${table.requestedVersion})`,
+    ),
+    check(
+      "user_document_publication_check",
+      sql`(${table.schemaVersion} IS NULL) = (${table.sourceVersion} IS NULL)
+        AND (${table.publishedAt} IS NULL) = (${table.sourceVersion} IS NULL)
+        AND (${table.subjectIdentifier} IS NULL) = (${table.sourceVersion} IS NULL)
+        AND (${table.sourceVersion} IS NOT NULL OR NOT ${table.searchVisible})`,
+    ),
     check("user_document_source_version_positive_check", sql`${table.sourceVersion} > 0`),
     check(
       "user_document_v2_visibility_check",

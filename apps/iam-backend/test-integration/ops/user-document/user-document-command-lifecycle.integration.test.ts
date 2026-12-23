@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
 import { UserStatus } from "@iam/contracts-core";
-import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import { createOpsPostgresTestHarness, waitForOpsPostgresLock } from "../support/postgres-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
 
@@ -13,24 +11,11 @@ beforeEach(async () => {
   await harness.reset();
   await harness.sql`INSERT INTO "user" (id,subject_identifier,username,name,status,is_delete)
     VALUES (1,'00000000-0000-4000-8000-000000000001','lifecycle','Existing user',${UserStatus.Enable},false)`;
-  const projection = createCurrentUserDocumentProjectionBundle();
-  const document = await projection
-    .createBuilder({ db: harness.db, clock: { nowDate: () => new Date() }, batchSize: 1 })
-    .buildOne({ userId: 1, sourceVersion: "1" });
-  if (!document) throw new Error("Lifecycle fixture failed to build");
-  await projection.createRowRepository(harness.db).upsert(document);
-  await harness.sql`INSERT INTO user_document_rebuild_state
-    (user_id,version,status,processed_at)
-    VALUES (1,1,'processed',NOW())`;
-  await harness.sql`INSERT INTO user_document_outbox (id,source)
-    VALUES ('00000000-0000-4000-8000-000000000101','{"change":{"kind":"user","userId":1}}')`;
+  await harness.sql`INSERT INTO user_document (user_id,requested_version,dirty_at,search_visible)
+    VALUES (1,1,NOW()-INTERVAL '1 hour',false)`;
 });
 afterAll(async () => {
-  try {
-    await resetRedisTestDatabase([]);
-  } finally {
-    await harness?.close();
-  }
+  await harness?.close();
 });
 
 test("the actual User Document verification deadline cancels only its owned blocked read and never reports partial success", async () => {
@@ -56,7 +41,7 @@ for (const operation of ["backfill", "repair"] as const) {
     const before = await inventory();
     const result = await harness.sql.begin(async (tx) => {
       if (operation === "backfill") await tx`LOCK TABLE "user" IN ACCESS EXCLUSIVE MODE`;
-      else await tx`LOCK TABLE user_document_outbox IN ACCESS EXCLUSIVE MODE`;
+      else await tx`LOCK TABLE user_document IN ACCESS EXCLUSIVE MODE`;
       return await runVerify(1, ["--deadline-ms", "100"], operation);
     });
     const after = await inventory();
@@ -70,7 +55,7 @@ for (const operation of ["verify-postgres", "backfill", "repair"] as const) {
   test(`the actual ${operation} signal listener cancels its blocked operation and preserves prior work`, async () => {
     const before = await inventory();
     const result = await harness.sql.begin(async (tx) => {
-      if (operation === "repair") await tx`LOCK TABLE user_document_outbox IN ACCESS EXCLUSIVE MODE`;
+      if (operation === "repair") await tx`LOCK TABLE user_document IN ACCESS EXCLUSIVE MODE`;
       else await tx`LOCK TABLE "user" IN ACCESS EXCLUSIVE MODE`;
       let blockedOwner: string | undefined;
       const interrupted = await runVerify(143, [], operation, async (signal) => {
@@ -96,8 +81,7 @@ async function inventory() {
   const [row] = await harness.sql`SELECT
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM "user" t) AS source,
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY user_id) FROM user_document t) AS documents,
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY user_id) FROM user_document_rebuild_state t) AS states,
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM user_document_outbox t) AS outbox`;
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM pgboss.job t) AS jobs`;
   return row;
 }
 
@@ -107,8 +91,6 @@ async function runVerify(
   operation = "verify-postgres",
   interruptWhen?: (signal: AbortSignal) => Promise<void>,
 ) {
-  const readiness = operation.startsWith("verify-");
-  const redisUrl = requireDedicatedRedisTestUrl();
   return await runOpsCommand(
     {
       args: ["user-document", operation, ...args],
@@ -116,7 +98,7 @@ async function runVerify(
         ...process.env,
         NODE_ENV: "test",
         IAM_OPS_DATABASE_URL: harness.databaseUrl,
-        IAM_OPS_REDIS_URL: readiness ? "redis://127.0.0.1:1/0" : redisUrl,
+        IAM_OPS_REDIS_URL: "redis://127.0.0.1:1/0",
         IAM_OPS_LOG_LEVEL: "info",
         IAM_OPS_LOG_FORMAT: "json",
         FORCE_COLOR: "0",
