@@ -21,13 +21,8 @@ export async function startWorker(
       output += message;
     },
   }).child({ sourceApp: LoggerSourceApp.Worker });
-  try {
-    const composition = await createWorkerComposition({ env, logger, database, clock });
-    return { output: () => output, stop: () => composition.shutdown("SIGTERM") };
-  } catch (error) {
-    await database.close();
-    throw error;
-  }
+  const composition = await createWorkerComposition({ env, logger, database, clock });
+  return { output: () => output, stop: () => composition.shutdown("SIGTERM") };
 }
 
 export async function waitFor<T>(

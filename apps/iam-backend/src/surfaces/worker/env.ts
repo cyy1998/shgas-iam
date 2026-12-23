@@ -25,7 +25,12 @@ import {
 } from "@backend/platform/runtime/maintenance";
 import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "@backend/platform/runtime/oidc-signing";
 import type { RedisClientConfig } from "@backend/platform/runtime/redis/connection";
-import { BACKCHANNEL_LOGOUT_MODULE_KEY, knownWorkerModuleKeys } from "@backend/surfaces/worker/modules/keys";
+import {
+  BACKCHANNEL_LOGOUT_MODULE_KEY,
+  isWorkerModuleKey,
+  WORKER_MODULE_KEYS,
+  type WorkerModuleKey,
+} from "@backend/surfaces/worker/modules/keys";
 import { z } from "zod";
 
 const moduleSelectionRule = "must be all, none, or a comma-separated list of known module keys";
@@ -35,20 +40,14 @@ const dashboardAuthRule = "must be true when dashboard is enabled in production"
 const dashboardCredentialsRule = "is required when dashboard is enabled in production";
 const repairDeadlineRule = "must not exceed the repair interval (REPAIR_INTERVAL_MS)";
 
-export type WorkerModuleSelection = {
-  mode: "all" | "none" | "list";
-  keys: string[];
-};
-
-function moduleSelection(defaultValue: string) {
+function moduleSelection() {
   return z
     .string()
     .optional()
     .transform((value, ctx) => {
-      const raw = value?.trim() || defaultValue;
-      if (raw === "all" || raw === "none") {
-        return { mode: raw, keys: [] } satisfies WorkerModuleSelection;
-      }
+      const raw = value?.trim() || "all";
+      if (raw === "all") return [...WORKER_MODULE_KEYS];
+      if (raw === "none") return [];
 
       const keys = [
         ...new Set(
@@ -58,12 +57,12 @@ function moduleSelection(defaultValue: string) {
             .filter(Boolean),
         ),
       ];
-      if (keys.length === 0 || keys.some((key) => !knownWorkerModuleKeys.has(key))) {
+      if (keys.length === 0 || !keys.every(isWorkerModuleKey)) {
         ctx.addIssue({ code: "custom", message: moduleSelectionRule });
         return z.NEVER;
       }
 
-      return { mode: "list", keys } satisfies WorkerModuleSelection;
+      return keys;
     });
 }
 
@@ -88,7 +87,7 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_LOG_LEVEL: backendEnvFields.logLevel,
     IAM_WORKER_LOG_FORMAT: backendEnvFields.logFormat,
     IAM_WORKER_LOG_EXTRA_REDACT_PATHS: backendEnvFields.logExtraRedactPaths,
-    IAM_WORKER_ENABLED_MODULES: moduleSelection("all"),
+    IAM_WORKER_ENABLED_MODULES: moduleSelection(),
     IAM_WORKER_OIDC_CURRENT_JWK_JSON: optionalNonEmptyString(),
     IAM_WORKER_OIDC_PREVIOUS_JWK_JSON: optionalNonEmptyString(),
     IAM_WORKER_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS: intString({ default: 1_000, min: 1, max: 2_147_483_647 }),
@@ -107,7 +106,7 @@ const RawWorkerEnvSchema = z
     IAM_WORKER_HEALTH_PATH: routePathString("/healthz"),
     IAM_WORKER_BULL_BOARD_ENABLED: booleanString(false),
     IAM_WORKER_BULL_BOARD_PATH: routePathString("/admin/queues"),
-    IAM_WORKER_BULL_BOARD_QUEUES: moduleSelection("all"),
+    IAM_WORKER_BULL_BOARD_QUEUES: moduleSelection(),
     IAM_WORKER_BULL_BOARD_AUTH_ENABLED: booleanString(true),
     IAM_WORKER_BULL_BOARD_USERNAME: optionalNonEmptyString(),
     IAM_WORKER_BULL_BOARD_PASSWORD: optionalNonEmptyString(),
@@ -136,8 +135,7 @@ const RawWorkerEnvSchema = z
     }),
   })
   .superRefine((raw, ctx) => {
-    const selected: WorkerModuleSelection = raw.IAM_WORKER_ENABLED_MODULES;
-    if (selected.mode === "all" || selected.keys.includes(BACKCHANNEL_LOGOUT_MODULE_KEY)) {
+    if (raw.IAM_WORKER_ENABLED_MODULES.includes(BACKCHANNEL_LOGOUT_MODULE_KEY)) {
       const currentJwkJson = raw.IAM_WORKER_OIDC_CURRENT_JWK_JSON;
       if (!currentJwkJson) {
         ctx.addIssue({
@@ -208,9 +206,7 @@ export interface WorkerEnv {
     removeOnComplete: number;
     removeOnFail: number;
   };
-  modules: {
-    enabled: WorkerModuleSelection;
-  };
+  enabledModules: WorkerModuleKey[];
   http: {
     enabled: boolean;
     hostname?: string;
@@ -220,7 +216,7 @@ export interface WorkerEnv {
   dashboard: {
     enabled: boolean;
     path: string;
-    queues: WorkerModuleSelection;
+    queues: WorkerModuleKey[];
     authEnabled: boolean;
     username?: string;
     password?: string;
@@ -287,9 +283,7 @@ function toWorkerEnv(raw: RawWorkerEnv): WorkerEnv {
       removeOnComplete: raw.IAM_WORKER_JOB_REMOVE_ON_COMPLETE,
       removeOnFail: raw.IAM_WORKER_JOB_REMOVE_ON_FAIL,
     },
-    modules: {
-      enabled: raw.IAM_WORKER_ENABLED_MODULES,
-    },
+    enabledModules: raw.IAM_WORKER_ENABLED_MODULES,
     http: {
       enabled: raw.IAM_WORKER_HTTP_ENABLED,
       hostname: raw.IAM_WORKER_HTTP_HOSTNAME,

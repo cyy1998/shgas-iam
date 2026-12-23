@@ -75,7 +75,7 @@ describe("worker environment", () => {
 
     expect(env.databaseUrl).toBe("postgresql://iam:password@localhost/iam");
     expect(env.redis.host).toBe("localhost");
-    expect(env.modules.enabled).toEqual({ mode: "list", keys: ["user-document"] });
+    expect(env.enabledModules).toEqual(["user-document"]);
     expect(env.dashboard.enabled).toBe(true);
     expect(env.dashboard.readOnly).toBe(false);
     expect(env.userDocument).toEqual({
