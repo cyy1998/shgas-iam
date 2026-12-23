@@ -34,10 +34,9 @@ import {
 import createApp from "@backend/platform/http/core/create-app";
 import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
-import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@backend/surfaces/integration/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@backend/surfaces/integration/routes/internal/organization/organization.index";
-import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
+import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/internal-http.config";
 import {
   ClientStatus,
   OrganizationDocumentSchema,
@@ -139,24 +138,16 @@ function createOrganizationApp(options?: OrganizationAppOptions) {
     organizationService,
     organizationDocument: createOrganizationDocumentQuery(harness.db),
   });
-  return createApp(appConfig, {
-    env: { NODE_ENV: "test" },
-    logger: pino({ enabled: false }),
-    routes: {
-      "./src/routes/internal/organization/organization.index.ts": {
-        default: createOrganizationRoute(handlers),
-      },
+  return createApp(
+    createInternalHttpConfig(createOrganizationRoute(handlers), [
+      createInternalAuthenticationHandler({
+        getClientBySecret: async (secret) => (secret === internalClient.clientSecret ? internalClient : null),
+      }),
+    ]),
+    {
+      logger: pino({ enabled: false }),
     },
-    middlewares: {
-      "./src/routes/internal/_middleware.ts": {
-        default: createInternalMiddlewares({
-          internalAuthenticationHandler: createInternalAuthenticationHandler({
-            getClientBySecret: async (secret) => (secret === internalClient.clientSecret ? internalClient : null),
-          }),
-        }),
-      },
-    },
-  });
+  );
 }
 
 async function request(method: "GET" | "POST" | "PUT", path: string, body?: unknown, options?: OrganizationAppOptions) {

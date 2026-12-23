@@ -1,9 +1,6 @@
 import { createEmploymentSweep } from "@backend/directory/employment/sweep";
 import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
-import {
-  ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
-  USER_DOCUMENT_WORKER_MODULE_KEY,
-} from "@backend/documents/jobs/options";
+import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/options";
 import { cleanupExpiredSessionStorage } from "@backend/identity/session-kernel/postgres";
 import { createDatabasePool, type Database, verifyDatabaseConnection } from "@backend/platform/db";
 import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
@@ -12,13 +9,8 @@ import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connecti
 import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import { parseDocumentRepairInvocation, parseWorkerEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@backend/surfaces/worker/http/server";
-import { createWorkerModules } from "@backend/surfaces/worker/modules/definitions";
-import {
-  resolveModuleKeys,
-  selectModules,
-  selectQueueRegistrations,
-  startWorkerModules,
-} from "@backend/surfaces/worker/modules/registry";
+import { BACKCHANNEL_LOGOUT_MODULE_KEY, WORKER_MODULE_KEYS } from "@backend/surfaces/worker/modules/keys";
+import { type WorkerQueueRegistration, workerModuleFactories } from "@backend/surfaces/worker/modules/registry";
 import { startDocumentRepairSchedule } from "./maintenance/document-repair-schedule";
 import { startEmploymentSchedule } from "./maintenance/employment-schedule";
 import { startSessionExpirySchedule } from "./maintenance/session-expiry-schedule";
@@ -32,38 +24,11 @@ interface CreateWorkerCompositionOptions {
   clock?: WorkerRuntime["clock"];
 }
 
-export function startWorkerMaintenance(options: {
-  env: WorkerEnv;
-  entryPath?: string;
-  enabledModuleKeys: readonly string[];
-  logger: Pick<WorkerLogger, "info" | "error">;
-  cleanup: Parameters<typeof startSessionExpirySchedule>[0]["cleanup"];
-}) {
-  const { enabledModuleKeys } = options;
-  const cleanups: Array<() => Promise<void>> = [];
-  if (enabledModuleKeys.length === 0) return cleanups;
-  for (const document of ["user", "organization"] as const) {
-    const schedule = startDocumentRepairSchedule({
-      document,
-      env: options.env,
-      entryPath: options.entryPath,
-      enabledModuleKeys,
-      logger: options.logger,
-      closePostgresInvocation: closeMaintenancePostgresInvocation,
-    });
-    cleanups.push(schedule.close);
-  }
-  const sessionExpiry = startSessionExpirySchedule({
-    logger: options.logger,
-    cleanup: options.cleanup,
-  });
-  cleanups.push(sessionExpiry.close);
-  return cleanups;
-}
-
 export async function createWorkerComposition(options: CreateWorkerCompositionOptions) {
+  const { env, logger, clock = createRuntimeClock() } = options;
+  const { enabledModules } = env;
+  const dashboardKeys = env.dashboard.enabled ? env.dashboard.queues : [];
   const cleanups: Array<() => void | Promise<void>> = [];
-
   const scheduleCleanups: Array<() => Promise<void>> = [];
 
   async function closeResources() {
@@ -81,46 +46,38 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
   }
 
   try {
-    let db: Database;
-    if (options.database) {
-      db = options.database.db;
-    } else {
-      const ownedDb = createDatabasePool(options.env.databaseUrl, options.env.dbPool, "iam-worker");
-      cleanups.push(() => ownedDb.close(5));
-      db = ownedDb.db;
-    }
-    const { env, logger } = options;
+    const database = options.database ?? createDatabasePool(env.databaseUrl, env.dbPool, "iam-worker");
+    cleanups.push(database.close);
+    const { db } = database;
     const redis = createOwnedRedisClient(env.redis);
     cleanups.push(() => redis.disconnect());
-    const runtime: WorkerRuntime = {
-      env,
-      logger,
-      redis,
-      clock: options.clock ?? createRuntimeClock(),
-      config: { redis: env.redis, userDocument: env.userDocument, organizationDocument: env.organizationDocument },
-    };
-    const modules = createWorkerModules({ db, runtime });
-    const userDocumentModule = modules[USER_DOCUMENT_WORKER_MODULE_KEY];
-    const organizationDocumentModule = modules[ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY];
-    const knownModules = Object.values(modules);
-    for (const module of knownModules) cleanups.push(() => module.close());
-    const enabledModuleKeys = resolveModuleKeys(options.env.modules.enabled, knownModules);
-    const enabledModules = selectModules(options.env.modules.enabled, knownModules);
-    const dashboardQueues = selectQueueRegistrations(options.env.dashboard.queues, knownModules);
-    await startWorkerModules(enabledModules);
+
+    const dashboardQueues: WorkerQueueRegistration[] = [];
+    const startConsumers: Array<() => Promise<void>> = [];
+    for (const key of WORKER_MODULE_KEYS) {
+      const consume = enabledModules.includes(key);
+      const display = key !== BACKCHANNEL_LOGOUT_MODULE_KEY && dashboardKeys.includes(key);
+      if (!consume && !display) continue;
+
+      const module = workerModuleFactories[key]({ db, env, redis, logger, clock });
+      cleanups.push(module.close);
+      if (consume) startConsumers.push(module.startConsumers);
+      if (display) dashboardQueues.push(...module.queueRegistrations);
+    }
+    for (const start of startConsumers) await start();
 
     const httpApp = createWorkerHttpApp({
-      env: options.env,
-      redis: runtime.redis,
+      env,
+      redis,
       healthState: {
-        enabledModules: enabledModuleKeys,
-        dashboardOnly: enabledModuleKeys.length === 0 && options.env.dashboard.enabled,
+        enabledModules,
+        dashboardOnly: enabledModules.length === 0 && env.dashboard.enabled,
         modulesStarted: true,
       },
       dashboardQueues,
       checkHealth: async () => {
         try {
-          await Promise.all([runtime.redis.ping(), verifyDatabaseConnection(db)]);
+          await Promise.all([redis.ping(), verifyDatabaseConnection(db)]);
           return {
             ready: true,
             dependencies: {
@@ -140,68 +97,57 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
         }
       },
     });
-    const httpServer = options.env.http.enabled
-      ? startWorkerHttpServer(httpApp, options.env.http.port, options.env.http.hostname)
-      : undefined;
+    const httpServer = env.http.enabled ? startWorkerHttpServer(httpApp, env.http.port, env.http.hostname) : undefined;
     if (httpServer)
       cleanups.push(async () => {
         await httpServer.stop(true);
       });
-    scheduleCleanups.push(
-      ...startWorkerMaintenance({
-        enabledModuleKeys,
-        env,
-        entryPath: options.entryPath,
+    if (enabledModules.length > 0) {
+      for (const document of ["user", "organization"] as const) {
+        const repair = startDocumentRepairSchedule({
+          document,
+          env,
+          entryPath: options.entryPath,
+          enabledModuleKeys: enabledModules,
+          logger,
+          closePostgresInvocation: closeMaintenancePostgresInvocation,
+        });
+        scheduleCleanups.push(repair.close);
+      }
+      const expiry = startSessionExpirySchedule({
         logger,
         cleanup: (signal) => cleanupExpiredSessionStorage(db, { signal }),
-      }),
-    );
-    if (env.employmentSweepEnabled && enabledModuleKeys.includes(userDocumentModule.key)) {
-      const userDocuments = createUserDocumentWriteResources({
-        redis: runtime.config.redis,
-        defaultJobOptions: env.jobOptions,
-        logger: runtime.logger,
-        clock: runtime.clock,
       });
+      scheduleCleanups.push(expiry.close);
+    }
+    if (env.employmentSweepEnabled && enabledModules.includes(USER_DOCUMENT_WORKER_MODULE_KEY)) {
+      const userDocuments = createUserDocumentWriteResources({
+        redis: env.redis,
+        defaultJobOptions: env.jobOptions,
+        logger,
+        clock,
+      });
+      cleanups.push(userDocuments.close);
       const sweep = createEmploymentSweep({
         db,
-        logger: runtime.logger,
-        clock: runtime.clock,
+        logger,
+        clock,
         recordUserDocumentChanges: userDocuments.recordChanges,
       });
-      const schedule = startEmploymentSchedule({ clock: runtime.clock, logger: runtime.logger, sweep: sweep.execute });
-      scheduleCleanups.push(async () => {
-        try {
-          await schedule.close();
-        } finally {
-          await userDocuments.close();
-        }
-      });
+      const schedule = startEmploymentSchedule({ clock, logger, sweep: sweep.execute });
+      scheduleCleanups.push(schedule.close);
     }
-    if (options.database) cleanups.unshift(options.database.close);
 
     let closing: Promise<void> | undefined;
     function shutdown(signal: string) {
       closing ??= (async () => {
-        runtime.logger.info({ signal, enabledModules: enabledModuleKeys }, "worker shutting down");
+        logger.info({ signal, enabledModules }, "worker shutting down");
         await closeResources();
       })();
       return closing;
     }
 
-    return {
-      env: options.env,
-      logger: runtime.logger,
-      runtime,
-      knownModules,
-      enabledModules,
-      dashboardQueues,
-      httpApp,
-      httpServer,
-      userDocument: userDocumentModule,
-      organizationDocument: organizationDocumentModule,
-      shutdown,
-    };
+    return { dashboardQueues, httpApp, shutdown };
   } catch (error) {
     try {
       await closeResources();
@@ -222,7 +168,7 @@ async function main(entryPath: string) {
 
   logger.info(
     {
-      enabledModules: composition.enabledModules.map((module) => module.key),
+      enabledModules: env.enabledModules,
       dashboardEnabled: env.dashboard.enabled,
       httpEnabled: env.http.enabled,
       port: env.http.enabled ? env.http.port : undefined,

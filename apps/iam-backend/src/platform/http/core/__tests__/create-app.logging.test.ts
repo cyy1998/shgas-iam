@@ -3,7 +3,6 @@ import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import pino from "pino";
 import createApp from "../create-app";
 import { createRouter } from "../create-router";
-import { defineConfig } from "../define-config";
 
 function createMemoryLogger(lines: unknown[]) {
   const stream = {
@@ -14,22 +13,13 @@ function createMemoryLogger(lines: unknown[]) {
   return pino({ level: "info" }, stream).child({ sourceApp: "iam-api-test" });
 }
 
-function createTestApp(lines: unknown[]) {
+function createTestApp(lines: unknown[], openapi = false) {
   const route = createRouter();
   route.get("/ping", (c) => c.json({ ok: true }));
 
   return createApp(
-    defineConfig({
-      prefix: "",
-      openapi: { enabled: false },
-      tiers: [{ name: "public", title: "Public API" }],
-    }),
-    {
-      env: { NODE_ENV: "test" },
-      logger: createMemoryLogger(lines),
-      routes: { "src/routes/public/ping.index.ts": { default: route } },
-      middlewares: {},
-    },
+    { openapi, tiers: [{ name: "public", title: "Public API", basePath: "/public", router: route }] },
+    { logger: createMemoryLogger(lines) },
   );
 }
 
@@ -70,6 +60,19 @@ describe("createApp request logging", () => {
     expect(log).not.toHaveProperty("req");
     expect(log).not.toHaveProperty("headers");
     expect(typeof log?.durationMs).toBe("number");
+  });
+
+  test("keeps the tier wildcard in request logs for unmatched paths and documentation", async () => {
+    const lines: unknown[] = [];
+    const app = createTestApp(lines, true);
+
+    await app.request("/public/missing");
+    await app.request("/public/doc");
+
+    expect(lines).toMatchObject([
+      { path: "/public/missing", route: "/public/*", statusCode: 404 },
+      { path: "/public/doc", route: "/public/*", statusCode: 200 },
+    ]);
   });
 
   test("generates a response requestId for direct backend access", async () => {

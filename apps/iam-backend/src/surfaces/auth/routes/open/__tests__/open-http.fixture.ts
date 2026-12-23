@@ -1,5 +1,5 @@
 import createApp from "@backend/platform/http/core/create-app";
-import { defineConfig } from "@backend/platform/http/core/define-config";
+import { createRouter } from "@backend/platform/http/core/create-router";
 import { deriveLoginCredentialKey } from "@backend/surfaces/auth/login-credential-key";
 import { createOpenHandlers } from "@backend/surfaces/auth/routes/open/open.handlers";
 import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.index";
@@ -24,17 +24,9 @@ export function createOpenTestApp(overrides: Partial<Parameters<typeof createOpe
     humanVerification: { createCapChallenge: unexpectedCall, redeemCapChallenge: unexpectedCall },
     ...overrides,
   });
+  const router = createRouter().route("/", createOpenRoute(handlers));
   return createApp(
-    defineConfig({
-      prefix: "",
-      openapi: { enabled: true, docEndpoint: "/doc" },
-      tiers: [{ name: "auth", title: "Auth" }],
-    }),
-    {
-      env: { NODE_ENV: "test" },
-      logger: pino({ enabled: false }),
-      routes: { "src/routes/auth/open.index.ts": { default: createOpenRoute(handlers) } },
-      middlewares: {},
-    },
+    { openapi: true, tiers: [{ name: "auth", title: "Auth", basePath: "/auth", router }] },
+    { logger: pino({ enabled: false }) },
   );
 }

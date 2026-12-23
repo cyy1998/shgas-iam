@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
-import appConfig from "@backend/surfaces/auth/app.config";
+import { createAuthAppConfig } from "@backend/surfaces/auth/app.config";
 import { getWechatLoginLogPath } from "@backend/surfaces/auth/routes/sso/wechat-login-log-path";
 import { pino } from "pino";
 
@@ -22,13 +22,8 @@ test("API completion and error logs redact WeCom request handles, query and erro
   auth.post("/wechat-qr/:requestId/complete", () => {
     throw new Error(`Could not continue ${continuation} in ${requestHandle}`);
   });
-  const app = createApp(appConfig, {
-    env: { NODE_ENV: "production" },
-    logger,
-    redactLogPath: getWechatLoginLogPath,
-    routes: { "./routes/sso/index.ts": { default: sso }, "./routes/auth/index.ts": { default: auth } },
-    middlewares: {},
-  });
+  const config = createAuthAppConfig({ nodeEnv: "production", health: createRouter(), auth, sso });
+  const app = createApp(config, { logger, redactLogPath: getWechatLoginLogPath });
 
   const [confirm, complete, unmatched, legacy] = await Promise.all([
     app.request(`/sso/wechat-qr/mobile/confirm/${flowHandle}?code=${oauthCode}`),

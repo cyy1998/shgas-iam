@@ -58,10 +58,10 @@ export function createClientAdmissionAdapter(service: ClientAdmissionService<Use
   });
   return {
     trpc: router({
-      detail: detail.toTRPC(),
-      save: save.toTRPC(),
-      setEnabled: setEnabled.toTRPC(),
-      preview: preview.toTRPC(),
+      detail,
+      save,
+      setEnabled,
+      preview,
     }),
   };
 }

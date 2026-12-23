@@ -4,10 +4,7 @@ import pino from "pino";
 import createApp from "../create-app";
 
 test("returns a 404 envelope with the method and path for an unmatched request", async () => {
-  const app = createApp(
-    { openapi: { enabled: false }, tiers: [] },
-    { env: {}, logger: pino({ level: "silent" }), routes: {}, middlewares: {} },
-  );
+  const app = createApp({ openapi: false, tiers: [] }, { logger: pino({ level: "silent" }) });
 
   const response = await app.request("/missing/path?trace=1", { method: "POST" });
   const body = await response.json();

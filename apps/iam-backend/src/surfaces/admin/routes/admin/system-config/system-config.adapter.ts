@@ -19,5 +19,5 @@ export function createSystemConfigAdapter(systemConfigAdmin: ReturnType<typeof c
     handler: (input, { auditContext }) => systemConfigAdmin.updateSection(input, auditContext),
   });
 
-  return router({ list: list.toTRPC(), update: update.toTRPC() });
+  return router({ list, update });
 }

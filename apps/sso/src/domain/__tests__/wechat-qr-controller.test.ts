@@ -61,7 +61,8 @@ function fixture() {
   qr.connect();
 
   function text() {
-    const { state, submitting } = qr.getSnapshot();
+    const { state } = qr.getSnapshot();
+    const submitting = submission.isSubmitting();
     return getWechatQrStatusText(state, submitting);
   }
 

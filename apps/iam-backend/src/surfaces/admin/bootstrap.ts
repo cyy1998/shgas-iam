@@ -76,7 +76,7 @@ import {
   verifyDatabaseConnection,
 } from "@backend/platform/db";
 import { createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
-import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
+import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
 import { type AuditLogWriter, createAdminAuditWriter } from "@backend/platform/runtime/audit";
@@ -105,12 +105,11 @@ import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/rol
 import { createSessionManagementAdapter } from "@backend/surfaces/admin/routes/admin/session-management/session-management.adapter";
 import { createSystemConfigAdapter } from "@backend/surfaces/admin/routes/admin/system-config/system-config.adapter";
 import { createUserAdapter } from "@backend/surfaces/admin/routes/admin/user/user.adapter";
-import { createTrpcMiddlewares } from "@backend/surfaces/admin/routes/trpc/_middleware";
 import { createTrpcRoute } from "@backend/surfaces/admin/routes/trpc/trpc.index";
 import { createAdminRouter } from "@backend/surfaces/admin/trpc/routers/admin";
 import { createAppRouter } from "@backend/surfaces/admin/trpc/trpc.router";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
-import appConfig from "./app.config";
+import { createAdminAppConfig } from "./app.config";
 import { type Env, parseAdminApiEnv } from "./env";
 
 export interface CreateAdminApiCompositionOptions {
@@ -214,17 +213,12 @@ export async function createAdminApiComposition(options: CreateAdminApiCompositi
       verifyDatabase: () => verifyDatabaseConnection(db),
     });
 
-    const middlewares = {
-      "./src/routes/trpc/_middleware.ts": {
-        default: createTrpcMiddlewares(services.rootSecurity.authentication),
-      },
-    };
-    const app = createApp(appConfig, {
-      env: compositionEnv,
-      logger: compositionLogger,
-      routes: routeComposition.routes,
-      middlewares,
+    const config = createAdminAppConfig({
+      health: routeComposition.health,
+      rpc: routeComposition.rpc,
+      authenticate: services.rootSecurity.authentication.adminAuthenticationHandler,
     });
+    const app = createApp(config, { logger: compositionLogger });
     return {
       app,
       close,
@@ -603,14 +597,10 @@ export function createAdminApiRouteComposition(options: CreateAdminApiRoutesOpti
     }
   });
 
-  const routes: CreateAppOptions["routes"] = {
-    "./src/routes/health/health.index.ts": { default: health },
-    "./src/routes/trpc/trpc.index.ts": { default: createTrpcRoute(appRouter, { authorizationPolicy }) },
-  };
-
   return {
     appRouter,
     trpcOperationSurface: createAdminTrpcOperationSurface(appRouter),
-    routes,
+    health,
+    rpc: createTrpcRoute(appRouter, { authorizationPolicy }),
   };
 }

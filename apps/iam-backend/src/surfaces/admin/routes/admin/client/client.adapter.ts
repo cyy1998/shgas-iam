@@ -76,12 +76,12 @@ export function createClientAdapter(deps: CreateClientAdapterDeps) {
   });
 
   const clientAdminRouter = router({
-    search: searchClient.toTRPC(),
-    detail: getClient.toTRPC(),
-    create: createClient.toTRPC(),
-    update: updateClient.toTRPC(),
-    updateStatus: updateClientStatus.toTRPC(),
-    delete: deleteClient.toTRPC(),
+    search: searchClient,
+    detail: getClient,
+    create: createClient,
+    update: updateClient,
+    updateStatus: updateClientStatus,
+    delete: deleteClient,
   });
 
   return {

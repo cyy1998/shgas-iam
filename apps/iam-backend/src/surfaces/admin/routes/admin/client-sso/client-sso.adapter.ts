@@ -74,14 +74,14 @@ export function createClientSsoAdapter(service: ClientSsoService) {
     handler: (input, { auditContext }) => service.revokeAllSecrets(input, auditContext),
   });
   const trpc = router({
-    delete: deleteClient.toTRPC(),
-    detail: detail.toTRPC(),
-    save: save.toTRPC(),
-    selectProtocol: selectProtocol.toTRPC(),
-    setEnabled: setEnabled.toTRPC(),
-    rotateSecret: rotateSecret.toTRPC(),
-    revokePreviousSecret: revokePreviousSecret.toTRPC(),
-    revokeAllSecrets: revokeAllSecrets.toTRPC(),
+    delete: deleteClient,
+    detail,
+    save,
+    selectProtocol,
+    setEnabled,
+    rotateSecret,
+    revokePreviousSecret,
+    revokeAllSecrets,
   });
   return { trpc };
 }

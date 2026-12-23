@@ -1,10 +1,5 @@
 export { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "./errors";
-export type {
-  SubjectAccessOperation,
-  SubjectAccessPermission,
-  SubjectAccessReadPort,
-  SubjectAccessRecord,
-} from "./operation";
+export type { SubjectAccessOperation, SubjectAccessReadPort, SubjectAccessRecord } from "./operation";
 export {
   createSubjectAccessOperations,
   requireSubjectAccessOperation,

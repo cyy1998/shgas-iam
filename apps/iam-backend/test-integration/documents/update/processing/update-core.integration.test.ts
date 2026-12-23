@@ -14,7 +14,7 @@ import {
 import { captureRejection } from "@iam/test-support/assertions";
 import { sql } from "drizzle-orm";
 import { resetOrganizationDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
-import { organizationPublicationFields } from "./publication.fixture";
+import { publishTestDocuments } from "./publication.fixture";
 
 const harness = useDocumentsPostgres({
   async prepare(harness) {
@@ -57,25 +57,14 @@ function createProcessor(
       if (options.failRegistered) throw new Error("domain metadata rejected");
     },
     build: async (_targetId, version) => ({ name: "Published", sourceVersion: version }),
-    async publish(tx, prepared) {
-      await tx
-        .insert(organizationDocuments)
-        .values({
-          organizationId: prepared.targetId,
-          ...organizationPublicationFields(prepared.targetId, prepared.document.name),
-          sourceVersion: prepared.version,
-          customAttributes: { source_version: prepared.document.sourceVersion },
-        })
-        .onConflictDoUpdate({
-          target: organizationDocuments.organizationId,
-          set: {
-            name: sql`excluded.name`,
-            path: sql`excluded.path`,
-            customAttributes: sql`excluded.custom_attributes`,
-            sourceVersion: prepared.version,
-          },
-        });
+    async buildMany(_tx, requests) {
+      return requests.map((request) => ({
+        ...request,
+        status: "built" as const,
+        document: { name: "Published", sourceVersion: request.version },
+      }));
     },
+    lockAndPublishMany: publishTestDocuments,
     jobProducer: {
       async enqueueOutboxEntries(payloads) {
         if (options.failWake) throw new Error("queue unavailable");
@@ -188,13 +177,15 @@ test("large versions remain exact and a newer requirement fences an older candid
   await processor.processOutbox(entry!);
   await harness.sql`UPDATE organization_document_rebuild_state SET version=9007199254740993 WHERE organization_id=1`;
   const prepared = await processor.prepareRebuild({ targetId: 1, version: "9007199254740993" });
+  if (!prepared) throw new Error("Expected the pending version to be claimed");
   const [newEntry] = await register();
   await processor.processOutbox(newEntry!);
-  const stale = await processor.publishPrepared(prepared!);
-  const published = await processor.processRebuild({ targetId: 1, version: "9007199254740994" });
+  const stale = await processor.publishPreparedBatch([prepared]);
+  const published = await processor.processRebuildBatch([{ targetId: 1, version: "9007199254740994" }]);
   const document = await harness.sql`SELECT source_version,name,custom_attributes FROM organization_document`;
-  expect(stale).toEqual({ status: "stale" });
-  expect(published).toEqual({ status: "published" });
+  expect(stale.stale).toEqual([prepared]);
+  expect(stale.published).toEqual([]);
+  expect(published).toMatchObject({ rebuilt: 1, failures: [] });
   expect(document[0]).toEqual({
     source_version: "9007199254740994",
     name: "Published",

@@ -1,4 +1,13 @@
-import type { WorkerModuleSelection } from "@backend/surfaces/worker/env";
+import { createOrganizationDocumentWorkerModule } from "@backend/documents/jobs/documents/organization/worker-module";
+import { createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user/worker-module";
+import {
+  ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
+  USER_DOCUMENT_WORKER_MODULE_KEY,
+} from "@backend/documents/jobs/options";
+import { createBackchannelLogoutDispatcher } from "@backend/identity/backchannel-logout";
+import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
+import type { WorkerRuntime } from "../runtime.types";
+import { BACKCHANNEL_LOGOUT_MODULE_KEY, type WorkerModuleKey } from "./keys";
 
 export interface WorkerQueueRegistration {
   moduleKey: string;
@@ -6,53 +15,53 @@ export interface WorkerQueueRegistration {
   queue: unknown;
 }
 
-export interface WorkerModule {
-  key: string;
+interface WorkerModule {
   queueRegistrations: WorkerQueueRegistration[];
   startConsumers: () => Promise<void>;
   close: () => Promise<void>;
 }
 
-export function resolveModuleKeys(selection: WorkerModuleSelection, knownModules: readonly WorkerModule[]): string[] {
-  const knownKeys = knownModules.map((module) => module.key);
-
-  if (selection.mode === "all") return knownKeys;
-  if (selection.mode === "none") return [];
-
-  const unknownKeys = selection.keys.filter((key) => !knownKeys.includes(key));
-  if (unknownKeys.length > 0) {
-    throw new Error(`Unknown worker module key(s): ${unknownKeys.join(", ")}`);
-  }
-
-  return selection.keys;
-}
-
-export function selectModules(selection: WorkerModuleSelection, knownModules: readonly WorkerModule[]): WorkerModule[] {
-  const keys = new Set(resolveModuleKeys(selection, knownModules));
-  return knownModules.filter((module) => keys.has(module.key));
-}
-
-export function selectQueueRegistrations(
-  selection: WorkerModuleSelection,
-  knownModules: readonly WorkerModule[],
-): WorkerQueueRegistration[] {
-  return selectModules(selection, knownModules).flatMap((module) => module.queueRegistrations);
-}
-
-export async function startWorkerModules(modules: readonly WorkerModule[]) {
-  for (const module of modules) {
-    await module.startConsumers();
-  }
-}
-
-export async function closeWorkerModules(modules: readonly WorkerModule[]) {
-  const failures: unknown[] = [];
-  for (const module of modules.toReversed()) {
-    try {
-      await module.close();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length > 0) throw new AggregateError(failures, "Worker modules failed to close");
-}
+export const workerModuleFactories: Record<WorkerModuleKey, (runtime: WorkerRuntime) => WorkerModule> = {
+  [BACKCHANNEL_LOGOUT_MODULE_KEY]: ({ db, env, logger }) => {
+    const { currentJwkJson, previousJwkJson } = env.oidc;
+    if (!currentJwkJson) throw new Error("Missing back-channel logout signing key");
+    const dispatcher = createBackchannelLogoutDispatcher({
+      db,
+      sql: db.$client,
+      logger,
+      signer: createOidcSigningKeys({ currentJwkJson, previousJwkJson }),
+      ...env.backchannelLogout,
+    });
+    return {
+      queueRegistrations: [],
+      startConsumers: dispatcher.start,
+      close: dispatcher.stop,
+    };
+  },
+  [USER_DOCUMENT_WORKER_MODULE_KEY]: ({ db, env, redis, logger, clock }) =>
+    createUserDocumentWorkerModule({
+      db,
+      redis: env.redis,
+      subjectFactsRedis: redis,
+      logger,
+      clock,
+      config: {
+        ...env.userDocument,
+        backfillBatchSize: env.userDocument.repair.limit,
+        defaultJobOptions: env.jobOptions,
+        lockDurationMs: env.bullMqLockDurationMs,
+      },
+    }),
+  [ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY]: ({ db, env, logger, clock }) =>
+    createOrganizationDocumentWorkerModule({
+      db,
+      redis: env.redis,
+      logger,
+      clock,
+      config: {
+        ...env.organizationDocument,
+        defaultJobOptions: env.jobOptions,
+        lockDurationMs: env.bullMqLockDurationMs,
+      },
+    }),
+};

@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import type { DocumentFactsCacheRecord } from "@backend/documents/core/user/subject-facts";
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
-import { createSubjectAccessOperations, SubjectAccessPermissionRequiredError } from "@backend/identity/subject-access";
+import { createSubjectAccessOperations, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import { userDocuments } from "@backend/platform/db/schema/public";
 import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
 import {
@@ -25,19 +25,15 @@ function createPermittedProjectionFixture(
       },
     },
   });
+  const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
+    ...options,
+    assertPermission: (operation, subjectIdentifier) => operation.requirePermission(subjectIdentifier),
+  });
   return {
-    async resolve(input: ResolveClientSubjectInput) {
-      return await operations.run(async (operation) => {
+    resolve(input: ResolveClientSubjectInput) {
+      return operations.run(async (operation) => {
         await operation.acquireForLogin(input.subjectIdentifier);
-        const permission = operation.requirePermission(input.subjectIdentifier);
-        const projection = createPermittedClientSubjectProjectionService({
-          ...options,
-          assertPermission(value, subjectIdentifier) {
-            if (operation.requirePermission(subjectIdentifier) !== value)
-              throw new SubjectAccessPermissionRequiredError();
-          },
-        });
-        return await projection.resolve(input, permission);
+        return projection.resolve(input, operation);
       });
     },
   };

@@ -44,10 +44,10 @@ export function createCustomAttributeAdapter(
 
   return {
     trpc: router({
-      list: list.toTRPC(),
-      create: create.toTRPC(),
-      update: update.toTRPC(),
-      setEnabled: setEnabled.toTRPC(),
+      list,
+      create,
+      update,
+      setEnabled,
     }),
   };
 }

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { createDocumentUpdateProcessor, type PreparedDocumentPublication } from "@backend/documents/core/update";
+import { createDocumentUpdateProcessor } from "@backend/documents/core/update";
 import type { Database, DbTransaction } from "@backend/platform/db";
 import {
   organizationDocumentOutboxEntries,
@@ -8,10 +8,8 @@ import {
 } from "@backend/platform/db/schema/public";
 import { sql } from "drizzle-orm";
 import { resetOrganizationDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
-import { organizationPublicationFields } from "./publication.fixture";
+import { organizationPublicationFields, publishTestDocuments } from "./publication.fixture";
 
-type Document = { name: string };
-type Prepared = PreparedDocumentPublication<Document>;
 const harness = useDocumentsPostgres({
   async prepare(harness) {
     await harness.sql`CREATE TABLE batch_followup (target_id integer PRIMARY KEY, version bigint NOT NULL)`;
@@ -22,11 +20,9 @@ const harness = useDocumentsPostgres({
   },
 });
 
-function runtime(
-  options: { db?: Database; beforePublish?: (tx: DbTransaction, prepared: readonly Prepared[]) => Promise<void> } = {},
-) {
+function runtime(options: { db?: Database; beforeCommit?: (tx: DbTransaction) => Promise<void> } = {}) {
   const batches: number[][] = [];
-  let effects = 0;
+  let attempts = 0;
   const processor = createDocumentUpdateProcessor({
     db: options.db ?? harness.db,
     tables: {
@@ -39,44 +35,27 @@ function runtime(
     parseSource: () => null,
     expand: async () => [],
     build: async () => ({ name: "Published" }),
-    publish: async () => {
-      throw new Error("Single publication must not be used for a batch");
+    async buildMany(_tx, requests) {
+      return requests.map((request) => ({ ...request, status: "built" as const, document: { name: "Published" } }));
     },
-    async publishMany(tx, prepared) {
-      batches.push(prepared.map(({ targetId }) => targetId));
-      await options.beforePublish?.(tx, prepared);
-      const rows = await tx
-        .insert(organizationDocuments)
-        .values(
-          prepared.map((item) => ({
-            organizationId: item.targetId,
-            sourceVersion: item.version,
-            ...organizationPublicationFields(item.targetId, item.document.name),
-          })),
-        )
-        .onConflictDoUpdate({
-          target: organizationDocuments.organizationId,
-          set: { name: sql`excluded.name`, path: sql`excluded.path`, sourceVersion: sql`excluded.source_version` },
-          setWhere: sql`${organizationDocuments.sourceVersion} <= excluded.source_version`,
-        })
-        .returning({ targetId: organizationDocuments.organizationId });
-      await tx.execute(sql`INSERT INTO batch_followup (target_id,version) VALUES
-        ${sql.join(
-          prepared.map((item) => sql`(${item.targetId},${item.version}::bigint)`),
-          sql`, `,
-        )}
+    async lockAndPublishMany(tx, prepared) {
+      attempts++;
+      const result = await publishTestDocuments(tx, prepared);
+      if (!result.eligibleIds.length) return result;
+      batches.push([...result.eligibleIds]);
+      await options.beforeCommit?.(tx);
+      await tx.execute(sql`INSERT INTO batch_followup (target_id,version)
+        SELECT organization_id, source_version FROM organization_document
+        WHERE organization_id=ANY(${sql.param(result.eligibleIds)}::integer[])
         ON CONFLICT (target_id) DO UPDATE SET version=excluded.version`);
-      return rows.map(({ targetId }) => targetId);
-    },
-    async afterPublish() {
-      effects += 1;
+      return result;
     },
     jobProducer: {
       enqueueOutboxEntries: async () => ({ enqueued: 0 }),
       enqueueRebuilds: async () => ({ enqueued: 0 }),
     },
   });
-  return { processor, batches, effects: () => effects };
+  return { processor, batches, attempts: () => attempts };
 }
 
 async function prepare(processor: ReturnType<typeof runtime>["processor"], ids: number[]) {
@@ -106,7 +85,6 @@ test("batch publication filters stale versions, replacement owners and missing s
   expect(context.batches).toEqual([[1]]);
   expect([...documents]).toEqual([{ organization_id: 1, source_version: "1" }]);
   expect([...followup]).toEqual([{ target_id: 1, version: "1" }]);
-  expect(context.effects()).toBe(0);
 });
 
 test("a retained newer document cannot be marked processed by a short bulk RETURNING", async () => {
@@ -158,15 +136,14 @@ test("a target-local bulk error rolls back its group and isolates only the faili
   expect(report!.stopped).toBe(false);
   expect([...documents]).toEqual([{ organization_id: 1 }, { organization_id: 3 }, { organization_id: 4 }]);
   expect([...followup]).toEqual([{ target_id: 1 }, { target_id: 3 }, { target_id: 4 }]);
-  expect(context.batches.length).toBeLessThanOrEqual(candidates.length * 2 - 1);
-  expect(context.effects()).toBe(0);
+  expect(context.attempts()).toBeLessThanOrEqual(candidates.length * 2 - 1);
 });
 
 test("overlapping batches with opposite input order converge without parallel lock inversion", async () => {
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const first = runtime({
-    beforePublish: async () => {
+    beforeCommit: async () => {
       entered.resolve();
       await resume.promise;
     },
@@ -196,6 +173,7 @@ test("an unconfirmed COMMIT never triggers fallback or external effects", async 
     get(target, key, receiver) {
       if (key === "transaction")
         return async (...args: Parameters<typeof target.transaction>) => {
+          if (args[1]?.accessMode === "read only") return target.transaction(...args);
           transactions += 1;
           await target.transaction(...args);
           throw new Error("ConnectionLostAfterCommit");
@@ -204,23 +182,32 @@ test("an unconfirmed COMMIT never triggers fallback or external effects", async 
     },
   });
   const context = runtime({ db: ambiguousDb });
-  const candidates = await prepare(context.processor, [1, 2]);
-  const report = await context.processor.publishPreparedBatch(candidates);
+  await harness.sql`INSERT INTO organization_document_rebuild_state (organization_id,version,status)
+    VALUES (1,1,'pending'), (2,1,'pending')`;
+  const effects: number[] = [];
+  const report = await context.processor.processRebuildBatch(
+    [1, 2].map((targetId) => ({ targetId, version: "1" })),
+    {
+      async onPublished(documents) {
+        effects.push(...documents.map((item) => item.targetId));
+      },
+    },
+  );
   const work = await harness.sql`SELECT status FROM organization_document_rebuild_state`;
   const followup = await harness.sql`SELECT target_id FROM batch_followup ORDER BY target_id`;
   expect(report.published).toEqual([]);
-  expect(report.failed.map(({ prepared }) => prepared.targetId)).toEqual([1, 2]);
+  expect(report.failures).toHaveLength(2);
+  expect(effects).toEqual([]);
   expect(report.stopped).toBe(true);
   expect(transactions).toBe(1);
   expect(context.batches).toEqual([[1, 2]]);
-  expect(context.effects()).toBe(0);
   expect(work.every(({ status }) => status === "processed")).toBe(true);
   expect([...followup]).toEqual([{ target_id: 1 }, { target_id: 2 }]);
 });
 
 test("infrastructure publication errors stop the batch without binary fallback", async () => {
   const context = runtime({
-    beforePublish: async (tx) => {
+    beforeCommit: async (tx) => {
       await tx.execute(sql`SELECT * FROM missing_publication_configuration`);
     },
   });
@@ -236,7 +223,7 @@ test("infrastructure publication errors stop the batch without binary fallback",
 test.each([false, true])("confirmed serialization aborts retry only once, repeated=%s", async (repeated) => {
   let calls = 0;
   const context = runtime({
-    beforePublish: async (tx) => {
+    beforeCommit: async (tx) => {
       calls += 1;
       if (calls === 1 || repeated)
         await tx.execute(
@@ -254,7 +241,6 @@ test.each([false, true])("confirmed serialization aborts retry only once, repeat
   expect(report.published).toHaveLength(repeated ? 0 : 2);
   expect(report.failed).toHaveLength(repeated ? 2 : 0);
   expect(report.stopped).toBe(repeated);
-  expect(context.effects()).toBe(0);
 });
 
 test("batch budgets preserve stricter existing connection timeouts", async () => {
@@ -273,7 +259,7 @@ test("batch budgets preserve stricter existing connection timeouts", async () =>
   });
   const context = runtime({
     db: budgetDb,
-    beforePublish: async (tx) => {
+    beforeCommit: async (tx) => {
       const [settings] = await tx.execute<{ statement: string; lock: string }>(
         sql`SELECT current_setting('statement_timeout') AS statement,current_setting('lock_timeout') AS lock`,
       );
@@ -292,7 +278,7 @@ test("an exhausted monotonic budget rolls back uncommitted documents and stops i
   const monotonic = spyOn(performance, "now").mockImplementation(() => now() + advance);
   try {
     const context = runtime({
-      beforePublish: async () => {
+      beforeCommit: async () => {
         advance = 31_000;
       },
     });
@@ -336,7 +322,6 @@ test("a confirmed commit remains published when its acknowledgement exhausts the
     expect(report.stopped).toBe(true);
     expect(context.batches).toEqual([[1]]);
     expect([...work]).toEqual([{ status: "processed" }]);
-    expect(context.effects()).toBe(0);
   } finally {
     monotonic.mockRestore();
   }
@@ -365,7 +350,7 @@ test("batch failure cleanup skips an active row lock and leaves its claim recove
   });
   const context = runtime({
     db: lockedFailureDb,
-    beforePublish: async (tx) => {
+    beforeCommit: async (tx) => {
       await tx.execute(sql`DO $$ BEGIN RAISE EXCEPTION 'controlled target publication failure'; END $$`);
     },
   });
@@ -403,7 +388,6 @@ test("batch failure cleanup skips an active row lock and leaves its claim recove
     const [retained] =
       await harness.sql`SELECT status,processing_token FROM organization_document_rebuild_state WHERE organization_id=1`;
     expect(retained).toEqual({ status: "processing", processing_token: candidates[0]!.processingToken });
-    expect(context.effects()).toBe(0);
   } finally {
     cancellation.abort();
     if (holding) await blocker.unsafe("ROLLBACK");

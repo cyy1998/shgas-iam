@@ -12,7 +12,7 @@ export function createAdminAuthorizationAdapter() {
 
   return {
     authorizationAdminRouter: router({
-      capabilitySummary: capabilitySummary.toTRPC(),
+      capabilitySummary,
     }),
   };
 }

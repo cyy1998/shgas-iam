@@ -41,10 +41,9 @@ import createApp from "@backend/platform/http/core/create-app";
 import { createUnitOfWork } from "@backend/platform/unit-of-work";
 import { createDatabaseResource } from "@backend/surfaces/integration/bootstrap";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
-import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createUserHandlers } from "@backend/surfaces/integration/routes/internal/user/user.handlers";
 import { createUserRoute } from "@backend/surfaces/integration/routes/internal/user/user.index";
-import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
+import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/internal-http.config";
 import {
   ClientStatus,
   OrganizationLevel,
@@ -1185,18 +1184,12 @@ function createUserRequest(getClientBySecret = getFixtureClientBySecret, logger 
     registerPurveyorContact: { execute: async () => true },
     userDocumentQuery: createInternalUserDocumentQuery(query.db),
   });
-  const app = createApp(appConfig, {
-    env: { NODE_ENV: "test" },
-    logger,
-    routes: { "./src/routes/internal/user/user.index.ts": { default: createUserRoute(handlers) } },
-    middlewares: {
-      "./src/routes/internal/_middleware.ts": {
-        default: createInternalMiddlewares({
-          internalAuthenticationHandler: createInternalAuthenticationHandler({ getClientBySecret }),
-        }),
-      },
+  const app = createApp(
+    createInternalHttpConfig(createUserRoute(handlers), [createInternalAuthenticationHandler({ getClientBySecret })]),
+    {
+      logger,
     },
-  });
+  );
   return async (path: string, body?: unknown, secret = "alpha", claimedClient = secret) => {
     const headers: Record<string, string> = { "content-type": "application/json", Client: claimedClient };
     if (secret) headers.apikey = secret;

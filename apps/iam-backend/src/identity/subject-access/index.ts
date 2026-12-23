@@ -14,7 +14,6 @@ export {
   SubjectAccessDisabledError,
   type SubjectAccessOperation,
   SubjectAccessOperationDeniedError,
-  type SubjectAccessPermission,
   SubjectAccessPermissionRequiredError,
   type SubjectAccessReadPort,
   type SubjectAccessRecord,

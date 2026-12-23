@@ -12,7 +12,35 @@ export interface ClientSessionObservation extends Omit<UserSessionObservation, t
   readonly clientSession: Readonly<ClientSession>;
 }
 export type Observation = UserSessionObservation | ClientSessionObservation;
-export const owners = new WeakMap<Observation, object>();
-export function assertSessionObservation(operation: object, observation: Observation) {
-  if (owners.get(observation) !== operation) throw new SessionObservationRequiredError();
+
+interface ObservationMetadata {
+  operation: object;
+  factory: symbol;
+  sidSeed: Buffer | null;
+}
+
+const observations = new WeakMap<Observation, ObservationMetadata>();
+
+function metadataFor(operation: object, observation: Observation) {
+  const metadata = observations.get(observation);
+  if (!metadata || metadata.operation !== operation) throw new SessionObservationRequiredError();
+  return metadata;
+}
+
+export function assertSessionObservation(operation: object, observation: Observation): void {
+  metadataFor(operation, observation);
+}
+
+export function createObservationRegistry() {
+  const factory = Symbol();
+  return {
+    register(operation: object, observation: Observation, sidSeed: Buffer | null) {
+      observations.set(observation, { operation, factory, sidSeed });
+    },
+    require(operation: object, observation: Observation) {
+      const metadata = metadataFor(operation, observation);
+      if (metadata.factory !== factory) throw new SessionObservationRequiredError();
+      return metadata;
+    },
+  };
 }

@@ -6,8 +6,6 @@ export type BaseVariables = {
   logger: Logger;
   /** Request ID / 请求 ID */
   requestId: string;
-  /** Current tier's basePath, auto-injected by framework / 当前 tier 的 basePath，由框架自动注入 */
-  tierBasePath: string;
 };
 
 export type AuthenticatedSubjectVariables = {

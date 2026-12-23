@@ -82,10 +82,10 @@ export function createSessionManagementAdapter(deps: CreateSessionManagementAdap
   });
 
   const sessionManagementAdminRouter = router({
-    listLoginRestrictions: listLoginRestrictions.toTRPC(),
-    listSessions: listSessions.toTRPC(),
-    releaseLoginRestriction: releaseLoginRestriction.toTRPC(),
-    revokeSessions: revokeSessions.toTRPC(),
+    listLoginRestrictions,
+    listSessions,
+    releaseLoginRestriction,
+    revokeSessions,
   });
 
   return {

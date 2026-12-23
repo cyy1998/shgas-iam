@@ -3,7 +3,7 @@ import createApp from "@backend/platform/http/core/create-app";
 import { describeDirectoryReadError } from "@backend/surfaces/integration/routes/internal/_directory-read-diagnostic";
 import { createUserHandlers } from "@backend/surfaces/integration/routes/internal/user/user.handlers";
 import { createUserRoute } from "@backend/surfaces/integration/routes/internal/user/user.index";
-import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
+import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/internal-http.config";
 import { UserStatus } from "@iam/contracts-core";
 import { createMiddleware } from "hono/factory";
 import pino from "pino";
@@ -290,26 +290,18 @@ function createProductionApp(
     registerPurveyorContact: { execute: async () => true },
     userDocumentQuery: { ...query, ...detail },
   });
-  return createApp(appConfig, {
-    env: { NODE_ENV: "test" },
-    logger,
-    describeHandledError: describeDirectoryReadError,
-    routes: {
-      "./src/routes/internal/user/user.index.ts": {
-        default: createUserRoute(handlers),
-      },
+  return createApp(
+    createInternalHttpConfig(createUserRoute(handlers), [
+      createMiddleware(async (c, next) => {
+        c.set("clientDto", { clientCode: "internal" });
+        await next();
+      }),
+    ]),
+    {
+      logger,
+      describeHandledError: describeDirectoryReadError,
     },
-    middlewares: {
-      "./src/routes/internal/_middleware.ts": {
-        default: [
-          createMiddleware(async (c, next) => {
-            c.set("clientDto", { clientCode: "internal" });
-            await next();
-          }),
-        ],
-      },
-    },
-  });
+  );
 }
 
 async function request(app: ReturnType<typeof createProductionApp>, body: unknown) {

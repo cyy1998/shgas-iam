@@ -67,12 +67,12 @@ export function createDelegationAdapter(deps: { delegationService: DelegationSer
   });
   return {
     delegationAdminRouter: router({
-      search: search.toTRPC(),
-      create: create.toTRPC(),
-      update: update.toTRPC(),
-      selectUsers: users.toTRPC(),
-      selectClients: clients.toTRPC(),
-      selectOrganizations: organizations.toTRPC(),
+      search,
+      create,
+      update,
+      selectUsers: users,
+      selectClients: clients,
+      selectOrganizations: organizations,
     }),
   };
 }

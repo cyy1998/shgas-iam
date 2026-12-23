@@ -149,16 +149,16 @@ export function createUserAdapter(deps: CreateUserAdapterDeps) {
   });
 
   const userAdminRouter = router({
-    search: searchUser.toTRPC(),
-    detail: getUser.toTRPC(),
-    create: createUser.toTRPC(),
-    update: updateUser.toTRPC(),
-    updateStatus: updateUserStatus.toTRPC(),
-    delete: deleteUser.toTRPC(),
-    unlinkWecom: unlinkWecom.toTRPC(),
-    unlinkWecomExternalBinding: unlinkWecomExternalBinding.toTRPC(),
-    resetPassword: resetPassword.toTRPC(),
-    generatePassword: generatePassword.toTRPC(),
+    search: searchUser,
+    detail: getUser,
+    create: createUser,
+    update: updateUser,
+    updateStatus: updateUserStatus,
+    delete: deleteUser,
+    unlinkWecom,
+    unlinkWecomExternalBinding,
+    resetPassword,
+    generatePassword,
   });
 
   return {

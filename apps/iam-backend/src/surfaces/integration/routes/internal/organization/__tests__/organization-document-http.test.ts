@@ -3,10 +3,9 @@ import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
 import createApp from "@backend/platform/http/core/create-app";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
-import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@backend/surfaces/integration/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@backend/surfaces/integration/routes/internal/organization/organization.index";
-import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
+import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/internal-http.config";
 import { OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import pino from "pino";
 
@@ -267,24 +266,21 @@ function createProductionApp(
       updateOrganization: async () => true,
     },
   });
-  return createApp(appConfig, {
-    env: { NODE_ENV: "test" },
-    logger: pino({ enabled: false }),
-    routes: {
-      "./src/routes/internal/organization/organization.index.ts": { default: createOrganizationRoute(handlers) },
-    },
-    middlewares: authenticate
-      ? {
-          "./src/routes/internal/_middleware.ts": {
-            default: createInternalMiddlewares({
-              internalAuthenticationHandler: createInternalAuthenticationHandler({
-                getClientBySecret: async (): Promise<GenericClientRuntimeDto | null> => null,
-              }),
+  return createApp(
+    createInternalHttpConfig(
+      createOrganizationRoute(handlers),
+      authenticate
+        ? [
+            createInternalAuthenticationHandler({
+              getClientBySecret: async (): Promise<GenericClientRuntimeDto | null> => null,
             }),
-          },
-        }
-      : {},
-  });
+          ]
+        : [],
+    ),
+    {
+      logger: pino({ enabled: false }),
+    },
+  );
 }
 
 async function request(app: ReturnType<typeof createProductionApp>, body: unknown) {

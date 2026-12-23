@@ -1,5 +1,4 @@
 import type { AdminAuthorizationPolicy, HrAdministrationScope } from "@backend/directory/authorization/admin";
-import type { AnyRouter } from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { getRequestId } from "@backend/platform/http/core/request-context";
 import { isAdminOperationNoStore } from "@backend/surfaces/admin/lib/admin-api-adapter";
@@ -44,7 +43,7 @@ function collectNoStorePaths(appRouter: AnyTRPCRouter): ReadonlySet<string> {
 export function createTrpcRoute(
   appRouter: AnyTRPCRouter,
   options?: { authorizationPolicy?: AdminAuthorizationPolicy },
-): AnyRouter {
+) {
   const noStorePaths = collectNoStorePaths(appRouter);
   const route = createRouter<AdminBindings>();
   route.all("/*", async (c) => {

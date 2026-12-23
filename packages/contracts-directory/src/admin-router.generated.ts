@@ -168,7 +168,7 @@ type Shape21 = {
   action?: undefined | string;
   actions?: undefined | Array<string>;
   outcome?: undefined | "success" | "failure";
-  actorType?: undefined | "user" | "client" | "admin" | "system" | "anonymous";
+  actorType?: undefined | "client" | "user" | "admin" | "system" | "anonymous";
   actorUserId?: undefined | number;
   actorUsername?: undefined | string;
   actorClientCode?: undefined | string;
@@ -206,7 +206,7 @@ type Shape23 = {
   method: null | string;
   action: string;
   outcome: "success" | "failure";
-  actorType: "user" | "client" | "admin" | "system" | "anonymous";
+  actorType: "client" | "user" | "admin" | "system" | "anonymous";
   targetType: string;
   details: Shape24;
 };
@@ -243,17 +243,17 @@ type Shape27 = {
 
 type Shape26 = {
   visibleModules: Array<
+    | "systemConfig"
+    | "client"
     | "user"
     | "organization"
-    | "organizationResponsibility"
     | "position"
     | "employment"
-    | "client"
     | "role"
     | "delegation"
-    | "sessionManagement"
     | "audit"
-    | "systemConfig"
+    | "organizationResponsibility"
+    | "sessionManagement"
   >;
   collectionActions: Shape27;
 };
@@ -667,8 +667,8 @@ type Shape78 = { id: number; orgCode?: undefined | string };
 
 type Shape79 = {
   allowedActions: Shape76;
-  type: Shape70;
   id: number;
+  type: Shape70;
   startTime: string;
   endTime: null | string;
   status:
@@ -1010,7 +1010,7 @@ type Shape147 = { target: Shape148 | Shape149 | Shape150 };
 
 type Shape153 = { userSessionsTerminated: number; clientSessionsTerminated: number; excluded: number };
 
-type Shape152 = { scope: "user" | "session"; currentPrincipalSessionExcluded: false | true; sessions: Shape153 };
+type Shape152 = { scope: "session" | "user"; currentPrincipalSessionExcluded: false | true; sessions: Shape153 };
 
 type Shape151 = { changed: false | true; result: Shape152 };
 
@@ -1452,7 +1452,11 @@ type Shape235 = { field: "userType"; op: "eq"; value: UserType.Formal | UserType
 
 type Shape236 = { field: "userType"; op: "in"; value: Array<UserType.Formal | UserType.Informal | UserType.External> };
 
-type Shape239 = {
+type Shape239 = { field: "organization.code"; op: "eq"; value: string };
+
+type Shape240 = { field: "organization.code"; op: "in"; value: Array<string> };
+
+type Shape241 = {
   field: "organization.type";
   op: "eq";
   value:
@@ -1464,7 +1468,7 @@ type Shape239 = {
     | OrganizationType.IndividualExternal;
 };
 
-type Shape240 = {
+type Shape242 = {
   field: "organization.type";
   op: "in";
   value: Array<
@@ -1476,10 +1480,6 @@ type Shape240 = {
     | OrganizationType.IndividualExternal
   >;
 };
-
-type Shape241 = { field: "organization.code"; op: "eq"; value: string };
-
-type Shape242 = { field: "organization.code"; op: "in"; value: Array<string> };
 
 type Shape243 = { field: "organization.name"; op: "eq"; value: string };
 
@@ -1499,7 +1499,11 @@ type Shape250 = { field: "isPrimary"; op: "in"; value: Array<false | true> };
 
 type Shape251 = { field: "roles"; op: "containsAny" | "containsAll"; value: Array<string> };
 
-type Shape254 = {
+type Shape254 = { field: "code"; op: "eq"; value: string };
+
+type Shape255 = { field: "code"; op: "in"; value: Array<string> };
+
+type Shape256 = {
   field: "type";
   op: "eq";
   value:
@@ -1511,7 +1515,7 @@ type Shape254 = {
     | OrganizationType.IndividualExternal;
 };
 
-type Shape255 = {
+type Shape257 = {
   field: "type";
   op: "in";
   value: Array<
@@ -1523,10 +1527,6 @@ type Shape255 = {
     | OrganizationType.IndividualExternal
   >;
 };
-
-type Shape256 = { field: "code"; op: "eq"; value: string };
-
-type Shape257 = { field: "code"; op: "in"; value: Array<string> };
 
 type Shape258 = {
   field: "level";
@@ -1636,7 +1636,11 @@ type Shape269 = { field: "type.name"; op: "eq"; value: string };
 
 type Shape270 = { field: "type.name"; op: "in"; value: Array<string> };
 
-type Shape271 = {
+type Shape271 = { field: "targetOrganization.code"; op: "eq"; value: string };
+
+type Shape272 = { field: "targetOrganization.code"; op: "in"; value: Array<string> };
+
+type Shape273 = {
   field: "targetOrganization.type";
   op: "eq";
   value:
@@ -1648,7 +1652,7 @@ type Shape271 = {
     | OrganizationType.IndividualExternal;
 };
 
-type Shape272 = {
+type Shape274 = {
   field: "targetOrganization.type";
   op: "in";
   value: Array<
@@ -1660,10 +1664,6 @@ type Shape272 = {
     | OrganizationType.IndividualExternal
   >;
 };
-
-type Shape273 = { field: "targetOrganization.code"; op: "eq"; value: string };
-
-type Shape274 = { field: "targetOrganization.code"; op: "in"; value: Array<string> };
 
 type Shape275 = { field: "targetOrganization.name"; op: "eq"; value: string };
 

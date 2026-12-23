@@ -3,7 +3,7 @@ import { createAdminAuthorizationPolicy } from "@backend/directory/authorization
 import { CustomError } from "@backend/platform/runtime/errors";
 import {
   defineAdminApiMutationOperation,
-  defineAdminApiOperation,
+  defineAdminApiQueryOperation,
 } from "@backend/surfaces/admin/lib/admin-api-adapter";
 import { router } from "@backend/surfaces/admin/lib/trpc";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
@@ -23,14 +23,13 @@ import { z } from "zod";
 type IsEqual<TActual, TExpected> =
   (<T>() => T extends TActual ? 1 : 2) extends <T>() => T extends TExpected ? 1 : 2 ? true : false;
 type Assert<T extends true> = T;
-const typedObjectOutputOperation = defineAdminApiOperation({
-  type: "query",
+const typedObjectOutputOperation = defineAdminApiQueryOperation({
   operationId: "admin.user.search",
   input: z.object({}),
   handler: async (): Promise<{ id: string }> => ({ id: "u-1" }),
 });
 
-const typedRouter = router({ operation: typedObjectOutputOperation.toTRPC() });
+const typedRouter = router({ operation: typedObjectOutputOperation });
 type _ProcedureOutput = Assert<IsEqual<inferRouterOutputs<typeof typedRouter>["operation"], { id: string }>>;
 
 const usernameInput = z.object({ username: z.string() });
@@ -73,13 +72,12 @@ test.each([
   { name: "long username", input: { username: longUsername }, identifier: `${"x".repeat(125)}...` },
 ])("denies $name before validation and records a bounded identifier", async ({ input, identifier }) => {
   const { warn, context, handler } = fixture();
-  const operation = defineAdminApiOperation({
-    type: "mutation",
+  const operation = defineAdminApiMutationOperation({
     operationId: "admin.user.delete",
     input: z.preprocess((value) => value, usernameInput),
     handler,
   });
-  const caller = router({ remove: operation.toTRPC() }).createCaller(context);
+  const caller = router({ remove: operation }).createCaller(context);
   expect(await captureRejection(caller.remove(input))).toMatchObject({ code: "FORBIDDEN" });
   expect(handler).not.toHaveBeenCalled();
   expect(warn.mock.calls).toEqual(
@@ -96,15 +94,14 @@ test.each([
 
 test("tRPC maps CustomError to the public error", async () => {
   const { context } = fixture(["iam:admin"]);
-  const operation = defineAdminApiOperation({
-    type: "query",
+  const operation = defineAdminApiQueryOperation({
     operationId: "admin.user.detail",
     input: usernameInput,
     handler: async () => {
       throw new CustomError("missing", { httpStatus: NOT_FOUND });
     },
   });
-  const caller = router({ detail: operation.toTRPC() }).createCaller(context);
+  const caller = router({ detail: operation }).createCaller(context);
   const failure = await captureRejection(caller.detail({ username: "missing" }));
   expect(failure).toBeInstanceOf(TRPCError);
   expect(failure).toMatchObject({ code: "NOT_FOUND", message: "missing" });
@@ -125,14 +122,13 @@ test("tRPC authorizes the operation and parses Zod transforms once before invoki
     }),
   });
   const handler = mock(async (input: { username: string }) => input.username);
-  const operation = defineAdminApiOperation({
-    type: "query",
+  const operation = defineAdminApiQueryOperation({
     operationId: "admin.user.detail",
     input: transformedInput,
     handler,
   });
 
-  const caller = router({ detail: operation.toTRPC() }).createCaller(context);
+  const caller = router({ detail: operation }).createCaller(context);
   const result = await caller.detail({ username: "  Alice  " });
 
   expect(result).toBe("alice");
@@ -159,8 +155,7 @@ test("shares an in-flight HR scope within a tRPC batch and refreshes it on the n
     hrAdministrationScopeResolver: { resolveForActor },
     logger: { warn: mock() },
   });
-  const detail = defineAdminApiOperation({
-    type: "query",
+  const detail = defineAdminApiQueryOperation({
     operationId: "admin.organization.detail",
     input: z.object({ orgCode: z.string() }),
     handler: (_input, { authorization }) => ({ organizationIds: authorization.organization().organizationIds }),
@@ -171,7 +166,7 @@ test("shares an in-flight HR scope within a tRPC batch and refreshes it on the n
     app,
     {
       authorization: createAdminAuthorizationAdapter().authorizationAdminRouter,
-      organization: { detail: detail.toTRPC() },
+      organization: { detail },
     },
     { authorizationPolicy },
   );
@@ -217,7 +212,7 @@ test.each(["actor", "policy"] as const)(
     if (missing !== "actor") addTestAdminAuthorizationMiddleware(app);
     mountAdminRpc(
       app,
-      { user: { delete: operation.toTRPC() } },
+      { user: { delete: operation } },
       {
         authorizationPolicy: missing === "policy" ? null : undefined,
       },
@@ -254,7 +249,7 @@ test("denies raw HR input before validation, reads the patch once, and logs the 
     handler,
   });
   const readData = mock(() => ({ status: 1 }));
-  const caller = router({ update: operation.toTRPC() }).createCaller(
+  const caller = router({ update: operation }).createCaller(
     createTestAdminCallerContext({ roles: ["iam:hr-admin"], authorizationPolicy }),
   );
   const error = await captureRejection(

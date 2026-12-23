@@ -21,7 +21,6 @@ import createApp from "@backend/platform/http/core/create-app";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createCustomSsoAuthorization, createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/sso";
 import { createOidcAuthorization, OidcProtocolError } from "@backend/protocols/oidc/sso";
-import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { getWechatLoginLogPath } from "@backend/surfaces/auth/routes/sso/wechat-login-log-path";
 import {
@@ -115,12 +114,9 @@ async function createAuthWithWakeBarrier(
     return await addBulk(jobs);
   });
   return {
-    app: createApp(appConfig, {
-      env: composition.env,
+    app: createApp(composition.config, {
       logger: composition.logger,
       redactLogPath: getWechatLoginLogPath,
-      routes: composition.routes,
-      middlewares: {},
     }),
     close: composition.close,
   };

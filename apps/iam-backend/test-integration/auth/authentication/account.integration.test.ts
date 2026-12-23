@@ -28,7 +28,6 @@ import {
   createSsoRedirectUrlValidator,
   createTrustedSsoResumeStore,
 } from "@backend/protocols/custom-sso/sso";
-import appConfig from "@backend/surfaces/auth/app.config";
 import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
 import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
@@ -1401,11 +1400,8 @@ test("an independent SMS Redis disconnect makes only readiness unavailable", asy
     logger,
   });
   getRedis().registerStopExecutor(composition.close);
-  const app = createApp(appConfig, {
-    env: composition.env,
+  const app = createApp(composition.config, {
     logger: composition.logger,
-    routes: composition.routes,
-    middlewares: {},
   });
   let ready = await app.request("/ready");
   for (let attempt = 0; ready.status !== 200 && attempt < 10; attempt++) {
