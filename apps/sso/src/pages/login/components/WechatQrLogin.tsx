@@ -8,18 +8,16 @@ import { WechatBindingSmsForm } from "./WechatBindingSmsForm";
 
 export function WechatQrLogin({
   active,
+  submitting,
   continuation,
   submission,
 }: {
   active: boolean;
+  submitting: boolean;
   continuation: LoginContinuation;
   submission: SubmissionCoordinator;
 }) {
-  const { state, submitting, sendingSms, countdown, captcha, controller } = useWechatQr(
-    active,
-    continuation,
-    submission,
-  );
+  const { state, sendingSms, countdown, captcha, controller } = useWechatQr(active, continuation, submission);
 
   if (!active) return null;
 

@@ -225,7 +225,14 @@ export default function LoginPage() {
             />
           )}
 
-          {canWechatQr && <WechatQrLogin active={wechatQrActive} continuation={continuation} submission={submission} />}
+          {canWechatQr && (
+            <WechatQrLogin
+              submitting={submitting}
+              active={wechatQrActive}
+              continuation={continuation}
+              submission={submission}
+            />
+          )}
 
           {mode === "PWD" && !wechatQrActive && (
             <PasswordLoginForm

@@ -199,6 +199,32 @@ async function startQr(entry = login) {
   return { ...view, sources };
 }
 
+it("locks the page and QR controls together while completing a scan and releases both on rejection", async () => {
+  const completion = Promise.withResolvers<void>();
+  server.use(
+    http.post(`*${basePath}`, () => scan()),
+    http.post(`*${basePath}/${requestId}/complete`, async () => {
+      await completion.promise;
+      return HttpResponse.json({ code: 503, message: "请稍后重试" }, { status: 503 });
+    }),
+  );
+  const { sources } = await startQr();
+  await waitFor(() => expect(sources).toHaveLength(1));
+  const switchMode = screen.getByRole("button", { name: "账号登录" });
+  const refresh = screen.getByRole("button", { name: "重新生成二维码" });
+  try {
+    await act(async () => sources[0].emit({ status: "confirmed" }));
+    expect(switchMode).toBeDisabled();
+    expect(refresh).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("正在完成扫码登录");
+  } finally {
+    completion.resolve();
+  }
+  expect(await screen.findByRole("button", { name: "重试登录" })).toBeEnabled();
+  expect(switchMode).toBeEnabled();
+  expect(refresh).toBeEnabled();
+});
+
 it("replaces the QR and its EventSource when the server asks for a new scan", async () => {
   const nextId = "e".repeat(48);
   const start = vi

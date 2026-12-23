@@ -73,17 +73,15 @@ export function createWechatQrController(
   let pendingStart: AbortController | undefined;
   let stream: { close?: () => void } | undefined;
   let sending: symbol | undefined;
-  let snapshot: { state: WechatQrState; submitting: boolean; sendingSms: boolean } = {
+  let snapshot: { state: WechatQrState; sendingSms: boolean } = {
     state,
-    submitting: submission.isSubmitting(),
     sendingSms: false,
   };
 
   function publish() {
-    const submitting = submission.isSubmitting();
     const sendingSms = sending !== undefined;
-    if (snapshot.state === state && snapshot.submitting === submitting && snapshot.sendingSms === sendingSms) return;
-    snapshot = { state, submitting, sendingSms };
+    if (snapshot.state === state && snapshot.sendingSms === sendingSms) return;
+    snapshot = { state, sendingSms };
     for (const listener of listeners) listener();
   }
 
@@ -299,11 +297,7 @@ export function createWechatQrController(
     },
     connect() {
       if (stopSubmission) return;
-      stopSubmission = submission.subscribe(() => {
-        publish();
-        reevaluate();
-      });
-      publish();
+      stopSubmission = submission.subscribe(reevaluate);
     },
     dispose() {
       stopSubmission?.();
