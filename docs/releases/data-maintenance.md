@@ -4,14 +4,14 @@
 
 ## 准备资源与选择操作
 
-源码命令读私有 `apps/iam-backend/env/ops/.env`，进程环境优先。设置 `IAM_OPS_DATABASE_URL`。操作涉及 Redis 或队列时，再设置 `IAM_OPS_REDIS_URL` 并核对 DB、队列和前缀与运行中服务一致。Ops 不启动 consumer，重建须保持匹配模块的 Worker 运行。
+源码命令读私有 `apps/iam-backend/env/ops/.env`，进程环境优先。设置 `IAM_OPS_DATABASE_URL`。文档命令和源数据初始化只使用 PostgreSQL。`seed reset` 和客户端缓存操作另需校验 `IAM_OPS_REDIS_URL`。Ops 不启动 consumer，重建须保持匹配模块的 Worker 运行。
 
-| 问题                                             | 操作入口                                          |
-| ------------------------------------------------ | ------------------------------------------------- |
-| User Document Outbox 或 Rebuild State 积压或失败 | [User Document 日常修复](#user-document-日常修复) |
-| 组织变更未展开、重建失败或过期 processing        | [组织搜索日常修复](#组织搜索日常修复)             |
-| 文档缺失、损坏、首次构建或全量恢复               | [Document 全量重建](#document-全量重建)           |
-| 从 v1 升级到 v2 或放流前回退                     | [目录文档 v2 维护窗口](#目录文档-v2-维护窗口)     |
+| 问题                                  | 操作入口                                          |
+| ------------------------------------- | ------------------------------------------------- |
+| 用户文档积压、死信或登记后任务丢失    | [User Document 日常修复](#user-document-日常修复) |
+| 组织变更未展开、重建失败或任务丢失    | [组织搜索日常修复](#组织搜索日常修复)             |
+| 文档缺失、损坏、首次构建或全量恢复    | [Document 全量重建](#document-全量重建)           |
+| 从 BullMQ 迁移至 pg-boss 或放流前回退 | [目录文档 v2 维护窗口](#目录文档-v2-维护窗口)     |
 
 **维护红线**：
 
@@ -21,25 +21,27 @@
 
 ## User Document 日常修复
 
-保持 `user-document` consumer 运行。在线补发 Outbox 与 Rebuild State 中待处理、失败或过期任务的唤醒。
+保持 `user-document` Worker 运行。先检查[积压与死信](#周期任务与监控)并修复数据或环境问题，再执行补发。
 
 ```bash
 pnpm --filter @iam/backend iam-ops user-document repair
 ```
 
 - 用 `--limit` 限制本轮处理量。`IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS` 默认 300 秒。确认旧处理已停止后，可用 `--stale-before` 指定时间。
-- 用 `--deadline-ms` 设置本轮预算（1 至 300000 毫秒，默认 30000）。超时或中断后，按报告继续修复。唤醒失败时命令非零退出，持久任务可在后续轮次重试。
-- 日志中的 `publication=not-verified` 表示登记或唤醒已完成。等待 Worker 发布，再用 `user-document verify-postgres` 核验。
+- 用 `--deadline-ms` 设置本轮预算（1 至 300000 毫秒，默认 30000）。超时或中断后，按报告继续修复。入队失败时，当前事务回滚。
+- 日志中的 `publication=not-verified` 表示登记或重放已提交。等待 Worker 发布，再用 `user-document verify-postgres` 核验。
 
 ## 组织搜索日常修复
 
-队列 prefix 固定为 `iam`（须有运行中的 `organization-document` consumer，不可用 dashboard 代替）：
+保持 `organization-document` Worker 运行。修复原因后执行下列命令。
 
 ```bash
 pnpm --filter @iam/backend iam-ops organization-document repair --limit 500
 ```
 
-有界恢复 Outbox 与 Rebuild State 的 pending/failed/过期 processing（`IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS` 默认 300s，确认旧处理停止后才传 `--stale-before`）。重建期间合法旧文档仍可读。
+`IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS` 默认 300 秒。两种 `repair` 均按 `dirty_at` 选出超时未发布的目标。若该版本仍在排队、重试、执行或死信队列中，跳过补发。随后分别重放来自该类展开、重建和巡检队列的到期死信。`--limit` 分别限制补发量与各来源的重放量。重建期间旧文档仍可读。
+
+如果源数据已变更，但展开任务及其死信均已消失，`repair` 无法找回这次变更。此时执行[全量重建](#document-全量重建)。部门名称或路径变更可能同时影响组织与用户。核验报告只列有限的样本，不可将其当作完整修复清单。
 
 ## Document 全量重建
 
@@ -53,31 +55,46 @@ pnpm --filter @iam/backend iam-ops organization-document repair --limit 500
 | 完整核验   | `pnpm --filter @iam/backend iam-ops user-document verify-postgres --batch-size 500`                 | `pnpm --filter @iam/backend iam-ops organization-document verify`                    |
 
 1. **停流与排空**：按上表关闭读写、直连、重试与旧任务，确认在途源事务与旧队列排空，仅保留受控匹配 Worker。
-2. **全量登记并等待收敛**：执行对应 `backfill`（覆盖含停用、暂停、删除在内的全部源对象，已删除对象须发布带版本墓碑而非缺行）；若命令提前退出须重跑 `backfill`，唤醒失败走日常 `repair`，等待全部任务收敛。
-3. **只读完整性核验**：在独立进程运行上表全部 `verify*` 命令（`REPEATABLE READ READ ONLY`，不写库不入队），全部返回 `status=passed` 且退出码 `0` 方可通过；任一缺行、损坏、版本/凭据不符或超时均须保持停流，修复后从头重跑全量核验。
+2. **全量登记并等待收敛**：执行对应 `backfill`（覆盖含停用、暂停、删除在内的全部源对象，已删除对象须发布带版本墓碑而非缺行）；若命令提前退出须重跑 `backfill`，已登记版本缺任务时走日常 `repair`，等待全部任务收敛。
+3. **只读完整性核验**：在独立进程运行上表全部 `verify*` 命令（`REPEATABLE READ READ ONLY`，不写库不入队），全部返回 `status=passed` 且退出码 `0` 方可通过；任一缺行、损坏、版本不符或超时均须保持停流，修复后从头重跑全量核验。
 4. **受控验收与放流**：重建 User Document 时，等待旧 Subject Facts 缓存条目到期（30 秒）。开放受控入口验证核心变更传播与查询。清理测试数据并等待收敛后，重新运行核验命令，通过后恢复公共流量。
 
 ## 目录文档 v2 维护窗口
 
 ### 停流迁移与放流门禁
 
-1. 按[全量重建](#document-全量重建)停流排空，停止全部旧版 API 与 Worker。记录回退点，保留可恢复的 PostgreSQL 快照及匹配的旧版制品和配置。旧版若依赖独立 Redis 读取状态，按该版本手册准备对应备份。
-2. 在停流期间用目标制品的正式迁移命令 `pnpm --filter @iam/backend db:migrate` 应用 v2 DDL（连接与凭据用[部署手册](deployment.md)的私有配置）。迁移先移除旧 JSONB 约束、索引与组织可见性约束，再添加拆列。用户 `search_visible` 使用临时 `DEFAULT false` 加列，回填后移除默认值。全部旧物理行（包括旧布局中已标记为 `schema_version = 2` 的记录）置为不可见、标记为第 1 代，并保留主键等身份及 `source_version`。随后删除旧 `document` 列并安装 v2 `CHECK` 和索引。确认两类迁移均成功后才启动消费者。
-3. 启动唯一受控的匹配版本 Worker，启用两类 Document consumer。执行[全量重建](#document-全量重建)表中的两种 `backfill`，为活对象和已删除对象登记高于现有发布版本及 Rebuild State 版本的 `sourceVersion`。等待 Outbox 与 Rebuild State 收敛、文档与墓碑发布。
-4. 在独立进程运行 `user-document verify-postgres` 与 `organization-document verify`，两者均须返回 `status=passed` 且退出码为 0。核对两表无旧代行且 v2 约束已生效。按[全量重建](#document-全量重建)完成受控验收再恢复读写与常态调度。
+1. 停止业务写入、任职扫描、回填和其他生产者。保持旧消费者运行，排空两类队列。处理全部失败任务，运行旧版的用户与组织完整核验。仍有 v1 数据时，先用支持 v2 的旧版本完成全量重建。确认旧 Outbox 和重建状态均完成，再停掉旧 Worker 和所有旧进程。
+2. 备份 PostgreSQL、旧版本制品和配置，记录恢复点。迁移检查失败须先在旧版补齐工作，禁止手改状态绕过检查。应用库与 pg-boss 必须在同一主库，迁移身份须有建 schema、表、函数和索引的权限。
+3. 运行目标制品的 `ops db migrate`。源码环境可用 `pnpm --filter @iam/backend db:migrate`。应用迁移保留两类文档和删除墓碑，初始化目标版本，移除四张辅助表。随后安装 pg-boss schema 和队列。第二步失败时保持停流，修复后重跑同一命令。不要只运行 Drizzle 迁移。
+4. 启动匹配的新版本 Worker、API 与 Ops。确认两类 Worker 就绪。检查积压、死信、未发布目标，执行双核验。再用受控写入验证新增、修改、删除和组织子树传播。待缓存到期和双核验通过后恢复流量。
 
-### 放流前回退至 v1
+### 放流前回退至旧版
 
-保持停流并排空 v2 Worker 和受控验收客户端。恢复维护前 PostgreSQL 快照与匹配的 v1 制品和配置。按所回退版本的 Git 手册恢复其读模型运行状态并独立核验，通过后再放流。保留其他 Redis owner 的数据，禁止全库清理或恢复已经撤销的会话。历史手册见[文档维护方式](../index.md#维护方式)。
+旧制品依赖已删除的表。放流前回退须先停掉所有新进程，再恢复维护前数据库快照与匹配的旧版本制品、配置。重新核验后方可放流。若已恢复写入，禁止用旧快照直接覆盖新数据。先停写，保存现状并评估增量恢复或向前修复。保留会话撤销记录与无关 Redis 数据。
 
 ## 周期任务与监控
 
-两类文档均内置于对应 Worker 模块的周期 repair（仅对应 consumer 与开关同开时生效，dashboard-only 不启动；已有外部同类 cron 须停用；需停流切换时停 Worker 或关开关重启并等在途退出）：
+pg-boss 为启用的每类文档登记两项检查。每 5 分钟检查一次死信、超过 5 分钟的队列工作和未发布目标。出现 `Document work requires attention` 时按类型排查。每天北京时间 03:00 核对用户，03:30 核对组织。出现 `Document verification found differences` 时先排除正在传播的变更，再运行独立核验。巡检不自动回填。若 Worker 停机，巡检也会暂停，须独立监控进程和检查任务的最后完成时间。
 
-用户与组织分别通过 `IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED` 与 `IAM_WORKER_ORGANIZATION_DOCUMENT_REPAIR_ENABLED` 启停自动恢复。每组的 `INTERVAL_MS` 控制轮间间隔，`LIMIT` 限制单轮各阶段处理量，`DEADLINE_MS` 限制单轮预算。预算不得超过间隔。变量默认值与约束见 [Worker env](../../apps/iam-backend/src/surfaces/worker/env.ts)，Compose 开关见[生产应用配置](../../docker/compose.prod.apps.yaml)与[开发配置](../../docker/compose.dev.yaml)。
+巡检与业务处理共用 Worker 数据库连接池，单次执行预算为 15 分钟。核验差异记为警告，执行失败、死信和积压记为错误。上线前需要用实际数据规模验证核验耗时与连接占用。
 
-普通失败留待下轮。进程清理失败会停止后续轮次，排查后重启。
+按死信的 `source_id` 关联 Worker 日志的 `jobId`。对处理器返回的失败，查看 `source_output` 中的 `operation` 和 `error`。数据库错误另有 `sqlState`。源请求带有 `requestId` 或 `traceId` 时可追溯到对应 API 请求。不要将原始任务载荷或数据库错误详情复制到日志。
 
-监控 `user_document.repair` 与 `organization_document.repair` 事件。关注缺失的启动或完成事件、连续非零退出，以及 Outbox 或 Rebuild State 持续未收敛。按对应的日常修复流程处理。
+用以下只读查询检查业务任务。死信按 `source_name` 区分来源。已失败的原任务可能在重放后继续保留，确认恢复还要看死信和目标版本。
+
+```sql
+SELECT name, source_name, state, count(*), min(created_on) AS oldest
+FROM pgboss.job
+WHERE name IN ('user-expand', 'user-rebuild', 'organization-expand', 'organization-rebuild',
+               'user-document-check', 'organization-document-check', 'document-dead')
+  AND state IN ('created', 'retry', 'active', 'failed')
+GROUP BY name, source_name, state;
+
+SELECT 'user' AS kind, count(*), min(dirty_at) FROM user_document WHERE dirty_at IS NOT NULL
+UNION ALL
+SELECT 'organization', count(*), min(dirty_at) FROM organization_document WHERE dirty_at IS NOT NULL;
+```
+
+未消费的展开、重建任务与死信保留 3650 天，已完成任务保留 7 天。删除生效前，旧文档仍可能参与资料读取和应用准入。涉及撤权的异常优先限制相关入口，再从源数据核验和恢复。详见[调度决策](../engineering/document-scheduling-rfc.md)。
 
 排查 Integration API 的目录搜索与详情 `503` 时，按 `requestId` 关联 `api.error.handled` 日志。详情日志以路由模板记录路径。诊断阶段 `queue` 表示等待处理槽位或数据库连接超过 5 秒 HTTP 预算，过期请求跳过目录 SQL；`query` 表示执行阶段失败或超时，数据库故障可带 `sqlState`（语句超时为 `57014`）；`integrity` 表示发布数据完整性失败，可带内部文档 ID 与失败字段路径。读取池的语句超时为 2 秒，已开始的操作在实际结束后释放容量。诊断仅记录白名单元数据，按失败字段与全列门禁定位问题，避免从日志采集 Filter、SQL 或文档负载。

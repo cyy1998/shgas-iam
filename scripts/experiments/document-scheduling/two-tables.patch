@@ -1,0 +1,205 @@
+--- a/src/documents/core/user/readiness/user-document-work-verification.ts
++++ b/src/documents/core/user/readiness/user-document-work-verification.ts
+@@ -1,5 +1,4 @@
+ import type { DbClient } from "@backend/platform/db";
+ import {
+-  userDocumentOutboxEntries,
+   userDocumentRebuildStates,
+   userDocuments,
+@@ -7,16 +6,6 @@
+ } from "@backend/platform/db/schema/public";
+ import { asc, sql } from "drizzle-orm";
+-import { z } from "zod";
+-import { hasCompletedReceipt, hasDuplicateReceiptTargets, isRebuildReceiptSatisfied } from "../../update/receipts";
+-import { DocumentVersionSchema } from "../../version";
+-import { UserDocumentOutboxSourceSchema } from "../invalidation/user-document-source";
++import { hasCompletedReceipt } from "../../update/receipts";
+ import type { UserDocumentGateFailure } from "./user-document-readiness";
+-
+-const requestsSchema = z.array(
+-  z.strictObject({
+-    targetId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+-    version: DocumentVersionSchema,
+-  }),
+-);
+
+ /** Inspect durable obligations, independently of transport and without changing their state. */
+@@ -36,9 +25,6 @@
+   const states = await db.select().from(userDocumentRebuildStates).orderBy(asc(userDocumentRebuildStates.userId));
+   signal?.throwIfAborted();
+-  const outbox = await db.select().from(userDocumentOutboxEntries).orderBy(asc(userDocumentOutboxEntries.id));
+-  signal?.throwIfAborted();
+   const sourceIds = new Set(source.map(({ id }) => id));
+   const statesById = new Map(states.map((row) => [row.userId, row]));
+-  const documentsById = new Map(documents.map((row) => [row.userId, row]));
+   const failures = new Map<string, UserDocumentGateFailure>();
+   function fail(code: string, sample: string) {
+@@ -70,32 +56,4 @@
+     else if (!hasCompletedReceipt(row)) fail("invalid-rebuild-receipt", sample);
+   }
+-  for (const row of outbox) {
+-    const sample = `outbox:${row.id}`;
+-    const sourceResult = UserDocumentOutboxSourceSchema.safeParse(row.source);
+-    if (!sourceResult.success) fail("invalid-outbox-source", sample);
+-    const change = sourceResult.success ? sourceResult.data.change : undefined;
+-    const directUserId = change && "userId" in change ? change.userId : undefined;
+-    if (directUserId !== undefined && !sourceIds.has(directUserId)) fail("orphan-outbox", sample);
+-    if (row.status !== "processed") {
+-      fail("unprocessed-outbox", sample);
+-      continue;
+-    }
+-    const requests = requestsSchema.safeParse(row.rebuildRequests);
+-    if (
+-      !hasCompletedReceipt(row) ||
+-      !requests.success ||
+-      hasDuplicateReceiptTargets(requests.data) ||
+-      (directUserId !== undefined && (requests.data.length !== 1 || requests.data[0]?.targetId !== directUserId))
+-    )
+-      fail("invalid-outbox-receipt", sample);
+-    if (
+-      requests.success &&
+-      requests.data.some(
+-        ({ targetId, version }) =>
+-          !isRebuildReceiptSatisfied(version, statesById.get(targetId), documentsById.get(targetId)),
+-      )
+-    )
+-      fail("unfulfilled-outbox", sample);
+-  }
+   return {
+     workFailures: [...failures.values()],
+@@ -104,5 +62,4 @@
+       tombstones: documents.filter(({ searchVisible }) => !searchVisible).length,
+       rebuildStates: states.length,
+-      outbox: outbox.length,
+     },
+   };
+--- a/src/documents/core/organization/worker/verifier.ts
++++ b/src/documents/core/organization/worker/verifier.ts
+@@ -2,5 +2,4 @@
+ import type { Database } from "@backend/platform/db";
+ import {
+-  organizationDocumentOutboxEntries,
+   organizationDocumentRebuildStates,
+   organizationDocuments,
+@@ -8,7 +7,6 @@
+ } from "@backend/platform/db/schema/public";
+ import { asc, sql } from "drizzle-orm";
+-import { ZodError, z } from "zod";
+-import { hasCompletedReceipt, hasDuplicateReceiptTargets, isRebuildReceiptSatisfied } from "../../update/receipts";
+-import { DocumentVersionSchema } from "../../version";
++import { ZodError } from "zod";
++import { hasCompletedReceipt } from "../../update/receipts";
+ import {
+   organizationDocumentColumns,
+@@ -18,5 +16,4 @@
+ } from "../columns";
+ import { ORGANIZATION_DOCUMENT_SCHEMA_VERSION, type OrganizationDocument } from "../schema";
+-import { OrganizationRebuildJobPayloadSchema } from "../work.types";
+ import { createOrganizationDocumentSourceReader, OrganizationDocumentSourceIntegrityError } from "./builder";
+
+@@ -41,5 +38,4 @@
+     tombstones: number;
+     rebuildStates: number;
+-    outbox: number;
+   };
+   failures: OrganizationDocumentVerificationFailure[];
+@@ -58,6 +54,4 @@
+           signal?.throwIfAborted();
+           const dirty = await tx.select().from(organizationDocumentRebuildStates);
+-          signal?.throwIfAborted();
+-          const changes = await tx.select().from(organizationDocumentOutboxEntries);
+           signal?.throwIfAborted();
+           const documentIds = new Set(documents.map((row) => row.organizationId));
+@@ -184,12 +178,4 @@
+               outboxIds: [],
+             });
+-          const unprocessedChanges = changes.filter((row) => row.status !== "processed");
+-          if (unprocessedChanges.length)
+-            failures.push({
+-              code: "unprocessed-outbox",
+-              count: unprocessedChanges.length,
+-              organizationIds: outboxOrganizationIds(unprocessedChanges),
+-              outboxIds: unprocessedChanges.map((row) => row.id).sort(),
+-            });
+           const invalidDirtyReceipts = dirty
+             .filter((row) => row.status === "processed" && !hasCompletedReceipt(row))
+@@ -202,49 +188,4 @@
+               organizationIds: invalidDirtyReceipts,
+               outboxIds: [],
+-            });
+-          const requestsByChange = new Map(
+-            changes.map((row) => [
+-              row.id,
+-              z
+-                .object({ targetId: z.number().int().positive(), version: DocumentVersionSchema })
+-                .array()
+-                .safeParse(row.rebuildRequests),
+-            ]),
+-          );
+-          const invalidChangeReceipts = changes.filter((row) => {
+-            if (row.status !== "processed") return false;
+-            const requests = requestsByChange.get(row.id);
+-            return (
+-              !hasCompletedReceipt(row) ||
+-              !requests?.success ||
+-              (row.organizationId !== null &&
+-                !requests.data.some((request) => request.targetId === row.organizationId)) ||
+-              hasDuplicateReceiptTargets(requests.data)
+-            );
+-          });
+-          if (invalidChangeReceipts.length)
+-            failures.push({
+-              code: "invalid-outbox-receipt",
+-              count: invalidChangeReceipts.length,
+-              organizationIds: outboxOrganizationIds(invalidChangeReceipts),
+-              outboxIds: invalidChangeReceipts.map((row) => row.id).sort(),
+-            });
+-          const unfulfilledChanges = changes.filter((row) => {
+-            const requests = requestsByChange.get(row.id);
+-            return (
+-              row.status === "processed" &&
+-              requests?.success === true &&
+-              requests.data.some(
+-                ({ targetId, version }) =>
+-                  !isRebuildReceiptSatisfied(version, dirtyById.get(targetId), storedById.get(targetId)),
+-              )
+-            );
+-          });
+-          if (unfulfilledChanges.length)
+-            failures.push({
+-              code: "unfulfilled-outbox",
+-              count: unfulfilledChanges.length,
+-              organizationIds: outboxOrganizationIds(unfulfilledChanges),
+-              outboxIds: unfulfilledChanges.map((row) => row.id).sort(),
+             });
+           const sourceIds = new Set(source.map((row) => row.id));
+@@ -260,14 +201,4 @@
+               failures.push({ code, count: organizationIds.length, organizationIds, outboxIds: [] });
+           }
+-          const orphanChanges = changes.filter(
+-            (row) => row.organizationId !== null && !sourceIds.has(row.organizationId),
+-          );
+-          if (orphanChanges.length)
+-            failures.push({
+-              code: "orphan-outbox",
+-              count: orphanChanges.length,
+-              organizationIds: outboxOrganizationIds(orphanChanges),
+-              outboxIds: orphanChanges.map((row) => row.id).sort(),
+-            });
+           signal?.throwIfAborted();
+           return {
+@@ -283,5 +214,4 @@
+               tombstones: documents.filter((row) => !row.searchVisible).length,
+               rebuildStates: dirty.length,
+-              outbox: changes.length,
+             },
+             failures,
+@@ -294,8 +224,3 @@
+ }
+
+-function outboxOrganizationIds(changes: readonly { organizationId: number | null }[]) {
+-  const ids = changes.flatMap(({ organizationId }) => (organizationId === null ? [] : [organizationId]));
+-  return [...new Set(ids)].sort((left, right) => left - right);
+-}
+-
+ export type OrganizationDocumentVerifier = ReturnType<typeof createOrganizationDocumentVerifier>;
