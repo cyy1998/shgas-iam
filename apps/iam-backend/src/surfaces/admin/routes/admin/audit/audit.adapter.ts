@@ -16,7 +16,7 @@ export function createAuditAdapter(deps: CreateAuditAdapterDeps) {
   });
 
   const auditAdminRouter = router({
-    search: searchAuditLogs.toTRPC(),
+    search: searchAuditLogs,
   });
 
   return {

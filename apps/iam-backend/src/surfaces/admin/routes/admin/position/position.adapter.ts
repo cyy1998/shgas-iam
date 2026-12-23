@@ -74,12 +74,12 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
   });
 
   const positionAdminRouter = router({
-    search: searchPosition.toTRPC(),
-    detail: getPosition.toTRPC(),
-    create: createPosition.toTRPC(),
-    update: updatePosition.toTRPC(),
-    updateStatus: updatePositionStatus.toTRPC(),
-    delete: deletePosition.toTRPC(),
+    search: searchPosition,
+    detail: getPosition,
+    create: createPosition,
+    update: updatePosition,
+    updateStatus: updatePositionStatus,
+    delete: deletePosition,
   });
 
   return {

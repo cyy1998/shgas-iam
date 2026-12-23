@@ -126,17 +126,17 @@ export function createRoleAdapter(deps: CreateRoleAdapterDeps) {
   });
 
   const roleAdminRouter = router({
-    search: searchRole.toTRPC(),
-    detail: getRole.toTRPC(),
-    create: createRole.toTRPC(),
-    update: updateRole.toTRPC(),
-    updateStatus: updateRoleStatus.toTRPC(),
-    delete: deleteRole.toTRPC(),
+    search: searchRole,
+    detail: getRole,
+    create: createRole,
+    update: updateRole,
+    updateStatus: updateRoleStatus,
+    delete: deleteRole,
     assignments: router({
-      search: searchAssignment.toTRPC(),
-      create: createAssignment.toTRPC(),
-      updateScope: updateAssignmentScope.toTRPC(),
-      delete: deleteAssignment.toTRPC(),
+      search: searchAssignment,
+      create: createAssignment,
+      updateScope: updateAssignmentScope,
+      delete: deleteAssignment,
     }),
   });
 

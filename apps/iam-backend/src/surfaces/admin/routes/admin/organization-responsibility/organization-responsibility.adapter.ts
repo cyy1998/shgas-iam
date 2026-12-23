@@ -140,17 +140,17 @@ export function createOrganizationResponsibilityAdapter(deps: CreateOrganization
 
   return {
     organizationResponsibilityAdminRouter: router({
-      listTypes: listTypes.toTRPC(),
-      createType: createType.toTRPC(),
-      updateType: updateType.toTRPC(),
-      setTypeEnabled: setTypeEnabled.toTRPC(),
-      listAssignments: listAssignments.toTRPC(),
-      searchAssignments: searchAssignments.toTRPC(),
-      detailAssignment: detailAssignment.toTRPC(),
-      createAssignment: createAssignment.toTRPC(),
-      pauseAssignment: pauseAssignment.toTRPC(),
-      resumeAssignment: resumeAssignment.toTRPC(),
-      endAssignment: endAssignment.toTRPC(),
+      listTypes,
+      createType,
+      updateType,
+      setTypeEnabled,
+      listAssignments,
+      searchAssignments,
+      detailAssignment,
+      createAssignment,
+      pauseAssignment,
+      resumeAssignment,
+      endAssignment,
     }),
   };
 }

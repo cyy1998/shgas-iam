@@ -245,17 +245,17 @@ export function createEmploymentAdapter(deps: CreateEmploymentAdapterDeps) {
   });
 
   const employmentAdminRouter = router({
-    search: searchEmployment.toTRPC(),
-    detail: getEmployment.toTRPC(),
-    create: createEmployment.toTRPC(),
-    end: endEmployment.toTRPC(),
-    update: updateEmployment.toTRPC(),
-    pause: pauseEmployment.toTRPC(),
-    resume: resumeEmployment.toTRPC(),
-    transfer: transferEmployment.toTRPC(),
-    setPrimary: setPrimaryEmployment.toTRPC(),
-    clearPrimary: clearPrimaryEmployment.toTRPC(),
-    resignUser: resignUser.toTRPC(),
+    search: searchEmployment,
+    detail: getEmployment,
+    create: createEmployment,
+    end: endEmployment,
+    update: updateEmployment,
+    pause: pauseEmployment,
+    resume: resumeEmployment,
+    transfer: transferEmployment,
+    setPrimary: setPrimaryEmployment,
+    clearPrimary: clearPrimaryEmployment,
+    resignUser,
   });
 
   return {

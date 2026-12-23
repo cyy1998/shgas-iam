@@ -6,8 +6,6 @@ import type { AdminAuthenticatedActor } from "@backend/surfaces/admin/middleware
 import { createAdminAuditContext } from "@backend/surfaces/admin/middlewares/audit-context";
 import type { z } from "zod";
 
-export type AdminApiOperationType = "query" | "mutation";
-
 const ADMIN_OPERATION_ID = Symbol.for("@iam/admin-api/admin-operation-id");
 const ADMIN_OPERATION_NO_STORE = Symbol.for("@iam/admin-api/admin-operation-no-store");
 
@@ -45,44 +43,21 @@ export interface AdminApiOperationContext {
   readonly auditContext: AdminAuditContext;
 }
 
-type MaybePromise<T> = T | Promise<T>;
-
-type AdminApiOperationHandler<TSchema extends z.ZodTypeAny, TOutput> = (
-  input: z.infer<TSchema>,
-  context: AdminApiOperationContext,
-) => MaybePromise<TOutput>;
-
-export interface AdminApiOperationConfig<TSchema extends z.ZodTypeAny, TOutput> {
-  type: AdminApiOperationType;
+interface AdminApiOperationConfig<TSchema extends z.ZodType, TOutput> {
   operationId: AdminOperationId;
   input: TSchema;
   noStore?: boolean;
-  handler: AdminApiOperationHandler<TSchema, TOutput>;
+  handler: (input: z.infer<TSchema>, context: AdminApiOperationContext) => TOutput | Promise<TOutput>;
 }
 
-type AdminApiOperationDefinition<TSchema extends z.ZodTypeAny, TOutput> = Omit<
-  AdminApiOperationConfig<TSchema, TOutput>,
-  "type"
->;
-
-function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
-  config: AdminApiOperationDefinition<TSchema, TOutput>,
-) {
-  const resolver = async (opts: { input: unknown; ctx: AdminApiOperationContext }) => {
-    try {
-      return await config.handler(opts.input as z.infer<TSchema>, opts.ctx);
-    } catch (err) {
-      mapCustomErrorToTRPCError(err);
-    }
-  };
-
-  const authorizedProcedure = publicProcedure.use(async (opts) => {
+function authorizedProcedure(operationId: AdminOperationId) {
+  return publicProcedure.use(async (opts) => {
     const { actor, authorizationPolicy, auditContext, memoizeHrScope } = opts.ctx;
     let authorization: AdminAuthorizedOperation;
     try {
       if (!actor || !authorizationPolicy) throw new AuthzForbiddenError("无管理端操作权限");
       authorization = await authorizationPolicy.assertOperationAllowed(
-        { actor, operationId: config.operationId, operationInput: await opts.getRawInput() },
+        { actor, operationId, operationInput: await opts.getRawInput() },
         memoizeHrScope,
       );
     } catch (err) {
@@ -95,52 +70,28 @@ function createAdminApiOperationBase<TSchema extends z.ZodTypeAny, TOutput>(
     };
     return opts.next({ ctx: operationContext });
   });
+}
 
-  return {
-    handler: config.handler,
-    input: config.input,
-    authorizedProcedure,
-    resolver,
+function createResolver<TSchema extends z.ZodType, TOutput>(config: AdminApiOperationConfig<TSchema, TOutput>) {
+  return async ({ input, ctx }: { input: unknown; ctx: AdminApiOperationContext }) => {
+    try {
+      return await config.handler(input as z.infer<TSchema>, ctx);
+    } catch (err) {
+      mapCustomErrorToTRPCError(err);
+    }
   };
 }
 
-export function defineAdminApiQueryOperation<TSchema extends z.ZodTypeAny, TOutput>(
-  config: AdminApiOperationDefinition<TSchema, TOutput>,
-) {
-  const operation = createAdminApiOperationBase(config);
-  return {
-    ...operation,
-    toTRPC: () =>
-      tagAdminOperation(
-        operation.authorizedProcedure.input(config.input).query(operation.resolver),
-        config.operationId,
-        config.noStore,
-      ),
-    type: "query" as const,
-  };
-}
-
-export function defineAdminApiMutationOperation<TSchema extends z.ZodTypeAny, TOutput>(
-  config: AdminApiOperationDefinition<TSchema, TOutput>,
-) {
-  const operation = createAdminApiOperationBase(config);
-  return {
-    ...operation,
-    toTRPC: () =>
-      tagAdminOperation(
-        operation.authorizedProcedure.input(config.input).mutation(operation.resolver),
-        config.operationId,
-        config.noStore,
-      ),
-    type: "mutation" as const,
-  };
-}
-
-export function defineAdminApiOperation<TSchema extends z.ZodTypeAny, TOutput>(
+export function defineAdminApiQueryOperation<TSchema extends z.ZodType, TOutput>(
   config: AdminApiOperationConfig<TSchema, TOutput>,
 ) {
-  if (config.type === "query") {
-    return defineAdminApiQueryOperation(config);
-  }
-  return defineAdminApiMutationOperation(config);
+  const procedure = authorizedProcedure(config.operationId).input(config.input).query(createResolver(config));
+  return tagAdminOperation(procedure, config.operationId, config.noStore);
+}
+
+export function defineAdminApiMutationOperation<TSchema extends z.ZodType, TOutput>(
+  config: AdminApiOperationConfig<TSchema, TOutput>,
+) {
+  const procedure = authorizedProcedure(config.operationId).input(config.input).mutation(createResolver(config));
+  return tagAdminOperation(procedure, config.operationId, config.noStore);
 }

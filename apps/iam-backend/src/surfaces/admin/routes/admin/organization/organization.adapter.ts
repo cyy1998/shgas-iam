@@ -121,14 +121,14 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
   });
 
   const organizationAdminRouter = router({
-    search: searchOrganization.toTRPC(),
-    children: getOrganizationChildren.toTRPC(),
-    selector: getOrganizationSelector.toTRPC(),
-    detail: getOrganization.toTRPC(),
-    create: createOrganization.toTRPC(),
-    update: updateOrganization.toTRPC(),
-    updateStatus: updateOrganizationStatus.toTRPC(),
-    delete: deleteOrganization.toTRPC(),
+    search: searchOrganization,
+    children: getOrganizationChildren,
+    selector: getOrganizationSelector,
+    detail: getOrganization,
+    create: createOrganization,
+    update: updateOrganization,
+    updateStatus: updateOrganizationStatus,
+    delete: deleteOrganization,
   });
 
   return {
