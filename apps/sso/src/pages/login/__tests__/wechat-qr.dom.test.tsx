@@ -91,7 +91,7 @@ it.each([
       await pending;
       return HttpResponse.json({ data: { wechatQrEnabled: true } }, { status: 503 });
     });
-    const submit = vi.fn(() => ok({ isMobileSet: true }));
+    const submit = vi.fn(() => ok({ token: "session", isMobileSet: true, nextStep: "continue" }));
     server.use(http.get(capabilitiesPath, capabilities), http.post(`*/api/iam/auth/login/${loginEndpoint}`, submit));
     const oidcReturn = "c".repeat(43);
     const { user } = renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}&loginType=${loginType}`);

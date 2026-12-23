@@ -15,7 +15,7 @@ import {
 import "~sso/test/mocks/cap-widget";
 import { loginCredentialKey, loginCredentialPrivateKeys } from "~sso/test/mocks/fixtures";
 import { server } from "~sso/test/mocks/server";
-import { fireEvent, screen, waitFor, within } from "~sso/test/render";
+import { act, fireEvent, screen, waitFor, within } from "~sso/test/render";
 import { registerSsoAppLifecycle, renderSsoApp } from "~sso/test/render-app";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
 
@@ -36,13 +36,23 @@ function fill(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
 
+async function submitPassword() {
+  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
+  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
+  fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
+}
+
+const suggestBinding = http.post("*/api/iam/auth/login/password", () =>
+  ok({ token: "session", isMobileSet: false, nextStep: "suggest_mobile_binding" }),
+);
+
 it.each([false, true])("continues the original login after the mobile binding step (skip=%s)", async (skip) => {
   const replace = observeContinuation();
   const phoneNumber = "13900000001";
   const sends: unknown[] = [];
   const writes: unknown[] = [];
   server.use(
-    http.post("*/api/iam/auth/login/password", () => ok({ isMobileSet: false })),
+    suggestBinding,
     http.post("*/api/iam/auth/account/mobile/send-code", async ({ request }) => {
       expect(request.headers.get("Client")).toBe("iam");
       sends.push(await request.json());
@@ -55,9 +65,7 @@ it.each([false, true])("continues the original login after the mobile binding st
     }),
   );
   renderSsoApp(loginPath);
-  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
-  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
-  fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
+  await submitPassword();
   const skipButton = await screen.findByRole("button", { name: "跳过" });
   expect(replace).not.toHaveBeenCalled();
   expect(screen.queryByRole("tab", { name: "手机登录" })).not.toBeInTheDocument();
@@ -77,13 +85,95 @@ it.each([false, true])("continues the original login after the mobile binding st
   expect(writes).toEqual(skip ? [] : [{ phoneNumber, code: "004217" }]);
 });
 
+it("keeps login and binding SMS cooldowns separate and discards the suggestion on a new target", async () => {
+  const replace = observeContinuation();
+  const sends: unknown[] = [];
+  server.use(
+    suggestBinding,
+    http.post("*/api/iam/auth/sms/send", async ({ request }) => {
+      sends.push(await request.json());
+      return ok({ retryAfterSeconds: 37 });
+    }),
+  );
+  renderSsoApp(`${loginPath}&loginType=SMS`);
+  const phoneNumber = "13900000001";
+  fill(await screen.findByPlaceholderText("请输入手机号"), phoneNumber);
+  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
+  expect(sends).toEqual([{ phoneNumber, usage: "login" }]);
+  fireEvent.click(screen.getByRole("tab", { name: "密码登录" }));
+  await submitPassword();
+  await screen.findByRole("button", { name: "跳过" });
+  expect(screen.getByRole("button", { name: "获取验证码" })).toBeEnabled();
+
+  await act(async () => navigation.replacePortalLocation(`/login?oidcReturn=${"b".repeat(43)}`));
+  expect(await screen.findByPlaceholderText(usernamePlaceholder)).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "跳过" })).not.toBeInTheDocument();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it.each(["retry", "skip"])("can %s after a rejected binding during OIDC reauthentication", async (action) => {
+  const replace = observeContinuation();
+  const oidcReturn = "b".repeat(43);
+  const writes: unknown[] = [];
+  server.use(
+    http.get("*/oidc/login-guard", () => HttpResponse.json({ ...loginGuardResult(), reauth: true })),
+    http.get("*/api/iam/auth/capabilities", () => ok({ wechatQrEnabled: true })),
+    suggestBinding,
+    http.post("*/api/iam/auth/account/mobile", async ({ request }) => {
+      writes.push(await request.json());
+      return writes.length === 1 ? serviceFailure(400, AuthErrorCode.InvalidVerificationCode, "验证码无效") : ok(null);
+    }),
+  );
+  renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}`);
+  const phoneNumber = "13900000001";
+  await submitPassword();
+  const skip = await screen.findByRole("button", { name: "跳过" });
+  expect(screen.queryByText(/要求重新验证身份/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "企业微信扫码登录" })).not.toBeInTheDocument();
+  fill(screen.getByPlaceholderText("请输入手机号"), phoneNumber);
+  fill(screen.getByPlaceholderText("验证码"), "000001");
+  const bind = screen.getByRole("button", { name: /绑定手机号/ });
+  fireEvent.click(bind);
+  await screen.findByText(/验证码无效，请检查输入/);
+  expect(replace).not.toHaveBeenCalled();
+  expect(skip).toBeEnabled();
+  expect(bind).toBeEnabled();
+  fill(screen.getByPlaceholderText("验证码"), "000002");
+  const button = action === "skip" ? skip : bind;
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/oidc/resume?oidcReturn=${oidcReturn}`));
+  expect(writes).toEqual(
+    action === "skip"
+      ? [{ phoneNumber, code: "000001" }]
+      : [
+          { phoneNumber, code: "000001" },
+          { phoneNumber, code: "000002" },
+        ],
+  );
+});
+
+it("continues when the password response requests it even without a mobile", async () => {
+  const replace = observeContinuation();
+  server.use(
+    http.post("*/api/iam/auth/login/password", () =>
+      ok({ token: "session", isMobileSet: false, nextStep: "continue" }),
+    ),
+  );
+  renderSsoApp(loginPath);
+  await submitPassword();
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
+  expect(screen.queryByRole("button", { name: "跳过" })).not.toBeInTheDocument();
+});
+
 it("rejects a short SMS code and submits a six-digit code with its leading zeros", async () => {
   const replace = observeContinuation();
   const submitted = vi.fn();
   server.use(
     http.post("*/api/iam/auth/login/mobile", async ({ request }) => {
       submitted(await request.json());
-      return ok({ isMobileSet: true, token: "sms-session" });
+      return ok({ isMobileSet: true, token: "sms-session", nextStep: "continue" });
     }),
   );
   renderSsoApp(`${loginPath}&loginType=SMS`);
@@ -120,7 +210,7 @@ it("uses the Custom SSO guard label and resumes after submitting a whitespace-se
     http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
       const { credential } = await request.json();
       submitted.push(decryptLoginCredential(credential, loginCredentialPrivateKeys).payload.password);
-      return ok({ isMobileSet: true });
+      return ok({ token: "session", isMobileSet: true, nextStep: "continue" });
     }),
   );
   const { user } = renderSsoApp(loginPath);
@@ -273,9 +363,7 @@ it("restores query and hash from the first-party callback after password login",
   view.unmount();
   replace.mockClear();
   const loginView = renderSsoApp(loginPath);
-  fill(await screen.findByPlaceholderText(usernamePlaceholder), "zhangsan");
-  fill(screen.getByPlaceholderText(passwordPlaceholder), "secret123");
-  fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
+  await submitPassword();
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
 
   if (state) callback.searchParams.set("state", state);

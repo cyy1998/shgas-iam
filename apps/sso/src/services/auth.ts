@@ -1,6 +1,6 @@
+import { LoginResultSchema, MobileLoginResultSchema } from "@iam/contracts-auth";
 import { createPasswordLoginCredential } from "@sso/lib/login-credential";
 import { request } from "@sso/lib/request";
-import type { LoginPasswordResult } from "@sso/types/api";
 import { imageCaptchaProofOptions } from "./image-captcha";
 
 export async function login(
@@ -15,7 +15,7 @@ export async function login(
     username: body.username,
     password: body.password,
   });
-  return request<LoginPasswordResult>("/auth/login/password", {
+  const result = await request<unknown>("/auth/login/password", {
     ...imageCaptchaProofOptions(options.imageCaptchaProof),
     method: "POST",
     body: JSON.stringify({
@@ -23,9 +23,10 @@ export async function login(
       capToken: body.capToken,
     }),
   });
+  return LoginResultSchema.parse(result);
 }
 
-export function mobileLogin(
+export async function mobileLogin(
   body: {
     phoneNumber: string;
     code: string;
@@ -33,9 +34,10 @@ export function mobileLogin(
   },
   options: { imageCaptchaProof?: string } = {},
 ) {
-  return request<LoginPasswordResult>("/auth/login/mobile", {
+  const result = await request<unknown>("/auth/login/mobile", {
     ...imageCaptchaProofOptions(options.imageCaptchaProof),
     method: "POST",
     body: JSON.stringify(body),
   });
+  return MobileLoginResultSchema.parse(result);
 }

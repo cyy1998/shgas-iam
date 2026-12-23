@@ -18,7 +18,7 @@ type SmsLoginFormProps = {
   submitIcon: ReactNode;
   submitText: string;
   onSendCode: (phoneNumber: string | undefined) => void | Promise<void>;
-  onValuesChange: () => void;
+  onValuesChange?: () => void;
   onSubmit: (values: SmsLoginValues) => void | Promise<void>;
 };
 
@@ -37,7 +37,15 @@ export function SmsLoginForm({
   const [form] = Form.useForm<SmsLoginValues>();
 
   return (
-    <Form form={form} layout="vertical" onFinish={onSubmit} onValuesChange={onValuesChange} requiredMark={false}>
+    <Form
+      form={form}
+      layout="vertical"
+      onFinish={(values) => {
+        if (!smsSending) return onSubmit({ phoneNumber: values.phoneNumber.trim(), code: values.code.trim() });
+      }}
+      onValuesChange={onValuesChange}
+      requiredMark={false}
+    >
       <Form.Item label="手机号" name="phoneNumber" required rules={[phoneRule]}>
         <Input size="large" placeholder="请输入手机号" prefix={<MobileOutlined />} />
       </Form.Item>

@@ -1,12 +1,6 @@
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { expect, it } from "vitest";
-import {
-  afterPasswordLogin,
-  forgotPasswordTarget,
-  initialLoginState,
-  loginFailure,
-  switchLoginMode,
-} from "../login-workflow";
+import { forgotPasswordTarget, initialLoginState, loginFailure, switchLoginMode } from "../login-workflow";
 import { HumanVerificationCancelled, ServiceError } from "../service-error";
 
 it("only accepts account login methods from the query and restores the selected tab after QR", () => {
@@ -19,13 +13,6 @@ it("only accepts account login methods from the query and restores the selected 
   expect(qr.showWechatQr).toBe(true);
   expect(switchLoginMode(qr, "wechat")).toEqual(sms);
   expect(switchLoginMode(sms, "BMN")).toEqual(sms);
-});
-
-it("only offers binding after a password login without a mobile and blocks switching away", () => {
-  expect(afterPasswordLogin({ isMobileSet: true })).toBe("continue");
-  const binding = { mode: "BMN", showWechatQr: false } as const;
-  expect(afterPasswordLogin({ isMobileSet: false })).toEqual(binding);
-  for (const key of ["PWD", "SMS", "wechat"]) expect(switchLoginMode(binding, key)).toEqual(binding);
 });
 
 it.each([AuthErrorCode.LoginFailed, AuthErrorCode.InvalidLoginCredential])(

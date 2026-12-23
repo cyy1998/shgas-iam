@@ -24,8 +24,4 @@ export type HumanVerificationAction =
   | "mobileLogin"
   | "openUserInfoLookup";
 
-export type LoginPasswordResult = {
-  isMobileSet: boolean;
-};
-
 export type ClientStatusResult = PublicClientStatusDto | null;
