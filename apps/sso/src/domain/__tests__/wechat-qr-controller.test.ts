@@ -316,6 +316,38 @@ it.each(["pending", "continue", "restart"] as const)(
   },
 );
 
+it("keeps a pending binding open for a later confirmation by the original browser", async () => {
+  const { qr, transport, streams, replace, text } = await openQr("binding_required");
+  await qr.bindPassword(password);
+  expect(text()).toBe("请验证并绑定企业微信");
+  expect(replace).not.toHaveBeenCalled();
+  expect(transport.complete).not.toHaveBeenCalled();
+
+  transport.complete.mockResolvedValueOnce({ decision: "continue" });
+  streams[0].emit("confirmed");
+  await settle();
+  expect(transport.complete).toHaveBeenCalledExactlyOnceWith(scan().requestId);
+  expect(replace).toHaveBeenCalledExactlyOnceWith(resumeUrl);
+});
+
+it.each(["complete", "bindPassword"] as const)("ignores %s resolving after a scan restart", async (operation) => {
+  const { qr, streams, transport, replace, text } = await openQr();
+  const pending = Promise.withResolvers<{ decision: "continue" }>();
+  transport[operation].mockReturnValueOnce(pending.promise);
+  if (operation === "complete") streams[0].emit("confirmed");
+  else {
+    streams[0].emit("binding_required");
+    void qr.bindPassword(password);
+  }
+  expect(transport[operation]).toHaveBeenCalledOnce();
+  streams[0].emit("restart");
+  pending.resolve({ decision: "continue" });
+  await settle();
+  expect(text()).toBe("请重新扫码");
+  expect(replace).not.toHaveBeenCalled();
+  expect(transport.start).toHaveBeenCalledOnce();
+});
+
 it("does not request completion when binding continues while the stream reports consumed", async () => {
   const { qr, transport, streams, replace } = await openQr("binding_required");
   const pending = Promise.withResolvers<{ decision: "continue" }>();
