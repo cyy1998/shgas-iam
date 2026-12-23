@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readPublishedUserDocument } from "@backend/documents/core/testing";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user/subject-facts";
@@ -9,12 +9,10 @@ import {
   organizationResponsibilityAssignments,
   organizations,
   positions,
-  UserDocumentWorkStatus,
-  userDocumentOutboxEntries,
-  userDocumentRebuildStates,
+  userDocuments,
   users,
 } from "@backend/platform/db/schema/public";
-import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedDefaultOrganizationResponsibilityTypes } from "@backend/platform/db/testing/seed";
 import {
   EmploymentStatus,
@@ -103,7 +101,6 @@ test.each(["organization-document", "none"])(
       const due = await fixture.seedEmployment({ status: status.Enable, endTime: "2026-11-30" });
       const worker = await fixture.startWorker(daytime, {
         IAM_WORKER_ENABLED_MODULES: module,
-        IAM_WORKER_BULL_BOARD_ENABLED: module === "none" ? "true" : "false",
       });
       await worker.stop();
       expect(worker.output()).not.toContain('"event":"employment.lifecycle.started"');
@@ -193,15 +190,24 @@ test("the production Worker catches up on startup and applies the next Beijing m
         finalPeriod: { startTime: "2026-10-01", endTime: "2026-11-30" },
       },
     });
+    await fixture.waitForPublication(catchUp, 1);
+    await fixture.waitForPublication(pausedDue, 0);
+    const versions = await fixture.documentVersions();
+    expect(versions.map(({ userId }) => userId)).toEqual([
+      catchUp.userId,
+      startsTonight.userId,
+      endsTonight.userId,
+      missed.userId,
+      pausedDue.userId,
+    ]);
     await worker.stop();
     const restart = await fixture.startWorker("2026-12-03T09:00:00.000Z");
     await restart.waitForEvent("employment.lifecycle.completed");
     const repeated = await fixture.employmentStates();
     const repeatedAudit = await fixture.audit();
-    const outbox = await fixture.pg.db.select().from(userDocumentOutboxEntries);
     expect(repeated).toEqual(afterMidnight);
     expect(repeatedAudit).toEqual(audit);
-    expect(outbox).toHaveLength(6);
+    expect(await fixture.documentVersions()).toEqual(versions);
   });
 }, 45_000);
 
@@ -232,9 +238,8 @@ test("competing Workers recheck postponed facts under lock and end a due Employm
     ]);
     const [assignment] = await fixture.pg.db.select().from(organizationResponsibilityAssignments);
     expect(assignment).toMatchObject({ status: assignmentStatus.Disable, endTime: new Date(daytime) });
-    const outbox = await fixture.pg.db.select().from(userDocumentOutboxEntries);
-    expect(outbox).toHaveLength(2);
     await fixture.waitForPublication(due, 0);
+    expect(await fixture.documentVersions()).toMatchObject([{ userId: due.userId }]);
   });
 }, 45_000);
 
@@ -252,10 +257,9 @@ test("Worker rechecks a concurrent pause after selecting an Employment for autom
     await worker.waitForEvent("employment.lifecycle.completed");
     const rows = await fixture.employmentStates();
     const audit = await fixture.audit();
-    const outbox = await fixture.pg.db.select().from(userDocumentOutboxEntries);
     expect(rows).toEqual([[pending.id, status.Pause, null, null, false]]);
     expect(audit).toEqual([]);
-    expect(outbox).toEqual([]);
+    expect(await fixture.documentVersions()).toEqual([]);
   });
 }, 45_000);
 
@@ -274,14 +278,13 @@ test("one audit write failure rolls back only its Employment and startup recover
     const rows = await fixture.employmentStates();
     const [assignment] = await fixture.pg.db.select().from(organizationResponsibilityAssignments);
     const audit = await fixture.audit();
-    const outbox = await fixture.pg.db.select().from(userDocumentOutboxEntries);
     expect(rows).toEqual([
       [due.id, status.Enable, null, "2026-11-30", true],
       [healthy.id, status.Disable, null, "2026-11-30", false],
     ]);
     expect(assignment).toMatchObject({ status: assignmentStatus.Enable, endTime: null });
     expect(audit.map(({ action, targetId }) => [action, targetId])).toEqual([["worker.employment.end", healthy.id]]);
-    expect(outbox).toHaveLength(1);
+    expect(await fixture.documentVersions()).toMatchObject([{ userId: healthy.userId }]);
     await worker.stop();
     await fixture.pg.sql`ALTER TABLE audit_log DROP CONSTRAINT test_reject_employment_end`;
     const recovery = await fixture.startWorker("2026-12-02T08:00:00.000Z");
@@ -301,64 +304,46 @@ test("one audit write failure rolls back only its Employment and startup recover
   });
 }, 45_000);
 
-test("User Document repair publishes a committed Employment transition after a publication failure", async () => {
+test("pg-boss retries a failed publication without repeating the Employment transition", async () => {
   await withFixture(async (fixture) => {
     const ready = await fixture.seedEmployment({ status: status.Pending });
-    await fixture.pg.sql`ALTER TABLE user_document ADD CONSTRAINT test_reject_publication CHECK (false)`;
+    await fixture.pg.sql`CREATE SEQUENCE publication_attempt`;
+    await fixture.pg.sql`
+      CREATE FUNCTION fail_first_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF nextval('publication_attempt') = 1 THEN
+          RAISE EXCEPTION 'first publication failed';
+        END IF;
+        RETURN NEW;
+      END $$`;
+    await fixture.pg.sql`
+      CREATE TRIGGER reject_first_publication BEFORE INSERT OR UPDATE ON user_document
+      FOR EACH ROW WHEN (NEW.source_version IS NOT NULL) EXECUTE FUNCTION fail_first_publication()`;
     const worker = await fixture.startWorker(daytime);
     await worker.waitForEvent("employment.lifecycle.completed");
-    await waitFor(
-      "failed publication",
-      async () => {
-        const [state] = await fixture.pg.db
-          .select()
-          .from(userDocumentRebuildStates)
-          .where(eq(userDocumentRebuildStates.userId, ready.userId));
-        return state?.status === UserDocumentWorkStatus.Failed ? state : undefined;
-      },
-      worker.output,
-    );
-    const committed = await fixture.employmentStates();
-    const audit = await fixture.audit();
-    const outbox = await fixture.pg.db.select().from(userDocumentOutboxEntries);
-    expect(committed).toEqual([[ready.id, status.Enable, null, null, false]]);
-    expect(audit.map(({ action }) => action)).toEqual(["worker.employment.enable"]);
-    expect(outbox).toMatchObject([
-      { status: "processed", source: { change: { kind: "employment", userId: ready.userId } } },
-    ]);
-    await worker.stop();
-    await fixture.pg.sql`ALTER TABLE user_document DROP CONSTRAINT test_reject_publication`;
-    const recovery = await fixture.startWorker(daytime, {
-      IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "true",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_INTERVAL_MS: "5000",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_DEADLINE_MS: "5000",
-    });
-    await recovery.waitForEvent("employment.lifecycle.completed");
-    await fixture.waitForPublication(ready, 1);
-    const recovered = await fixture.employmentStates();
-    const recoveredAudit = await fixture.audit();
-    expect(recovered).toEqual(committed);
-    expect(recoveredAudit).toEqual(audit);
+    await fixture.waitForPublication(ready, 1, worker.output);
+    const [attempts] = await fixture.pg.sql`SELECT last_value::int AS count FROM publication_attempt`;
+    expect(attempts?.count).toBeGreaterThanOrEqual(2);
+    expect(await fixture.employmentStates()).toEqual([[ready.id, status.Enable, null, null, false]]);
+    expect((await fixture.audit()).map(({ action }) => action)).toEqual(["worker.employment.enable"]);
   });
 }, 45_000);
 
-const getPostgres = useDrizzlePostgresTestHarness({ client: { max: 4 } });
-beforeEach(async () => {
-  await seedDefaultOrganizationResponsibilityTypes(getPostgres().db);
-});
-
 async function withFixture(work: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>) {
   await runWithOwnedTestResources(async ({ registerCleanup }) => {
+    const pg = await createDrizzlePostgresTestHarness({ client: { max: 4 } });
+    registerCleanup(pg.close);
+    await pg.reset();
+    await seedDefaultOrganizationResponsibilityTypes(pg.db);
     const stopExecutors: Array<() => Promise<void> | void> = [];
     registerCleanup(async () => {
       if (stopExecutors.length > 0) await resetRedisTestDatabase(stopExecutors);
     });
-    await work(await createFixture(stopExecutors));
+    await work(await createFixture(pg, stopExecutors));
   });
 }
 
-async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
-  const pg = getPostgres();
+async function createFixture(pg: DrizzlePostgresTestHarness, stopExecutors: Array<() => Promise<void> | void>) {
   const redis = await createWorkerRedisTestHarness();
   stopExecutors.push(redis.close);
   const factsReader = createSubjectFactsReader({ db: pg.db, cache: createSubjectFactsRedisCache(redis.observer) });
@@ -437,6 +422,12 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
     async audit() {
       return await pg.db.select().from(auditLogs).orderBy(asc(auditLogs.id));
     },
+    async documentVersions() {
+      return await pg.db
+        .select({ userId: userDocuments.userId, requestedVersion: userDocuments.requestedVersion })
+        .from(userDocuments)
+        .orderBy(asc(userDocuments.userId));
+    },
     async waitForPublication(
       employment: { userId: number; subjectIdentifier: string },
       count: number,
@@ -445,6 +436,11 @@ async function createFixture(stopExecutors: Array<() => Promise<void> | void>) {
       await waitFor(
         `Document and Facts for user ${employment.userId}`,
         async () => {
+          const [version] = await pg.db
+            .select({ requested: userDocuments.requestedVersion, published: userDocuments.sourceVersion })
+            .from(userDocuments)
+            .where(eq(userDocuments.userId, employment.userId));
+          if (!version || version.published !== version.requested) return;
           const row = await readPublishedUserDocument(pg.db, employment.userId);
           const facts = await factsReader.read(employment.subjectIdentifier);
           if (!facts || !row || row?.sourceVersion !== facts.sourceVersion || facts.employments.length !== count)

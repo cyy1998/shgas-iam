@@ -68,8 +68,10 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
 import pino from "pino";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 const getPg = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getPg);
 const getRedis = useExclusiveRedisTestHarness();
 
 async function fixture() {
@@ -96,17 +98,15 @@ async function fixture() {
       },
       bindings: () => ({ sourceApp: "root-security-test" }),
     };
-    const userDocumentJobProducer = { enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }) };
     const clock = { nowDate: () => new Date() };
     const store = createSubjectAccessReader(db);
     const loginRestriction = createLoginRestriction({
       store: createPostgresLoginRestrictionStore(db),
     });
     const source = createAdminSourceCommandDependencies({
-      db: getPg().db,
+      uow: createSourceUnitOfWork(getPg().db, logger),
       clock,
-      logger,
-      jobProducer: userDocumentJobProducer,
+      boss: getBoss(),
     });
     const candidate = createRootSecurityComposition({
       kernel,
@@ -587,7 +587,7 @@ test("delegation-blocked User deletion preserves real access and preserves both 
       .from(clientDelegations)
       .where(eq(clientDelegations.id, delegation!.id));
     const audits = await getPg().db.query.auditLogs.findMany({ where: { targetId: f.account.id } });
-    const dirty = await getPg().db.query.userDocumentRebuildStates.findMany({ where: { userId: f.account.id } });
+    const dirty = await getPg().db.query.userDocuments.findMany({ where: { userId: f.account.id } });
     expect(barrierAfter).toEqual(barrierBefore);
     expect(accountAfter).toEqual([f.account]);
     expect(delegationAfter).toEqual([delegation!]);

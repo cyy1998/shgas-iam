@@ -1,0 +1,115 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "1bb3f899-7620-4ae5-bd64-065ab89f9eea",
+  "prevIds": [
+    "1761f2f3-ced2-4f44-b47c-8d13c238e609"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization_document",
+        "organization_document_dirty_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_document_dirty_at_idx",
+        "n|idx|public.organization_document_dirty_at_idx",
+        "e|idx|public.organization_document_dirty_at_idx",
+        "n|rel|public.organization_document_dirty_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public",
+        "n|col|public.organization_document.dirty_at",
+        "n|col|public.organization_document.organization_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "user_document",
+        "user_document_dirty_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.user_document_dirty_at_idx",
+        "n|idx|public.user_document_dirty_at_idx",
+        "e|idx|public.user_document_dirty_at_idx",
+        "n|rel|public.user_document_dirty_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.dirty_at",
+        "n|col|public.user_document.user_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_document",
+        "name": "organization_document_dirty_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "dirty_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"dirty_at\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_document",
+        "name": "user_document_dirty_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "dirty_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"dirty_at\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

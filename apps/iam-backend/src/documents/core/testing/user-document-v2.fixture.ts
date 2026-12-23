@@ -8,8 +8,6 @@ import {
   organizations,
   positions,
   roles,
-  UserDocumentWorkStatus,
-  userDocumentRebuildStates,
   users,
 } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
@@ -120,11 +118,5 @@ export async function seedUserDocumentV2(
       targetId: roleId === 5 ? 1 : 2,
     })),
   );
-  await db.insert(userDocumentRebuildStates).values({
-    userId,
-    version: sourceVersion,
-    status: UserDocumentWorkStatus.Processed,
-    processedAt: new Date(),
-  });
   return { userId, subjectIdentifier, username, mobile, sourceVersion, clientCodes };
 }

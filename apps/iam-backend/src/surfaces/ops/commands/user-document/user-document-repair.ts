@@ -1,9 +1,10 @@
 import { parseArgs } from "node:util";
-import type { UserDocumentRepairOptions } from "@backend/documents/core/user/maintenance";
 import { type CommandContext, createCommandLogger, runDocumentCommand } from "@backend/surfaces/ops/command-context";
 import { parseCommandDeadline } from "../deadline-option";
 
-interface UserDocumentRepairCliOptions extends UserDocumentRepairOptions {
+interface UserDocumentRepairCliOptions {
+  staleBefore?: Date;
+  limit?: number;
   deadlineMs: number;
 }
 
@@ -37,16 +38,20 @@ async function main(args: string[], context: CommandContext) {
   const { parseUserDocumentCommandEnv } = await import("@backend/surfaces/ops/env");
   const env = parseUserDocumentCommandEnv(context.env, context.stderr);
   const logger = createCommandLogger(context, env);
-  const { executeUserDocumentRepair } = await import("@backend/documents/jobs/documents/command");
-  await executeUserDocumentRepair({
+  const deadlineMs = options.deadlineMs;
+  const limit = options.limit ?? env.userDocument.backfillBatchSize;
+  const staleBefore = options.staleBefore ?? new Date(Date.now() - env.userDocument.repairStaleSeconds * 1000);
+  const { executeDocumentCommand } = await import("@backend/documents/jobs/documents/command");
+  await executeDocumentCommand({
+    kind: "user",
     env,
     logger,
     signals: context,
-    deadlineMs: options.deadlineMs,
-    limit: env.userDocument.backfillBatchSize,
-    repairOptions: options,
+    deadlineMs,
+    command: { operation: "repair", limit, staleBefore },
   });
 }
+
 export async function run(args: string[], context: CommandContext = process) {
   await runDocumentCommand(context, "User Document repair failed; durable work remains for retry.", () =>
     main(args, context),

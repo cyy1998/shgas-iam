@@ -20,9 +20,7 @@ export async function startEmploymentWorker(input: {
     {
       ...redis.commandEnvironment(),
       IAM_WORKER_ENABLED_MODULES: "user-document",
-      IAM_WORKER_BULL_BOARD_ENABLED: "false",
       IAM_WORKER_LOG_LEVEL: "info",
-      IAM_WORKER_USER_DOCUMENT_REPAIR_ENABLED: "false",
       ...input.overrides,
       IAM_WORKER_DATABASE_URL: databaseUrl.toString(),
     },

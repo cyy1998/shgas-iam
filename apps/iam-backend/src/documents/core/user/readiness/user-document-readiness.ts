@@ -28,8 +28,10 @@ export interface UserDocumentVerificationSummary {
   documentSubjectCount: number;
   distinctDocumentSubjectCount: number;
   orphanDocumentCount: number;
-  workFailures?: UserDocumentGateFailure[];
-  workCounts?: Record<string, number>;
+  missingConstraints: string[];
+  deletedUsers: number;
+  tombstones: number;
+  placeholders: number;
 }
 
 export interface UserDocumentReadinessInventoryPort<
@@ -141,7 +143,7 @@ async function runUserDocumentInventoryGate<TDocument extends UserDocumentReadin
   input.signal?.throwIfAborted();
   const failures = createUserDocumentGateFailureCollector();
   collectUserDocumentSummaryFailures(summary, failures.add);
-  for (const failure of summary.workFailures ?? []) failures.include(failure);
+  if (summary.missingConstraints.length) failures.missingConstraints(summary.missingConstraints);
   let afterUserId = 0;
   let verifiedUsers = 0;
   while (true) {
@@ -174,7 +176,9 @@ async function runUserDocumentInventoryGate<TDocument extends UserDocumentReadin
       users: summary.userCount,
       documents: summary.documentCount,
       verifiedUsers,
-      ...summary.workCounts,
+      deletedUsers: summary.deletedUsers,
+      tombstones: summary.tombstones,
+      placeholders: summary.placeholders,
     },
     failures: report,
   };
@@ -183,11 +187,8 @@ async function runUserDocumentInventoryGate<TDocument extends UserDocumentReadin
 function createUserDocumentGateFailureCollector() {
   const failures = new Map<string, { count: number; samples: string[] }>();
   return {
-    include(failure: UserDocumentGateFailure) {
-      const previous = failures.get(failure.code) ?? { count: 0, samples: [] };
-      previous.count += failure.count;
-      previous.samples = [...new Set([...previous.samples, ...failure.samples])].slice(0, 10);
-      failures.set(failure.code, previous);
+    missingConstraints(names: string[]) {
+      failures.set("document-constraint-missing", { count: names.length, samples: names });
     },
     add(code: string, userId?: number, count = 1) {
       const failure = failures.get(code) ?? { count: 0, samples: [] };
@@ -211,11 +212,12 @@ function collectUserDocumentSummaryFailures(
   if (summary.documentCount !== summary.userCount) {
     add("document-count-mismatch", undefined, Math.abs(summary.userCount - summary.documentCount));
   }
-  if (summary.documentSubjectCount !== summary.userCount) {
-    add("document-subject-count-mismatch", undefined, Math.abs(summary.userCount - summary.documentSubjectCount));
+  const expectedSubjects = summary.userCount - summary.placeholders;
+  if (summary.documentSubjectCount !== expectedSubjects) {
+    add("document-subject-count-mismatch", undefined, Math.abs(expectedSubjects - summary.documentSubjectCount));
   }
-  if (summary.distinctDocumentSubjectCount !== summary.userCount) {
-    add("document-subject-not-unique", undefined, Math.abs(summary.userCount - summary.distinctDocumentSubjectCount));
+  if (summary.distinctDocumentSubjectCount !== expectedSubjects) {
+    add("document-subject-not-unique", undefined, Math.abs(expectedSubjects - summary.distinctDocumentSubjectCount));
   }
   if (summary.orphanDocumentCount > 0) add("orphan-document", undefined, summary.orphanDocumentCount);
 }

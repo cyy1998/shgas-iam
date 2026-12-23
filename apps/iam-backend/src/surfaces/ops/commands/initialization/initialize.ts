@@ -6,10 +6,6 @@ import {
   type initializeSourceFacts,
   resolveInitializationSecrets,
 } from "@backend/directory/initialization/source";
-import {
-  createOrganizationDocumentCommandComposition,
-  createUserDocumentCommandComposition,
-} from "@backend/documents/jobs/documents/command";
 import type { ClientSsoSecretPepperConfig } from "@backend/platform/runtime/client-sso-secret";
 import { closeMaintenanceResources, runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "@backend/surfaces/ops/command-context";
@@ -89,30 +85,26 @@ export async function initializePrepared(
     clientSsoSecretPeppers: env.clientSsoSecretPeppers,
   });
   shutdowns.push(initialization.close);
-  const user = createUserDocumentCommandComposition({
-    env: userEnv,
-    logger,
-    deadlineMs,
-    signal,
-    limit: userEnv.userDocument.backfillBatchSize,
-  });
+  const { createDocumentCommandComposition } = await import("@backend/documents/jobs/documents/command");
+  signal.throwIfAborted();
+  const user = createDocumentCommandComposition({ kind: "user", env: userEnv, logger, deadlineMs });
   shutdowns.push(user.shutdown);
-  const organization = createOrganizationDocumentCommandComposition({
+  const organization = createDocumentCommandComposition({
+    kind: "organization",
     env: organizationEnv,
     logger,
     deadlineMs,
   });
   shutdowns.push(organization.shutdown);
   const source = await initialization.initializeSource(input, secrets);
-  signal.throwIfAborted();
-  const userDocument = await user.maintenance.backfillAllUsers({
-    batchSize: userEnv.userDocument.backfillBatchSize,
+  const userDocument = await user.run(
+    { operation: "backfill", batchSize: userEnv.userDocument.backfillBatchSize },
     signal,
-  });
-  const organizationDocument = await organization.processor.backfillAllOrganizations({
-    batchSize: organizationEnv.organizationDocument.backfillBatchSize,
+  );
+  const organizationDocument = await organization.run(
+    { operation: "backfill", batchSize: organizationEnv.organizationDocument.backfillBatchSize },
     signal,
-  });
+  );
   logger.info(
     { ...source, userDocument, organizationDocument, publication: "not-verified" },
     "IAM initialization source committed",

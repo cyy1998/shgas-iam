@@ -1,0 +1,466 @@
+--- a/src/documents/core/update/index.ts
++++ b/src/documents/core/update/index.ts
+@@ -123,49 +123,19 @@
+     targetIds: readonly number[],
+     observedAt: Date,
+-    extraColumns: readonly DocumentRebuildExtraColumn[] = [],
+   ) {
++    if (!publication) throw new Error("Missing document table");
+     const ids = [...new Set(targetIds)].sort((a, b) => a - b);
+     for (const id of ids) assertDocumentRebuildRequest({ targetId: id, version: "1" });
+     const registered: DocumentRebuildRequest[] = [];
+-    // A migration can leave a published version without a corresponding Rebuild State.
+-    const joinPublication = publication
+-      ? sql`LEFT JOIN ${publication.table} ON ${publication.targetId}=requests.id`
+-      : sql``;
+-    const firstVersion = publication ? sql`coalesce(${publication.version}, 0) + 1` : sql`1`;
+-    const observedAtIso = observedAt.toISOString();
+-    const extraInsertColumns = extraColumns.length
+-      ? sql`, ${sql.join(
+-          extraColumns.map(({ column }) => sql.identifier(column.name)),
+-          sql`, `,
+-        )}`
+-      : sql.empty();
+-    const extraSelectValues = extraColumns.length
+-      ? sql`, ${sql.join(
+-          extraColumns.map(({ value }) => value),
+-          sql`, `,
+-        )}`
+-      : sql.empty();
+-    const extraConflictUpdates = extraColumns.length
+-      ? sql`, ${sql.join(
+-          extraColumns.map(({ column }) => {
+-            const name = sql.identifier(column.name);
+-            return sql`${name}=EXCLUDED.${name}`;
+-          }),
+-          sql`, `,
+-        )}`
+-      : sql.empty();
+     for (let offset = 0; offset < ids.length; offset += SQL_TARGET_BATCH_SIZE) {
+       const batch = ids.slice(offset, offset + SQL_TARGET_BATCH_SIZE);
+-      const rows = await tx.execute<{ targetId: number; version: string }>(sql`INSERT INTO ${rebuildState}
+-        (${targetName}, ${requestedAtName}, updated_at, version${extraInsertColumns})
+-        SELECT requests.id, ${observedAtIso}::timestamp, ${observedAtIso}::timestamp, ${firstVersion}${extraSelectValues}
++      const rows = await tx.execute<{ targetId: number; version: string }>(sql`INSERT INTO ${publication.table} AS d
++        (${targetName}, requested_version, dirty_at, search_visible)
++        SELECT id, 1, ${observedAt.toISOString()}::timestamp, false
+         FROM unnest(${sql.param(batch)}::integer[]) AS requests(id)
+-        ${joinPublication}
+-        ORDER BY requests.id
++        ORDER BY id
+         ON CONFLICT (${targetName}) DO UPDATE SET
+-          version=greatest(${rebuildState}.version+1, EXCLUDED.version), status='pending', processing_token=NULL,
+-          processing_started_at=NULL, attempts=0, last_error=NULL,
+-          ${requestedAtName}=EXCLUDED.${requestedAtName}, processed_at=NULL, updated_at=EXCLUDED.updated_at${extraConflictUpdates}
+-        RETURNING ${targetName} AS "targetId", version::text AS version`);
++          requested_version=d.requested_version+1, dirty_at=coalesce(d.dirty_at, excluded.dirty_at)
++        RETURNING ${targetName} AS "targetId", requested_version::text AS version`);
+       registered.push(...rows);
+     }
+--- a/src/documents/core/user/worker/user-document-update.processor.ts
++++ b/src/documents/core/user/worker/user-document-update.processor.ts
+@@ -164,5 +164,4 @@
+         user_id: candidate.targetId,
+         version: candidate.version,
+-        processing_token: candidate.processingToken,
+         subject_identifier: values.subjectIdentifier,
+         schema_version: values.schemaVersion,
+@@ -186,17 +185,13 @@
+     });
+     const rows = await tx.execute<{ targetId: number; published: boolean }>(sql`WITH locked AS MATERIALIZED (
+-      SELECT ${userDocumentRebuildStates.userId} AS target_id,
+-        ${userDocumentRebuildStates.version},
+-        ${userDocumentRebuildStates.status},
+-        ${userDocumentRebuildStates.processingToken} AS processing_token
+-      FROM ${userDocumentRebuildStates}
+-      WHERE ${userDocumentRebuildStates.userId} = ANY(${sql.param(ids)}::integer[])
+-      ORDER BY ${userDocumentRebuildStates.userId}
+-      FOR UPDATE OF ${userDocumentRebuildStates}
++      SELECT user_id AS target_id, requested_version
++      FROM ${userDocuments}
++      WHERE user_id = ANY(${sql.param(ids)}::integer[]) AND source_version IS DISTINCT FROM requested_version
++      ORDER BY user_id
++      FOR UPDATE
+     ), payload AS (
+       SELECT * FROM jsonb_to_recordset(${JSON.stringify(payloadRows)}::text::jsonb) AS v(
+         user_id integer,
+         version bigint,
+-        processing_token uuid,
+         subject_identifier uuid,
+         schema_version integer,
+@@ -221,42 +216,30 @@
+       INNER JOIN locked l
+         ON l.target_id = p.user_id
+-        AND l.status = 'pending'
+-        AND l.version = p.version
+-        AND l.processing_token IS NULL
++        AND l.requested_version = p.version
+     ), published AS (
+-      INSERT INTO ${userDocuments} (
+-        user_id, subject_identifier, schema_version, source_version, published_at, search_visible,
+-        username, name, mobile, wx_id, user_type, status,
+-        custom_attributes, public_employments, employment_roles, responsibility_target_org_attrs,
+-        org_path_codes, role_keys
+-      )
+-      SELECT
+-        user_id, subject_identifier, schema_version, version, published_at, search_visible,
+-        username, name, mobile, wx_id, user_type, status,
+-        custom_attributes, public_employments, employment_roles, responsibility_target_org_attrs,
+-        org_path_codes, role_keys
+-      FROM eligible
+-      ORDER BY user_id
+-      ON CONFLICT (user_id) DO UPDATE SET
+-        subject_identifier = excluded.subject_identifier,
+-        schema_version = excluded.schema_version,
+-        source_version = excluded.source_version,
+-        published_at = excluded.published_at,
+-        search_visible = excluded.search_visible,
+-        username = excluded.username,
+-        name = excluded.name,
+-        mobile = excluded.mobile,
+-        wx_id = excluded.wx_id,
+-        user_type = excluded.user_type,
+-        status = excluded.status,
+-        custom_attributes = excluded.custom_attributes,
+-        public_employments = excluded.public_employments,
+-        employment_roles = excluded.employment_roles,
+-        responsibility_target_org_attrs = excluded.responsibility_target_org_attrs,
+-        org_path_codes = excluded.org_path_codes,
+-        role_keys = excluded.role_keys,
+-        update_time = excluded.published_at
+-      WHERE ${userDocuments.sourceVersion} < excluded.source_version
+-      RETURNING user_id
++      UPDATE ${userDocuments} AS d SET
++        dirty_at = NULL,
++        subject_identifier = e.subject_identifier,
++        schema_version = e.schema_version,
++        source_version = e.version,
++        published_at = e.published_at,
++        search_visible = e.search_visible,
++        username = e.username,
++        name = e.name,
++        mobile = e.mobile,
++        wx_id = e.wx_id,
++        user_type = e.user_type,
++        status = e.status,
++        custom_attributes = e.custom_attributes,
++        public_employments = e.public_employments,
++        employment_roles = e.employment_roles,
++        responsibility_target_org_attrs = e.responsibility_target_org_attrs,
++        org_path_codes = e.org_path_codes,
++        role_keys = e.role_keys,
++        update_time = e.published_at
++      FROM eligible e
++      WHERE d.user_id = e.user_id AND d.requested_version = e.version
++        AND (d.source_version IS NULL OR d.source_version < e.version)
++      RETURNING d.user_id
+     )
+     SELECT e.user_id AS "targetId", (p.user_id IS NOT NULL) AS published
+--- a/src/documents/core/organization/worker/processor.ts
++++ b/src/documents/core/organization/worker/processor.ts
+@@ -71,5 +71,4 @@
+       organization_id: candidate.targetId,
+       version: candidate.version,
+-      processing_token: candidate.processingToken,
+       schema_version: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
+       rebuilt_at: candidate.rebuiltAt.toISOString(),
+@@ -88,17 +87,13 @@
+   });
+   const rows = await tx.execute<{ targetId: number; published: boolean }>(sql`WITH locked AS MATERIALIZED (
+-    SELECT ${organizationDocumentRebuildStates.organizationId} AS target_id,
+-      ${organizationDocumentRebuildStates.version},
+-      ${organizationDocumentRebuildStates.status},
+-      ${organizationDocumentRebuildStates.processingToken} AS processing_token
+-    FROM ${organizationDocumentRebuildStates}
+-    WHERE ${organizationDocumentRebuildStates.organizationId} = ANY(${sql.param(ids)}::integer[])
+-    ORDER BY ${organizationDocumentRebuildStates.organizationId}
+-    FOR UPDATE OF ${organizationDocumentRebuildStates}
++    SELECT organization_id AS target_id, requested_version
++    FROM ${organizationDocuments}
++    WHERE organization_id = ANY(${sql.param(ids)}::integer[]) AND source_version IS DISTINCT FROM requested_version
++    ORDER BY organization_id
++    FOR UPDATE
+   ), payload AS (
+     SELECT * FROM jsonb_to_recordset(${JSON.stringify(payloadRows)}::text::jsonb) AS v(
+       organization_id integer,
+       version bigint,
+-      processing_token uuid,
+       schema_version integer,
+       rebuilt_at timestamp,
+@@ -120,34 +115,26 @@
+     INNER JOIN locked l
+       ON l.target_id = p.organization_id
+-      AND l.status = 'pending'
+-      AND l.version = p.version
+-      AND l.processing_token IS NULL
++      AND l.requested_version = p.version
+   ), published AS (
+-    INSERT INTO ${organizationDocuments} (
+-      organization_id, source_version, schema_version, search_visible, rebuilt_at,
+-      code, name, type, level, status, is_virtual, is_entity, path, custom_attributes, path_codes
+-    )
+-    SELECT
+-      organization_id, version, schema_version, search_visible, rebuilt_at,
+-      code, name, type, level, status, is_virtual, is_entity, path, custom_attributes, path_codes
+-    FROM eligible
+-    ORDER BY organization_id
+-    ON CONFLICT (organization_id) DO UPDATE SET
+-      source_version = excluded.source_version,
+-      schema_version = excluded.schema_version,
+-      code = excluded.code,
+-      name = excluded.name,
+-      type = excluded.type,
+-      level = excluded.level,
+-      status = excluded.status,
+-      is_virtual = excluded.is_virtual,
+-      is_entity = excluded.is_entity,
+-      path = excluded.path,
+-      custom_attributes = excluded.custom_attributes,
+-      path_codes = excluded.path_codes,
+-      search_visible = excluded.search_visible,
+-      rebuilt_at = excluded.rebuilt_at
+-    WHERE ${organizationDocuments.sourceVersion} < excluded.source_version
+-    RETURNING organization_id
++    UPDATE ${organizationDocuments} AS d SET
++      dirty_at = NULL,
++      source_version = e.version,
++      schema_version = e.schema_version,
++      code = e.code,
++      name = e.name,
++      type = e.type,
++      level = e.level,
++      status = e.status,
++      is_virtual = e.is_virtual,
++      is_entity = e.is_entity,
++      path = e.path,
++      custom_attributes = e.custom_attributes,
++      path_codes = e.path_codes,
++      search_visible = e.search_visible,
++      rebuilt_at = e.rebuilt_at
++    FROM eligible e
++    WHERE d.organization_id = e.organization_id AND d.requested_version = e.version
++      AND (d.source_version IS NULL OR d.source_version < e.version)
++    RETURNING d.organization_id
+   )
+   SELECT e.organization_id AS "targetId", (p.organization_id IS NOT NULL) AS published
+--- a/src/documents/core/user/readiness/user-document-readiness.repository.ts
++++ b/src/documents/core/user/readiness/user-document-readiness.repository.ts
+@@ -2,6 +2,4 @@
+ import type { DbClient } from "@backend/platform/db";
+ import {
+-  UserDocumentWorkStatus,
+-  userDocumentRebuildStates,
+   userDocuments,
+   users,
+@@ -32,5 +30,5 @@
+       }>(sql`SELECT
+         (SELECT COUNT(*)::int FROM ${users}) AS "userCount",
+-        (SELECT COUNT(*)::int FROM ${userDocuments}) AS "documentCount",
++        (SELECT COUNT(${userDocuments.sourceVersion})::int FROM ${userDocuments}) AS "documentCount",
+         (SELECT COUNT(${userDocuments.subjectIdentifier})::int FROM ${userDocuments}) AS "documentSubjectCount",
+         (SELECT COUNT(DISTINCT ${userDocuments.subjectIdentifier})::int FROM ${userDocuments}) AS "distinctDocumentSubjectCount",
+@@ -53,10 +51,8 @@
+           userDeleted: users.isDelete,
+           publication: publishedUserDocumentColumns,
+-          requiredVersion: userDocumentRebuildStates.version,
+-          rebuildStatus: userDocumentRebuildStates.status,
++          requiredVersion: sql<string | null>`requested_version::text`,
+         })
+         .from(users)
+         .leftJoin(userDocuments, eq(userDocuments.userId, users.id))
+-        .leftJoin(userDocumentRebuildStates, eq(userDocumentRebuildStates.userId, users.id))
+         .where(gt(users.id, input.afterUserId))
+         .orderBy(asc(users.id))
+@@ -74,5 +70,5 @@
+         });
+         const publication = row.publication;
+-        if (publication === null) return issue("document-missing");
++        if (publication?.sourceVersion == null) return issue("document-missing");
+         if (publication.schemaVersion !== options.projection.schemaVersion) return issue("document-version-mismatch");
+         if (publication.subjectIdentifier !== row.userSubjectIdentifier) return issue("document-identity-mismatch");
+@@ -88,8 +84,5 @@
+         )
+           return issue("document-identity-mismatch");
+-        if (
+-          row.rebuildStatus !== UserDocumentWorkStatus.Processed ||
+-          row.requiredVersion !== currentDocument.sourceVersion
+-        )
++        if (row.requiredVersion !== currentDocument.sourceVersion)
+           return issue("document-not-current");
+         return {
+--- a/src/documents/core/user/readiness/user-document-work-verification.ts
++++ b/src/documents/core/user/readiness/user-document-work-verification.ts
+@@ -1,10 +1,8 @@
+ import type { DbClient } from "@backend/platform/db";
+ import {
+-  userDocumentRebuildStates,
+   userDocuments,
+   users,
+ } from "@backend/platform/db/schema/public";
+ import { asc, sql } from "drizzle-orm";
+-import { hasCompletedReceipt } from "../../update/receipts";
+ import type { UserDocumentGateFailure } from "./user-document-readiness";
+
+@@ -18,4 +16,5 @@
+       userId: userDocuments.userId,
+       sourceVersion: userDocuments.sourceVersion,
++      pending: sql<boolean>`source_version IS DISTINCT FROM requested_version`,
+       searchVisible: userDocuments.searchVisible,
+     })
+@@ -23,8 +22,4 @@
+     .orderBy(asc(userDocuments.userId));
+   signal?.throwIfAborted();
+-  const states = await db.select().from(userDocumentRebuildStates).orderBy(asc(userDocumentRebuildStates.userId));
+-  signal?.throwIfAborted();
+-  const sourceIds = new Set(source.map(({ id }) => id));
+-  const statesById = new Map(states.map((row) => [row.userId, row]));
+   const failures = new Map<string, UserDocumentGateFailure>();
+   function fail(code: string, sample: string) {
+@@ -40,4 +35,5 @@
+   const validated = new Set(checks.map(({ name }) => name));
+   for (const name of [
++    "user_document_publication_check",
+     "user_document_source_version_positive_check",
+     "user_document_v2_visibility_check",
+@@ -47,12 +43,6 @@
+     if (!validated.has(name)) fail("document-constraint-missing", name);
+   }
+-  for (const row of source) {
+-    if (!statesById.has(row.id)) fail("missing-rebuild-state", `user:${row.id}`);
+-  }
+-  for (const row of states) {
+-    const sample = `user:${row.userId}`;
+-    if (!sourceIds.has(row.userId)) fail("orphan-rebuild-state", sample);
+-    if (row.status !== "processed") fail("unprocessed-rebuild-state", sample);
+-    else if (!hasCompletedReceipt(row)) fail("invalid-rebuild-receipt", sample);
++  for (const row of documents) {
++    if (row.pending) fail("unpublished-version", `user:${row.userId}`);
+   }
+   return {
+@@ -60,6 +50,5 @@
+     workCounts: {
+       deletedUsers: source.filter(({ deleted }) => deleted).length,
+-      tombstones: documents.filter(({ searchVisible }) => !searchVisible).length,
+-      rebuildStates: states.length,
++      tombstones: documents.filter((row) => row.sourceVersion !== null && !row.searchVisible).length,
+     },
+   };
+--- a/src/documents/core/organization/worker/verifier.ts
++++ b/src/documents/core/organization/worker/verifier.ts
+@@ -2,5 +2,4 @@
+ import type { Database } from "@backend/platform/db";
+ import {
+-  organizationDocumentRebuildStates,
+   organizationDocuments,
+   organizations,
+@@ -8,5 +7,4 @@
+ import { asc, sql } from "drizzle-orm";
+ import { ZodError } from "zod";
+-import { hasCompletedReceipt } from "../../update/receipts";
+ import {
+   organizationDocumentColumns,
+@@ -37,5 +35,4 @@
+     visibleDocuments: number;
+     tombstones: number;
+-    rebuildStates: number;
+   };
+   failures: OrganizationDocumentVerificationFailure[];
+@@ -51,10 +48,11 @@
+           const source = await tx.select().from(organizations).orderBy(asc(organizations.id));
+           signal?.throwIfAborted();
+-          const documents = await tx.select(organizationDocumentRowSelection).from(organizationDocuments);
++          const rows = await tx.select({
++            ...organizationDocumentRowSelection,
++            pending: sql<boolean>`source_version IS DISTINCT FROM requested_version`,
++          }).from(organizationDocuments);
+           signal?.throwIfAborted();
+-          const dirty = await tx.select().from(organizationDocumentRebuildStates);
+-          signal?.throwIfAborted();
++          const documents = rows.flatMap(({ pending, ...row }) => row.sourceVersion === null ? [] : [row]);
+           const documentIds = new Set(documents.map((row) => row.organizationId));
+-          const dirtyIds = new Set(dirty.map((row) => row.organizationId));
+           const failures: OrganizationDocumentVerificationFailure[] = [];
+           const checks = await tx.execute<{ name: string }>(sql`
+@@ -67,4 +65,5 @@
+             "organization_document_organization_id_positive_check",
+             "organization_document_schema_version_positive_check",
++            "organization_document_publication_check",
+             "organization_document_source_version_positive_check",
+             "organization_document_v2_visibility_check",
+@@ -79,12 +78,7 @@
+               constraints: missingConstraints,
+             });
+-          for (const [code, ids] of [
+-            ["missing-document", documentIds],
+-            ["missing-rebuild-state", dirtyIds],
+-          ] as const) {
+-            const organizationIds = source.filter((row) => !ids.has(row.id)).map((row) => row.id);
+-            if (organizationIds.length)
+-              failures.push({ code, count: organizationIds.length, organizationIds, outboxIds: [] });
+-          }
++          const missing = source.filter((row) => !documentIds.has(row.id)).map((row) => row.id);
++          if (missing.length)
++            failures.push({ code: "missing-document", count: missing.length, organizationIds: missing, outboxIds: [] });
+           const schemaMismatch = documents
+             .filter((row) => row.schemaVersion !== ORGANIZATION_DOCUMENT_SCHEMA_VERSION)
+@@ -152,50 +146,10 @@
+               outboxIds: [],
+             });
+-          const unprocessedDirty = dirty
+-            .filter((row) => row.status !== "processed")
+-            .map((row) => row.organizationId)
+-            .sort((a, b) => a - b);
+-          if (unprocessedDirty.length)
+-            failures.push({
+-              code: "unprocessed-rebuild-state",
+-              count: unprocessedDirty.length,
+-              organizationIds: unprocessedDirty,
+-              outboxIds: [],
+-            });
+-          const dirtyById = new Map(dirty.map((row) => [row.organizationId, row]));
+-          const versionMismatch = documents
+-            .filter(
+-              (row) =>
+-                dirtyById.has(row.organizationId) && dirtyById.get(row.organizationId)?.version !== row.sourceVersion,
+-            )
+-            .map((row) => row.organizationId)
+-            .sort((a, b) => a - b);
+-          if (versionMismatch.length)
+-            failures.push({
+-              code: "version-mismatch",
+-              count: versionMismatch.length,
+-              organizationIds: versionMismatch,
+-              outboxIds: [],
+-            });
+-          const invalidDirtyReceipts = dirty
+-            .filter((row) => row.status === "processed" && !hasCompletedReceipt(row))
+-            .map((row) => row.organizationId)
+-            .sort((a, b) => a - b);
+-          if (invalidDirtyReceipts.length)
+-            failures.push({
+-              code: "invalid-rebuild-receipt",
+-              count: invalidDirtyReceipts.length,
+-              organizationIds: invalidDirtyReceipts,
+-              outboxIds: [],
+-            });
+           const sourceIds = new Set(source.map((row) => row.id));
+-          for (const [code, rows] of [
+-            ["orphan-document", documents],
+-            ["orphan-rebuild-state", dirty],
++          for (const [code, matches] of [
++            ["unpublished-version", rows.filter((row) => row.pending)],
++            ["orphan-document", rows.filter((row) => !sourceIds.has(row.organizationId))],
+           ] as const) {
+-            const organizationIds = rows
+-              .filter((row) => !sourceIds.has(row.organizationId))
+-              .map((row) => row.organizationId)
+-              .sort((a, b) => a - b);
++            const organizationIds = matches.map((row) => row.organizationId).sort((a, b) => a - b);
+             if (organizationIds.length)
+               failures.push({ code, count: organizationIds.length, organizationIds, outboxIds: [] });
+@@ -213,5 +167,4 @@
+               visibleDocuments: documents.filter((row) => row.searchVisible).length,
+               tombstones: documents.filter((row) => !row.searchVisible).length,
+-              rebuildStates: dirty.length,
+             },
+             failures,

@@ -1,195 +1,195 @@
 import type { Database, DbTransaction } from "@backend/platform/db";
-import type {
-  DocumentBatchPublicationResult,
-  DocumentRebuildClaim,
-  DocumentRebuildRequest,
-  DocumentUpdateClock,
-  PreparedDocumentPublication,
+import { extractPostgresError } from "@backend/platform/db/postgres-error";
+import { applyTransactionTimeouts } from "@backend/platform/db/sql";
+import type { SQL } from "drizzle-orm";
+import { classifyTargets, DocumentPublicationCoverageError, publishDocuments, serializeDocument } from "./documents";
+import {
+  assertDocumentRebuildRequest,
+  DocumentAttemptLostError,
+  type DocumentBuildResult,
+  type DocumentKind,
+  type DocumentPublicationGuard,
+  type DocumentRebuildRequest,
+  type DocumentRebuildResult,
 } from "./types";
 
-const DEFAULT_BATCH_SIZE = 100;
-const DEFAULT_PUBLICATION_BATCH_BYTES = 1_048_576;
+export const DEFAULT_DOCUMENT_PUBLICATION_LOCK_TIMEOUT_MS = 5_000;
+const PUBLICATION_BATCH_BYTES = 1_048_576;
 
-export type DocumentBuildResult<Document> = DocumentRebuildRequest &
-  ({ readonly status: "built"; readonly document: Document } | { readonly status: "failed"; readonly error: unknown });
-
-export interface DocumentBatchRebuildOptions<Document> {
-  readonly batchSize?: number;
-  readonly publicationBatchBytes?: number;
-  readonly signal?: AbortSignal;
-  readonly onPublished?: (published: readonly PreparedDocumentPublication<Document>[]) => Promise<void>;
+interface Candidate<Row> {
+  request: DocumentRebuildRequest;
+  row: Row;
+  json: string;
 }
 
-export interface DocumentBatchRebuildResult<Document> {
-  readonly requested: number;
-  rebuilt: number;
-  skipped: number;
-  stale: number;
-  readonly published: PreparedDocumentPublication<Document>[];
-  readonly failures: unknown[];
-  stopped: boolean;
-}
-
-export function createDocumentBatchRebuilder<Document>(input: {
-  db: Database;
-  clock: DocumentUpdateClock;
-  maxPublicationBatchSize: number;
-  assertRequest: (request: DocumentRebuildRequest) => DocumentRebuildRequest;
+export function createDocumentBatchRebuilder<Row extends object>(input: {
+  kind: DocumentKind;
+  db: Pick<Database, "transaction">;
+  clock: { nowDate(): Date };
+  batchSize: number;
   buildMany: (
     tx: DbTransaction,
     requests: readonly DocumentRebuildRequest[],
     observedAt: Date,
-  ) => Promise<readonly DocumentBuildResult<Document>[]>;
-  claimRebuilds: (requests: readonly DocumentRebuildRequest[]) => Promise<DocumentRebuildClaim[]>;
-  failRebuilds: (
-    claims: readonly DocumentRebuildClaim[],
-    error: unknown,
-    options?: { readonly skipLocked?: boolean },
-  ) => Promise<void>;
-  publicationPayload?: (document: Document) => unknown;
-  publishPreparedBatch: (
-    candidates: readonly PreparedDocumentPublication<Document>[],
-  ) => Promise<DocumentBatchPublicationResult<Document>>;
+    signal?: AbortSignal,
+  ) => Promise<readonly DocumentBuildResult<Row>[]>;
+  assignments: SQL;
+  onPublished?: (row: Row) => Promise<void>;
 }) {
-  return async function processRebuildBatch(
-    raw: readonly DocumentRebuildRequest[],
-    options: DocumentBatchRebuildOptions<Document> = {},
-  ): Promise<DocumentBatchRebuildResult<Document>> {
-    const configuredBatchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
-    const publicationBatchBytes = options.publicationBatchBytes ?? DEFAULT_PUBLICATION_BATCH_BYTES;
-    for (const size of [configuredBatchSize, publicationBatchBytes]) {
-      if (!Number.isSafeInteger(size) || size < 1)
-        throw new RangeError("Document rebuild requires positive safe budgets");
-    }
-    const batchSize = Math.min(configuredBatchSize, input.maxPublicationBatchSize);
-    // Validate the whole message before acquiring any processing ownership.
-    const requests = raw.map(input.assertRequest);
-    options.signal?.throwIfAborted();
-    const report: DocumentBatchRebuildResult<Document> = {
-      requested: requests.length,
-      rebuilt: 0,
-      skipped: 0,
-      stale: 0,
-      published: [],
-      failures: [],
-      stopped: false,
-    };
-    if (!requests.length) return report;
+  if (!Number.isSafeInteger(input.batchSize) || input.batchSize < 1)
+    throw new RangeError("Document rebuild requires a positive safe batch size");
 
-    async function fail(claims: readonly DocumentRebuildClaim[], error: unknown) {
-      report.failures.push(error);
-      try {
-        await input.failRebuilds(claims, error, { skipLocked: true });
-      } catch (cleanupError) {
-        report.failures.push(cleanupError);
-      }
-    }
+  async function rebuild(
+    requests: readonly DocumentRebuildRequest[],
+    guard: DocumentPublicationGuard,
+    signal?: AbortSignal,
+  ): Promise<DocumentRebuildResult> {
+    const targets = new Set(requests.map((request) => assertDocumentRebuildRequest(request).targetId));
+    if (targets.size !== requests.length) throw new TypeError("Document rebuild contains duplicate targets");
+    const report: DocumentRebuildResult = { published: [], stale: [], failed: [] };
 
-    for (let offset = 0; offset < requests.length; offset += batchSize) {
-      const chunk = requests.slice(offset, offset + batchSize);
-      let claims: DocumentRebuildClaim[] = [];
-      try {
-        options.signal?.throwIfAborted();
-        claims = await input.claimRebuilds(chunk);
-        report.skipped += chunk.length - claims.length;
-        if (!claims.length) continue;
-        options.signal?.throwIfAborted();
-        const observedAt = input.clock.nowDate();
-        const results = await input.db.transaction(async (tx) => await input.buildMany(tx, claims, observedAt), {
-          isolationLevel: "repeatable read",
-          accessMode: "read only",
-        });
-        options.signal?.throwIfAborted();
-        const expected = new Map(claims.map((claim) => [claim.targetId, claim.version]));
-        const byTarget = new Map<number, (typeof results)[number]>();
-        for (const result of results) {
-          if (
-            expected.get(result.targetId) !== result.version ||
-            byTarget.has(result.targetId) ||
-            (result.status !== "built" && result.status !== "failed")
-          )
-            throw new Error("Document batch result identity or version mismatch");
-          byTarget.set(result.targetId, result);
-        }
-        if (byTarget.size !== claims.length) throw new Error("Document batch result coverage mismatch");
-        const candidates: PreparedDocumentPublication<Document>[] = [];
-        for (const claim of claims) {
-          const result = byTarget.get(claim.targetId);
-          if (!result) throw new Error("Document batch result coverage mismatch");
-          if (result.status === "failed") {
-            await fail([claim], result.error);
-          } else {
-            candidates.push({ ...claim, document: result.document, rebuiltAt: input.clock.nowDate() });
-          }
-        }
-
-        const groups = publicationBatches(
-          candidates,
-          publicationBatchBytes,
-          input.maxPublicationBatchSize,
-          input.publicationPayload,
+    try {
+      for (let offset = 0; offset < requests.length; offset += input.batchSize) {
+        signal?.throwIfAborted();
+        const chunk = requests.slice(offset, offset + input.batchSize);
+        const { targetsById, current, results } = await input.db.transaction(
+          async (tx) => {
+            const targetsById = await classifyTargets(tx, input.kind, chunk);
+            const current = chunk.filter(({ targetId }) => targetsById.get(targetId));
+            signal?.throwIfAborted();
+            const results = current.length ? await input.buildMany(tx, current, input.clock.nowDate(), signal) : [];
+            return { targetsById, current, results };
+          },
+          { isolationLevel: "repeatable read", accessMode: "read only" },
         );
-        const published: PreparedDocumentPublication<Document>[] = [];
-        try {
-          for (const [groupIndex, group] of groups.entries()) {
-            if (options.signal?.aborted) {
-              report.stopped = true;
-              await fail(
-                groups.slice(groupIndex).flat(),
-                options.signal.reason ?? new Error("Document rebuild aborted"),
-              );
-              break;
-            }
-            const outcome = await input.publishPreparedBatch(group);
-            published.push(...outcome.published);
-            report.published.push(...outcome.published);
-            report.rebuilt += outcome.published.length;
-            report.stale += outcome.stale.length;
-            report.failures.push(...outcome.failed.map(({ error }) => error));
-            if (outcome.stopped) {
-              report.stopped = true;
-              const remaining = groups.slice(groupIndex + 1).flat();
-              if (remaining.length) await fail(remaining, new Error("Document publication stopped"));
-              break;
-            }
+        const byTarget = new Map(results.map((result) => [result.targetId, result]));
+        if (
+          results.length !== current.length ||
+          current.some(({ targetId, version }) => byTarget.get(targetId)?.version !== version)
+        )
+          throw new Error("Document batch result identity or version mismatch");
+
+        const candidates: Candidate<Row>[] = [];
+        for (const request of chunk) {
+          const result = byTarget.get(request.targetId);
+          if (!result) {
+            if (targetsById.has(request.targetId)) report.stale.push(request.targetId);
+            else
+              report.failed.push({
+                targetId: request.targetId,
+                error: new Error("Document version was never registered"),
+              });
+          } else if (result.status === "failed") {
+            report.failed.push({ targetId: request.targetId, error: result.error });
+          } else {
+            candidates.push({ request, row: result.row, json: serializeDocument(input.kind, request, result.row) });
           }
-        } finally {
-          // Owners receive every confirmed commit even if a later group fails
-          // unexpectedly. Unknown commits never appear in this collection.
-          if (published.length) await options.onPublished?.(published);
         }
-      } catch (error) {
-        // A source/SQL failure invalidates the shared snapshot. Cleanup is scoped
-        // to this owner; already committed and replacement-owned work is retained.
-        await fail(claims, error);
-        if (options.signal?.aborted) report.stopped = true;
+        for (const group of publicationBatches(candidates)) await publish(group, guard, report, signal);
       }
-      if (report.stopped) break;
+    } catch (error) {
+      for (const id of report.published) targets.delete(id);
+      for (const id of report.stale) targets.delete(id);
+      for (const { targetId } of report.failed) targets.delete(targetId);
+      for (const targetId of targets) report.failed.push({ targetId, error });
     }
     return report;
-  };
+  }
+
+  async function publish(
+    candidates: Candidate<Row>[],
+    guard: DocumentPublicationGuard,
+    report: DocumentRebuildResult,
+    signal?: AbortSignal,
+  ) {
+    const deadline = performance.now() + 30_000;
+    let retriedAbort = false;
+
+    function remainingBudget() {
+      signal?.throwIfAborted();
+      const remaining = Math.floor(deadline - performance.now());
+      if (remaining < 1) throw new Error("Document publication time budget exceeded");
+      return remaining;
+    }
+
+    async function attempt(group: Candidate<Row>[]): Promise<void> {
+      const batch = group.map(({ request }) => request);
+      const payload = `[${group.map(({ json }) => json).join(",")}]`;
+      remainingBudget();
+      let publicationError: unknown;
+      let published: Set<number>;
+      try {
+        published = await input.db.transaction(async (tx) => {
+          const remaining = remainingBudget();
+          await applyTransactionTimeouts(tx, {
+            statementTimeoutMs: Math.min(remaining, 15_000),
+            lockTimeoutMs: Math.min(remaining, DEFAULT_DOCUMENT_PUBLICATION_LOCK_TIMEOUT_MS),
+          });
+          try {
+            await guard(tx, batch);
+            remainingBudget();
+            const ids = await publishDocuments(tx, input.kind, input.assignments, payload);
+            remainingBudget();
+            return ids;
+          } catch (error) {
+            publicationError = error;
+            throw error;
+          }
+        });
+      } catch (error) {
+        // Only retry the SQL error rethrown after rollback. A lost COMMIT reply is ambiguous.
+        if (publicationError === undefined || publicationError !== error) throw error;
+        const code = extractPostgresError(error)?.code;
+        if ((code === "40P01" || code === "40001") && !retriedAbort) {
+          retriedAbort = true;
+          return await attempt(group);
+        }
+        if (
+          !(error instanceof DocumentAttemptLostError) &&
+          !(error instanceof DocumentPublicationCoverageError) &&
+          !code?.startsWith("23") &&
+          !code?.startsWith("22") &&
+          code !== "P0001"
+        )
+          throw error;
+        const [first] = batch;
+        if (batch.length === 1 && first) {
+          report.failed.push({ targetId: first.targetId, error });
+          return;
+        }
+        const middle = Math.floor(group.length / 2);
+        await attempt(group.slice(0, middle));
+        return await attempt(group.slice(middle));
+      }
+      for (const { targetId } of batch) {
+        if (published.has(targetId)) report.published.push(targetId);
+        else report.stale.push(targetId);
+      }
+      const { onPublished } = input;
+      if (onPublished) {
+        await Promise.allSettled(
+          group.filter(({ request }) => published.has(request.targetId)).map(async ({ row }) => await onPublished(row)),
+        );
+      }
+    }
+    await attempt(candidates);
+  }
+
+  return { rebuild };
 }
 
-function publicationBatches<Document>(
-  candidates: readonly PreparedDocumentPublication<Document>[],
-  byteLimit: number,
-  targetLimit: number,
-  publicationPayload: (document: Document) => unknown = (document) => document,
-) {
-  const groups: PreparedDocumentPublication<Document>[][] = [];
-  let group: PreparedDocumentPublication<Document>[] = [];
-  let bytes = 0;
+function* publicationBatches<Row>(candidates: Candidate<Row>[]) {
+  let group: Candidate<Row>[] = [];
+  let bytes = 2;
   for (const candidate of candidates) {
-    const size = Buffer.byteLength(JSON.stringify(publicationPayload(candidate.document)));
-    if (group.length && (bytes + size > byteLimit || group.length >= targetLimit)) {
-      groups.push(group);
+    const size = Buffer.byteLength(candidate.json);
+    if (group.length && bytes + 1 + size > PUBLICATION_BATCH_BYTES) {
+      yield group;
       group = [];
-      bytes = 0;
+      bytes = 2;
     }
-    // A single existing large document is still published on its own.
+    bytes += size + (group.length ? 1 : 0);
     group.push(candidate);
-    bytes += size;
   }
-  if (group.length) groups.push(group);
-  return groups;
+  if (group.length) yield group;
 }

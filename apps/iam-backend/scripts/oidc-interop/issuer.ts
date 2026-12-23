@@ -65,10 +65,6 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
   await migrate(db, { migrationsFolder: resolve(import.meta.dir, "../../src/platform/db/migrations") });
   const user = await seedUser(db, { username: "interop", name: "Interop User", mobile: "+8613800000000" });
   await publishUserDocument(db, user.id);
-  await pg.sql`
-    INSERT INTO user_document_rebuild_state (user_id, version, status, reason_codes, dirty_at, processed_at)
-    VALUES (${user.id}, 1, 'processed', '["user-updated"]'::jsonb, NOW(), NOW())
-  `;
   const kernel = createSessionKernel<SubjectAccessOperation>({
     db,
     assertOperationActive: requireSubjectAccessOperation,

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { clearDocumentJobs } from "@backend/documents/jobs";
 import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
 import { truncateApplicationData } from "@backend/platform/db/reset";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -50,7 +51,7 @@ test("阻塞中的 reset 中止后不再提交清空", async () => {
     await blocker.sql.unsafe("begin");
     await blocker.sql.unsafe("lock table public.position in access share mode");
     const canceled = captureRejection(
-      truncateApplicationData({ databaseUrl: harness.databaseUrl, signal: controller.signal }),
+      truncateApplicationData({ databaseUrl: harness.databaseUrl, signal: controller.signal }, clearDocumentJobs),
     );
     await waitFor("reset waiting for TRUNCATE", async () => {
       const [row] = await harness.sql`select pid from pg_stat_activity where datname=current_database()

@@ -4,11 +4,8 @@ import {
   createOrganizationDocumentQuery,
   ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
 } from "@backend/documents/core/organization";
-import {
-  createOrganizationDocumentProcessor,
-  type OrganizationOutboxJobPayload,
-  type OrganizationRebuildJobPayload,
-} from "@backend/documents/core/organization/worker";
+import { registerRebuilds } from "@backend/documents/core/update";
+import { enqueueRebuilds } from "@backend/documents/jobs";
 import { customAttributeDefinitions, organizationDocuments, organizations } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness, type DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedOrganization, seedOrgTree } from "@backend/platform/db/testing/seed";
@@ -21,6 +18,7 @@ import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/
 import { ClientStatus, OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { eq, sql } from "drizzle-orm";
 import pino from "pino";
+import { drainDocuments, getDocumentQueue, resetDocumentQueue } from "../../support/document-queue";
 import { testReadTimeouts } from "../support/resources.fixture";
 
 const now = new Date("2026-10-14T00:00:00.000Z");
@@ -44,6 +42,7 @@ const requestLog: string[] = [];
 
 beforeAll(async () => {
   harness = await createDrizzlePostgresTestHarness();
+  await getDocumentQueue(harness.db);
   queryResource = createDatabaseResource(harness.databaseUrl, "test-organization-query", {
     readOnly: true,
     statementTimeoutMs: testReadTimeouts.statementTimeoutMs,
@@ -53,6 +52,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   requestLog.length = 0;
   await harness.reset();
+  await resetDocumentQueue(harness.db);
 });
 afterAll(async () => {
   await queryResource?.close();
@@ -181,7 +181,9 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
         return {
           organizationId: id,
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
+          requestedVersion: "1",
           sourceVersion: "1",
+          rebuiltAt: now,
           searchVisible: true,
           ...publishedFields(
             OrganizationDocumentSchema.parse({
@@ -504,7 +506,9 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
       ...node,
       organizationId: 1,
       schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
+      requestedVersion: "1",
       sourceVersion: "1",
+      rebuiltAt: now,
       searchVisible: true,
       status: OrganizationStatus.Enable,
       isVirtual: false,
@@ -625,9 +629,9 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
     await seedTree();
     await publishAll();
     await harness.sql`INSERT INTO organization_document
-      (organization_id, schema_version, source_version, search_visible, code, name, type, level, status,
+      (organization_id, schema_version, requested_version, source_version, rebuilt_at, search_visible, code, name, type, level, status,
         is_virtual, is_entity, path, path_codes)
-      SELECT 31, schema_version, source_version, search_visible, code, name, type, level, status,
+      SELECT 31, schema_version, requested_version, source_version, rebuilt_at, search_visible, code, name, type, level, status,
         is_virtual, is_entity, path, path_codes FROM organization_document WHERE organization_id = 30`;
     const ambiguous = await detail("ROOT");
     expect(ambiguous.status).toBe(503);
@@ -690,7 +694,9 @@ describe("Organization Filter DSL through authenticated Internal HTTP and Postgr
         return {
           organizationId,
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
+          requestedVersion: "1",
           sourceVersion: "1",
+          rebuiltAt: now,
           searchVisible: true,
           ...publishedFields(
             OrganizationDocumentSchema.parse({
@@ -794,25 +800,13 @@ async function seedTree() {
 }
 
 async function publishAll() {
-  const changes: OrganizationOutboxJobPayload[] = [];
-  const rebuilds: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: harness.db,
-    clock: { nowDate: () => now },
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        changes.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuilds.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
+  const boss = await getDocumentQueue(harness.db);
+  const ids = (await harness.db.select({ id: organizations.id }).from(organizations)).map(({ id }) => id);
+  await harness.db.transaction(async (tx) => {
+    const requests = await registerRebuilds(tx, "organization", ids, now);
+    await enqueueRebuilds(boss, tx, "organization", requests);
   });
-  await processor.backfillAllOrganizations();
-  for (const change of changes) await processor.processOutbox(change);
-  for (const rebuild of rebuilds) await processor.processRebuild(rebuild);
+  await drainDocuments(harness.db, "organization");
 }
 
 function createOrganizationApp() {

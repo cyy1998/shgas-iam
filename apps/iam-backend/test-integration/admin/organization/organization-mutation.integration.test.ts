@@ -10,22 +10,16 @@ import {
 } from "@backend/directory/domain/organization";
 import { bindOrganizationParticipants, createOrganizationCommands } from "@backend/directory/organization/admin";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
-import {
-  createOrganizationDocumentProcessor,
-  type OrganizationRebuildJobPayload,
-} from "@backend/documents/core/organization/worker";
+import { documentQueues } from "@backend/documents/jobs";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   auditLogs,
   clientDelegations,
   employments,
   organizationClosures,
-  organizationDocumentOutboxEntries,
-  organizationDocumentRebuildStates,
   organizationDocuments,
   organizationResponsibilityAssignments,
   organizations,
-  userDocumentRebuildStates,
 } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
@@ -48,6 +42,7 @@ import {
 } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
+import { drainDocuments } from "../../support/document-queue";
 import {
   createTestAdminPolicy,
   createTestSourceCommandDependencies,
@@ -55,29 +50,24 @@ import {
   seedHrActor,
 } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
+import { rejectDocumentJobs, useDocumentQueue } from "../support/user-document-workflow";
 
 type OrganizationParticipants = ReturnType<typeof bindOrganizationParticipants>;
 
 const getHarness = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getHarness);
 beforeEach(async () => {
   await seedDefaultOrganizationResponsibilityTypes(getHarness().db);
 });
 
-function createCommand(
-  decorate: (tx: OrganizationParticipants) => OrganizationParticipants = (tx) => tx,
-  enqueueRebuildJobs = mock(async () => ({ enqueued: 1, jobIds: ["organization-job"] })),
-) {
-  const warn = mock(() => undefined);
+function createCommand(decorate: (tx: OrganizationParticipants) => OrganizationParticipants = (tx) => tx) {
   const repositories = createAdminApiRepositories(getHarness().db);
   const uow = createTestSourceCommandDependencies({
+    boss: getBoss(),
     sourceDb: getHarness().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
-    enqueueRebuildJobs,
-    warn,
   });
   return {
-    enqueueRebuildJobs,
-    warn,
     service: createOrganizationCommands({ ...uow, organizationRepository: repositories.organization }, (tx, source) =>
       decorate(bindOrganizationParticipants(tx, source)),
     ),
@@ -161,33 +151,10 @@ async function facts() {
       .from(organizationClosures)
       .orderBy(organizationClosures.ancestorId, organizationClosures.descendantId),
     audits: await getHarness().db.select().from(auditLogs).orderBy(auditLogs.id),
-    dirty: await getHarness().db.select().from(userDocumentRebuildStates),
-    searchChanges: await getHarness().db.select().from(organizationDocumentOutboxEntries),
-    searchDirty: await getHarness().db.select().from(organizationDocumentRebuildStates),
+    userChanges: await getBoss().findJobs(documentQueues.user.expand, { queued: true }),
+    jobs: await getBoss().findJobs(documentQueues.organization.expand, { queued: true }),
     searchDocuments: await getHarness().db.select().from(organizationDocuments),
   };
-}
-
-async function publishOrganizationChanges() {
-  const rebuilds: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: getHarness().db,
-    jobProducer: {
-      async enqueueOutboxEntries() {
-        return { enqueued: 0 };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuilds.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
-  const changes = await getHarness()
-    .db.select()
-    .from(organizationDocumentOutboxEntries)
-    .where(eq(organizationDocumentOutboxEntries.status, "pending"));
-  for (const change of changes) await processor.processOutbox({ outboxId: change.id });
-  for (const payload of rebuilds) await processor.processRebuild(payload);
 }
 
 async function searchOrganizations(codes: string[]) {
@@ -206,7 +173,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       result: { orgCode: "NEW", status: OrganizationStatus.Enable },
     });
     expect(await searchOrganizations(["NEW"])).toEqual([]);
-    await publishOrganizationChanges();
+    await drainDocuments(getHarness().db, "organization");
     expect(await searchOrganizations(["NEW"])).toMatchObject([
       {
         code: "NEW",
@@ -222,21 +189,23 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
   test("publishes Pause and Disable then removes an Admin-deleted organization without hiding its old document early", async () => {
     const { service } = createCommand();
     await service.setOrganization(parseOrganization("NEW", "New", OrganizationType.Company));
-    await publishOrganizationChanges();
+    await drainDocuments(getHarness().db, "organization");
     for (const status of [OrganizationStatus.Pause, OrganizationStatus.Disable]) {
       const result = await service.updateOrganizationStatus("NEW", status);
       expect(result).toEqual({ changed: true, result: null });
-      await publishOrganizationChanges();
+      await drainDocuments(getHarness().db, "organization");
       expect(await searchOrganizations(["NEW"])).toMatchObject([{ code: "NEW", status }]);
     }
     expect(await service.deleteOrganization("NEW")).toEqual({ changed: true, result: null });
     expect(await searchOrganizations(["NEW"])).toMatchObject([{ code: "NEW", status: OrganizationStatus.Disable }]);
-    await publishOrganizationChanges();
+    await drainDocuments(getHarness().db, "organization");
     expect(await searchOrganizations(["NEW"])).toEqual([]);
     const persisted = await facts();
-    expect(persisted.searchDirty).toMatchObject([{ version: "4", status: "processed" }]);
+
     expect(persisted.searchDocuments).toMatchObject([
       {
+        requestedVersion: "4",
+        dirtyAt: null,
         schemaVersion: 2,
         sourceVersion: "4",
         searchVisible: false,
@@ -259,14 +228,14 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     const { service } = createCommand();
     await service.setOrganization(parseOrganization("ROOT", "Root", OrganizationType.Company));
     await service.setOrganization(parseOrganization("CHILD", "Child", OrganizationType.Department, "ROOT"));
-    await publishOrganizationChanges();
+    await drainDocuments(getHarness().db, "organization");
     await service.updateOrganization("ROOT", {
       orgCode: "RENAMED",
       orgName: "Renamed root",
       orgType: OrganizationType.Department,
       status: OrganizationStatus.Pause,
     });
-    await publishOrganizationChanges();
+    await drainDocuments(getHarness().db, "organization");
     expect(await searchOrganizations(["RENAMED", "CHILD"])).toMatchObject([
       {
         code: "RENAMED",
@@ -289,7 +258,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       orgType: OrganizationType.Department,
       status: OrganizationStatus.Disable,
     });
-    await publishOrganizationChanges();
+    await drainDocuments(getHarness().db, "organization");
     const after = await facts();
     expect(after.searchDocuments.find((row) => row.organizationId === 2)).toEqual(
       before.searchDocuments.find((row) => row.organizationId === 2),
@@ -373,7 +342,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
           action: actor === "scoped-inside" ? "admin.organization.update" : "admin.organization.create",
         },
       ]);
-      expect(after.dirty).toEqual([]);
+      expect((await drainDocuments(getHarness().db, "user")).user).toEqual([]);
     });
   }
 
@@ -544,7 +513,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         isDelete: firstOperation === "delete",
       });
       expect(after.audits).toHaveLength(1);
-      expect(after.dirty).toEqual([]);
+      expect((await drainDocuments(getHarness().db, "user")).user).toEqual([]);
     });
   }
 
@@ -589,12 +558,12 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         { details: { changed: true, status: OrganizationStatus.Pause } },
         { details: { changed: secondOperation === "profile", status: OrganizationStatus.Pause } },
       ]);
-      expect(after.dirty).toEqual([]);
+      expect((await drainDocuments(getHarness().db, "user")).user).toEqual([]);
     });
   }
 
-  test("creates a DTO and atomically commits an edit, audit and dirty before waking the queue", async () => {
-    const { service, enqueueRebuildJobs } = createCommand();
+  test("creates a DTO and commits the edit, audit and publication work together", async () => {
+    const { service } = createCommand();
     expect(await service.setOrganization(departmentInput("ORGANIZATION", "ORGANIZATION"))).toMatchObject({
       changed: true,
       result: { orgCode: "ORGANIZATION", orgName: "ORGANIZATION" },
@@ -602,23 +571,18 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     const initial = await facts();
     expect(initial.audits).toMatchObject([{ action: "admin.organization.create", details: { changed: true } }]);
     const user = await seedOrganizationHolder(initial.organizations[0]!.id);
-    let observedAtWakeup: Awaited<ReturnType<typeof facts>> | undefined;
-    enqueueRebuildJobs.mockImplementation(async () => {
-      observedAtWakeup = await facts();
-      return { enqueued: 1, jobIds: ["organization-job"] };
-    });
     const result = await service.updateOrganization("ORGANIZATION", { orgName: "Renamed" });
     expect(result).toEqual({ changed: true, result: null });
-    expect(enqueueRebuildJobs).toHaveBeenCalledTimes(1);
-    expect(observedAtWakeup?.organizations[0]?.orgName).toBe("Renamed");
-    expect(observedAtWakeup?.audits).toHaveLength(2);
-    expect(observedAtWakeup?.dirty).toMatchObject([{ userId: user.id }]);
+    const observed = await facts();
+    expect(observed.organizations[0]?.orgName).toBe("Renamed");
+    expect(observed.audits).toHaveLength(2);
+    expect((await drainDocuments(getHarness().db, "user")).user).toEqual([user.id]);
   });
 
   test("profile no-op leaves facts unchanged; status no-op records intent without dirty", async () => {
     const organization = await seedOrganization();
     await seedOrganizationHolder(organization.id);
-    const { service, enqueueRebuildJobs } = createCommand();
+    const { service } = createCommand();
     const before = await facts();
     expect(
       await service.updateOrganization("ORGANIZATION", {
@@ -632,8 +596,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     const after = await facts();
     expect(after.organizations).toEqual(before.organizations);
     expect(after.audits).toMatchObject([{ action: "admin.organization.status_update", details: { changed: false } }]);
-    expect(after.dirty).toEqual([]);
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
+    expect(after.userChanges).toEqual([]);
     expect(
       await service.updateOrganization("ORGANIZATION", { status: OrganizationStatus.Enable, orgName: "ORGANIZATION" }),
     ).toEqual({ changed: false, result: null });
@@ -643,8 +606,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       { action: "admin.organization.status_update", details: { changed: false } },
       { action: "admin.organization.update", details: { changed: false } },
     ]);
-    expect(afterStatusUpdate.dirty).toEqual([]);
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
+    expect(afterStatusUpdate.userChanges).toEqual([]);
   });
 
   test("missing targets, repeated deletion and empty updates do not fabricate success", async () => {
@@ -690,7 +652,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     await seedOrganizationHolder(organization.id);
     for (const stage of ["audit", "dirty", "search"] as const) {
       const sentinel = new Error(`injected ${stage} failure`);
-      const { service, enqueueRebuildJobs } = createCommand((tx) => {
+      const { service } = createCommand((tx) => {
         if (stage === "audit") {
           const recordAuditLog = failAfter(tx.auditService.recordAuditLog, sentinel);
           return { ...tx, auditService: { ...tx.auditService, recordAuditLog } };
@@ -707,7 +669,6 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         sentinel,
       );
       expect(await facts()).toEqual(before);
-      expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
@@ -737,22 +698,14 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     },
   );
 
-  test("bestEffort queue failure preserves committed success and dirty recovery", async () => {
+  test("rolls back an Organization edit and audit when enqueue fails", async () => {
     const organization = await seedOrganization();
     await seedOrganizationHolder(organization.id);
-    const { service, warn } = createCommand(
-      (tx) => tx,
-      mock(async () => {
-        throw new Error("queue unavailable");
-      }),
+    const before = await facts();
+    await rejectDocumentJobs(getHarness().db, () =>
+      createCommand().service.updateOrganization("ORGANIZATION", { orgName: "Rejected" }),
     );
-    const result = await service.updateOrganization("ORGANIZATION", { orgName: "Committed" });
-    expect(result).toEqual({ changed: true, result: null });
-    const after = await facts();
-    expect(after.organizations[0]!.orgName).toBe("Committed");
-    expect(after.audits).toHaveLength(1);
-    expect(after.dirty).toHaveLength(1);
-    expect(warn).toHaveBeenCalled();
+    expect(await facts()).toEqual(before);
   });
 
   for (const method of ["setOrganization", "updateOrganizationByCode", "softDeleteOrganizationByCode"] as const) {
@@ -813,7 +766,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       const after = await facts();
       expect(after.organizations).toHaveLength(1);
       expect(after.audits).toEqual([]);
-      expect(after.dirty).toEqual([]);
+      expect((await drainDocuments(getHarness().db, "user")).user).toEqual([]);
     } finally {
       await getHarness().sql`drop index organization_test_name_unique`;
     }
@@ -864,7 +817,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       expect(after.organizations.filter((organization) => organization.orgCode === "WINNER")).toHaveLength(1);
       expect(after.organizations).toHaveLength(operation === "create" ? 1 : 2);
       expect(after.audits).toHaveLength(1);
-      expect(after.dirty).toEqual([]);
+      expect((await drainDocuments(getHarness().db, "user")).user).toEqual([]);
     });
   }
 });

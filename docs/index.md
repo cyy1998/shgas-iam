@@ -40,6 +40,7 @@
 ### 工程文档
 
 - [系统架构视图](engineering/system-architecture.md) — 逻辑拓扑、请求入口、信任边界、数据权威与恢复责任
+- [文档调度 RFC #615 与实施 #616](engineering/document-scheduling-rfc.md) — 使用 pg-boss 调度用户与组织文档的方案、实验和回退条件
 - [后端架构与实现约定](engineering/backend-architecture.md) — 后端模块、角色入口、事务、协议与审计日志
 - [前端架构](engineering/frontend-architecture.md) — Admin/SSO 页面、请求、权限 fail-closed 与登录守卫
 - [共享契约与数据库](engineering/contracts-and-database.md) — 契约兼容性与数据库迁移
@@ -79,7 +80,7 @@
 - [Session Kernel](../apps/iam-backend/src/identity/session-kernel/README.md) — PostgreSQL 会话、可信观察、列表与撤销
 - [Refresh Token Family](../apps/iam-backend/src/identity/refresh-token-family/README.md) — 轮换重试与撤销
 - [Assignment Resolution](../apps/iam-backend/src/directory/assignment-resolution/README.md) — 角色与组织责任解析、任职结束协调
-- [Worker](../apps/iam-backend/src/surfaces/worker/README.md) — 周期修复和任职有效期任务
+- [Worker](../apps/iam-backend/src/surfaces/worker/README.md) — 文档队列核验和任职有效期任务
 - [Ops](../apps/iam-backend/src/surfaces/ops/README.md) — 一次性命令入口与资源隔离
 - [Gateway](../apps/gateway/README.md) — APISIX 发布服务的启动与补偿
 - [系统测试资产](../e2e/system/test-assets/README.md) — 容器 E2E 夹具与初始化资产

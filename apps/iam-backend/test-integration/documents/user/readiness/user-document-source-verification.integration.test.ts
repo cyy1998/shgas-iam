@@ -22,12 +22,7 @@ import {
   PositionStatus,
   UserStatus,
 } from "@iam/contracts-core";
-import {
-  resetUserDocuments,
-  seedProcessedUserRebuilds,
-  seedUserPublications,
-  useDocumentsPostgres,
-} from "../../support/documents-testkit";
+import { resetUserDocuments, seedUserPublications, useDocumentsPostgres } from "../../support/documents-testkit";
 
 const OBSERVED_AT = new Date("2026-08-22T06:00:00.000Z");
 
@@ -80,13 +75,6 @@ describe("User Document source verification", () => {
       .createBuilder({ db: harness.db, clock: { nowDate: () => OBSERVED_AT }, batchSize: 10 })
       .buildMany(Array.from({ length: count }, (_, index) => ({ userId: index + 1, sourceVersion: "1" })));
     await seedUserPublications(harness.db, publications);
-    await seedProcessedUserRebuilds(
-      harness.db,
-      publications.map(({ userId }) => ({
-        userId,
-        processedAt: OBSERVED_AT,
-      })),
-    );
   }
 
   test("aggregates source integrity and schema failures while checking healthy users in the same and later pages", async () => {

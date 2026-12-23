@@ -15,7 +15,7 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import { auditLogs, userDocumentOutboxEntries, users } from "@backend/platform/db/schema/public";
+import { auditLogs, userDocuments, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser, testSsoPeppers } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
@@ -35,7 +35,7 @@ import { ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { DirectoryErrorCode, SYSTEM_CONFIG_DEFAULTS, type SystemConfigValueMap } from "@iam/contracts-directory";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
-import { eq, sql } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import pino from "pino";
 import { sm2, sm3 } from "sm-crypto";
 import { setSystemConfigSection } from "../../directory/system-config/fixtures";
@@ -388,7 +388,9 @@ test("only the issuing root account can spend a binding code for its phone, once
   await invalidBinding(duplicate);
   expect((await f.pg.db.query.users.findFirst({ where: { id: f.userId } }))?.mobile).toBe(phoneNumber);
   expect((await f.pg.db.query.users.findFirst({ where: { id: other.id } }))?.mobile).toBeNull();
-  expect(await f.pg.db.select().from(userDocumentOutboxEntries)).toHaveLength(1);
+  expect(await f.pg.db.select().from(userDocuments).where(isNotNull(userDocuments.dirtyAt))).toMatchObject([
+    { userId: f.userId, requestedVersion: "2", sourceVersion: "1" },
+  ]);
 });
 
 test("rejects anonymous and application sessions at both binding endpoints and public bindPhone requests", async () => {
@@ -455,8 +457,8 @@ test("PostgreSQL allows only one user to bind the same phone with two valid chal
   expect(await conflict?.json()).toMatchObject({ code: DirectoryErrorCode.MobileAlreadyExists });
   const owners = await f.pg.db.query.users.findMany({ where: { mobile: phoneNumber } });
   expect(owners).toHaveLength(1);
-  const outbox = await f.pg.db.select().from(userDocumentOutboxEntries);
-  expect(outbox).toHaveLength(1);
+  const documents = await f.pg.db.select().from(userDocuments).where(isNotNull(userDocuments.dirtyAt));
+  expect(documents).toMatchObject([{ userId: owners[0]?.id, requestedVersion: "2", sourceVersion: "1" }]);
 });
 
 test.each([

@@ -21,7 +21,7 @@ test("identity and protocol cores bundle without storage, network or CAPTCHA ada
     splitting: true,
     metafile: true,
   });
-  const forbidden = /^(?:drizzle-orm|postgres|ioredis|bullmq|hono|@trpc\/server|@cap\.js\/server|pngjs)(?:\/|$)/u;
+  const forbidden = /^(?:drizzle-orm|postgres|ioredis|pg-boss|hono|@trpc\/server|@cap\.js\/server|pngjs)(?:\/|$)/u;
   const scanner = new Bun.Transpiler({ loader: "js" });
   if (!build.metafile) throw new Error("Missing core bundle metadata");
   const outputs = Object.values(build.metafile.outputs);

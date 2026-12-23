@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { migrateDocumentQueues } from "@backend/documents/jobs";
 import { runDatabaseMigrations } from "@backend/platform/db/migrate";
 import { createEmptyPostgresTestHarness } from "@iam/test-support/postgres-test-harness";
 
 const migrationsFolder = fileURLToPath(new URL("../../../src/platform/db/migrations/", import.meta.url));
 
 function applyMigrations(databaseUrl: string) {
-  return runDatabaseMigrations({ databaseUrl, migrationsFolder });
+  return runDatabaseMigrations({ databaseUrl, migrationsFolder }, migrateDocumentQueues);
 }
 
 test("迁移真实空库，重复迁移保留账本、对象身份和源行", async () => {

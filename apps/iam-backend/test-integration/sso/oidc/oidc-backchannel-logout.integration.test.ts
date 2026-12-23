@@ -31,6 +31,7 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestSourceCommandDependencies } from "../../admin/support/admin-harness";
+import { getDocumentQueue } from "../../support/document-queue";
 import { startWorker } from "../../worker/support/worker-composition.fixture";
 import { ssoSigningKeyJson } from "../support/sso-testkit";
 import { createBrowserRequest, createOidcRpFixture, verifyLogoutToken } from "./oidc-rp.fixture";
@@ -239,11 +240,11 @@ test("switching accounts notifies the old RP", async () => {
   await assertDelivered(f, "account_switch");
 });
 
-function sourceCommands() {
+async function sourceCommands() {
   return createTestSourceCommandDependencies({
     sourceDb: fixture.db,
     clock: { nowDate: () => new Date() },
-    enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
+    boss: await getDocumentQueue(fixture.db),
   });
 }
 
@@ -260,7 +261,7 @@ test.each(["session", "clientSession", "user"] as const)("admin force logout by 
     actorUserId: session.userId,
     principalSessionId: type === "user" ? session.userSessionId : randomUUID(),
   };
-  const admin = createAdminSessionCommands(sourceCommands());
+  const admin = createAdminSessionCommands(await sourceCommands());
   const result = await admin.revokeSessions({ target }, actor, { actorType: "admin", ...actor });
   expect(result.result.sessions).toMatchObject({
     clientSessionsTerminated: 1,
@@ -278,7 +279,7 @@ test.each([
   ["password", "password_reset"],
 ] as const)("admin %s commits the user change and RP notification", async (command, reason) => {
   const f = await login();
-  const source = sourceCommands();
+  const source = await sourceCommands();
   const userRepository = createUserFacts(fixture.db);
   const user = createAdminUserCommands({
     ...source,
@@ -336,7 +337,7 @@ test("public SMS recovery commits password and session revocation together", asy
     },
   });
   const credentials = createPublicCredentialOperations({
-    uow: sourceCommands().uow,
+    uow: (await sourceCommands()).uow,
     redis,
     revokeAllUserSessions,
     users: createAuthUserFacts(db),
@@ -363,7 +364,7 @@ test("client offboarding preserves the registered logout destination", async () 
   const f = await login();
   const admin = createClientAdmin({
     clientRepository: createClientRepository(fixture.db),
-    uow: sourceCommands().uow,
+    uow: (await sourceCommands()).uow,
     clientSsoSecretPeppers: testSsoPeppers,
     clientCache: {
       invalidateClient: async () => {},

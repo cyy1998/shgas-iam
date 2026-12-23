@@ -7,6 +7,7 @@ import {
 } from "@backend/directory/initialization/source";
 import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/maintenance";
 import { createCurrentUserDocumentPostgresReadiness } from "@backend/documents/core/user/maintenance";
+import { clearDocumentJobs, migrateDocumentQueues } from "@backend/documents/jobs";
 import { createDocumentBackfillDrainProbe } from "@backend/documents/jobs/documents/drain";
 import { createStrictClientCacheInvalidation } from "@backend/identity/client-snapshot";
 import { createOwnedDatabase } from "@backend/platform/db";
@@ -50,7 +51,7 @@ const loadClientCallback = loadWithDependency(
 
 const seed: SeedPipelineCompositions = {
   initialize: (run) => initializePrepared(run, createInitializationCommandComposition),
-  drain: (redis) => createDocumentBackfillDrainProbe({ redis }),
+  drain: createDocumentBackfillDrainProbe,
   userDocumentVerify: async (args, context) => {
     const { run } = await import("./commands/user-document/user-document-readiness");
     return run(args, createUserDocumentReadinessCommandComposition, context);
@@ -63,12 +64,22 @@ const seed: SeedPipelineCompositions = {
 
 const commands = {
   db: {
-    migrate: { load: loadWithDependency(() => import("./commands/db-migrate"), runDatabaseMigrations), prefix: [] },
+    migrate: {
+      load: loadWithDependency(
+        () => import("./commands/db-migrate"),
+        (options: Parameters<typeof runDatabaseMigrations>[0]) => runDatabaseMigrations(options, migrateDocumentQueues),
+      ),
+      prefix: [],
+    },
   },
   seed: {
     init: { load: loadWithDependency(() => import("./commands/seed/seed-init"), seed), prefix: [] },
     reset: {
-      load: loadWithDependency(() => import("./commands/seed/seed-reset"), { ...seed, truncateApplicationData }),
+      load: loadWithDependency(() => import("./commands/seed/seed-reset"), {
+        ...seed,
+        truncateApplicationData: (options: Parameters<typeof truncateApplicationData>[0]) =>
+          truncateApplicationData(options, clearDocumentJobs),
+      }),
       prefix: [],
     },
   },

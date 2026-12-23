@@ -89,9 +89,9 @@ testPublishedUser(
       querySql`ALTER TABLE organization_document DROP CONSTRAINT organization_document_custom_attributes_check`,
     );
     await db.execute(querySql`INSERT INTO organization_document
-  (organization_id, schema_version, source_version, search_visible, code, name, type, level, status,
+  (organization_id, schema_version, source_version, requested_version, rebuilt_at, search_visible, code, name, type, level, status,
     is_virtual, is_entity, path, path_codes)
-  VALUES (1, 2, 7, true, 'HOLDER', 'Holder', ${OrganizationType.Department}, 1, 1, false, true,
+  VALUES (1, 2, 7, 7, now(), true, 'HOLDER', 'Holder', ${OrganizationType.Department}, 1, 1, false, true,
     '[{"code":"HOLDER","name":"Holder","type":"部门","level":1,"distanceToTarget":0}]', ARRAY['HOLDER'])`);
     const users = createInternalUserDocumentQuery(db);
     const organizations = createOrganizationDocumentQuery(db);
@@ -432,9 +432,9 @@ test("selects only projected columns and uses B-tree and single-scan GIN candida
 async function seedPlanRows(harness: DrizzlePostgresTestHarness) {
   const { sql } = harness;
   await sql`INSERT INTO organization_document
-    (organization_id, schema_version, source_version, search_visible, code, name, type, level,
+    (organization_id, schema_version, source_version, requested_version, rebuilt_at, search_visible, code, name, type, level,
       status, is_virtual, is_entity, path, custom_attributes, path_codes)
-    SELECT id, 2, 1, true, facts.code, facts.name, ${OrganizationType.Department}, 5, 1, false, true,
+    SELECT id, 2, 1, 1, now(), true, facts.code, facts.name, ${OrganizationType.Department}, 5, 1, false, true,
       (SELECT jsonb_agg(jsonb_build_object(
         'code', node.code, 'name', CASE WHEN depth = 5 THEN facts.name ELSE 'Ancestor ' || depth END,
         'type', ${OrganizationType.Department}::text, 'level', depth, 'distanceToTarget', 5 - depth
@@ -445,10 +445,10 @@ async function seedPlanRows(harness: DrizzlePostgresTestHarness) {
     CROSS JOIN LATERAL (SELECT 'ORG-' || id AS code, 'Organization ' || id || ' ' || md5(id::text) AS name,
       ARRAY[CASE WHEN id % 100 = 0 THEN 'RARE' ELSE 'ROOT' END, 'DIV', 'DEPT', 'TEAM', 'ORG-' || id] AS path_codes) AS facts`;
   await sql`INSERT INTO user_document
-    (user_id, subject_identifier, schema_version, source_version, published_at, search_visible, username,
+    (user_id, subject_identifier, schema_version, source_version, requested_version, published_at, search_visible, username,
       name, user_type, status, custom_attributes, public_employments, employment_roles,
       org_path_codes, role_keys)
-    SELECT organization_id, gen_random_uuid(), 2, 1, now(), true, 'user-' || organization_id,
+    SELECT organization_id, gen_random_uuid(), 2, 1, 1, now(), true, 'user-' || organization_id,
       'User ' || organization_id, ${UserType.Formal}, ${UserStatus.Enable}, '{"remote":false}',
       jsonb_build_array(jsonb_build_object(
         'isPrimary', true,

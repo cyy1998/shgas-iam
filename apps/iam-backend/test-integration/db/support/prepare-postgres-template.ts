@@ -1,7 +1,8 @@
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { migrateDocumentQueues } from "@backend/documents/jobs/queue";
+import { createDrizzle } from "@backend/platform/db";
 import { requireDedicatedPostgresTestTemplate, TEST_POSTGRES_URL_ENV } from "@iam/test-support/postgres-test-harness";
-import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 
@@ -32,7 +33,9 @@ try {
     const sql = postgres(templateUrl, { max: 1, connect_timeout: 5 });
     try {
       const migrationsFolder = fileURLToPath(new URL("../../../src/platform/db/migrations/", import.meta.url));
-      await migrate(drizzle({ client: sql }), { migrationsFolder });
+      const db = createDrizzle(sql);
+      await migrate(db, { migrationsFolder });
+      await migrateDocumentQueues(db);
     } finally {
       await sql.end({ timeout: 5 });
     }

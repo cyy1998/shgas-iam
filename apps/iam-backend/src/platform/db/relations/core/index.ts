@@ -9,7 +9,6 @@ import { organizationsRelations } from "./organizations";
 import { positionsRelations } from "./positions";
 import { roleAssignmentsRelations } from "./role-assignments";
 import { rolesRelations } from "./roles";
-import { userDocumentRebuildStatesRelations } from "./user-document-rebuild-state";
 import { userDocumentsRelations } from "./user-documents";
 import { usersRelations } from "./users";
 
@@ -25,7 +24,6 @@ export function coreRelations(r: RelationsHelper) {
     ...clientDelegationsRelations(r),
     ...roleAssignmentsRelations(r),
     ...rolesRelations(r),
-    ...userDocumentRebuildStatesRelations(r),
     ...userDocumentsRelations(r),
     ...usersRelations(r),
   } satisfies RelationsConfig;

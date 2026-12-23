@@ -359,8 +359,7 @@ async function seedAndCapture(
     signal: AbortSignal;
   },
 ) {
-  const queueRedis = redisUrlString().parse(options.redisUrl);
-  const { tls, ...redisTarget } = queueRedis;
+  const { tls, ...redisTarget } = redisUrlString().parse(options.redisUrl);
   const redis = new Redis({
     ...redisTarget,
     ...(tls ? { tls: {} } : {}),
@@ -378,8 +377,6 @@ async function seedAndCapture(
         owner: createProductionE2EScenarioOwner({
           ssoPepperHex: options.ssoPepperHex,
           db,
-          redis,
-          queueRedis,
           clock: { nowDate: () => new Date() },
           random: { uuid: randomUUID },
           passwordHashCost: 10,
@@ -401,7 +398,6 @@ async function seedAndCapture(
       const [next, keys] = await redis.scan(cursor, "COUNT", 100);
       cursor = next;
       for (const key of keys) {
-        if (key.startsWith("bull:")) continue;
         const ttl = await redis.pttl(key);
         if (ttl === -2) continue;
         const value = await redis.dumpBuffer(key);

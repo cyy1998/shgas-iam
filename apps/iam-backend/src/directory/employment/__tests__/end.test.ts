@@ -58,7 +58,7 @@ function setup(
       async recordUserDocumentChanges(tx, sourceChanges) {
         expect(tx.db).toBe(db);
         changes.push(...sourceChanges);
-        events.push("outbox");
+        events.push("document-enqueue");
         options.afterCommit?.(tx);
         if (options.failAfterRecording) throw options.failAfterRecording;
       },
@@ -129,7 +129,7 @@ test("locks Employment before Assignments and records the end and both document 
     "end assignments",
     "audit",
     "audit",
-    "outbox",
+    "document-enqueue",
     "commit",
   ]);
   expect(audits).toMatchObject([
@@ -220,8 +220,8 @@ test("a post-commit task failure preserves Employment End success", async () => 
   expect(events.at(-1)).toBe("commit");
 });
 
-test("an Outbox recording failure discards registered work", async () => {
-  const sentinel = new Error("outbox unavailable");
+test("a document enqueue failure discards registered work", async () => {
+  const sentinel = new Error("document-enqueue unavailable");
   let taskRan = false;
   const { command, events } = setup({
     afterCommit(tx) {
@@ -234,6 +234,6 @@ test("an Outbox recording failure discards registered work", async () => {
 
   const error = await captureRejection(command.execute({ employmentId: employment.id }));
   expect(error).toBe(sentinel);
-  expect(events.at(-1)).toBe("outbox");
+  expect(events.at(-1)).toBe("document-enqueue");
   expect(taskRan).toBe(false);
 });

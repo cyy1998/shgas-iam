@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
+import { publishUserDocument } from "@backend/documents/core/testing";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
-import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
 import {
   createClientCacheInvalidationRuntime,
   createClientSecretAuthenticator,
@@ -470,14 +470,7 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       name: "Snapshot admission",
       userType: UserType.External,
     });
-    const clock = { nowDate: () => new Date() };
-    const projection = createCurrentUserDocumentProjectionBundle();
-    const document = await projection
-      .createBuilder({ db: getPg().db, clock, batchSize: 100 })
-      .buildOne({ userId: user.id, sourceVersion: "1" });
-    if (!document || !(await projection.createRowRepository(getPg().db).upsert(document))) {
-      throw new Error("Missing published admission document");
-    }
+    await publishUserDocument(getPg().db, user.id);
 
     const operations = createSubjectAccessOperations({
       store: createSubjectAccessReader(getPg().db),

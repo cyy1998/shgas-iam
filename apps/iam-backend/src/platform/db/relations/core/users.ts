@@ -15,10 +15,6 @@ export function usersRelations(r: RelationsHelper) {
         from: r.users.id,
         to: r.userDocuments.userId,
       }),
-      rebuildState: r.one.userDocumentRebuildStates({
-        from: r.users.id,
-        to: r.userDocumentRebuildStates.userId,
-      }),
       delegationTo: r.many.clientDelegations({
         from: r.users.id,
         to: r.clientDelegations.delegatorUserId,

@@ -20,10 +20,11 @@ test("initialize source CLI persists authority and registers both document rebui
   expect(result.output).toContain('"publication":"not-verified"');
   const [counts] = await pg.sql`
     SELECT (SELECT count(*)::int FROM role_assignment) AS assignments,
-           (SELECT count(*)::int FROM user_document_rebuild_state) AS user_rebuilds,
-           (SELECT count(*)::int FROM organization_document_outbox) AS organization_rebuilds
+           (SELECT count(*)::int FROM user_document WHERE dirty_at IS NOT NULL AND source_version IS NULL) AS user_rebuilds,
+           (SELECT count(*)::int FROM organization_document WHERE dirty_at IS NOT NULL AND source_version IS NULL) AS organization_rebuilds,
+           (SELECT count(*)::int FROM pgboss.job WHERE name IN ('user-rebuild','organization-rebuild') AND state='created') AS jobs
   `;
-  expect(counts).toMatchObject({ assignments: 1, user_rebuilds: 1, organization_rebuilds: 1 });
+  expect(counts).toMatchObject({ assignments: 1, user_rebuilds: 1, organization_rebuilds: 1, jobs: 2 });
 });
 
 function initializeCommand(operation: "source") {

@@ -13,7 +13,7 @@ import {
   clients,
   organizationClosures,
   organizations,
-  userDocumentRebuildStates,
+  userDocuments,
   users,
 } from "@backend/platform/db/schema/public";
 import type { DrizzlePostgresTestHarness } from "@backend/platform/db/testing";
@@ -145,7 +145,7 @@ test("Internal creates Client-bound details, isolates searches and IDs, and audi
   ]);
   const audit = await harness.db.select().from(auditLogs);
   expect(audit.map((row) => row.actorClientCode)).toEqual(["one", "two"]);
-  const dirty = await harness.db.select().from(userDocumentRebuildStates);
+  const dirty = await harness.db.select().from(userDocuments);
   expect(dirty).toEqual([]);
   expect(JSON.stringify(first.body.data)).not.toContain("clientSecret");
   const path = `/${first.body.data.id}`;

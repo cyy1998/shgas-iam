@@ -13,7 +13,6 @@ export * from "./role-assignments";
 export * from "./role-inclusions";
 export * from "./roles";
 export * from "./system-config-sections";
-export * from "./user-document-rebuild-state";
 export * from "./user-documents";
 export * from "./user-wechat-external-bindings";
 export * from "./users";

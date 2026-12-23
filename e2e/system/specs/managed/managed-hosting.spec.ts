@@ -5,21 +5,10 @@ import {
   OrganizationDirectoryNotFoundError,
 } from "@iam/backend/documents/core/organization";
 import {
-  ORGANIZATION_REBUILD_JOB_NAME,
-  OrganizationRebuildJobPayloadSchema,
-} from "@iam/backend/documents/core/organization/producer";
-import {
   createSubjectFactsRedisCache,
   DocumentFactsCacheRecordSchema,
 } from "@iam/backend/documents/core/user/subject-facts";
-import {
-  RebuildUserDocumentsBatchJobPayloadSchema,
-  USER_DOCUMENT_QUEUE_NAME,
-  UserDocumentJobName,
-  type UserDocumentJobPayload,
-} from "@iam/backend/documents/core/user/worker";
-import { createJobQueue } from "@iam/backend/documents/jobs";
-import { createOrganizationDocumentWriteResources } from "@iam/backend/documents/jobs/documents/organization";
+import { documentQueues } from "@iam/backend/documents/jobs";
 import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, test } from "@playwright/test";
@@ -68,14 +57,9 @@ test("managed IAM login and User Profile worker publish one real name change and
 }) => {
   const input = await readManagedIamInput();
   const redis = new Redis({ ...input.redis, maxRetriesPerRequest: 1, connectTimeout: 2000, enableOfflineQueue: false });
-  const queue = createJobQueue<UserDocumentJobPayload>({
-    name: USER_DOCUMENT_QUEUE_NAME,
-    redis: input.redis,
-    connectionOptions: { maxRetriesPerRequest: 1, connectTimeout: 2000, enableOfflineQueue: false },
-  });
+  const { db, close } = createE2eDatabase(input.databaseUrl);
   // 客户端错误可能带 AUTH 参数；各次原生读/等待仍决定结果，此处只记录有限类别。
   redis.on("error", () => console.error("managed-profile-redis-connection-error"));
-  queue.on("error", () => console.error("managed-profile-queue-connection-error"));
   const facts = createSubjectFactsRedisCache(redis);
   async function readFacts(subjectIdentifier: string) {
     const raw = await facts.read(subjectIdentifier);
@@ -139,25 +123,17 @@ test("managed IAM login and User Profile worker publish one real name change and
     expect(BigInt(version)).toBeGreaterThan(BigInt(before.sourceVersion));
     const job = await eventual(
       async () => {
-        const jobs = await queue.getJobs(["completed"], 0, 99, false);
-        return jobs.find((candidate) => {
-          if (candidate.name !== UserDocumentJobName.RebuildUserDocumentsBatch) return false;
-          const batch = RebuildUserDocumentsBatchJobPayloadSchema.safeParse(candidate.data);
-          return (
-            batch.success &&
-            batch.data.requests.some(
-              (request) =>
-                request.userId === detail!.data.id &&
-                request.version === version &&
-                request.requestId === update!.requestId,
-            )
-          );
-        });
+        const [row] = await db.execute<{ id: string; processedOn: Date; finishedOn: Date }>(sql`
+          SELECT id,started_on AS "processedOn",completed_on AS "finishedOn" FROM pgboss.job
+          WHERE name=${documentQueues.user.rebuild} AND state='completed'
+            AND data @> ${JSON.stringify({ targetId: detail!.data.id, version, requestId: update!.requestId })}::text::jsonb
+          LIMIT 1`);
+        return row;
       },
       (value) => value !== undefined,
       "managed-user-profile-job-incomplete",
     );
-    expect(job!.finishedOn).toBeGreaterThanOrEqual(job!.processedOn!);
+    expect(job!.finishedOn.getTime()).toBeGreaterThanOrEqual(job!.processedOn.getTime());
     const userInfo = await context.request.get(`${input.origin}/api/iam/public/user-info`, {
       headers: { Client: "iam-admin" },
     });
@@ -200,13 +176,7 @@ test("managed IAM login and User Profile worker publish one real name change and
         "managed profile change or restoration failed",
       );
     }
-    const closed = await Promise.allSettled([
-      (async () => {
-        await queue.getBackend().close(true);
-        await queue.close();
-      })(),
-      Promise.resolve().then(() => redis.disconnect()),
-    ]);
+    const closed = await Promise.allSettled([close(), Promise.resolve().then(() => redis.disconnect())]);
     const errors = closed.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
     if (errors.length)
       failure = new AggregateError(
@@ -224,10 +194,6 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
 }) => {
   const input = await readManagedIamInput();
   const { db, close } = createE2eDatabase(input.databaseUrl);
-  const resources = createOrganizationDocumentWriteResources({
-    redis: input.redis,
-    logger: { error: () => console.error("managed-organization-queue-connection-error") },
-  });
   const query = createOrganizationDocumentQuery(db);
   const marker = `LQV349-${randomUUID().slice(0, 12)}`;
   const codes = [marker + "-root", marker + "-child", marker + "-leaf"];
@@ -247,16 +213,12 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
     }
   }
   const completedLeaf = async (id: number) => {
-    const jobs = await resources.queue.getJobs(["completed"], 0, 99, false);
-    let latest: { job: (typeof jobs)[number]; version: string } | undefined;
-    for (const job of jobs) {
-      if (job.name !== ORGANIZATION_REBUILD_JOB_NAME) continue;
-      const data = OrganizationRebuildJobPayloadSchema.safeParse(job.data);
-      if (!data.success || data.data.organizationId !== id) continue;
-      const { version } = data.data;
-      if (!latest || BigInt(version) > BigInt(latest.version)) latest = { job, version };
-    }
-    return latest;
+    const [job] = await db.execute<{ id: string; version: string; processedOn: Date; finishedOn: Date }>(sql`
+      SELECT id,data->>'version' AS version,started_on AS "processedOn",completed_on AS "finishedOn"
+      FROM pgboss.job WHERE name=${documentQueues.organization.rebuild} AND state='completed'
+        AND data @> ${JSON.stringify({ targetId: id })}::text::jsonb
+      ORDER BY (data->>'version')::bigint DESC LIMIT 1`);
+    return job && { job, version: job.version };
   };
   try {
     const identity = await db.execute<{ database: string; version: number }>(
@@ -329,7 +291,7 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
       (value) => value !== undefined,
       "managed-organization-rename-job-incomplete",
     );
-    expect(job!.job.finishedOn).toBeGreaterThanOrEqual(job!.job.processedOn!);
+    expect(job!.job.finishedOn.getTime()).toBeGreaterThanOrEqual(job!.job.processedOn.getTime());
     Object.assign(evidence, {
       requestId: update!.requestId,
       jobId: job!.job.id,
@@ -369,7 +331,7 @@ test("managed Organization Search worker publishes the renamed owned leaf and ke
         errors.push(error);
       }
     }
-    const closed = await Promise.allSettled([resources.close(), close()]);
+    const closed = await Promise.allSettled([close()]);
     errors.push(...closed.flatMap((result) => (result.status === "rejected" ? [result.reason] : [])));
     if (errors.length)
       failure = new AggregateError(

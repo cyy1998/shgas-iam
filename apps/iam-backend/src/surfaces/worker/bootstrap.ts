@@ -1,33 +1,34 @@
 import { createEmploymentSweep } from "@backend/directory/employment/sweep";
-import { createUserDocumentWriteResources } from "@backend/documents/jobs/documents/user/write-resources";
-import { USER_DOCUMENT_WORKER_MODULE_KEY } from "@backend/documents/jobs/options";
+import { startDocumentQueue } from "@backend/documents/jobs";
+import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/user/write-resources";
+import {
+  ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY,
+  USER_DOCUMENT_WORKER_MODULE_KEY,
+} from "@backend/documents/jobs/options";
+import { startDocumentWorkers } from "@backend/documents/jobs/worker";
+import { createBackchannelLogoutDispatcher } from "@backend/identity/backchannel-logout";
 import { cleanupExpiredSessionStorage } from "@backend/identity/session-kernel/postgres";
 import { createDatabasePool, type Database, verifyDatabaseConnection } from "@backend/platform/db";
-import { closeMaintenancePostgresInvocation } from "@backend/platform/db/maintenance";
-import { EnvConfigurationError } from "@backend/platform/runtime/env-schema";
+import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
-import { parseDocumentRepairInvocation, parseWorkerEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
+import { parseWorkerEnv, type WorkerEnv } from "@backend/surfaces/worker/env";
 import { createWorkerHttpApp, startWorkerHttpServer } from "@backend/surfaces/worker/http/server";
-import { BACKCHANNEL_LOGOUT_MODULE_KEY, WORKER_MODULE_KEYS } from "@backend/surfaces/worker/modules/keys";
-import { type WorkerQueueRegistration, workerModuleFactories } from "@backend/surfaces/worker/modules/registry";
-import { startDocumentRepairSchedule } from "./maintenance/document-repair-schedule";
+import { BACKCHANNEL_LOGOUT_MODULE_KEY } from "@backend/surfaces/worker/modules/keys";
 import { startEmploymentSchedule } from "./maintenance/employment-schedule";
 import { startSessionExpirySchedule } from "./maintenance/session-expiry-schedule";
-import type { WorkerLogger, WorkerRuntime } from "./runtime.types";
+import type { WorkerLogger } from "./runtime.types";
 
 interface CreateWorkerCompositionOptions {
   env: WorkerEnv;
-  entryPath?: string;
   logger: WorkerLogger;
   database?: { db: Database; close: () => Promise<void> };
-  clock?: WorkerRuntime["clock"];
+  clock?: ReturnType<typeof createRuntimeClock>;
 }
 
 export async function createWorkerComposition(options: CreateWorkerCompositionOptions) {
   const { env, logger, clock = createRuntimeClock() } = options;
   const { enabledModules } = env;
-  const dashboardKeys = env.dashboard.enabled ? env.dashboard.queues : [];
   const cleanups: Array<() => void | Promise<void>> = [];
   const scheduleCleanups: Array<() => Promise<void>> = [];
 
@@ -52,50 +53,35 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
     const redis = createOwnedRedisClient(env.redis);
     cleanups.push(() => redis.disconnect());
 
-    const dashboardQueues: WorkerQueueRegistration[] = [];
-    const startConsumers: Array<() => Promise<void>> = [];
-    for (const key of WORKER_MODULE_KEYS) {
-      const consume = enabledModules.includes(key);
-      const display = key !== BACKCHANNEL_LOGOUT_MODULE_KEY && dashboardKeys.includes(key);
-      if (!consume && !display) continue;
-
-      const module = workerModuleFactories[key]({ db, env, redis, logger, clock });
-      cleanups.push(module.close);
-      if (consume) startConsumers.push(module.startConsumers);
-      if (display) dashboardQueues.push(...module.queueRegistrations);
+    if (enabledModules.includes(BACKCHANNEL_LOGOUT_MODULE_KEY)) {
+      const { currentJwkJson, previousJwkJson } = env.oidc;
+      if (!currentJwkJson) throw new Error("Missing back-channel logout signing key");
+      const dispatcher = createBackchannelLogoutDispatcher({
+        db,
+        sql: db.$client,
+        logger,
+        signer: createOidcSigningKeys({ currentJwkJson, previousJwkJson }),
+        ...env.backchannelLogout,
+      });
+      cleanups.push(dispatcher.stop);
+      await dispatcher.start();
     }
-    for (const start of startConsumers) await start();
+
+    const user = enabledModules.includes(USER_DOCUMENT_WORKER_MODULE_KEY) ? env.userDocument : undefined;
+    const organization = enabledModules.includes(ORGANIZATION_DOCUMENT_WORKER_MODULE_KEY)
+      ? env.organizationDocument
+      : undefined;
+    const boss = user || organization ? await startDocumentQueue({ databaseUrl: env.databaseUrl, logger }) : undefined;
+    if (boss) {
+      cleanups.push(() => boss.stop({ graceful: true }));
+      await startDocumentWorkers({ boss, db, clock, logger, subjectFactsRedis: redis, user, organization });
+    }
 
     const httpApp = createWorkerHttpApp({
-      env,
-      redis,
-      healthState: {
-        enabledModules,
-        dashboardOnly: enabledModules.length === 0 && env.dashboard.enabled,
-        modulesStarted: true,
-      },
-      dashboardQueues,
-      checkHealth: async () => {
-        try {
-          await Promise.all([redis.ping(), verifyDatabaseConnection(db)]);
-          return {
-            ready: true,
-            dependencies: {
-              db: "ok" as const,
-              redis: "ok" as const,
-            },
-          };
-        } catch (error) {
-          return {
-            ready: false,
-            dependencies: {
-              db: "error" as const,
-              redis: "error" as const,
-            },
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
-      },
+      healthPath: env.http.healthPath,
+      enabledModules,
+      checkDatabase: () => verifyDatabaseConnection(db),
+      checkRedis: () => redis.ping(),
     });
     const httpServer = env.http.enabled ? startWorkerHttpServer(httpApp, env.http.port, env.http.hostname) : undefined;
     if (httpServer)
@@ -103,36 +89,18 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
         await httpServer.stop(true);
       });
     if (enabledModules.length > 0) {
-      for (const document of ["user", "organization"] as const) {
-        const repair = startDocumentRepairSchedule({
-          document,
-          env,
-          entryPath: options.entryPath,
-          enabledModuleKeys: enabledModules,
-          logger,
-          closePostgresInvocation: closeMaintenancePostgresInvocation,
-        });
-        scheduleCleanups.push(repair.close);
-      }
       const expiry = startSessionExpirySchedule({
         logger,
         cleanup: (signal) => cleanupExpiredSessionStorage(db, { signal }),
       });
       scheduleCleanups.push(expiry.close);
     }
-    if (env.employmentSweepEnabled && enabledModules.includes(USER_DOCUMENT_WORKER_MODULE_KEY)) {
-      const userDocuments = createUserDocumentWriteResources({
-        redis: env.redis,
-        defaultJobOptions: env.jobOptions,
-        logger,
-        clock,
-      });
-      cleanups.push(userDocuments.close);
+    if (boss && user && env.employmentSweepEnabled) {
       const sweep = createEmploymentSweep({
         db,
         logger,
         clock,
-        recordUserDocumentChanges: userDocuments.recordChanges,
+        recordUserDocumentChanges: createUserDocumentRecorder({ boss, clock }),
       });
       const schedule = startEmploymentSchedule({ clock, logger, sweep: sweep.execute });
       scheduleCleanups.push(schedule.close);
@@ -147,7 +115,7 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
       return closing;
     }
 
-    return { dashboardQueues, httpApp, shutdown };
+    return { httpApp, shutdown };
   } catch (error) {
     try {
       await closeResources();
@@ -158,10 +126,10 @@ export async function createWorkerComposition(options: CreateWorkerCompositionOp
   }
 }
 
-async function main(entryPath: string) {
+export async function runWorker() {
   const env = parseWorkerEnv();
   const { logger } = await import("@backend/surfaces/worker/lib/logger");
-  const composition = await createWorkerComposition({ env, logger, entryPath });
+  const composition = await createWorkerComposition({ env, logger });
 
   process.once("SIGINT", () => void composition.shutdown("SIGINT"));
   process.once("SIGTERM", () => void composition.shutdown("SIGTERM"));
@@ -169,28 +137,9 @@ async function main(entryPath: string) {
   logger.info(
     {
       enabledModules: env.enabledModules,
-      dashboardEnabled: env.dashboard.enabled,
       httpEnabled: env.http.enabled,
       port: env.http.enabled ? env.http.port : undefined,
     },
     "worker started",
   );
-}
-
-export async function runWorker(entryPath: string) {
-  if (process.argv[2] === "--internal-document-repair") {
-    try {
-      if (process.argv.length !== 3) throw new Error("Unexpected private repair arguments");
-      const input = parseDocumentRepairInvocation();
-      const { executeDocumentRepairInvocation } = await import("@backend/surfaces/worker/maintenance/document-repair");
-      await executeDocumentRepairInvocation(input);
-    } catch (error) {
-      process.exitCode = 1;
-      process.stderr.write(
-        error instanceof EnvConfigurationError ? `${error.message}\n` : "Invalid private Worker repair invocation.\n",
-      );
-    }
-  } else {
-    void main(entryPath);
-  }
 }

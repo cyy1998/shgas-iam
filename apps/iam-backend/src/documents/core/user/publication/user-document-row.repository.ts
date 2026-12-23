@@ -14,10 +14,12 @@ export function createUserDocumentRowRepository(db: DbClient) {
 
     const rows = await db
       .insert(userDocuments)
-      .values(values)
+      .values(values.map((value) => ({ ...value, requestedVersion: value.sourceVersion })))
       .onConflictDoUpdate({
         target: userDocuments.userId,
         set: {
+          requestedVersion: sql`excluded.requested_version`,
+          dirtyAt: null,
           subjectIdentifier: sql`excluded.subject_identifier`,
           schemaVersion: sql`excluded.schema_version`,
           sourceVersion: sql`excluded.source_version`,
@@ -37,7 +39,7 @@ export function createUserDocumentRowRepository(db: DbClient) {
           roleKeys: sql`excluded.role_keys`,
           updateTime: sql`excluded.published_at`,
         },
-        setWhere: sql`${userDocuments.sourceVersion} <= excluded.source_version`,
+        setWhere: sql`${userDocuments.requestedVersion} <= excluded.source_version`,
       })
       .returning({ userId: userDocuments.userId });
     return rows.map(({ userId }) => userId);

@@ -13,28 +13,28 @@
 
 ## 数据权威来源与恢复责任
 
-| 数据或状态                              | 权威来源                                     | 恢复责任                                                        |
-| --------------------------------------- | -------------------------------------------- | --------------------------------------------------------------- |
-| 用户、任职、组织、角色、Client          | PostgreSQL 业务表                            | 业务入口维护源事实                                              |
-| User Document / Subject Facts           | PostgreSQL Document、Outbox 与 Rebuild State | Worker 重建发布，Facts 缓存未命中时从已发布文档加载             |
-| Organization Document                   | PostgreSQL Outbox、Rebuild State、文档与墓碑 | 独立读模型与 Worker 恢复两阶段工作                              |
-| 会话、令牌、授权码与协议临时状态        | PostgreSQL 会话与协议表                      | 业务请求校验有效期和撤销状态，Worker 清理过期行                 |
-| 登录失败与临时登录限制                  | PostgreSQL 登录失败与限制表                  | 登录时检查，管理员可解除，Worker 清理过期行                     |
-| Subject Access                          | PostgreSQL 账号状态、删除标记与访问版本      | 登录时查询，已有会话在解析时关联账号核验                        |
-| SSO 客户端密钥                          | PostgreSQL `client_sso_secret`               | 每次认证直接读取摘要，撤销提交后对新认证立即生效                |
-| Client Snapshot 与通用 Client 缓存      | PostgreSQL Client 配置与 Internal API 凭据   | 写入提交后尽力失效，未命中或 Redis 读取故障时回源               |
-| 动态系统配置（`system_config_section`） | PostgreSQL 系统配置区段表                    | 写入提交后尽力失效（默认 30 秒 TTL），未命中或 Redis 故障时回源 |
-| 重建队列                                | PostgreSQL 持久待处理事实                    | 队列仅负责唤醒，repair 补偿丢失唤醒                             |
-| 业务审计                                | PostgreSQL 审计表                            | 各业务入口按审计契约写入                                        |
-| 运行日志                                | 应用 stdout/stderr                           | 外部统一监控平台负责采集、存储、展示与告警                      |
-| Gateway 配置                            | 调用方 YAML、APISIX/etcd 生效配置            | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复                |
+| 数据或状态                              | 权威来源                                   | 恢复责任                                                        |
+| --------------------------------------- | ------------------------------------------ | --------------------------------------------------------------- |
+| 用户、任职、组织、角色、Client          | PostgreSQL 业务表                          | 业务入口维护源事实                                              |
+| User Document / Subject Facts           | 用户文档的目标版本与已发布版本             | Worker 重建发布，Facts 缓存未命中时从已发布文档加载             |
+| Organization Document                   | 组织文档的目标版本、已发布版本与墓碑       | 与用户文档独立发布，按版本修复未发布的重建                      |
+| 会话、令牌、授权码与协议临时状态        | PostgreSQL 会话与协议表                    | 业务请求校验有效期和撤销状态，Worker 清理过期行                 |
+| 登录失败与临时登录限制                  | PostgreSQL 登录失败与限制表                | 登录时检查，管理员可解除，Worker 清理过期行                     |
+| Subject Access                          | PostgreSQL 账号状态、删除标记与访问版本    | 登录时查询，已有会话在解析时关联账号核验                        |
+| SSO 客户端密钥                          | PostgreSQL `client_sso_secret`             | 每次认证直接读取摘要，撤销提交后对新认证立即生效                |
+| Client Snapshot 与通用 Client 缓存      | PostgreSQL Client 配置与 Internal API 凭据 | 写入提交后尽力失效，未命中或 Redis 读取故障时回源               |
+| 动态系统配置（`system_config_section`） | PostgreSQL 系统配置区段表                  | 写入提交后尽力失效（默认 30 秒 TTL），未命中或 Redis 故障时回源 |
+| 重建队列                                | PostgreSQL 中的 pg-boss 队列               | 展开前由队列保存变更，展开后由文档行保存进度                    |
+| 业务审计                                | PostgreSQL 审计表                          | 各业务入口按审计契约写入                                        |
+| 运行日志                                | 应用 stdout/stderr                         | 外部统一监控平台负责采集、存储、展示与告警                      |
+| Gateway 配置                            | 调用方 YAML、APISIX/etcd 生效配置          | Gateway 进程内有界补偿；未知或崩溃后人工核验恢复                |
 
-Redis 承载 BullMQ 文档队列、短 TTL 读取缓存、登录前的临时认证状态和限流。缓存未命中或读取失败时从 PostgreSQL 加载。参见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 和 [ADR-0066](../adr/0066-store-sessions-tokens-and-login-restrictions-in-postgres.md)。
+Redis 承载短 TTL 读取缓存、登录前的临时认证状态和限流。缓存未命中或读取失败时从 PostgreSQL 加载。参见 [ADR-0063](../adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 和 [ADR-0066](../adr/0066-store-sessions-tokens-and-login-restrictions-in-postgres.md)。
 
 ## 部署与观测
 
 四份生产 Dockerfile 分别位于四个应用工作区。Auth、SSO API、Integration、Admin API、Worker 和 Ops 共享 `IAM_BACKEND_IMAGE`，各自启动 `dist/<role>/index.js`。
 
-生产 Compose 分为 `data`、`apps`、`gateway` 和一次性 `ops`。前三者共用 `iam-service-prod` project，队列巡检使用 `apps` 中 `ops` profile 的 `worker-dashboard`。参见[部署手册](../releases/deployment.md)。
+生产 Compose 分为 `data`、`apps`、`gateway` 和一次性 `ops`。前三者共用 `iam-service-prod` project，文档队列巡检见[周期任务与监控](../releases/data-maintenance.md#周期任务与监控)。参见[部署手册](../releases/deployment.md)。
 
 IAM 后端 API、Worker 与 Ops CLI 将脱敏结构化 JSON 日志写入 stdout/stderr，日志包含 `event`、`sourceApp` 与可用的请求关联字段。后端将 `requestId` 和上游提供的 `traceId` 透传至日志与适用的业务审计，`traceId` 仅在收到有效追踪头时记录。管理后台提供业务审计查询与关联 ID 复制。

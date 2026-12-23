@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { requireDedicatedRedisTestUrl } from "@iam/test-support/external-test-resources";
 import {
-  parseDocumentRedisEnv,
   parseEmploymentCommandEnv,
   parseInitializationCommandEnv,
   parseMigrationCommandEnv,
+  parseOpsRedisEnv,
   parseOrganizationDocumentBackfillCommandEnv,
   parseOrganizationDocumentVerifyCommandEnv,
   parsePostgresMaintenanceEnv,
@@ -68,14 +68,12 @@ test("PostgreSQL gate configuration ignores unrelated Redis and repair-only valu
   });
 });
 
-test("blank numeric settings use the two document commands' defaults", () => {
+test("document maintenance needs no Redis and defaults blank numeric settings", () => {
   const source = {
     IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam",
-    IAM_OPS_REDIS_URL: "redis://localhost:6379/0",
     IAM_OPS_USER_DOCUMENT_REBUILD_BATCH_SIZE: "",
     IAM_OPS_USER_DOCUMENT_BACKFILL_BATCH_SIZE: "",
     IAM_OPS_USER_DOCUMENT_REPAIR_STALE_SECONDS: "",
-    IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: "iam",
     IAM_OPS_ORGANIZATION_DOCUMENT_BACKFILL_BATCH_SIZE: "",
     IAM_OPS_ORGANIZATION_DOCUMENT_REPAIR_STALE_SECONDS: "",
   };
@@ -135,30 +133,16 @@ test("PostgreSQL command configuration honors logging overrides without requirin
   }
 });
 
-test.each(["unconsumed-private-prefix", ""])(
-  "organization maintenance redacts a non-default queue prefix on stderr",
-  (prefix) => {
-    const output: string[] = [];
-    expect(() =>
-      parseOrganizationDocumentBackfillCommandEnv(
-        { IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX: prefix },
-        { write: (line) => output.push(line) },
-      ),
-    ).toThrow(/^Invalid Ops configuration$/u);
-    expect(output).toEqual(["Invalid Ops configuration: IAM_OPS_ORGANIZATION_DOCUMENT_QUEUE_PREFIX\n"]);
-  },
-);
-
 test("Redis maintenance requires its own URL and preserves encoded authentication", () => {
   expect(
-    parseDocumentRedisEnv({ IAM_OPS_REDIS_URL: "redis://ops%3Areader:%20secret%40%2F%20@LOCALHOST:6390/12" }),
+    parseOpsRedisEnv({ IAM_OPS_REDIS_URL: "redis://ops%3Areader:%20secret%40%2F%20@LOCALHOST:6390/12" }),
   ).toMatchObject({ host: "LOCALHOST", port: 6390, db: 12, username: "ops:reader", password: " secret@/ " });
-  expect(parseDocumentRedisEnv({ IAM_OPS_REDIS_URL: "redis://127.0.0.1" })).toMatchObject({
+  expect(parseOpsRedisEnv({ IAM_OPS_REDIS_URL: "redis://127.0.0.1" })).toMatchObject({
     host: "127.0.0.1",
     port: 6379,
     db: 0,
   });
-  expect(() => parseDocumentRedisEnv({ IAM_WORKER_REDIS_URL: "redis://127.0.0.1:6379/0" })).toThrow(
+  expect(() => parseOpsRedisEnv({ IAM_WORKER_REDIS_URL: "redis://127.0.0.1:6379/0" })).toThrow(
     "Invalid Ops configuration",
   );
 });
@@ -172,7 +156,7 @@ test("maintenance URLs are validated without rendering supplied credentials", ()
       output.push(String(value));
       return true;
     };
-    expect(() => parseDocumentRedisEnv({ IAM_OPS_REDIS_URL: secretUrl })).toThrow("Invalid Ops configuration");
+    expect(() => parseOpsRedisEnv({ IAM_OPS_REDIS_URL: secretUrl })).toThrow("Invalid Ops configuration");
   } finally {
     process.stderr.write = write;
   }

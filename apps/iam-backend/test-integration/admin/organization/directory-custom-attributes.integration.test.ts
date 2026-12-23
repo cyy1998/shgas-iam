@@ -6,18 +6,11 @@ import {
 import { createOrganizationCommands, createOrganizationQueries } from "@backend/directory/organization/admin";
 import { createPositionCommands, createPositionQueries } from "@backend/directory/position/admin";
 import { createOrganizationDocumentQuery } from "@backend/documents/core/organization";
-import {
-  createOrganizationDocumentProcessor,
-  createOrganizationDocumentVerifier,
-  type OrganizationOutboxJobPayload,
-  type OrganizationRebuildJobPayload,
-} from "@backend/documents/core/organization/worker";
-import {
-  auditLogs,
-  organizationDocumentOutboxEntries,
-  organizationResponsibilityAssignments,
-  userDocumentOutboxEntries,
-} from "@backend/platform/db/schema/public";
+import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/worker";
+import { publishUserDocument } from "@backend/documents/core/testing";
+import { documentQueues } from "@backend/documents/jobs";
+import { createSourceUnitOfWork } from "@backend/platform/db";
+import { auditLogs, organizationResponsibilityAssignments } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedDefaultOrganizationResponsibilityTypes,
@@ -48,11 +41,12 @@ import {
 import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { drainDocuments } from "../../support/document-queue";
 import { createTestAdminPolicy, seedHrActor } from "../support/admin-harness";
-
-import { createUserDocumentPublicationFixture } from "../support/user-document-workflow";
+import { createUserDocumentPublicationFixture, useDocumentQueue } from "../support/user-document-workflow";
 
 const getHarness = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getHarness);
 beforeEach(async () => {
   await seedDefaultOrganizationResponsibilityTypes(getHarness().db);
 });
@@ -60,13 +54,10 @@ beforeEach(async () => {
 function createTestApp(hrActor?: Awaited<ReturnType<typeof seedHrActor>>) {
   const repositories = createAdminApiRepositories(getHarness().db);
   const logger = { info() {}, warn() {}, error() {} };
-  const deferJobs = { enqueueOutboxEntries: async () => ({ enqueued: 0 }) };
   const uow = createAdminDirectoryCommandDependencies({
-    db: getHarness().db,
-    logger,
+    uow: createSourceUnitOfWork(getHarness().db, logger),
     clock: { nowDate: () => new Date("2026-11-22T00:00:00Z") },
-    jobProducer: deferJobs,
-    organizationDocumentJobProducer: deferJobs,
+    boss: getBoss(),
   });
   const organization = {
     ...createOrganizationQueries({
@@ -189,12 +180,16 @@ async function setGradeEnabled(app: Pick<Hono, "request">, entityType: Attribute
 }
 
 async function committedChanges() {
-  const [audits, organizationChanges, userChanges] = await Promise.all([
-    getHarness().db.select().from(auditLogs).orderBy(asc(auditLogs.id)),
-    getHarness().db.select().from(organizationDocumentOutboxEntries),
-    getHarness().db.select().from(userDocumentOutboxEntries),
-  ]);
-  return { audits, organizationChanges, userChanges };
+  const queued = async (name: string) => {
+    const jobs = await getBoss().findJobs(name, { queued: true });
+    return jobs.map(({ id, data }) => ({ id, data }));
+  };
+  return {
+    audits: await getHarness().db.select().from(auditLogs).orderBy(asc(auditLogs.id)),
+    organizationChanges: await queued(documentQueues.organization.rebuild),
+    organizationExpansions: await queued(documentQueues.organization.expand),
+    userChanges: await queued(documentQueues.user.expand),
+  };
 }
 
 test.each(entries)(
@@ -229,12 +224,10 @@ test.each(entries)(
       customAttributes: { grade: "private-grade" },
     });
     const changed = await committedChanges();
-    expect(changed.userChanges).toMatchObject([{ source: { change: { kind: entityType } } }]);
+    expect(changed.userChanges).toMatchObject([{ data: { change: { kind: entityType } } }]);
     if (entityType === "organization") {
-      expect(changed.organizationChanges).toHaveLength(2);
-      expect(changed.organizationChanges.map(({ scope }) => scope)).toEqual(
-        expect.arrayContaining(["self", "subtree"]),
-      );
+      expect(changed.organizationChanges).toMatchObject([{ data: { version: "1" } }]);
+      expect(changed.organizationExpansions).toMatchObject([{ data: { scope: "subtree" } }]);
     }
     const same = await updateResource(app, entityType, code, { customAttributes: { grade: "private-grade" } });
     expect(await readAdminResult(same)).toMatchObject({ changed: false });
@@ -262,7 +255,9 @@ test.each(entries)(
     const { audits, organizationChanges } = await committedChanges();
     if (entityType === "organization") {
       const knownIds = new Set(beforeClear.organizationChanges.map(({ id }) => id));
-      expect(organizationChanges.filter(({ id }) => !knownIds.has(id))).toMatchObject([{ scope: "self" }]);
+      expect(organizationChanges.filter(({ id }) => !knownIds.has(id))).toMatchObject([
+        { data: { targetId: expect.any(Number) } },
+      ]);
     }
     const valueAudit = audits.filter(
       ({ action, details }) =>
@@ -365,46 +360,17 @@ test("republishes attributes for direct employments and responsibility holders a
     ]);
 
   const user = createUserDocumentPublicationFixture(getHarness().db);
-  const sourceJobs: OrganizationOutboxJobPayload[] = [];
-  const rebuildJobs: OrganizationRebuildJobPayload[] = [];
-  const processor = createOrganizationDocumentProcessor({
-    db: getHarness().db,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        sourceJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-      async enqueueRebuilds(payloads) {
-        rebuildJobs.push(...payloads);
-        return { enqueued: payloads.length };
-      },
-    },
-  });
   const org = createOrganizationDocumentQuery(getHarness().db);
-  async function publishOrganizations(expectedOutboxCount?: number) {
-    const report = await processor.repairFailedOrStale({ staleBefore: new Date(0), limit: 20 });
-    expect(report.failed).toBe(0);
-    if (expectedOutboxCount !== undefined) expect(report.outbox.selected).toBe(expectedOutboxCount);
-    for (const payload of sourceJobs.splice(0)) await processor.processOutbox(payload);
-    const targets = new Set<number>();
-    for (const payload of rebuildJobs.splice(0)) {
-      await processor.processRebuild(payload);
-      targets.add(payload.organizationId);
-    }
-    return [...targets].sort((a, b) => a - b);
+  async function publishOrganizations(expectedExpansions?: number) {
+    if (expectedExpansions !== undefined)
+      expect(await getBoss().findJobs(documentQueues.organization.expand, { queued: true })).toHaveLength(
+        expectedExpansions,
+      );
+    return (await drainDocuments(getHarness().db, "organization")).organization;
   }
   await publishOrganizations();
 
-  // Existing assignment changes seed a published version before the first attribute write.
-  await getHarness()
-    .db.insert(userDocumentOutboxEntries)
-    .values(
-      [direct, descendant, samePosition].map(({ id }) => ({
-        id: crypto.randomUUID(),
-        source: { change: { kind: "employment", userId: id } },
-      })),
-    );
-  await user.publishPending();
+  for (const { id } of [direct, descendant, samePosition]) await publishUserDocument(getHarness().db, id);
   const holderSubjectIdentifier = samePosition.subjectIdentifier;
   async function readResponsibilityTarget() {
     const record = await user.facts.read(holderSubjectIdentifier);
@@ -491,7 +457,6 @@ test("republishes attributes for direct employments and responsibility holders a
   expect(await readPublished()).toEqual(old);
   expect(await readResponsibilityTarget()).not.toHaveProperty("customAttributes");
 
-  // A lifecycle event with no stored values is still a completed, verifiable receipt.
   await setGradeEnabled(app, "organization", false);
   const emptyOrganizations = await publishOrganizations(1);
   const emptyUsers = await user.publishPending();
@@ -507,14 +472,18 @@ test("rolls back a definition change when either document source cannot be recor
   const change = { entityType: "organization", code: "grade", enabled: false };
   const before = await committedChanges();
 
-  for (const table of ["user_document_outbox", "organization_document_outbox"]) {
-    await getHarness()
-      .sql`ALTER TABLE ${getHarness().sql(table)} ADD CONSTRAINT fail_test_definition_work CHECK (false) NOT VALID`;
+  const { sql } = getHarness();
+  for (const block of [
+    () => sql`ALTER TABLE pgboss.job ADD CONSTRAINT fail_test_definition_work CHECK (name <> 'user-expand') NOT VALID`,
+    () =>
+      sql`ALTER TABLE pgboss.job ADD CONSTRAINT fail_test_definition_work CHECK (name <> 'organization-expand') NOT VALID`,
+  ]) {
+    await block();
     try {
       const failed = await requestAdminMutation(app, "admin.customAttribute.setEnabled", change);
       expect(failed.status).toBe(500);
     } finally {
-      await getHarness().sql`ALTER TABLE ${getHarness().sql(table)} DROP CONSTRAINT fail_test_definition_work`;
+      await getHarness().sql`ALTER TABLE pgboss.job DROP CONSTRAINT fail_test_definition_work`;
     }
     expect(await committedChanges()).toEqual(before);
     const listed = await requestAdminQuery(app, "admin.customAttribute.list", { entityType: "organization" });
@@ -574,7 +543,7 @@ test("HR keeps ordinary in-scope organization access while Admin reserves attrib
 });
 
 test.each(entries)(
-  "rolls back $entityType profile, attribute, audit and outbox on final persistence failure",
+  "rolls back $entityType profile, attribute, audit and job on final persistence failure",
   async (entry) => {
     const app = createTestApp();
     const { entityType, code, nameKey } = entry;
@@ -585,8 +554,7 @@ test.each(entries)(
     });
     expect(created.status).toBe(200);
     const before = await committedChanges();
-    await getHarness()
-      .sql`ALTER TABLE user_document_outbox ADD CONSTRAINT fail_test_outbox_write CHECK (false) NOT VALID`;
+    await getHarness().sql`ALTER TABLE pgboss.job ADD CONSTRAINT fail_test_job_write CHECK (false) NOT VALID`;
     try {
       const failed = await updateResource(app, entityType, code, {
         [nameKey]: "Rolled back",
@@ -594,7 +562,7 @@ test.each(entries)(
       });
       expect(failed.status).toBe(500);
     } finally {
-      await getHarness().sql`ALTER TABLE user_document_outbox DROP CONSTRAINT fail_test_outbox_write`;
+      await getHarness().sql`ALTER TABLE pgboss.job DROP CONSTRAINT fail_test_job_write`;
     }
     expect(await committedChanges()).toEqual(before);
     const detail = await readResource(app, entityType, code);

@@ -11,19 +11,10 @@ import {
   RoleHasAssignmentError,
   RoleNotFoundError,
 } from "@backend/directory/role/admin";
-import { readPublishedUserDocument } from "@backend/documents/core/testing";
-import {
-  createCurrentUserDocumentProjectionBundle,
-  createUserDocumentUpdateProcessor,
-} from "@backend/documents/core/user/worker";
+import { publishUserDocument, readPublishedUserDocument } from "@backend/documents/core/testing";
+import { documentQueues } from "@backend/documents/jobs";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
-import {
-  roles,
-  UserDocumentRebuildReason,
-  UserDocumentWorkStatus,
-  userDocumentRebuildStates,
-  userDocuments,
-} from "@backend/platform/db/schema/public";
+import { roles, userDocuments } from "@backend/platform/db/schema/public";
 import { roleAssignments } from "@backend/platform/db/schema/role-assignments";
 import {
   seedEmployment as seedEmploymentRow,
@@ -57,13 +48,16 @@ import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { drainDocuments } from "../../support/document-queue";
 import { createTestSourceCommandDependencies, failAfter } from "../support/admin-harness";
 import { waitForPostgresLock } from "../support/postgres-lock";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 type RoleParticipants = ReturnType<typeof bindRoleParticipants>;
 
 const now = new Date("2026-09-07T00:00:00Z");
 const getPg = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getPg);
 
 type RolePortOverrides = {
   [K in "roleRepository" | "auditService" | "userDocumentInvalidation"]?: Partial<RoleParticipants[K]>;
@@ -92,17 +86,12 @@ function pauseAfter<Args extends unknown[], Result>(
 }
 
 function createCommand(decorate: (tx: RoleParticipants) => RolePortOverrides = () => ({})) {
-  const enqueueRebuildJobs = mock(async () => ({
-    enqueued: 1,
-    jobIds: ["role-job"],
-  }));
   const uow = createTestSourceCommandDependencies({
+    boss: getBoss(),
     sourceDb: getPg().db,
     clock: { nowDate: () => now },
-    enqueueRebuildJobs,
   });
   return {
-    enqueueRebuildJobs,
     service: {
       ...createRoleQueries(createAdminApiRepositories(getPg().db).role),
       ...createRoleCommands(uow, (tx, source) => {
@@ -329,8 +318,8 @@ test("Admin Role deletion removes both sides of the graph and keeps the emptied 
       },
     },
   ]);
-  const previousOutboxIds = new Set(before.outbox.map(({ id }) => id));
-  const deletionSources = after.outbox.filter(({ id }) => !previousOutboxIds.has(id)).map(({ source }) => source);
+  const previousJobIds = new Set(before.expansions.map(({ id }) => id));
+  const deletionSources = after.expansions.filter(({ id }) => !previousJobIds.has(id)).map(({ data }) => data);
   expect(deletionSources).toHaveLength(3);
   expect(deletionSources).toEqual(
     expect.arrayContaining(
@@ -520,9 +509,9 @@ async function facts() {
     inclusions: await getPg().db.query.roleInclusions.findMany({
       orderBy: { containerRoleId: "asc", memberRoleId: "asc" },
     }),
-    outbox: await getPg().db.query.userDocumentOutboxEntries.findMany({ orderBy: { id: "asc" } }),
+    expansions: await getBoss().findJobs(documentQueues.user.expand, { queued: true }),
     audits: await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } }),
-    dirty: await getPg().db.query.userDocumentRebuildStates.findMany(),
+    documents: await getPg().db.query.userDocuments.findMany(),
   };
 }
 
@@ -551,25 +540,10 @@ test("searches employment role assignments by the displayed organization and pos
 });
 
 async function publish(userId: number, version: string) {
-  const processor = createUserDocumentUpdateProcessor({
-    db: getPg().db,
-    projection: createCurrentUserDocumentProjectionBundle(),
-    clock: { nowDate: () => now },
-    batchSize: 10,
-    jobProducer: {
-      enqueueOutboxEntries: async () => ({ enqueued: 0, jobIds: [] }),
-      enqueueRebuildJobs: async () => ({ enqueued: 0, jobIds: [] }),
-    },
-    subjectFactsCache: { invalidate: async () => {} },
-  });
-  const result = await processor.process({
-    userId,
-    version: version,
-    reason: UserDocumentRebuildReason.ManualRebuild,
-  });
-  expect(result.status).toBe("rebuilt");
+  expect((await drainDocuments(getPg().db, "user")).user).toEqual([userId]);
   const row = await readPublishedUserDocument(getPg().db, userId);
   if (!row?.document) throw new Error("Expected a live User Document");
+  expect(row.sourceVersion).toBe(version);
   return { document: row.document };
 }
 
@@ -613,7 +587,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const added = await seedRole("added");
     const absent = await seedRole("absent");
     const { user } = await seedHolder(container.id);
-    const { service, enqueueRebuildJobs } = createCommand();
+    const { service } = createCommand();
     await service.updateRole(container.roleCode, { inclusions: { addRoleIds: [retained.id], removeRoleIds: [] } });
 
     const intent = { addRoleIds: [retained.id, added.id], removeRoleIds: [absent.id] };
@@ -621,13 +595,12 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const changed = await service.updateRole(container.roleCode, { inclusions: intent });
     expect(changed).toEqual({ changed: true, result: null });
     const afterChange = await facts();
-    expect(afterChange.outbox).toHaveLength(beforeChange.outbox.length + 1);
-    expect(afterChange.dirty).toMatchObject([{ userId: user.id, version: "2" }]);
+    expect(afterChange.expansions).toHaveLength(beforeChange.expansions.length + 1);
+
     expect(afterChange.audits.at(-1)).toMatchObject({
       details: { changed: true, inclusionIntent: intent, inclusions: { addRoleIds: [added.id], removeRoleIds: [] } },
     });
 
-    enqueueRebuildJobs.mockClear();
     const replay = await service.updateRole(container.roleCode, { inclusions: intent });
     expect(replay).toEqual({ changed: false, result: null });
     const afterReplay = await facts();
@@ -650,9 +623,9 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       },
     });
     expect(afterRename.inclusions).toEqual(afterChange.inclusions);
-    expect(afterRename.outbox).toEqual(afterChange.outbox);
-    expect(afterRename.dirty).toEqual(afterChange.dirty);
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
+    expect(afterRename.expansions).toEqual(afterChange.expansions);
+    expect(afterRename.documents).toEqual(afterChange.documents);
+    await publish(user.id, "2");
   });
 
   test("rolls back the Role Inclusion when a required transaction participant fails", async () => {
@@ -698,7 +671,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     expect(await facts()).toEqual(before);
   });
 
-  test("rolls back the soft delete, both edges, and audit when recording the deletion Outbox fails", async () => {
+  test("rolls back the soft delete, both edges, and audit when recording the deletion job fails", async () => {
     const container = await seedRole("container", RoleKind.Composite);
     const removed = await seedRole("removed", RoleKind.Composite);
     const leaf = await seedRole("leaf");
@@ -708,7 +681,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     await service.updateRole(removed.roleCode, { inclusions: { addRoleIds: [leaf.id], removeRoleIds: [] } });
     const before = await facts();
 
-    const error = new Error("deletion Outbox failed");
+    const error = new Error("deletion job failed");
     const failing = createCommand((tx) => ({
       userDocumentInvalidation: {
         recordChanges: failAfter(tx.userDocumentInvalidation.recordChanges, error),
@@ -716,7 +689,6 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     }));
     expect(await captureRejection(failing.service.deleteRole(removed.roleCode))).toBe(error);
     expect(await facts()).toEqual(before);
-    expect(failing.enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
   test.each(["delete", "add"] as const)(
@@ -766,7 +738,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       expect(after.audits.map(({ action }) => action)).toEqual(
         first === "delete" ? ["admin.role.delete"] : ["admin.role.update", "admin.role.delete"],
       );
-      expect(after.outbox).toHaveLength(first === "delete" ? 1 : 3);
+      expect(after.expansions).toHaveLength(first === "delete" ? 1 : 3);
     },
   );
 
@@ -807,8 +779,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       targetId: a.id,
       details: { inclusions: { addRoleIds: [b.id], removeRoleIds: [] } },
     });
-    expect(after.outbox).toHaveLength(before.outbox.length + 1);
-    expect(after.outbox.map(({ source }) => source)).toContainEqual(
+    expect(after.expansions).toHaveLength(before.expansions.length + 1);
+    expect(after.expansions.map(({ data }) => data)).toContainEqual(
       expect.objectContaining({
         change: { kind: "role", roleId: a.id },
       }),
@@ -816,7 +788,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
   });
 
   for (const entry of ["status", "profile"] as const) {
-    test(`a waiting ${entry} observes Pause without resetting status or duplicating dirty`, async () => {
+    test(`a waiting ${entry} observes Pause without resetting status or duplicating publication work`, async () => {
       const role = await seedRole();
       const { user } = await seedHolder(role.id);
       const written = Promise.withResolvers<void>();
@@ -850,7 +822,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         { details: { changed: true } },
         { details: { changed: entry === "profile" } },
       ]);
-      expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
+      expect(after.expansions).toHaveLength(1);
+      await publish(user.id, "1");
     });
   }
 
@@ -883,12 +856,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     test(`${entry} after a concurrent Pause registers the actual Enable change and invalidates published authorization`, async () => {
       const role = await seedRole();
       const { user, employment } = await seedHolder(role.id);
-      await getPg().db.insert(userDocumentRebuildStates).values({
-        userId: user.id,
-        version: "1",
-        status: UserDocumentWorkStatus.Pending,
-      });
-      await publish(user.id, "1");
+      await publishUserDocument(getPg().db, user.id);
       const firstWritten = Promise.withResolvers<void>();
       const releaseFirst = Promise.withResolvers<void>();
       const secondReady = Promise.withResolvers<void>();
@@ -934,13 +902,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
         { details: { changed: true, status: RoleStatus.Pause } },
         { details: { changed: true, status: RoleStatus.Enable } },
       ]);
-      expect(after.dirty).toMatchObject([
-        {
-          userId: user.id,
-          version: "3",
-          status: UserDocumentWorkStatus.Pending,
-        },
-      ]);
+      expect(after.expansions).toHaveLength(1);
       const [stalePublished] = await getPg().db.select().from(userDocuments);
       expect(stalePublished!.sourceVersion).toBe("2");
       const resolver = createRoleAssignmentResolver(getPg().db);
@@ -960,10 +922,10 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     });
   }
 
-  test("profile no-op is silent while both explicit status entries preserve intent without dirty", async () => {
+  test("profile no-op is silent while both explicit status entries preserve intent without jobs", async () => {
     const role = await seedRole();
     await seedHolder(role.id);
-    const { service, enqueueRebuildJobs } = createCommand();
+    const { service } = createCommand();
     const before = await facts();
     const profile = await service.updateRole("ROLE", {
       roleName: "ROLE",
@@ -979,9 +941,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     expect(profileStatus).toEqual({ changed: false, result: null });
     const after = await facts();
     expect(after.roles).toEqual(before.roles);
-    expect(after.dirty).toEqual([]);
+    expect(after.expansions).toEqual([]);
     expect(after.audits).toMatchObject([{ details: { changed: false } }, { details: { changed: false } }]);
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
   test("missing, empty, assignment blocker and repeated deletes never fabricate changes", async () => {
@@ -1067,17 +1028,18 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       expect(after.audits).toMatchObject([
         { action: first === "delete" ? "admin.role.delete" : "admin.role.assignment.create" },
       ]);
-      expect(after.dirty).toMatchObject(first === "delete" ? [] : [{ userId: user.id, version: "1" }]);
+      expect(after.expansions).toHaveLength(1);
+      expect((await drainDocuments(getPg().db, "user")).user).toEqual(first === "delete" ? [] : [user.id]);
     },
   );
 
-  test("organization assignment scope no-op audits intent, change and delete each increment dirty once", async () => {
+  test("organization assignment scope no-op audits intent, change and delete each request one new version", async () => {
     const role = await seedRole();
     const { assignment, user } = await seedHolder(role.id, RoleAssignmentTargetType.Organization);
     const { service } = createCommand();
     expect(await service.updateAssignmentScope("ROLE", assignment.id, false)).toEqual({ changed: false, result: null });
     const noOp = await facts();
-    expect(noOp.dirty).toEqual([]);
+    expect(noOp.expansions).toEqual([]);
     expect(noOp.audits).toMatchObject([{ details: { changed: false } }]);
     expect(await service.updateAssignmentScope("ROLE", assignment.id, true)).toEqual({ changed: true, result: null });
     expect(await service.deleteAssignment("ROLE", assignment.id)).toEqual({
@@ -1086,7 +1048,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     });
     const after = await facts();
     expect(after.assignments).toEqual([]);
-    expect(after.dirty).toMatchObject([{ userId: user.id, version: "2" }]);
+    expect(after.expansions).toHaveLength(2);
+    await publish(user.id, "2");
     expect(after.audits).toMatchObject([
       { details: { changed: false } },
       { details: { changed: true } },
@@ -1094,11 +1057,11 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     ]);
   });
 
-  test("Role and assignment mutations roll back at either audit or Outbox failure", async () => {
+  test("Role and assignment mutations roll back at either audit or job failure", async () => {
     const role = await seedRole();
     const { assignment } = await seedHolder(role.id, RoleAssignmentTargetType.Organization);
     const before = await facts();
-    const failingCommand = (stage: "audit" | "outbox", failure: Error) =>
+    const failingCommand = (stage: "audit" | "job", failure: Error) =>
       createCommand((tx) => ({
         ...(stage === "audit"
           ? { auditService: { recordAuditLog: failAfter(tx.auditService.recordAuditLog, failure) } }
@@ -1108,9 +1071,9 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
               },
             }),
       }));
-    for (const stage of ["audit", "outbox"] as const) {
+    for (const stage of ["audit", "job"] as const) {
       const sentinel = new Error(`injected ${stage}`);
-      const { service, enqueueRebuildJobs } = failingCommand(stage, sentinel);
+      const { service } = failingCommand(stage, sentinel);
       for (const run of [
         () => service.updateRoleStatus("ROLE", RoleStatus.Pause),
         () => service.updateAssignmentScope("ROLE", assignment.id, true),
@@ -1118,15 +1081,14 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       ]) {
         expect(await captureRejection(run())).toBe(sentinel);
         expect(await facts()).toEqual(before);
-        expect(enqueueRebuildJobs).not.toHaveBeenCalled();
       }
     }
 
     await getPg().db.delete(roleAssignments);
     const unassigned = await facts();
-    for (const stage of ["audit", "outbox"] as const) {
+    for (const stage of ["audit", "job"] as const) {
       const sentinel = new Error(`injected ${stage}`);
-      const { service, enqueueRebuildJobs } = failingCommand(stage, sentinel);
+      const { service } = failingCommand(stage, sentinel);
       const error = await captureRejection(
         service.createAssignment("ROLE", {
           targetType: RoleAssignmentTargetType.Organization,
@@ -1136,7 +1098,6 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
       );
       expect(error).toBe(sentinel);
       expect(await facts()).toEqual(unassigned);
-      expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     }
   });
 
@@ -1258,10 +1219,10 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const after = await facts();
     expect(after.roles.filter((role) => role.roleCode === "WINNER")).toHaveLength(1);
     expect(after.audits).toHaveLength(1);
-    expect(after.dirty).toEqual([]);
+    expect(after.expansions).toEqual([]);
   });
 
-  test("competing assignment creates retain unique constraint and exactly one audit/dirty", async () => {
+  test("competing assignment creates retain unique constraint and exactly one audit and expansion job", async () => {
     const role = await seedRole();
     const { user, employment } = await seedHolder(role.id);
     await getPg().db.delete(roleAssignments);
@@ -1292,7 +1253,8 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     const after = await facts();
     expect(after.assignments).toHaveLength(1);
     expect(after.audits).toHaveLength(1);
-    expect(after.dirty).toMatchObject([{ userId: user.id, version: "1" }]);
+    expect(after.expansions).toHaveLength(1);
+    await publish(user.id, "1");
   });
 
   test("assignment creation waits for uncommitted deletion; a repeated delete cannot delete its replacement", async () => {
@@ -1345,6 +1307,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     expect(after.assignments).toHaveLength(1);
     expect(after.assignments[0]!.id).toBe(created.result.id);
     expect(after.audits).toHaveLength(2);
-    expect(after.dirty).toMatchObject([{ userId: user.id, version: "2" }]);
+    expect(after.expansions).toHaveLength(2);
+    await publish(user.id, "2");
   });
 });

@@ -21,7 +21,13 @@ import {
   PublishedUserDocumentSchema,
 } from "../document";
 
-const { createTime: _createTime, updateTime: _updateTime, ...publicationColumns } = getColumns(userDocuments);
+const {
+  requestedVersion: _requestedVersion,
+  dirtyAt: _dirtyAt,
+  createTime: _createTime,
+  updateTime: _updateTime,
+  ...publicationColumns
+} = getColumns(userDocuments);
 const { orgPathCodes, roleKeys, ...authoritativeColumns } = publicationColumns;
 export const authoritativeUserDocumentColumns = {
   ...authoritativeColumns,
@@ -35,7 +41,10 @@ export const authoritativeUserDocumentColumns = {
 
 export const publishedUserDocumentColumns = { ...authoritativeUserDocumentColumns, orgPathCodes, roleKeys };
 
-export type PublishedUserDocumentRow = Omit<typeof userDocuments.$inferSelect, "createTime" | "updateTime"> & {
+export type PublishedUserDocumentRow = Omit<
+  typeof userDocuments.$inferSelect,
+  "createTime" | "updateTime" | "requestedVersion" | "dirtyAt"
+> & {
   jsonNullsAbsent: boolean;
 };
 

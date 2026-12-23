@@ -1,0 +1,72 @@
+--- a/src/documents/core/update/index.ts
++++ b/src/documents/core/update/index.ts
+@@ -563,6 +563,7 @@
+   });
+
+   return {
++    probe: { ...input, registerRebuilds },
+     processOutbox,
+     registerRebuilds,
+     claimRebuilds,
+--- a/src/documents/core/user/worker/user-document-update.processor.ts
++++ b/src/documents/core/user/worker/user-document-update.processor.ts
+@@ -220,9 +220,9 @@
+       FROM payload p
+       INNER JOIN locked l
+         ON l.target_id = p.user_id
+-        AND l.status = 'processing'
++        AND l.status = 'pending'
+         AND l.version = p.version
+-        AND l.processing_token = p.processing_token
++        AND l.processing_token IS NULL
+     ), published AS (
+       INSERT INTO ${userDocuments} (
+         user_id, subject_identifier, schema_version, source_version, published_at, search_visible,
+@@ -256,7 +256,7 @@
+         org_path_codes = excluded.org_path_codes,
+         role_keys = excluded.role_keys,
+         update_time = excluded.published_at
+-      WHERE ${userDocuments.sourceVersion} <= excluded.source_version
++      WHERE ${userDocuments.sourceVersion} < excluded.source_version
+       RETURNING user_id
+     )
+     SELECT e.user_id AS "targetId", (p.user_id IS NOT NULL) AS published
+@@ -349,6 +349,7 @@
+   }
+
+   return {
++    probe: { ...processor.probe, invalidatePublished },
+     processOutbox: processor.processOutbox,
+     async prepareRebuild(request: DocumentRebuildRequest): Promise<PreparedDocumentPublication<TDocument> | null> {
+       const prepared = await processor.prepareRebuild(request);
+--- a/src/documents/core/organization/worker/processor.ts
++++ b/src/documents/core/organization/worker/processor.ts
+@@ -119,9 +119,9 @@
+     FROM payload p
+     INNER JOIN locked l
+       ON l.target_id = p.organization_id
+-      AND l.status = 'processing'
++      AND l.status = 'pending'
+       AND l.version = p.version
+-      AND l.processing_token = p.processing_token
++      AND l.processing_token IS NULL
+   ), published AS (
+     INSERT INTO ${organizationDocuments} (
+       organization_id, source_version, schema_version, search_visible, rebuilt_at,
+@@ -147,7 +147,7 @@
+       path_codes = excluded.path_codes,
+       search_visible = excluded.search_visible,
+       rebuilt_at = excluded.rebuilt_at
+-    WHERE ${organizationDocuments.sourceVersion} <= excluded.source_version
++    WHERE ${organizationDocuments.sourceVersion} < excluded.source_version
+     RETURNING organization_id
+   )
+   SELECT e.organization_id AS "targetId", (p.organization_id IS NOT NULL) AS published
+@@ -278,6 +278,7 @@
+   }
+
+   return {
++    probe: processor.probe,
+     processOutbox: processor.processOutbox,
+     processRebuildBatch,
+     prepareRebuild,

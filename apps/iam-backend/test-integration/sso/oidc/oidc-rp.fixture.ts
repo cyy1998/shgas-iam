@@ -91,7 +91,6 @@ export async function createOidcRpFixture(
       >`INSERT INTO "user" (subject_identifier, username, name, mobile_phone, custom_attributes) VALUES (${subjectIdentifier}, ${username}, 'Conformance User', ${mobile}, '{"remote":false}'::jsonb) RETURNING id`;
       if (!user) throw new Error("Synthetic user insert did not return an id");
       await publishUserDocument(pg.db, user.id);
-      await sql`INSERT INTO user_document_rebuild_state (user_id, version, status, reason_codes, dirty_at, processed_at) VALUES (${user.id}, 1, 'processed', '["user-updated"]'::jsonb, NOW(), NOW())`;
       for (const code of [clientId, publicClientId]) {
         const config = {
           protocol: ClientSsoProtocol.Oidc,

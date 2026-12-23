@@ -73,6 +73,8 @@ async function publishGeneration(count: number) {
           organizationId: index + 1,
           schemaVersion: ORGANIZATION_DOCUMENT_SCHEMA_VERSION,
           sourceVersion: String(count),
+          requestedVersion: String(count),
+          rebuiltAt: new Date(),
           searchVisible: true,
           pathCodes: [node.code],
           ...OrganizationDocumentSchema.parse({

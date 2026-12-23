@@ -38,15 +38,7 @@ test("the complete migration chain initializes an empty database and preserves i
 
   const tables = await inventory();
   expect(tables.map((table) => table.name)).toEqual(
-    expect.arrayContaining([
-      "client_delegation",
-      "organization_document",
-      "organization_document_outbox",
-      "organization_document_rebuild_state",
-      "user_document",
-      "user_document_outbox",
-      "user_document_rebuild_state",
-    ]),
+    expect.arrayContaining(["client_delegation", "organization_document", "user_document"]),
   );
   const retiredTables = [
     "delegation_detail",
@@ -56,6 +48,10 @@ test("the complete migration chain initializes an empty database and preserves i
     "privilege",
     "privilege_delegation",
     "role_privilege",
+    "organization_document_outbox",
+    "organization_document_rebuild_state",
+    "user_document_outbox",
+    "user_document_rebuild_state",
     "user_profile",
     "user_profile_dirty",
   ];

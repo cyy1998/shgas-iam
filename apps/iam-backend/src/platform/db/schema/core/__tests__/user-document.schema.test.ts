@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { selectOrganizationDocumentSchema } from "../organization-document";
-import { userDocumentRebuildStates } from "../user-document-rebuild-state";
 import {
   insertUserDocumentSchema,
   selectUserDocumentSchema,
@@ -9,26 +8,15 @@ import {
   userDocuments,
 } from "../user-documents";
 
-function columnsByProperty(table: typeof userDocuments | typeof userDocumentRebuildStates) {
-  return Object.fromEntries(getTableConfig(table).columns.map((column: any) => [column.name, column])) as Record<
-    string,
-    any
-  >;
-}
-
-function indexesByName(table: typeof userDocuments | typeof userDocumentRebuildStates) {
-  return Object.fromEntries(
-    getTableConfig(table).indexes.map((index: any) => [index.config.name, index.config]),
-  ) as Record<string, any>;
-}
-
 describe("canonical User Document storage", () => {
   test("keeps one row with independently readable scalars and payloads", () => {
-    const config = getTableConfig(userDocuments),
-      columns = columnsByProperty(userDocuments);
+    const config = getTableConfig(userDocuments);
+    const columns = Object.fromEntries(config.columns.map((column) => [column.name, column]));
     expect(Object.keys(columns)).toEqual([
       "user_id",
       "subject_identifier",
+      "requested_version",
+      "dirty_at",
       "schema_version",
       "source_version",
       "published_at",
@@ -48,17 +36,21 @@ describe("canonical User Document storage", () => {
       "create_time",
       "update_time",
     ]);
-    expect(columns.user_id.primary).toBe(true);
-    expect(columns.subject_identifier.notNull).toBe(true);
-    expect(columns.source_version).toMatchObject({ columnType: "PgBigIntString", notNull: true });
+    expect(columns.user_id).toMatchObject({ primary: true });
+    expect(columns.subject_identifier).toMatchObject({ notNull: false });
+    expect(columns.requested_version).toMatchObject({ columnType: "PgBigIntString", notNull: true, hasDefault: false });
+    expect(columns.source_version).toMatchObject({ columnType: "PgBigIntString", notNull: false });
     expect(columns.public_employments).toMatchObject({ columnType: "PgJsonb", notNull: false });
     expect(config.checks.map((check) => check.name).sort()).toEqual([
       "user_document_custom_attributes_check",
+      "user_document_dirty_at_check",
+      "user_document_publication_check",
+      "user_document_requested_version_check",
       "user_document_responsibility_target_org_attrs_check",
       "user_document_source_version_positive_check",
       "user_document_v2_visibility_check",
     ]);
-    const indexes = indexesByName(userDocuments);
+    const indexes = Object.fromEntries(config.indexes.map((index) => [index.config.name, index.config]));
     expect(indexes.user_document_subject_identifier_idx).toMatchObject({ unique: true, method: "btree" });
     expect(indexes.user_document_public_employments_gin_idx).toMatchObject({ method: "gin" });
   });
@@ -69,6 +61,8 @@ describe("canonical User Document storage", () => {
       subjectIdentifier: "00000000-0000-4000-8000-000000000001",
       schemaVersion: 2,
       sourceVersion: "1",
+      requestedVersion: "1",
+      dirtyAt: null,
       publishedAt: new Date("2026-12-01T00:00:00.000Z"),
       searchVisible: false,
       username: null,
@@ -98,6 +92,8 @@ describe("canonical User Document storage", () => {
       organizationId: 1,
       schemaVersion: 2,
       sourceVersion: "1",
+      requestedVersion: "1",
+      dirtyAt: null,
       searchVisible: false,
       rebuiltAt: now,
       code: null,
@@ -113,31 +109,5 @@ describe("canonical User Document storage", () => {
     };
     expect(selectOrganizationDocumentSchema.safeParse(baseOrgRow).success).toBe(true);
     expect(selectOrganizationDocumentSchema.safeParse({ ...baseOrgRow, code: 42 }).success).toBe(false);
-  });
-});
-
-describe("user document dirty schema", () => {
-  test("stores one durable rebuild state row per user", () => {
-    const columns = columnsByProperty(userDocumentRebuildStates);
-    const indexes = indexesByName(userDocumentRebuildStates);
-
-    expect(columns.user_id.primary).toBe(true);
-    expect(columns.version.columnType).toBe("PgBigIntString");
-    expect(columns.version.notNull).toBe(true);
-    expect(columns.version.hasDefault).toBe(true);
-    expect(columns.status.notNull).toBe(true);
-    expect(columns.status.hasDefault).toBe(true);
-    expect(columns.reason_codes.columnType).toBe("PgJsonb");
-    expect(columns.reason_codes.notNull).toBe(true);
-    expect(columns.attempts.hasDefault).toBe(true);
-    expect(columns.last_error.columnType).toBe("PgText");
-    expect(columns.last_job_id.name).toBe("last_job_id");
-    expect(indexes.user_document_rebuild_state_status_dirty_at_idx.columns.map((column: any) => column.name)).toEqual([
-      "status",
-      "dirty_at",
-    ]);
-    expect(
-      indexes.user_document_rebuild_state_status_processing_started_at_idx.columns.map((column: any) => column.name),
-    ).toEqual(["status", "processing_started_at"]);
   });
 });

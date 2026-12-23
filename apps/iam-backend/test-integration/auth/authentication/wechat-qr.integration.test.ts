@@ -9,12 +9,7 @@ import {
   requireSubjectAccessOperation,
   type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
-import {
-  auditLogs,
-  userDocumentOutboxEntries,
-  users,
-  userWechatExternalBindings,
-} from "@backend/platform/db/schema/public";
+import { auditLogs, userDocuments, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
@@ -40,7 +35,7 @@ import {
   UserStatus,
 } from "@iam/contracts-core";
 import { SYSTEM_CONFIG_DEFAULTS, type SystemConfigValueMap } from "@iam/contracts-directory";
-import { eq } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import pino from "pino";
 import { sm2 } from "sm-crypto";
 import { setSystemConfigSection } from "../../directory/system-config/fixtures";
@@ -102,16 +97,16 @@ const wechatFetch: typeof fetch = Object.assign(
   { preconnect: fetch.preconnect },
 );
 
-async function createAuthWithWakeBarrier(
+async function createAuthWithConfirmationBarrier(
   options: Parameters<typeof createAuthApiApp>[0],
-  suspendWake: () => Promise<void>,
+  beforeConfirmation: () => Promise<void>,
 ) {
   const composition = await createAuthApiComposition(options);
-  const queue = composition.userDocumentQueue;
-  const addBulk = queue.addBulk.bind(queue);
-  spyOn(queue, "addBulk").mockImplementation(async (jobs) => {
-    await suspendWake();
-    return await addBulk(jobs);
+  const redis = composition.runtime.redis;
+  const send = redis.sendCommand.bind(redis);
+  spyOn(redis, "sendCommand").mockImplementation(async (command, stream) => {
+    if (command.name === "eval" && command.args.at(-1) === "confirmed") await beforeConfirmation();
+    return await send(command, stream);
   });
   return {
     app: createApp(composition.config, {
@@ -127,7 +122,7 @@ async function setup(
   bindAccount: boolean,
   fixture: {
     continuationOrigin?: string;
-    suspendWake?: () => Promise<void>;
+    beforeConfirmation?: () => Promise<void>;
     continuationTtlSeconds?: number;
     environment?: NodeJS.ProcessEnv;
     humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
@@ -137,7 +132,7 @@ async function setup(
 ) {
   const {
     continuationOrigin = ssoOrigin,
-    suspendWake,
+    beforeConfirmation,
     continuationTtlSeconds = 90,
     environment,
     reauthAccount,
@@ -169,7 +164,9 @@ async function setup(
       ),
     },
   };
-  const auth = suspendWake ? await createAuthWithWakeBarrier(options, suspendWake) : await createAuthApiApp(options);
+  const auth = beforeConfirmation
+    ? await createAuthWithConfirmationBarrier(options, beforeConfirmation)
+    : await createAuthApiApp(options);
   getRedis().registerStopExecutor(auth.close);
   const user = await seedAuthUser(pg.db, redis, {
     username: "test-qr-user",
@@ -804,14 +801,13 @@ test("only one account can bind the same external WeCom identity across concurre
   expect(bindings).toMatchObject([{ openId, userId: winner === 0 ? first.userId : account.id, revokedAt: null }]);
 });
 
-test("replacing a QR after commit preserves the binding and Outbox when the wake-up fails", async () => {
+test("replacing a QR after commit preserves the binding and pending publication", async () => {
   const committed = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const f = await setup("custom_sso", true, {
-    async suspendWake() {
+    async beforeConfirmation() {
       committed.resolve();
       await release.promise;
-      throw new Error("User Document wake-up failed");
     },
   });
   const original = await startQr(f);
@@ -830,10 +826,10 @@ test("replacing a QR after commit preserves the binding and Outbox when the wake
 
     const bound = await db.query.users.findFirst({ where: { id: f.userId } });
     const audit = await db.select().from(auditLogs).where(eq(auditLogs.action, "self.wecom.bind"));
-    const entries = await db.select().from(userDocumentOutboxEntries);
+    const entries = await db.select().from(userDocuments).where(isNotNull(userDocuments.dirtyAt));
     expect(bound?.wxId).toBe("qr-member");
     expect(audit).toMatchObject([{ outcome: "success", targetId: f.userId }]);
-    expect(entries).toHaveLength(1);
+    expect(entries).toMatchObject([{ userId: f.userId, requestedVersion: "2", sourceVersion: "1" }]);
 
     await confirmOnPhone(f, next.mobileUrl);
     const status = await desktop(f, `/${next.requestId}/status`);

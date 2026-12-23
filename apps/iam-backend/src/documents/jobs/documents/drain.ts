@@ -1,16 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeMaintenanceResources } from "@backend/platform/runtime/maintenance";
-import { ORGANIZATION_DOCUMENT_QUEUE_NAME } from "../../core/organization/work.types";
-import { USER_DOCUMENT_QUEUE_NAME } from "../../core/user/work.types";
-import type { BullMqRedisConfig } from "../connection";
-import { createJobQueue, type JobQueue } from "../queue";
+import { createMaintenancePostgresResources } from "@backend/platform/db/maintenance";
+import { sql } from "drizzle-orm";
 
-const pendingStates = ["waiting", "active", "delayed", "prioritized", "waiting-children"] as const;
-
-interface DocumentFailures {
+type DocumentFailures = {
   userDocumentFailed: number;
   organizationDocumentFailed: number;
-}
+};
 
 export class DocumentBackfillDrainFailedError extends Error {
   constructor(readonly report: DocumentFailures) {
@@ -18,54 +13,41 @@ export class DocumentBackfillDrainFailedError extends Error {
   }
 }
 
-async function counts(queue: JobQueue) {
-  const result = await queue.getJobCounts(...pendingStates, "failed");
-  return {
-    pending: pendingStates.reduce((total, state) => total + (result[state] ?? 0), 0),
-    failed: result.failed ?? 0,
-  };
-}
-
-async function closeQueue(queue: JobQueue) {
-  try {
-    // A silent Redis socket can block QUIT as well as the outstanding count.
-    await queue.getBackend().close(true);
-  } finally {
-    await queue.close();
-  }
-}
-
 export function createDocumentBackfillDrainProbe({
-  redis,
+  databaseUrl,
+  deadlineMs,
   pollIntervalMs = 2_000,
 }: {
-  redis: BullMqRedisConfig;
+  databaseUrl: string;
+  deadlineMs: number;
   pollIntervalMs?: number;
 }) {
   if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 100 || pollIntervalMs > 60_000) {
     throw new RangeError("pollIntervalMs must be between 100 and 60000");
   }
-  function open(name: string) {
-    return createJobQueue({
-      name,
-      redis,
-      connectionOptions: {
-        enableOfflineQueue: false,
-        maxRetriesPerRequest: 1,
-        connectTimeout: 5_000,
-        socketTimeout: 5_000,
-      },
-    });
+  const postgres = createMaintenancePostgresResources({ databaseUrl, deadlineMs });
+
+  async function snapshot() {
+    const {
+      documentQueues: { user, organization },
+    } = await import("..");
+    const [row] = await postgres.db.execute<DocumentFailures & { pending: boolean }>(sql`
+      SELECT
+        count(*) FILTER (WHERE state='failed' AND name IN (${user.expand},${user.rebuild}))::int AS "userDocumentFailed",
+        count(*) FILTER (WHERE state='failed' AND name IN (${organization.expand},${organization.rebuild}))::int AS "organizationDocumentFailed",
+        count(*) FILTER (WHERE state IN ('created','retry','active')) > 0
+          OR EXISTS (SELECT FROM user_document WHERE dirty_at IS NOT NULL)
+          OR EXISTS (SELECT FROM organization_document WHERE dirty_at IS NOT NULL) AS pending
+      FROM pgboss.job
+      WHERE name IN (${user.expand},${user.rebuild},${organization.expand},${organization.rebuild})
+        AND state IN ('created','retry','active','failed')
+    `);
+    if (!row) throw new Error("Missing document queue snapshot");
+    return row;
   }
-  const users = open(USER_DOCUMENT_QUEUE_NAME);
-  const organizations = open(ORGANIZATION_DOCUMENT_QUEUE_NAME);
-  let closing: Promise<void> | undefined;
 
   async function baseline(): Promise<DocumentFailures> {
-    const [userDocumentFailed, organizationDocumentFailed] = await Promise.all([
-      users.getFailedCount(),
-      organizations.getFailedCount(),
-    ]);
+    const { userDocumentFailed, organizationDocumentFailed } = await snapshot();
     return { userDocumentFailed, organizationDocumentFailed };
   }
 
@@ -75,27 +57,22 @@ export function createDocumentBackfillDrainProbe({
     const initial = options.baseline ?? (await baseline());
     for (;;) {
       signal?.throwIfAborted();
-      const [user, organization] = await Promise.all([counts(users), counts(organizations)]);
-      if (!user.pending && !organization.pending) {
-        const report = {
-          userDocumentFailed: Math.max(0, user.failed - initial.userDocumentFailed),
-          organizationDocumentFailed: Math.max(0, organization.failed - initial.organizationDocumentFailed),
-        };
-        if (report.userDocumentFailed || report.organizationDocumentFailed) {
-          throw new DocumentBackfillDrainFailedError(report);
-        }
-        return report;
+      const current = await snapshot();
+      signal?.throwIfAborted();
+      const report = {
+        userDocumentFailed: Math.max(0, current.userDocumentFailed - initial.userDocumentFailed),
+        organizationDocumentFailed: Math.max(
+          0,
+          current.organizationDocumentFailed - initial.organizationDocumentFailed,
+        ),
+      };
+      if (report.userDocumentFailed || report.organizationDocumentFailed) {
+        throw new DocumentBackfillDrainFailedError(report);
       }
+      if (!current.pending) return report;
       await sleep(pollIntervalMs, undefined, { signal });
     }
   }
 
-  return {
-    baseline,
-    waitUntilDrained,
-    close() {
-      closing ??= closeMaintenanceResources([closeQueue(users), closeQueue(organizations)]);
-      return closing;
-    },
-  };
+  return { baseline, waitUntilDrained, close: (reason = "command-completed") => postgres.close(reason) };
 }

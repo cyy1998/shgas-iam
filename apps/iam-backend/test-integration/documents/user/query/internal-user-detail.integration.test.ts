@@ -119,9 +119,9 @@ describe("Internal User Document Detail", () => {
 
   test("the current username and mobile lookups can use the partial username index in a generic plan", async () => {
     await harness.sql`INSERT INTO user_document
-      (user_id, subject_identifier, schema_version, source_version, published_at, search_visible,
+      (user_id, subject_identifier, schema_version, source_version, requested_version, published_at, search_visible,
        username, name, user_type, status, public_employments, employment_roles, org_path_codes, role_keys)
-      SELECT id, gen_random_uuid(), 2, 1, now(), true, 'user-' || id, 'User ' || id, '正式员工', 1,
+      SELECT id, gen_random_uuid(), 2, 1, 1, now(), true, 'user-' || id, 'User ' || id, '正式员工', 1,
         '[]'::jsonb, '{"global":[],"clients":{}}'::jsonb, '{}', '{}'
       FROM generate_series(1, 2000) id`;
     await harness.sql`ANALYZE user_document`;

@@ -3,7 +3,6 @@ import { createClientAdmin, createClientRepository } from "@backend/directory/cl
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
-import { createCurrentUserDocumentProjectionBundle } from "@backend/documents/core/user/worker";
 import { createSourceUnitOfWork } from "@backend/platform/db";
 import {
   clients,
@@ -247,16 +246,7 @@ test("tRPC returns only trial status for an unsaved condition", async () => {
 test("trial evaluation uses published facts and leaves the saved policy and audit unchanged", async () => {
   const user = await seedUser(getPg().db, { username: "alice", name: "Alice", userType: UserType.Formal });
   if (!user) throw new Error("User fixture unavailable");
-  const projection = createCurrentUserDocumentProjectionBundle();
-  const document = await projection
-    .createBuilder({
-      db: getPg().db,
-      clock: { nowDate: () => new Date("2026-11-01T00:00:00Z") },
-      batchSize: 1,
-    })
-    .buildOne({ userId: user.id, sourceVersion: "1" });
-  if (!document) throw new Error("User Document fixture unavailable");
-  await projection.createRowRepository(getPg().db).upsert(document);
+  await publishUserDocument(getPg().db, user.id);
   await getPg().db.update(users).set({ userType: UserType.External }).where(eq(users.id, user.id));
 
   const application = app();
@@ -342,20 +332,8 @@ test("trial evaluates independently scoped employments, role visibility, subtree
         startTime: new Date("2026-10-01T00:00:00Z"),
       },
     ]);
-  const projection = createCurrentUserDocumentProjectionBundle();
-  const builder = projection.createBuilder({
-    db: getPg().db,
-    clock: { nowDate: () => new Date("2026-11-01T00:00:00Z") },
-    batchSize: 1,
-  });
-  const publications = projection.createRowRepository(getPg().db);
-  async function publish(userId: number, sourceVersion: string) {
-    const document = await builder.buildOne({ userId, sourceVersion });
-    if (!document) throw new Error("User Document fixture unavailable");
-    await publications.upsert(document);
-  }
-  await publish(10, "1");
-  await publish(11, "1");
+  await publishUserDocument(getPg().db, 10, "1");
+  await publishUserDocument(getPg().db, 11, "1");
 
   const application = app();
   async function preview(userId: number, filter: unknown, expected: "match" | "no-match") {
@@ -406,10 +384,10 @@ test("trial evaluates independently scoped employments, role visibility, subtree
   expect((await command(application, "save", { filter: hasEmployment(finance) })).status).toBe(200);
   await getPg().db.update(organizations).set({ orgCode: "FIN-NEW" }).where(eq(organizations.id, 10));
   await preview(10, hasEmployment(finance), "match");
-  await publish(10, "2");
+  await publishUserDocument(getPg().db, 10, "2");
   await preview(10, hasEmployment(finance), "no-match");
   await getPg().db.update(organizations).set({ orgCode: "FIN" }).where(eq(organizations.id, 12));
-  await publish(10, "3");
+  await publishUserDocument(getPg().db, 10, "3");
   const reopened = await detail(application);
   expect(await readAdminResult(reopened)).toEqual({ enabled: false, filter: hasEmployment(finance), allowedActions });
   await preview(10, hasEmployment(finance), "match");
@@ -449,6 +427,7 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
     subjectIdentifier: user.subjectIdentifier,
     schemaVersion: 2,
     sourceVersion: "1",
+    requestedVersion: "1",
     publishedAt: new Date("2026-11-01T00:00:00Z"),
   };
   await getPg()
@@ -457,7 +436,7 @@ test("an absent, tombstoned or invalid publication is temporarily unavailable, e
   const tombstoned = await command(application, "preview", input);
   expect(await readAdminResult(tombstoned)).toEqual({ status: "unavailable" });
 
-  await publishUserDocument(getPg().db, user.id);
+  await publishUserDocument(getPg().db, user.id, "2");
   await getPg()
     .db.update(userDocuments)
     .set({ roleKeys: ["drift"] })

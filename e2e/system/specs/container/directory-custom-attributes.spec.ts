@@ -31,7 +31,7 @@ type AttributeProfile = {
 };
 
 type RunWithStoppedWorker = (
-  observeMissedWake: (dropWake: (code: string) => Promise<void>) => Promise<void>,
+  observePendingChange: (checkQueued: (code: string) => Promise<void>) => Promise<void>,
 ) => Promise<void>;
 
 const test = gatewayTest.extend<{ withStoppedWorker: RunWithStoppedWorker }>({
@@ -52,20 +52,21 @@ const test = gatewayTest.extend<{ withStoppedWorker: RunWithStoppedWorker }>({
       }
 
       try {
-        await use(async (observeMissedWake) => {
+        await use(async (observePendingChange) => {
           restoreRequired = true;
           await runDuringTest(() => stopE2EWorker(runtime));
-          await observeMissedWake((code) =>
+          await observePendingChange((code) =>
             runDuringTest(async () => {
               const result = await runOwnedCommand({
                 executable: process.env.IAM_E2E_BUN_EXECUTABLE || "bun",
-                args: ["--no-env-file", "src/faults/drop-user-attribute-wake.ts", code],
+                args: ["--no-env-file", "src/faults/check-user-attribute-job.ts", code],
                 cwd: workspaceRoot,
-                env: { ...process.env, DATABASE_URL: runtime.databaseUrl, IAM_E2E_REDIS_URL: runtime.redisUrl },
+                env: { ...process.env, DATABASE_URL: runtime.databaseUrl },
                 signal: controller.signal,
                 timeoutMs: 25_000,
               });
-              if (result.exitCode !== 0) throw new Error(`E2E could not drop User Document wake:\n${result.output}`);
+              if (result.exitCode !== 0)
+                throw new Error(`E2E could not find pending attribute change:\n${result.output}`);
             }),
           );
           await runDuringTest(() => startE2EWorker(runtime));
@@ -293,11 +294,11 @@ test("directory attributes follow Admin writes and Worker publication across Int
     expect(exchange.subject).toStrictEqual(userInfo);
   });
 
-  await test.step("Repair a missed wake and republish the retained user attribute", async () => {
+  await test.step("Recover a durable attribute change when the Worker restarts", async () => {
     const { entityType, code } = attributes[0];
-    await withStoppedWorker(async (dropWake) => {
+    await withStoppedWorker(async (checkQueued) => {
       await mutate("admin.customAttribute.setEnabled", { entityType, code, enabled: true });
-      await dropWake(code);
+      await checkQueued(code);
       expect(selectAttributes(await readInternal())).toStrictEqual(omitted);
     });
 

@@ -1,0 +1,929 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "1761f2f3-ced2-4f44-b47c-8d13c238e609",
+  "prevIds": [
+    "9cc00c53-929a-469d-b7a5-5db996f4e3c7"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_document_rebuild_state"
+      ],
+      "writes": [
+        "s|tbl|public.user_document_rebuild_state",
+        "n|tbl|public.user_document_rebuild_state",
+        "e|tbl|public.user_document_rebuild_state",
+        "n|rel|public.user_document_rebuild_state",
+        "n|type|public.user_document_rebuild_state"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_document_outbox"
+      ],
+      "writes": [
+        "s|tbl|public.organization_document_outbox",
+        "n|tbl|public.organization_document_outbox",
+        "e|tbl|public.organization_document_outbox",
+        "n|rel|public.organization_document_outbox",
+        "n|type|public.organization_document_outbox"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_document_rebuild_state"
+      ],
+      "writes": [
+        "s|tbl|public.organization_document_rebuild_state",
+        "n|tbl|public.organization_document_rebuild_state",
+        "e|tbl|public.organization_document_rebuild_state",
+        "n|rel|public.organization_document_rebuild_state",
+        "n|type|public.organization_document_rebuild_state"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_document_outbox"
+      ],
+      "writes": [
+        "s|tbl|public.user_document_outbox",
+        "n|tbl|public.user_document_outbox",
+        "e|tbl|public.user_document_outbox",
+        "n|rel|public.user_document_outbox",
+        "n|type|public.user_document_outbox"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_document",
+        "requested_version"
+      ],
+      "writes": [
+        "s|col|public.organization_document.requested_version",
+        "n|col|public.organization_document.requested_version",
+        "e|col|public.organization_document.requested_version"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_document",
+        "dirty_at"
+      ],
+      "writes": [
+        "s|col|public.organization_document.dirty_at",
+        "n|col|public.organization_document.dirty_at",
+        "e|col|public.organization_document.dirty_at"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_document",
+        "requested_version"
+      ],
+      "writes": [
+        "s|col|public.user_document.requested_version",
+        "n|col|public.user_document.requested_version",
+        "e|col|public.user_document.requested_version"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_document",
+        "dirty_at"
+      ],
+      "writes": [
+        "s|col|public.user_document.dirty_at",
+        "n|col|public.user_document.dirty_at",
+        "e|col|public.user_document.dirty_at"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_document",
+        "schema_version"
+      ],
+      "writes": [
+        "s|colprop|public.organization_document.schema_version.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public",
+        "n|col|public.organization_document.schema_version"
+      ],
+      "sqlHash": "26ea02600f66f396"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_document",
+        "source_version"
+      ],
+      "writes": [
+        "s|colprop|public.organization_document.source_version.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public",
+        "n|col|public.organization_document.source_version"
+      ],
+      "sqlHash": "99f71966394bd823"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_document",
+        "rebuilt_at"
+      ],
+      "writes": [
+        "s|colprop|public.organization_document.rebuilt_at.notNull",
+        "s|colprop|public.organization_document.rebuilt_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public",
+        "n|col|public.organization_document.rebuilt_at"
+      ],
+      "sqlHash": "f1329e91679d600c"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_document",
+        "subject_identifier"
+      ],
+      "writes": [
+        "s|colprop|public.user_document.subject_identifier.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.subject_identifier"
+      ],
+      "sqlHash": "006e4f26945c5284"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_document",
+        "schema_version"
+      ],
+      "writes": [
+        "s|colprop|public.user_document.schema_version.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.schema_version"
+      ],
+      "sqlHash": "5cddc5f38bf2c0e3"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_document",
+        "source_version"
+      ],
+      "writes": [
+        "s|colprop|public.user_document.source_version.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.source_version"
+      ],
+      "sqlHash": "ff81b72d02f44966"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_document",
+        "published_at"
+      ],
+      "writes": [
+        "s|colprop|public.user_document.published_at.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.published_at"
+      ],
+      "sqlHash": "1edb438cd56c2396"
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_document"
+      ],
+      "writes": [
+        "s|ck|public.organization_document.organization_document_requested_version_check",
+        "n|ck|public.organization_document.organization_document_requested_version_check",
+        "e|ck|public.organization_document.organization_document_requested_version_check",
+        "n|con|public.organization_document.organization_document_requested_version_check"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public",
+        "n|col|public.organization_document.requested_version",
+        "n|col|public.organization_document.source_version"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_document"
+      ],
+      "writes": [
+        "s|ck|public.organization_document.organization_document_dirty_at_check",
+        "n|ck|public.organization_document.organization_document_dirty_at_check",
+        "e|ck|public.organization_document.organization_document_dirty_at_check",
+        "n|con|public.organization_document.organization_document_dirty_at_check"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public",
+        "n|col|public.organization_document.dirty_at",
+        "n|col|public.organization_document.source_version",
+        "n|col|public.organization_document.requested_version"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_document"
+      ],
+      "writes": [
+        "s|ck|public.organization_document.organization_document_publication_check",
+        "n|ck|public.organization_document.organization_document_publication_check",
+        "e|ck|public.organization_document.organization_document_publication_check",
+        "n|con|public.organization_document.organization_document_publication_check"
+      ],
+      "reads": [
+        "n|tbl|public.organization_document",
+        "n|sch|public",
+        "n|col|public.organization_document.schema_version",
+        "n|col|public.organization_document.source_version",
+        "n|col|public.organization_document.rebuilt_at",
+        "n|col|public.organization_document.search_visible"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_document"
+      ],
+      "writes": [
+        "s|ck|public.user_document.user_document_requested_version_check",
+        "n|ck|public.user_document.user_document_requested_version_check",
+        "e|ck|public.user_document.user_document_requested_version_check",
+        "n|con|public.user_document.user_document_requested_version_check"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.requested_version",
+        "n|col|public.user_document.source_version"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_document"
+      ],
+      "writes": [
+        "s|ck|public.user_document.user_document_dirty_at_check",
+        "n|ck|public.user_document.user_document_dirty_at_check",
+        "e|ck|public.user_document.user_document_dirty_at_check",
+        "n|con|public.user_document.user_document_dirty_at_check"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.dirty_at",
+        "n|col|public.user_document.source_version",
+        "n|col|public.user_document.requested_version"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_document"
+      ],
+      "writes": [
+        "s|ck|public.user_document.user_document_publication_check",
+        "n|ck|public.user_document.user_document_publication_check",
+        "e|ck|public.user_document.user_document_publication_check",
+        "n|con|public.user_document.user_document_publication_check"
+      ],
+      "reads": [
+        "n|tbl|public.user_document",
+        "n|sch|public",
+        "n|col|public.user_document.schema_version",
+        "n|col|public.user_document.source_version",
+        "n|col|public.user_document.published_at",
+        "n|col|public.user_document.subject_identifier",
+        "n|col|public.user_document.search_visible"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_document",
+        "name": "requested_version",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_document",
+        "name": "dirty_at",
+        "type": "timestamp",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_document",
+        "name": "requested_version",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_document",
+        "name": "dirty_at",
+        "type": "timestamp",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_document",
+        "name": "organization_document_requested_version_check",
+        "value": "\"requested_version\" > 0 AND \"source_version\" <= \"requested_version\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_document",
+        "name": "organization_document_dirty_at_check",
+        "value": "(\"dirty_at\" IS NOT NULL) = (\"source_version\" IS DISTINCT FROM \"requested_version\")",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_document",
+        "name": "organization_document_publication_check",
+        "value": "(\"schema_version\" IS NULL) = (\"source_version\" IS NULL)\n        AND (\"rebuilt_at\" IS NULL) = (\"source_version\" IS NULL)\n        AND (\"source_version\" IS NOT NULL OR NOT \"search_visible\")",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_document",
+        "name": "user_document_requested_version_check",
+        "value": "\"requested_version\" > 0 AND \"source_version\" <= \"requested_version\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_document",
+        "name": "user_document_dirty_at_check",
+        "value": "(\"dirty_at\" IS NOT NULL) = (\"source_version\" IS DISTINCT FROM \"requested_version\")",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_document",
+        "name": "user_document_publication_check",
+        "value": "(\"schema_version\" IS NULL) = (\"source_version\" IS NULL)\n        AND (\"published_at\" IS NULL) = (\"source_version\" IS NULL)\n        AND (\"subject_identifier\" IS NULL) = (\"source_version\" IS NULL)\n        AND (\"source_version\" IS NOT NULL OR NOT \"search_visible\")",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"user_document_rebuild_state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"organization_document_outbox\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"organization_document_rebuild_state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"user_document_outbox\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"reason_codes\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"dirty_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"processing_started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"processed_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"attempts\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"last_error\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"last_job_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"version\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"scope\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"processing_token\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"processing_started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"attempts\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"last_error\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"rebuild_requests\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"processed_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"version\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"processing_token\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"processing_started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"attempts\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"last_error\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"dirty_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"processed_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_rebuild_state\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"source\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"processing_token\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"processing_started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"attempts\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"last_error\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"rebuild_requests\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"processed_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_outbox\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"processing_token\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"request_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"user_document_rebuild_state\",\"trace_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_document_outbox\",\"attribute_code\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"user_document_rebuild_state_status_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"user_document_rebuild_state_status_dirty_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"user_document_rebuild_state_status_processing_started_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"organization_document_outbox_status_created_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"organization_document_outbox_status_processing_started_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"organization_document_rebuild_state_status_dirty_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"organization_document_rebuild_state_processing_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"user_document_outbox_status_created_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"user_document_outbox_processing_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"user_document_outbox_source_gin_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"user_document_rebuild_state\",\"user_profile_dirty_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"organization_document_outbox\",\"organization_search_change_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"organization_document_rebuild_state\",\"organization_search_dirty_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"user_document_outbox\",\"user_document_outbox_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_outbox\",\"organization_document_outbox_organization_id_positive_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_outbox\",\"organization_document_outbox_scope_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_outbox\",\"organization_document_outbox_status_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_outbox\",\"organization_document_outbox_attempts_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_outbox\",\"organization_document_outbox_processing_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_outbox\",\"organization_document_outbox_requests_array_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_rebuild_state\",\"organization_document_rebuild_state_target_positive_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_rebuild_state\",\"organization_document_rebuild_state_version_positive_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_rebuild_state\",\"organization_document_rebuild_state_status_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_rebuild_state\",\"organization_document_rebuild_state_attempts_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_rebuild_state\",\"organization_document_rebuild_state_processing_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"user_document_outbox\",\"user_document_outbox_status_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"user_document_outbox\",\"user_document_outbox_processing_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"user_document_outbox\",\"user_document_outbox_source_object_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"user_document_outbox\",\"user_document_outbox_requests_array_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"user_document_outbox\",\"user_document_outbox_attempts_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"user_document_rebuild_state\",\"user_document_rebuild_state_version_positive_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"user_document_rebuild_state\",\"user_document_rebuild_state_processing_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_document_outbox\",\"organization_document_outbox_source_check\"]"
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"organization_document\",\"schema_version\"]",
+      "set": {
+        "notNull": false
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"organization_document\",\"source_version\"]",
+      "set": {
+        "notNull": false
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"organization_document\",\"rebuilt_at\"]",
+      "set": {
+        "notNull": false,
+        "default": null
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"user_document\",\"subject_identifier\"]",
+      "set": {
+        "notNull": false
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"user_document\",\"schema_version\"]",
+      "set": {
+        "notNull": false
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"user_document\",\"source_version\"]",
+      "set": {
+        "notNull": false
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"user_document\",\"published_at\"]",
+      "set": {
+        "notNull": false
+      }
+    }
+  ]
+}

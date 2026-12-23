@@ -1,20 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSubjectFactsRedisCache } from "@backend/documents/core/user";
-import { createCurrentUserDocumentPostgresReadiness } from "@backend/documents/core/user/worker";
-import { createUserDocumentCommandComposition } from "@backend/documents/jobs/documents/command";
-import { createUserDocumentWorkerModule } from "@backend/documents/jobs/documents/user";
-import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
-import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
-import { redisUrlString } from "@backend/platform/runtime/redis/config";
-import { createUserDocumentReadinessCommandComposition } from "@backend/surfaces/ops/bootstrap";
-import { runUserDocumentBackfillCommand } from "@backend/surfaces/ops/commands/user-document/user-document-backfill";
-import {
-  runUserDocumentPostgresGateCommand,
-  userDocumentGateExitCode,
-} from "@backend/surfaces/ops/commands/user-document/user-document-readiness";
-import { parseUserDocumentRepairArgs } from "@backend/surfaces/ops/commands/user-document/user-document-repair";
-import { parseUserDocumentCommandEnv } from "@backend/surfaces/ops/env";
+import { createCurrentUserDocumentPostgresReadiness } from "@backend/documents/core/user/maintenance";
 import {
   ClientDelegationStatus,
   ClientStatus,
@@ -25,6 +12,7 @@ import {
 } from "@iam/contracts-core";
 import { requireDedicatedRedisTestUrl, resetRedisTestDatabase } from "@iam/test-support/external-test-resources";
 import Redis from "ioredis";
+import { createOpsDocumentWorker } from "../support/document-worker";
 import { createOpsPostgresTestHarness } from "../support/postgres-test-harness";
 import { runOpsCommand } from "../support/run-ops-command";
 
@@ -48,15 +36,9 @@ test("full User Document maintenance rebuilds every account and repeats PostgreS
   const fixture = await createMaintenanceFixture();
   const { sql } = fixture.pg;
   const sourceBefore = await fixture.sourceInventory();
-  await sql`INSERT INTO user_document (user_id,subject_identifier,schema_version,source_version,published_at,search_visible)
-    VALUES (1,${fixture.subjects[0]!},1,1,NOW(),false)`;
-  await sql`INSERT INTO user_document_rebuild_state (user_id,version,status,reason_codes)
-    SELECT id,1,'pending','["unrecognized-source-change"]'::jsonb FROM "user"`;
-  const legacyOutboxId = randomUUID();
-  await sql`INSERT INTO user_document_outbox (id,source)
-    VALUES (${legacyOutboxId},'{"change":{"kind":"user","userId":1}}'::jsonb)`;
-
-  const initialPostgres = await fixture.run("verify-postgres", 1);
+  await sql`INSERT INTO user_document (user_id,subject_identifier,schema_version,source_version,requested_version,published_at,search_visible)
+    SELECT id,subject_identifier,1,1,1,NOW(),false FROM "user" WHERE id=1`;
+  const initialPostgres = await fixture.command("verify-postgres", 1);
   expect(initialPostgres.output).toContain('"code":"document-version-mismatch"');
   expect(initialPostgres.output).toContain('"code":"document-missing"');
 
@@ -64,25 +46,24 @@ test("full User Document maintenance rebuilds every account and repeats PostgreS
   expect(backfill.output).toContain('"registered":5');
   expect(backfill.output).toContain('"enqueued":5');
   expect(backfill.output).toContain('"publication":"not-verified"');
-  const beforeConsumption = await fixture.run("verify-postgres", 1);
+  const beforeConsumption = await fixture.command("verify-postgres", 1);
   expect(beforeConsumption.output).toContain('"status":"failed"');
-  expect(beforeConsumption.output).toContain('"code":"unprocessed-rebuild-state"');
-  // Repair still wakes legacy Outbox work alongside the registered backfill rebuilds.
-  const recovery = await fixture.run("repair", 0, [
+  expect(beforeConsumption.output).toContain('"code":"unpublished-version"');
+  const versionsBeforeRepair = await sql`SELECT user_id,requested_version,dirty_at FROM user_document ORDER BY user_id`;
+  const ignored = await fixture.command("repair", 0, ["--stale-before", "1970-01-01T00:00:00Z"]);
+  expect(ignored.output).toContain('"enqueued":0');
+  const recovery = await fixture.command("repair", 0, [
     "--stale-before",
     new Date(Date.now() + 60_000).toISOString(),
     "--limit",
     "10",
   ]);
-  expect(recovery.output).toContain('"outbox":{"selected":1,"enqueued":1,"failed":0}');
-  expect(recovery.output).toContain('"rebuilds":{"selected":5,"enqueued":5,"failed":0}');
+  expect(recovery.output).toContain('"rebuilds":0');
+  const versionsAfterRepair = await sql`SELECT user_id,requested_version,dirty_at FROM user_document ORDER BY user_id`;
+  expect([...versionsAfterRepair]).toEqual([...versionsBeforeRepair]);
   await fixture.startConsumer();
   await fixture.converged();
   await fixture.completeGates();
-  const [legacyReceipt] =
-    await sql`SELECT status,rebuild_requests FROM user_document_outbox WHERE id=${legacyOutboxId}`;
-  expect(legacyReceipt).toEqual({ status: "processed", rebuild_requests: [{ targetId: 1, version: "3" }] });
-
   const profiles = await sql<{ user_id: number; status: number | null; is_delete: boolean }[]>`
     SELECT user_id,status,NOT search_visible AS is_delete FROM user_document ORDER BY user_id`;
   expect([...profiles]).toEqual([
@@ -103,15 +84,15 @@ test("full User Document maintenance rebuilds every account and repeats PostgreS
   // The controlled source smoke changes the last inventory batch after the first complete acceptance.
   await sql`UPDATE "user" SET name='Smoke changed last user' WHERE id=5`;
   const sourceAfterSmoke = await fixture.sourceInventory();
-  const stalePostgres = await fixture.run("verify-postgres", 1);
+  const stalePostgres = await fixture.command("verify-postgres", 1);
   expect(stalePostgres.output).toContain('"code":"document-authoritative-mismatch"');
   expect(stalePostgres.output).toContain('"samples":["user:5"]');
 
-  await fixture.run("backfill", 0);
-  await fixture.run("repair", 0, ["--limit", "10"]);
+  await fixture.command("backfill", 0);
+  await fixture.command("repair", 0, ["--limit", "10"]);
   await fixture.startConsumer();
   await fixture.converged();
-  await fixture.assertReadOnlyCompleteGates(true);
+  await fixture.assertReadOnlyCompleteGates();
   const versionsAfterSmoke = await sql<
     { user_id: number; source_version: string }[]
   >`SELECT user_id,source_version FROM user_document ORDER BY user_id`;
@@ -130,7 +111,7 @@ test("full User Document maintenance rebuilds every account and repeats PostgreS
 
 test("complete maintenance gates reject corrupt, missing and inconsistent rows beyond the first batch without repairing them", async () => {
   const fixture = await createMaintenanceFixture();
-  await fixture.run("backfill", 0);
+  await fixture.command("backfill", 0);
   await fixture.startConsumer();
   await fixture.converged();
   await fixture.completeGates();
@@ -139,19 +120,19 @@ test("complete maintenance gates reject corrupt, missing and inconsistent rows b
   await fixture.pg.sql`UPDATE user_document SET schema_version=1 WHERE user_id=3`;
   await fixture.pg.sql`UPDATE user_document SET role_keys=ARRAY['drift'] WHERE user_id=2`;
   await fixture.pg.sql`DELETE FROM user_document WHERE user_id=4`;
-  await fixture.pg.sql`UPDATE user_document_rebuild_state SET version=version+1 WHERE user_id=5`;
+  await fixture.pg.sql`UPDATE user_document SET requested_version=requested_version+1,dirty_at=NOW() WHERE user_id=5`;
   const damagedBefore = await fixture.publicationInventory();
 
-  const postgres = await fixture.run("verify-postgres", 1);
-  for (const code of ["document-version-mismatch", "document-invalid", "document-missing", "document-not-current"]) {
+  const postgres = await fixture.command("verify-postgres", 1);
+  for (const code of ["document-version-mismatch", "document-invalid", "document-missing", "unpublished-version"]) {
     expect(postgres.output).toContain(`"code":"${code}"`);
   }
   expect(postgres.output).toContain('"verifiedUsers":5');
   const damagedAfter = await fixture.publicationInventory();
   expect(damagedAfter).toEqual(damagedBefore);
 
-  await fixture.run("backfill", 0);
-  await fixture.run("repair", 0);
+  await fixture.command("backfill", 0);
+  await fixture.command("repair", 0);
   await fixture.startConsumer();
   await fixture.converged();
   await fixture.assertReadOnlyCompleteGates();
@@ -170,7 +151,6 @@ test("the User Document verification CLI rejects an invalid batch size and redac
 
 async function createMaintenanceFixture() {
   const redisUrl = requireDedicatedRedisTestUrl();
-  const redisConfig = redisUrlString().parse(redisUrl);
   const redis = new Redis(redisUrl);
   stopExecutors.push(async () => {
     try {
@@ -200,35 +180,19 @@ async function createMaintenanceFixture() {
   const sentinel = `iam:test:profile-maintenance:${randomUUID()}:unrelated`;
   await redis.set(sentinel, "non-target-state");
   const clock = { nowDate: () => new Date() };
-  const logger = createLogger({
-    nodeEnv: "test",
-    logLevel: "silent",
-    logFormat: "json",
-    sourceApp: LoggerSourceApp.Ops,
-  });
   const readiness = createCurrentUserDocumentPostgresReadiness({
     db: pg.db,
     clock,
     config: { buildBatchSize: 1 },
   });
-  let module: ReturnType<typeof createUserDocumentWorkerModule> | undefined;
-
+  let worker: Awaited<ReturnType<typeof createOpsDocumentWorker>> | undefined;
   async function startConsumer() {
-    const next = createUserDocumentWorkerModule({
-      db: pg.db,
-      redis: redisConfig,
-      subjectFactsRedis: redis,
-      logger,
-      clock,
-      config: { concurrency: 1, rebuildBatchSize: 3, backfillBatchSize: 1 },
-    });
-    module = next;
-    stopExecutors.push(next.close);
-    await next.startConsumers();
+    worker = await createOpsDocumentWorker(pg, stopExecutors, redis);
+    await worker.startConsumers("user");
   }
   async function stopConsumer() {
-    await module?.close();
-    module = undefined;
+    await worker?.close();
+    worker = undefined;
   }
   async function converged() {
     const deadline = Date.now() + 15_000;
@@ -254,9 +218,6 @@ async function createMaintenanceFixture() {
       NO_COLOR: "1",
     };
   }
-  function commandConfiguration(readiness: boolean) {
-    return parseUserDocumentCommandEnv(commandEnvironment(readiness));
-  }
   async function command(
     operation: "backfill" | "repair" | "verify-postgres",
     expectedExitCode: number,
@@ -274,113 +235,25 @@ async function createMaintenanceFixture() {
     void pending.catch(() => {});
     return await pending;
   }
-  // Business variants use the same production composition and command operations,
-  // while representative argv/output/exit and read-only checks still run a real CLI.
-  async function run(
-    operation: "backfill" | "repair" | "verify-postgres",
-    expected: number | string,
-    args: string[] = [],
-  ) {
-    const messages: string[] = [];
-    const commandLogger = {
-      debug: logger.debug.bind(logger),
-      info(data: unknown) {
-        messages.push(JSON.stringify(data));
-      },
-      warn: logger.warn.bind(logger),
-      error: logger.error.bind(logger),
-      child: logger.child.bind(logger),
-    };
-    const env = commandConfiguration(operation.startsWith("verify-"));
-    const deadlineMs = 15_000;
-    let exitCode = 0;
-    if (operation === "verify-postgres") {
-      let composition: ReturnType<typeof createUserDocumentReadinessCommandComposition> | undefined;
-      const report = await runMaintenanceCommandWithLifecycle({
-        deadlineMs,
-        async shutdown(reason) {
-          await composition?.shutdown(reason);
-        },
-        async run(signal) {
-          composition = createUserDocumentReadinessCommandComposition({
-            databaseUrl: env.databaseUrl,
-            buildBatchSize: env.userDocument.rebuildBatchSize,
-            logger: commandLogger,
-            deadlineMs,
-          });
-          const { shutdown } = composition;
-          stopExecutors.push(() => shutdown("test-cleanup"));
-          return await runUserDocumentPostgresGateCommand(
-            { verifier: composition, logger: commandLogger },
-            { batchSize: 1, signal },
-          );
-        },
-      });
-      exitCode = userDocumentGateExitCode(report);
-    } else {
-      const options = operation === "repair" ? parseUserDocumentRepairArgs(args) : {};
-      let composition: ReturnType<typeof createUserDocumentCommandComposition> | undefined;
-      try {
-        await runMaintenanceCommandWithLifecycle({
-          deadlineMs,
-          async shutdown(reason) {
-            await composition?.shutdown(reason);
-          },
-          async run(signal) {
-            composition = createUserDocumentCommandComposition({
-              env,
-              logger: commandLogger,
-              deadlineMs,
-              signal,
-              limit: env.userDocument.backfillBatchSize,
-            });
-            const { shutdown } = composition;
-            stopExecutors.push(() => shutdown("test-cleanup"));
-            if (operation === "backfill") {
-              if (!composition.maintenance) throw new Error("User Document maintenance is required");
-              return await runUserDocumentBackfillCommand(
-                { maintenance: composition.maintenance, logger: commandLogger, config: { batchSize: 1 } },
-                signal,
-              );
-            }
-            await composition.connect();
-            const result = await composition.repair({ ...options, signal });
-            return result;
-          },
-        });
-      } catch (error) {
-        if (typeof expected !== "string") throw error;
-        expect(error).toMatchObject({ message: expected });
-        return { output: messages.join("\n") };
-      }
-    }
-    if (typeof expected === "string") throw new Error(`Expected repair to fail with "${expected}"`);
-    expect(exitCode).toBe(expected);
-    return { output: messages.join("\n") };
-  }
-  async function completeGates(useCli = false) {
-    const result = await (useCli ? command : run)("verify-postgres", 0);
+  async function completeGates() {
+    const result = await command("verify-postgres", 0);
     expect(result.output).toContain('"status":"passed"');
     expect(result.output).toContain('"counts":{"users":5,"documents":5,"verifiedUsers":5');
   }
   async function publicationInventory() {
     const [row] = await pg.sql`SELECT
       (SELECT jsonb_agg(to_jsonb(t) ORDER BY user_id) FROM user_document t) AS profiles,
-      (SELECT jsonb_agg(to_jsonb(t) ORDER BY user_id) FROM user_document_rebuild_state t) AS rebuilds,
-      (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM user_document_outbox t) AS outbox`;
+      (SELECT jsonb_agg(id ORDER BY id) FROM pgboss.job WHERE name LIKE 'user-%') AS jobs`;
     return row;
   }
-  async function assertReadOnlyCompleteGates(useCli = false) {
-    if (!module) throw new Error("Complete verification requires the controlled consumer to have converged");
+  async function assertReadOnlyCompleteGates() {
+    await stopConsumer();
     const before = await publicationInventory();
-    const jobsBefore = await module.queue.getJobs();
     const cache = createSubjectFactsRedisCache(redis);
     const factsBefore = await Promise.all(subjects.map((subject) => cache.read(subject)));
-    await completeGates(useCli);
+    await completeGates();
     const after = await publicationInventory();
     expect(after).toEqual(before);
-    const jobsAfter = await module.queue.getJobs();
-    expect(jobsAfter.map((job) => job.id).sort()).toEqual(jobsBefore.map((job) => job.id).sort());
     const factsAfter = await Promise.all(subjects.map((subject) => cache.read(subject)));
     expect(factsAfter).toEqual(factsBefore);
   }
@@ -400,10 +273,7 @@ async function createMaintenanceFixture() {
   }
   return {
     pg,
-    redis,
-    subjects,
     command,
-    run,
     startConsumer,
     stopConsumer,
     converged,

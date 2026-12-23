@@ -180,6 +180,7 @@ test("production directory searches and details log PostgreSQL SQLSTATE and v2 i
         userId: 41,
         subjectIdentifier: "00000000-0000-4000-8000-000000000041",
         schemaVersion: 2,
+        requestedVersion: "1",
         sourceVersion: "1",
         publishedAt: new Date(),
         searchVisible: true,
@@ -194,7 +195,9 @@ test("production directory searches and details log PostgreSQL SQLSTATE and v2 i
       });
       await pg.db.insert(organizationDocuments).values({
         organizationId: 42,
+        rebuiltAt: new Date(),
         schemaVersion: 2,
+        requestedVersion: "1",
         sourceVersion: "1",
         searchVisible: true,
         code: detailKey,

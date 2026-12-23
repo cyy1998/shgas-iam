@@ -4,7 +4,7 @@ import { parseCommandDeadline } from "../deadline-option";
 
 async function main(args: string[], context: CommandContext) {
   const { values } = parseArgs({
-    args: args,
+    args,
     strict: true,
     options: { limit: { type: "string" }, "stale-before": { type: "string" }, "deadline-ms": { type: "string" } },
   });
@@ -19,16 +19,15 @@ async function main(args: string[], context: CommandContext) {
   if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(staleBefore.getTime()))
     throw new RangeError("repair requires a positive safe limit and valid stale-before");
   const logger = createCommandLogger(context, env);
-  const { executeOrganizationDocumentRepair } = await import("@backend/documents/jobs/documents/command");
-  const report = await executeOrganizationDocumentRepair({
+  const { executeDocumentCommand } = await import("@backend/documents/jobs/documents/command");
+  await executeDocumentCommand({
+    kind: "organization",
     env,
     logger,
     signals: context,
     deadlineMs,
-    limit,
-    cutoff: { staleBefore },
+    command: { operation: "repair", limit, staleBefore },
   });
-  if (report.failed) context.exitCode = 1;
 }
 
 export async function run(args: string[], context: CommandContext = process) {

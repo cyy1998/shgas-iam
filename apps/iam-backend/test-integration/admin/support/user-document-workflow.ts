@@ -1,47 +1,53 @@
-import { expect } from "bun:test";
+import { beforeEach, expect } from "bun:test";
 import { createInternalUserDocumentQuery } from "@backend/documents/core/user/query";
 import { createDocumentFactsReader } from "@backend/documents/core/user/subject-facts";
-import type { RebuildUserDocumentJobPayload } from "@backend/documents/core/user/worker";
-import {
-  createCurrentUserDocumentProjectionBundle,
-  createUserDocumentUpdateProcessor,
-} from "@backend/documents/core/user/worker";
+import { type DocumentQueue, documentQueues } from "@backend/documents/jobs";
 import type { Database } from "@backend/platform/db";
-import { userDocumentOutboxEntries, userDocumentRebuildStates } from "@backend/platform/db/schema/public";
-import { eq, sql } from "drizzle-orm";
+import { extractPostgresError } from "@backend/platform/db/postgres-error";
+import { captureRejection } from "@iam/test-support/assertions";
+import { drainDocuments, getDocumentQueue, resetDocumentQueue } from "../../support/document-queue";
+
+export function useDocumentQueue(harness: () => { db: Database }) {
+  let boss: DocumentQueue;
+  beforeEach(async () => {
+    const { db } = harness();
+    boss = await getDocumentQueue(db);
+    await resetDocumentQueue(db);
+  });
+  return () => boss;
+}
+
+export async function expectUserRebuild(db: Database, userId: number) {
+  const row = await db.query.userDocuments.findFirst({ where: { userId } });
+  expect(row?.dirtyAt).toBeInstanceOf(Date);
+  const boss = await getDocumentQueue(db);
+  const jobs = await boss.findJobs(documentQueues.user.rebuild, { queued: true });
+  expect(jobs).toContainEqual(
+    expect.objectContaining({
+      data: expect.objectContaining({ targetId: userId, version: row?.requestedVersion }),
+    }),
+  );
+}
+
+export async function rejectDocumentJobs(db: Database, command: () => Promise<unknown>) {
+  await db.$client`ALTER TABLE pgboss.job ADD CONSTRAINT reject_test_job CHECK (false) NOT VALID`;
+  try {
+    expect(extractPostgresError(await captureRejection(command()))).toEqual({
+      code: "23514",
+      constraint: "reject_test_job",
+    });
+  } finally {
+    await db.$client`ALTER TABLE pgboss.job DROP CONSTRAINT reject_test_job`;
+  }
+}
 
 export function createUserDocumentPublicationFixture(db: Database) {
-  const sourceJobs: { outboxId: string }[] = [];
-  const rebuildJobs: RebuildUserDocumentJobPayload[] = [];
   const facts = createDocumentFactsReader({ db, cache: { read: async () => null, write: async () => {} } });
-  const processor = createUserDocumentUpdateProcessor({
-    db,
-    projection: createCurrentUserDocumentProjectionBundle(),
-    clock: { nowDate: () => new Date() },
-    batchSize: 100,
-    jobProducer: {
-      async enqueueOutboxEntries(payloads) {
-        sourceJobs.push(...payloads);
-        return { enqueued: payloads.length, jobIds: payloads.map(({ outboxId }) => outboxId) };
-      },
-      async enqueueRebuildJobs(payloads) {
-        rebuildJobs.push(...payloads);
-        return { enqueued: payloads.length, jobIds: payloads.map(({ userId }) => String(userId)) };
-      },
-    },
-    subjectFactsCache: { invalidate: async () => {} },
-  });
   const query = createInternalUserDocumentQuery(db);
-  const repair = { staleBefore: new Date(0), limit: 20 };
   return {
     facts,
     async publishPending() {
-      const recovery = await processor.repairFailedOrStale(repair);
-      expect(recovery.failed).toBe(0);
-      for (const payload of sourceJobs.splice(0)) await processor.processOutbox(payload);
-      const jobs = rebuildJobs.splice(0);
-      for (const payload of jobs) await processor.process(payload);
-      return [...new Set(jobs.map(({ userId }) => userId))].sort((a, b) => a - b);
+      return (await drainDocuments(db, "user")).user;
     },
     async get(username: string) {
       const { items } = await query.searchDocuments(
@@ -56,50 +62,4 @@ export function createUserDocumentPublicationFixture(db: Database) {
       return item;
     },
   };
-}
-
-/** Consume the real committed Outbox stage at the external queue seam. Rebuild delivery remains controlled by each test. */
-export function createUserDocumentSourceConsumer(
-  db: Database,
-  enqueueRebuildJobs: (payloads: RebuildUserDocumentJobPayload[]) => Promise<{ enqueued: number; jobIds: string[] }>,
-  clock = { nowDate: () => new Date() },
-) {
-  const producer = {
-    enqueueRebuildJobs,
-    async enqueueOutboxEntries(payloads: Array<{ outboxId: string }>) {
-      for (const payload of payloads) await processor.processOutbox(payload);
-      return { enqueued: payloads.length, jobIds: payloads.map(({ outboxId }) => outboxId) };
-    },
-  };
-  const processor = createUserDocumentUpdateProcessor({
-    db,
-    jobProducer: producer,
-    projection: createCurrentUserDocumentProjectionBundle(),
-    clock,
-    batchSize: 500,
-    subjectFactsCache: { invalidate: async () => {} },
-  });
-  return producer;
-}
-
-export async function expectCompletedUserDocumentSources(db: Database, userId: number, requiredKinds: string[] = []) {
-  const entries = await db
-    .select({
-      status: userDocumentOutboxEntries.status,
-      requests: userDocumentOutboxEntries.rebuildRequests,
-      kind: sql<string>`${userDocumentOutboxEntries.source}->'change'->>'kind'`,
-    })
-    .from(userDocumentOutboxEntries)
-    .where(sql`${userDocumentOutboxEntries.source} @> ${JSON.stringify({ change: { userId } })}::text::jsonb`);
-  expect(entries.length).toBeGreaterThan(0);
-  expect(entries.every(({ status }) => status === "processed")).toBe(true);
-  expect(entries.map(({ kind }) => kind)).toEqual(expect.arrayContaining(requiredKinds));
-  const requests = entries.flatMap(({ requests }) => requests).filter(({ targetId }) => targetId === userId);
-  expect(requests.length).toBeGreaterThan(0);
-  const latest = requests.reduce(
-    (version, request) => (BigInt(request.version) > BigInt(version) ? request.version : version),
-    "0",
-  );
-  const [state] = await db.select().from(userDocumentRebuildStates).where(eq(userDocumentRebuildStates.userId, userId));
-  expect(state?.version).toBe(latest);
 }

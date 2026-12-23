@@ -18,8 +18,10 @@ import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
 import { Hono } from "hono";
 import { createTestSourceCommandDependencies, failAfter } from "../support/admin-harness";
+import { useDocumentQueue } from "../support/user-document-workflow";
 
 const getPg = useDrizzlePostgresTestHarness();
+const getBoss = useDocumentQueue(getPg);
 
 type AdminClientTransactionPorts = ReturnType<typeof bindClientAdminTransaction>;
 
@@ -33,11 +35,10 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
     artifacts: { revoked: 0, alreadyRevoked: 0, missing: 0, excluded: 0 },
     cleanup: { attempted: 0, succeeded: 0, failed: 0, failures: [] },
   }));
-  const enqueueRebuildJobs = mock(async () => ({ enqueued: 0, jobIds: [] }));
   const uow = createTestSourceCommandDependencies({
+    boss: getBoss(),
     sourceDb: getPg().db,
     clock: { nowDate: () => new Date("2026-09-07T00:00:00Z") },
-    enqueueRebuildJobs,
     warn,
   });
   const roleService = createRoleCommands(uow);
@@ -55,7 +56,7 @@ function createCommand(decorate: (tx: AdminClientTransactionPorts) => AdminClien
     },
     (tx) => decorate(bindClientAdminTransaction(tx)),
   );
-  return { service, roleService, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs, warn };
+  return { service, roleService, invalidateClient, revokeClientAllProtocols, warn };
 }
 
 function input(clientCode = "portal") {
@@ -76,7 +77,7 @@ async function facts() {
   return {
     clients: await getPg().db.query.clients.findMany({ orderBy: { id: "asc" } }),
     audits: await getPg().db.query.auditLogs.findMany({ orderBy: { id: "asc" } }),
-    dirty: await getPg().db.query.userDocumentRebuildStates.findMany(),
+    dirty: await getPg().db.query.userDocuments.findMany(),
   };
 }
 
@@ -95,7 +96,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
         roleName: "Reader",
         status,
       });
-      const { service, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs } = createCommand();
+      const { service, invalidateClient, revokeClientAllProtocols } = createCommand();
       const before = await facts();
       const error = await captureRejection(service.deleteClient(client.clientCode));
       expect(error).toMatchObject({ code: DirectoryErrorCode.ClientHasRole, httpStatus: 409 });
@@ -105,7 +106,6 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
       expect(remainingRoles).toEqual([role]);
       expect(invalidateClient).not.toHaveBeenCalled();
       expect(revokeClientAllProtocols).not.toHaveBeenCalled();
-      expect(enqueueRebuildJobs).not.toHaveBeenCalled();
     },
   );
 
@@ -221,7 +221,7 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
   });
 
   test("create returns a DTO; profile no-op preserves facts and every successful command invalidates Snapshot", async () => {
-    const { service, invalidateClient, enqueueRebuildJobs } = createCommand();
+    const { service, invalidateClient } = createCommand();
     const created = await service.createClient(input());
     expect(created).toMatchObject({ changed: true, result: { clientCode: "portal", clientName: "portal" } });
     const before = await facts();
@@ -240,12 +240,11 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     expect(edited.audits).toHaveLength(2);
     expect(invalidateClient.mock.calls).toEqual([["portal"], ["portal"], ["portal"]]);
     expect(edited.dirty).toEqual([]);
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
   test("same-value explicit credential intent is audited without changing persisted facts", async () => {
     const row = await seedClient();
-    const { service, invalidateClient, revokeClientAllProtocols, enqueueRebuildJobs } = createCommand();
+    const { service, invalidateClient, revokeClientAllProtocols } = createCommand();
     const result = await service.updateClient(row.clientCode, { clientSecret: row.clientSecret });
     expect(result).toEqual({ changed: false, result: null });
     const after = await facts();
@@ -259,7 +258,6 @@ describe("Client commands through production PostgreSQL UnitOfWork", () => {
     expect(after.dirty).toEqual([]);
     expect(invalidateClient).toHaveBeenCalledTimes(1);
     expect(revokeClientAllProtocols).not.toHaveBeenCalled();
-    expect(enqueueRebuildJobs).not.toHaveBeenCalled();
   });
 
   test("invalid update shapes fail with 400", async () => {
