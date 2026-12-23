@@ -156,12 +156,42 @@ Discovery 的 `backchannel_logout_supported` 和 `backchannel_logout_session_sup
 
 Worker 向回调地址发送 `POST`，正文为 `application/x-www-form-urlencoded` 表单，字段为 `logout_token`。接收端无需浏览器 Cookie。
 
+Logout Token 有效期为 120 秒。签发时间 `iat` 和到期时间 `exp` 均为 Unix 时间戳，单位为秒。IAM 按 `exp = iat + 120` 签发。
+
 1. 只信任已配置的 issuer。从对应 Discovery 的 `jwks_uri` 获取公钥，按 `kid` 选取密钥，校验 RS256 签名及头部 `typ` 为 `logout+jwt`。
-2. 核对 `iss`、本应用的 `aud`、`sub`、签发时间 `iat` 和唯一标识 `jti`。要求 `events` 包含 `"http://schemas.openid.net/event/backchannel-logout": {}`，拒绝带 `nonce` 的令牌。不要将 Logout Token 用作 `id_token_hint`。
-3. 有 `sid` 时，仅清除该 issuer 和应用下与主体、会话均匹配的本地登录。允许缺少 `sid` 时，按该 issuer、应用与 `sub` 清除会话。重复通知或会话已清除时也返回 `200` 或 `204`。无效令牌返回 `400`。
+2. 要求 `iat` 和 `exp` 都是整数，且 `exp > iat`。缺少 `exp` 或当前时间已达到或超过 `exp` 时，拒绝令牌。
+3. 核对 `iss`、本应用的 `aud`、`sub` 和唯一标识 `jti`。要求 `events` 包含 `"http://schemas.openid.net/event/backchannel-logout": {}`，拒绝带 `nonce` 的令牌。不要将 Logout Token 用作 `id_token_hint`。
+4. 有 `sid` 时，仅清除该 issuer 和应用下与主体、会话均匹配的本地登录。允许缺少 `sid` 时，按该 issuer、应用与 `sub` 清除会话。重复通知或会话已清除时也返回 `200` 或 `204`。无效令牌返回 `400`。
+
+以下 Node.js 示例使用 `jose`。用已配置的 `issuer` 和 `clientId` 验签，`jwksUri` 取自该 issuer 的 Discovery。`jwtVerify` 通过 `requiredClaims` 要求提供 `exp`，并在当前时间达到 `exp` 时拒绝令牌。
+
+```js
+import assert from "node:assert/strict";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const jwks = createRemoteJWKSet(new URL(jwksUri));
+
+async function verifyLogoutToken(logoutToken) {
+  const { payload } = await jwtVerify(logoutToken, jwks, {
+    issuer,
+    audience: clientId,
+    algorithms: ["RS256"],
+    typ: "logout+jwt",
+    requiredClaims: ["iat", "exp", "sub", "jti", "events"],
+  });
+  const { iat, exp, sub, sid, jti, events } = payload;
+  assert(Number.isSafeInteger(iat) && Number.isSafeInteger(exp) && exp > iat);
+  assert(typeof sub === "string" && sub.length > 0);
+  assert(typeof jti === "string" && jti.length > 0);
+  if (sid !== undefined) assert(typeof sid === "string" && sid.length > 0);
+  assert.deepEqual(events?.["http://schemas.openid.net/event/backchannel-logout"], {});
+  assert(!Object.hasOwn(payload, "nonce"));
+  return payload;
+}
+```
 
 ### 触发与重试
 
 OIDC 或 Custom SSO 退出根会话、切换账号、管理员强制下线、停用或删除用户、重置密码和删除应用时，IAM 会为受影响的有效 OIDC 会话按 issuer 登记通知。撤销会话与写入投递记录在同一事务内完成。浏览器退出无需等待 RP 响应。自然过期或单独撤销令牌不会触发通知。
 
-Worker 每次发送前检查目标地址和全部 DNS 解析结果，固定连接地址，不跟随重定向。默认禁止回环和私网，始终拒绝链路本地等受限地址。目标被策略拒绝或 RP 返回 `400` 时停止投递。超时、网络错误和其他非成功响应会依次等待 1、5、15、60、300 秒，最多尝试 6 次。每次尝试重新签发令牌，接收端应按会话幂等处理。部署参数见 [Worker 配置](../releases/authentication-and-session.md#退出通知-worker)。
+Worker 每次发送前检查目标地址和全部 DNS 解析结果，固定连接地址，不跟随重定向。默认禁止回环和私网，始终拒绝链路本地等受限地址。目标被策略拒绝或 RP 返回 `400` 时停止投递。超时、网络错误和其他非成功响应会依次等待 1、5、15、60、300 秒，最多尝试 6 次。每次重试都生成新的 `jti`，按本次签发时间重新计算 `iat` 和 `exp`。接收端应按会话幂等处理。部署参数见 [Worker 配置](../releases/authentication-and-session.md#退出通知-worker)。

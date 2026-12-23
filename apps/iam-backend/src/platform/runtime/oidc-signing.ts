@@ -18,6 +18,7 @@ const rsaPrivateJwk = z.object({
 });
 
 export const OIDC_BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
+const LOGOUT_TOKEN_TTL_SECONDS = 120;
 
 const logoutTokenClaims = z
   .strictObject({
@@ -97,7 +98,10 @@ export function createOidcSigningKeys(options: {
     sign: signToken,
     async signLogoutToken(claims) {
       const payload = logoutTokenClaims.parse(claims);
-      return signToken({ ...payload, events: { [OIDC_BACKCHANNEL_LOGOUT_EVENT]: {} } }, { typ: "logout+jwt" });
+      return signToken(
+        { ...payload, exp: payload.iat + LOGOUT_TOKEN_TTL_SECONDS, events: { [OIDC_BACKCHANNEL_LOGOUT_EVENT]: {} } },
+        { typ: "logout+jwt" },
+      );
     },
     async verifyLogoutHint(token, issuer) {
       if (token.length > 32768 || !/^[\w-]+\.[\w-]+\.[\w-]+$/u.test(token)) throw new Error("Invalid ID Token hint");
