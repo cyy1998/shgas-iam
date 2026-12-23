@@ -31,7 +31,7 @@ import {
   verifyDatabaseConnection,
 } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
+import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import { runWithCleanupOnError, serveHttpServer } from "@backend/platform/http/server-lifecycle";
@@ -41,7 +41,7 @@ import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { createLogger, LoggerSourceApp } from "@backend/platform/runtime/logger";
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import type { Logger } from "pino";
-import appConfig from "./app.config";
+import { createIntegrationAppConfig } from "./app.config";
 import {
   INTERNAL_QUERY_POOL_MAX,
   INTERNAL_STATEMENT_TIMEOUT_MS,
@@ -299,22 +299,16 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
       .route("/", createDelegationRoute(delegations));
     router.route("/", internal);
 
-    const routes: CreateAppOptions["routes"] = {
-      "./src/routes/integration/integration.index.ts": { default: router },
-    };
-    return { env, logger, routes, close };
+    return { env, logger, router, close };
   }
 }
 
 export async function createIntegrationApiApp(options: CreateIntegrationApiOptions = {}) {
-  const { env, logger, routes, close } = await createIntegrationRuntime(options);
+  const { env, logger, router, close } = await createIntegrationRuntime(options);
   return runWithCleanupOnError(
     () => {
-      const app = createApp(appConfig, {
-        env,
+      const app = createApp(createIntegrationAppConfig(router, env.nodeEnv), {
         logger,
-        routes,
-        middlewares: {},
         redactLogPath: redactDirectoryLogPath,
         describeHandledError: describeDirectoryReadError,
       });

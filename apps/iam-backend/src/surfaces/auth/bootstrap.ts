@@ -49,7 +49,7 @@ import {
   verifyDatabaseConnection,
 } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import createApp, { type CreateAppOptions } from "@backend/platform/http/core/create-app";
+import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { sensitiveNoStore } from "@backend/platform/http/http";
 import {
@@ -73,7 +73,7 @@ import {
   shouldPreserveCustomSsoSessionCookie,
 } from "@backend/protocols/custom-sso/auth";
 import { createOidcWechatQrContinuation } from "@backend/protocols/oidc/wechat-qr";
-import appConfig from "@backend/surfaces/auth/app.config";
+import { createAuthAppConfig } from "@backend/surfaces/auth/app.config";
 import { type Env, parseAuthApiEnv } from "@backend/surfaces/auth/env";
 import { deriveLoginCredentialKey } from "@backend/surfaces/auth/login-credential-key";
 import { createRootAuthHandlers } from "@backend/surfaces/auth/routes/auth/auth.handlers";
@@ -140,7 +140,7 @@ export async function createAuthApiComposition(options: AuthApiOptions = {}) {
       logger,
       runtime: { redis, smsChallengeRedis },
       userDocumentQueue: userDocuments.queue,
-      routes: createAuthApiRoutes({
+      config: composeAuthHttp({
         env,
         db: database.db,
         logger,
@@ -154,7 +154,7 @@ export async function createAuthApiComposition(options: AuthApiOptions = {}) {
   }
 }
 
-function createAuthApiRoutes(options: {
+function composeAuthHttp(options: {
   env: Env;
   db: Database;
   logger: Logger;
@@ -162,7 +162,7 @@ function createAuthApiRoutes(options: {
   smsChallengeRedis: ReturnType<typeof createOwnedRedisClient>;
   userDocumentJobProducer: UserDocumentJobProducer;
   integrationFetch: AuthApiOptions["integrationFetch"];
-}): CreateAppOptions["routes"] {
+}) {
   const { env, db, logger, redis, smsChallengeRedis, integrationFetch, userDocumentJobProducer } = options;
   const clock = createRuntimeClock();
   const systemConfig = createSystemConfigReader({ db, redis, logger });
@@ -431,11 +431,7 @@ function createAuthApiRoutes(options: {
   const qr = createWechatQrRoutes();
   if (qr?.desktop) auth.route("/wechat-qr", qr.desktop);
   if (qr?.mobile) sso.route("/wechat-qr/mobile", qr.mobile);
-  return {
-    "./src/routes/health/health.index.ts": { default: health },
-    "./src/routes/auth/auth.index.ts": { default: auth },
-    "./src/routes/sso/sso.index.ts": { default: sso },
-  };
+  return createAuthAppConfig({ nodeEnv: env.nodeEnv, health, auth, sso });
 
   function createWechatQrRoutes() {
     const { qr, corpId, oauthAuthorizeUrl } = wechatConfig;
@@ -527,12 +523,9 @@ export async function createAuthApiApp(options: AuthApiOptions = {}) {
   const composition = await createAuthApiComposition(options);
   return runWithCleanupOnError(
     () => {
-      const app = createApp(appConfig, {
-        env: composition.env,
+      const app = createApp(composition.config, {
         logger: composition.logger,
         redactLogPath: (path) => (path === "/auth/recovery/password-reset" ? path : getWechatLoginLogPath(path)),
-        routes: composition.routes,
-        middlewares: {},
       });
       return {
         app,

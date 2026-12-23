@@ -15,10 +15,9 @@ import { seedOrganization, seedOrgTree } from "@backend/platform/db/testing/seed
 import createApp from "@backend/platform/http/core/create-app";
 import { createDatabaseResource } from "@backend/surfaces/integration/bootstrap";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
-import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createOrganizationHandlers } from "@backend/surfaces/integration/routes/internal/organization/organization.handlers";
 import { createOrganizationRoute } from "@backend/surfaces/integration/routes/internal/organization/organization.index";
-import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
+import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/internal-http.config";
 import { ClientStatus, OrganizationDocumentSchema, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { eq, sql } from "drizzle-orm";
 import pino from "pino";
@@ -828,22 +827,16 @@ function createOrganizationApp() {
       updateOrganization: async () => true,
     },
   });
-  return createApp(appConfig, {
-    env: { NODE_ENV: "test" },
-    logger: pino({}, { write: (line) => requestLog.push(line) }),
-    routes: {
-      "./src/routes/internal/organization/organization.index.ts": { default: createOrganizationRoute(handlers) },
+  return createApp(
+    createInternalHttpConfig(createOrganizationRoute(handlers), [
+      createInternalAuthenticationHandler({
+        getClientBySecret: async (secret) => (secret === internalClient.clientSecret ? internalClient : null),
+      }),
+    ]),
+    {
+      logger: pino({}, { write: (line) => requestLog.push(line) }),
     },
-    middlewares: {
-      "./src/routes/internal/_middleware.ts": {
-        default: createInternalMiddlewares({
-          internalAuthenticationHandler: createInternalAuthenticationHandler({
-            getClientBySecret: async (secret) => (secret === internalClient.clientSecret ? internalClient : null),
-          }),
-        }),
-      },
-    },
-  });
+  );
 }
 
 async function search(filter: unknown, secret = internalClient.clientSecret) {

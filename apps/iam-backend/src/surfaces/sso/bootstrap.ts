@@ -15,7 +15,6 @@ import {
 } from "@backend/identity/subject-access";
 import { createDatabasePool, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
-import type { CreateAppOptions } from "@backend/platform/http/core/create-app";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { sensitiveNoStore } from "@backend/platform/http/http";
@@ -62,7 +61,7 @@ import {
   type SubjectFactsSnapshot,
 } from "@iam/contracts-core/subject-projection";
 import type { Context } from "hono";
-import appConfig from "./app.config";
+import { createSsoAppConfig } from "./app.config";
 import { type Env, parseSsoApiEnv } from "./env";
 import { redactRetiredLoginPath } from "./routes/retired-login-path";
 
@@ -198,12 +197,8 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
         return c.json({ status: "unavailable" }, SERVICE_UNAVAILABLE);
       }
     });
-    const routes: CreateAppOptions["routes"] = {
-      "./src/routes/health/health.index.ts": { default: health },
-      "./src/routes/sso/sso.index.ts": { default: customSso.router },
-      "./src/routes/oidc/oidc.index.ts": { default: oidc.router },
-    };
-    const app = createApp(appConfig, { env, logger, routes, middlewares: {}, redactLogPath: redactRetiredLoginPath });
+    const config = createSsoAppConfig({ nodeEnv: env.nodeEnv, health, sso: customSso.router, oidc: oidc.router });
+    const app = createApp(config, { logger, redactLogPath: redactRetiredLoginPath });
     return { app, port: env.port, hostname: env.hostname, logger, close, env };
   }
 }

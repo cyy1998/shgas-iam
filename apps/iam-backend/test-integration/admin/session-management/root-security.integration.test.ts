@@ -26,7 +26,7 @@ import { seedOrganization, seedPosition, seedRole, testSsoPeppers } from "@backe
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
-import appConfig from "@backend/surfaces/admin/app.config";
+import { createAdminAppConfig } from "@backend/surfaces/admin/app.config";
 import {
   createAdminApiCommands,
   createAdminApiRepositories,
@@ -66,7 +66,7 @@ import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
 import { runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono } from "hono";
 import pino from "pino";
 
 const getPg = useDrizzlePostgresTestHarness();
@@ -201,16 +201,15 @@ async function withFixture(run: (session: Awaited<ReturnType<typeof fixture>>) =
 }
 
 function createSessionManagementTestApp(f: Awaited<ReturnType<typeof fixture>>, omitPrincipalSession = false) {
-  const middlewares: MiddlewareHandler<AdminBindings>[] = [f.authentication.adminAuthenticationHandler];
+  const authorizedRoutes = createRouter<AdminBindings>();
   if (omitPrincipalSession) {
-    middlewares.push(async (c, next) => {
+    authorizedRoutes.use("/*", async (c, next) => {
       const actor = c.var.adminActor;
       if (actor) c.set("adminActor", { ...actor, principalSessionId: null });
       await next();
     });
   }
 
-  const authorizedRoutes = createRouter<AdminBindings>();
   addTestAdminAuthorizationMiddleware(authorizedRoutes, { roles: ["iam:admin"] });
   authorizedRoutes.route(
     "/",
@@ -219,12 +218,12 @@ function createSessionManagementTestApp(f: Awaited<ReturnType<typeof fixture>>, 
       { authorizationPolicy: testAdminAuthorizationPolicy },
     ),
   );
-  return createApp(appConfig, {
-    env: { nodeEnv: "production" },
-    logger: pino({ enabled: false }),
-    routes: { "/routes/trpc/trpc.index.ts": { default: authorizedRoutes } },
-    middlewares: { "/routes/trpc/_middleware.ts": { default: middlewares } },
+  const config = createAdminAppConfig({
+    health: createRouter(),
+    rpc: authorizedRoutes,
+    authenticate: f.authentication.adminAuthenticationHandler,
   });
+  return createApp(config, { logger: pino({ enabled: false }) });
 }
 
 const revokeSessions = "admin.sessionManagement.revokeSessions";

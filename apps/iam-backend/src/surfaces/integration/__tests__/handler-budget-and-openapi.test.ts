@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import createApp from "@backend/platform/http/core/create-app";
 import { createRouter } from "@backend/platform/http/core/create-router";
-import appConfig from "@backend/surfaces/integration/app.config";
+import { createIntegrationAppConfig } from "@backend/surfaces/integration/app.config";
 import pino from "pino";
 import { INTERNAL_QUERY_POOL_MAX, INTERNAL_STATEMENT_TIMEOUT_MS } from "../database-pool-limits";
 import { createPublicDelegationRoute } from "../routes/delegations/delegation.index";
@@ -61,12 +61,7 @@ test("OpenAPI covers the standalone probes, M2M contracts and root-only personal
         unused,
       ),
     );
-  const app = createApp(appConfig, {
-    env: { NODE_ENV: "test" },
-    logger,
-    routes: { "./src/routes/integration/integration.index.ts": { default: router } },
-    middlewares: {},
-  });
+  const app = createApp(createIntegrationAppConfig(router, "test"), { logger });
   const response = await app.request("/doc");
   const doc = await response.json();
   expect(response.status).toBe(200);

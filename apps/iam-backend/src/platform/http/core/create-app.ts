@@ -1,10 +1,7 @@
 import { getLoggerSourceApp } from "@backend/platform/runtime/logger";
 import { serveStatic } from "@hono/bun";
-import type { OpenAPIHono } from "@hono/zod-openapi";
-import type { ApiReferenceConfiguration } from "@scalar/hono-api-reference";
 import { Scalar as ScalarHonoAPIReference } from "@scalar/hono-api-reference";
 import type { Context, MiddlewareHandler } from "hono";
-import { except } from "hono/combine";
 import { requestId } from "hono/request-id";
 import { pinoLogger } from "hono-pino";
 import type { Logger } from "pino";
@@ -12,76 +9,20 @@ import { buildHttpRequestLogFields, getStatusLogLevel } from "../http/request-lo
 import { createErrorHandler, type DescribeHandledError, type RedactLogPath } from "../middlewares/error-handler";
 import notFound from "../middlewares/not-found-handler";
 import { createRouter } from "./create-router";
-import type { AppConfig, MiddlewareWithExcept, OpenAPIConfig, TierConfig, TierMiddleware } from "./define-config";
+import type { AppConfig } from "./define-config";
 import { getRequestLogContext, getRequestLogger } from "./request-context";
 
-export type AnyRouter = OpenAPIHono<any>;
-type TierApps = Array<{ tierApp: AnyRouter; tier: TierConfig; basePath: string }>;
-
-export type CreateAppOptions = {
-  env: Record<string, unknown>;
+type CreateAppOptions = {
   logger: Logger;
   redactLogPath?: RedactLogPath;
   describeHandledError?: DescribeHandledError;
-  routes: Record<string, { default: AnyRouter }>;
-  middlewares: Record<string, { default: TierMiddleware[] }>;
 };
-
-function resolveTierBasePath(tier: TierConfig, config: AppConfig): string {
-  if (tier.basePath) {
-    return tier.basePath;
-  }
-
-  const prefix = config.prefix ?? "/api";
-  return `${prefix}/${tier.name}`;
-}
-
-/** Route matching (three modes) / 路由匹配（三种模式） */
-function isTierRouteModulePath(path: string, dirName: string) {
-  const match = path.match(/[/\\]+routes[/\\]+([^/\\]+)[/\\]+/);
-  return match?.[1] === dirName;
-}
-
-export function resolveTierRoutes(tier: TierConfig, allRoutes: Record<string, { default: AnyRouter }>) {
-  if (tier.routes) return tier.routes;
-  const dirName = tier.routeDir ?? tier.name;
-  return Object.fromEntries(Object.entries(allRoutes).filter(([path]) => isTierRouteModulePath(path, dirName)));
-}
-
-/** Middleware loading / 中间件加载 */
-function resolveTierMiddlewares(
-  tier: TierConfig,
-  allMiddlewares: Record<string, { default: TierMiddleware[] }>,
-): TierMiddleware[] {
-  if (tier.middlewares) {
-    return tier.middlewares;
-  }
-  const dirName = tier.routeDir ?? tier.name;
-  return Object.entries(allMiddlewares)
-    .filter(([path]) => isTierRouteModulePath(path, dirName))
-    .flatMap(([, mod]) => mod.default);
-}
-
-/** Type guard / 类型守卫 */
-function isMiddlewareWithExcept(mw: TierMiddleware): mw is MiddlewareWithExcept {
-  return typeof mw === "object" && "handler" in mw && "except" in mw;
-}
-
-/** OpenAPI enabled resolution / OpenAPI enabled 解析 */
-function resolveEnabled(enabled: OpenAPIConfig["enabled"], env: Record<string, unknown>): boolean {
-  if (typeof enabled === "function") return enabled(env);
-  if (typeof enabled === "boolean") return enabled;
-  return env.NODE_ENV !== "production";
-}
 
 function getResponseStatus(c: Context) {
   return (c.res as { status?: number }).status ?? 200;
 }
 
-function createIamRequestLogger(
-  sourceApp: string,
-  redactLogPath: CreateAppOptions["redactLogPath"],
-): MiddlewareHandler {
+function createIamRequestLogger(sourceApp: string, redactLogPath?: RedactLogPath): MiddlewareHandler {
   return async (c, next) => {
     const startedAt = performance.now();
     await next();
@@ -104,52 +45,10 @@ function createIamRequestLogger(
   };
 }
 
-/** Configure OpenAPI doc for a single tier / 配置单个 tier 的 OpenAPI 文档 */
-function configureAppDoc(router: AnyRouter, tier: TierConfig, config: AppConfig, docEndpoint: string) {
-  const version = config.openapi?.version ?? "3.1.0";
-  const docConfig = {
-    openapi: version,
-    info: { version: config.version ?? "1.0.0", title: tier.title },
-  };
-
-  if (tier.token) {
-    const securityName = `${tier.name}Bearer`;
-    router.openAPIRegistry.registerComponent("securitySchemes", securityName, {
-      type: "http",
-      scheme: "bearer",
-    });
-    router.doc31(docEndpoint, { ...docConfig, security: [{ [securityName]: [] }] });
-  } else {
-    router.doc31(docEndpoint, docConfig);
-  }
-}
-
-/** Configure Scalar documentation homepage / 配置 Scalar 文档主页 */
-function configureScalarUI(app: AnyRouter, tierApps: TierApps, config: AppConfig, docEndpoint: string) {
-  const scalarConfig = config.openapi?.scalar ?? {};
-  app.get(
-    "/",
-    ScalarHonoAPIReference({
-      ...(scalarConfig as Partial<ApiReferenceConfiguration>),
-      sources: tierApps.map(({ tier, basePath }, i) => ({
-        title: tier.title,
-        slug: tier.name,
-        url: `${basePath.replace(/\/$/u, "")}${docEndpoint}`,
-        default: i === 0,
-      })),
-      authentication: {
-        securitySchemes: Object.fromEntries(
-          tierApps.filter(({ tier }) => tier.token).map(({ tier }) => [`${tier.name}Bearer`, { token: tier.token! }]),
-        ),
-      },
-    }),
-  );
-}
+const matchTierForRequestLog: MiddlewareHandler = (_c, next) => next();
 
 export default function createApp(config: AppConfig, options: CreateAppOptions) {
   const app = createRouter();
-  const allMiddlewares = options.middlewares;
-  const allRoutes = options.routes;
 
   app.use("/static/*", serveStatic({ root: "./" }));
 
@@ -160,46 +59,29 @@ export default function createApp(config: AppConfig, options: CreateAppOptions) 
   app.notFound(notFound);
   app.onError(createErrorHandler(options.logger, options.redactLogPath, options.describeHandledError));
 
-  const openapiEnabled = resolveEnabled(config.openapi?.enabled, options.env);
-  const docEndpoint = config.openapi?.docEndpoint ?? "/doc";
+  if (config.openapi) {
+    app.get(
+      "/",
+      ScalarHonoAPIReference({
+        sources: config.tiers.map(({ name, title, basePath }, index) => ({
+          title,
+          slug: name,
+          url: `${basePath.replace(/\/$/u, "")}/doc`,
+          default: index === 0,
+        })),
+        authentication: { securitySchemes: {} },
+      }),
+    );
+  }
 
-  const tierApps: TierApps = [];
   for (const tier of config.tiers) {
-    const basePath = resolveTierBasePath(tier, config);
-    const tierApp = createRouter().basePath(basePath);
-    // OpenAPI docs (registered before middlewares to avoid auth interception) / OpenAPI 文档（在中间件之前注册，避免被认证拦截）
-    if (openapiEnabled) {
-      configureAppDoc(tierApp, tier, config, docEndpoint);
+    const tierApp = createRouter().basePath(tier.basePath);
+    if (config.openapi) {
+      tierApp.doc31("/doc", { openapi: "3.1.0", info: { version: "1.0.0", title: tier.title } });
     }
-
-    // Inject tier basePath for downstream middleware use / 注入 tier basePath 供下游中间件使用
-    tierApp.use("/*", async (c, next) => {
-      c.set("tierBasePath", basePath);
-      await next();
-    });
-
-    // Register middlewares / 注册中间件
-    const middlewares = resolveTierMiddlewares(tier, allMiddlewares);
-    // console.log(`Registering middlewares for tier ${tier.name}:`, middlewares);
-    for (const mw of middlewares) {
-      tierApp.use("/*", isMiddlewareWithExcept(mw) ? except(mw.except, mw.handler) : mw);
-    }
-
-    // Register routes / 注册路由
-    const routes = resolveTierRoutes(tier, allRoutes);
-    for (const mod of Object.values(routes)) {
-      tierApp.route("/", mod.default);
-    }
-
-    tierApps.push({ tierApp, tier, basePath });
-  }
-
-  if (openapiEnabled) {
-    configureScalarUI(app, tierApps, config, docEndpoint);
-  }
-
-  // Mount in tiers order / 按 tiers 顺序挂载
-  for (const { tierApp } of tierApps) {
+    const middlewares = tier.middlewares?.length ? tier.middlewares : [matchTierForRequestLog];
+    for (const middleware of middlewares) tierApp.use("/*", middleware);
+    tierApp.route("/", tier.router);
     app.route("/", tierApp);
   }
 

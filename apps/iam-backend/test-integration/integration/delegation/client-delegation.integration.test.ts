@@ -22,10 +22,9 @@ import { seedClient, seedOrganization, seedOrgTree, seedUser } from "@backend/pl
 import createApp from "@backend/platform/http/core/create-app";
 import { createAuditLogWriter } from "@backend/platform/runtime/audit";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
-import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createDelegationHandlers } from "@backend/surfaces/integration/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@backend/surfaces/integration/routes/internal/delegation/delegation.index";
-import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
+import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/internal-http.config";
 import {
   OrganizationStatus,
   OrganizationType,
@@ -80,23 +79,19 @@ function createAppForDelegation(db: DbClient) {
       resolveCurrent: createClientDelegationResolutionReader(db),
     }),
   });
-  return createApp(appConfig, {
-    env: { NODE_ENV: "test" },
-    logger: pino({ enabled: false }),
-    routes: { "./src/routes/internal/delegation/delegation.index.ts": { default: createDelegationRoute(handlers) } },
-    middlewares: {
-      "./src/routes/internal/_middleware.ts": {
-        default: createInternalMiddlewares({
-          internalAuthenticationHandler: createInternalAuthenticationHandler<GenericClientRuntimeDto>({
-            getClientBySecret: async (secret) =>
-              (await harness.db.select().from(clients).where(eq(clients.clientSecret, secret))).map(
-                toGenericClientRuntimeDto,
-              )[0] ?? null,
-          }),
-        }),
-      },
+  return createApp(
+    createInternalHttpConfig(createDelegationRoute(handlers), [
+      createInternalAuthenticationHandler<GenericClientRuntimeDto>({
+        getClientBySecret: async (secret) =>
+          (await harness.db.select().from(clients).where(eq(clients.clientSecret, secret))).map(
+            toGenericClientRuntimeDto,
+          )[0] ?? null,
+      }),
+    ]),
+    {
+      logger: pino({ enabled: false }),
     },
-  });
+  );
 }
 async function request(path: string, body: unknown, options: { client?: string; method?: string } = {}) {
   const response = await app.request(`/internal/delegations${path}`, {

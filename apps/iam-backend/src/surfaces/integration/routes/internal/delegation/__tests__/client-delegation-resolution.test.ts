@@ -3,10 +3,9 @@ import { createResolveClientDelegationsUseCase } from "@backend/directory/delega
 import type { GenericClientRuntimeDto } from "@backend/directory/domain/client";
 import createApp from "@backend/platform/http/core/create-app";
 import { createInternalAuthenticationHandler } from "@backend/surfaces/integration/middlewares/internal-client-authentication";
-import { createInternalMiddlewares } from "@backend/surfaces/integration/routes/internal/_middleware";
 import { createDelegationHandlers } from "@backend/surfaces/integration/routes/internal/delegation/delegation.handlers";
 import { createDelegationRoute } from "@backend/surfaces/integration/routes/internal/delegation/delegation.index";
-import appConfig from "@backend/surfaces/integration/testing/internal-http.config";
+import { createInternalHttpConfig } from "@backend/surfaces/integration/testing/internal-http.config";
 import { ClientStatus } from "@iam/contracts-core";
 import pino, { type Logger } from "pino";
 
@@ -56,19 +55,8 @@ function createResolutionApp(
   const internalAuthenticationHandler = createInternalAuthenticationHandler({
     getClientBySecret: async (secret) => (secret === enabledClient.clientSecret ? enabledClient : null),
   });
-  return createApp(appConfig, {
-    env: { NODE_ENV: "test" },
+  return createApp(createInternalHttpConfig(createDelegationRoute(handlers), [internalAuthenticationHandler]), {
     logger,
-    routes: {
-      "./src/routes/internal/delegation/delegation.index.ts": {
-        default: createDelegationRoute(handlers),
-      },
-    },
-    middlewares: {
-      "./src/routes/internal/_middleware.ts": {
-        default: createInternalMiddlewares({ internalAuthenticationHandler }),
-      },
-    },
   });
 }
 
