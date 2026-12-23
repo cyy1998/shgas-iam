@@ -35,7 +35,7 @@ export function createDocumentBatchRebuilder<Document>(input: {
   clock: DocumentUpdateClock;
   maxPublicationBatchSize: number;
   assertRequest: (request: DocumentRebuildRequest) => DocumentRebuildRequest;
-  buildMany?: (
+  buildMany: (
     tx: DbTransaction,
     requests: readonly DocumentRebuildRequest[],
     observedAt: Date,
@@ -75,8 +75,6 @@ export function createDocumentBatchRebuilder<Document>(input: {
       stopped: false,
     };
     if (!requests.length) return report;
-    const buildMany = input.buildMany;
-    if (!buildMany) throw new Error("Document batch rebuild requires a batch builder");
 
     async function fail(claims: readonly DocumentRebuildClaim[], error: unknown) {
       report.failures.push(error);
@@ -97,7 +95,7 @@ export function createDocumentBatchRebuilder<Document>(input: {
         if (!claims.length) continue;
         options.signal?.throwIfAborted();
         const observedAt = input.clock.nowDate();
-        const results = await input.db.transaction(async (tx) => await buildMany(tx, claims, observedAt), {
+        const results = await input.db.transaction(async (tx) => await input.buildMany(tx, claims, observedAt), {
           isolationLevel: "repeatable read",
           accessMode: "read only",
         });

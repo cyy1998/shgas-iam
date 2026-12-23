@@ -14,7 +14,7 @@ import {
 import { captureRejection } from "@iam/test-support/assertions";
 import { sql } from "drizzle-orm";
 import { resetOrganizationDocuments, useDocumentsPostgres } from "../../support/documents-testkit";
-import { organizationPublicationFields } from "./publication.fixture";
+import { organizationPublicationFields, publishTestDocuments } from "./publication.fixture";
 
 type Document = { name: string };
 const harness = useDocumentsPostgres({
@@ -65,30 +65,11 @@ function runtime(
         return { ...request, status: "built" as const, document: { name } };
       });
     },
-    publish: async () => {
-      throw new Error("Single publisher must not be used for batch rebuilding");
-    },
     publicationPayload: options.publicationPayload,
-    async publishMany(tx, prepared) {
+    async lockAndPublishMany(tx, prepared) {
       publishedGroups.push(prepared.map(({ targetId }) => targetId));
       await options.beforePublish?.(tx, prepared);
-      const written = await tx
-        .insert(organizationDocuments)
-        .values(
-          prepared.map((candidate) => ({
-            organizationId: candidate.targetId,
-            sourceVersion: candidate.version,
-            ...organizationPublicationFields(candidate.targetId, candidate.document.name),
-            rebuiltAt: candidate.rebuiltAt,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: organizationDocuments.organizationId,
-          set: { sourceVersion: sql`excluded.source_version`, name: sql`excluded.name`, path: sql`excluded.path` },
-          setWhere: sql`${organizationDocuments.sourceVersion} <= excluded.source_version`,
-        })
-        .returning({ targetId: organizationDocuments.organizationId });
-      return written.map(({ targetId }) => targetId);
+      return publishTestDocuments(tx, prepared);
     },
     jobProducer: {
       enqueueOutboxEntries: async () => ({ enqueued: 0 }),

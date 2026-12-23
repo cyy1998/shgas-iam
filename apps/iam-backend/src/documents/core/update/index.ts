@@ -96,22 +96,16 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
   registerExtraColumns?: (source: Source) => readonly DocumentRebuildExtraColumn[];
   registered?: (tx: DbTransaction, source: Source, requests: readonly DocumentRebuildRequest[]) => Promise<void>;
   build: (targetId: number, version: string) => Promise<Document>;
-  buildMany?: (
+  buildMany: (
     tx: DbTransaction,
     requests: readonly DocumentRebuildRequest[],
     observedAt: Date,
   ) => Promise<readonly DocumentBuildResult<Document>[]>;
-  publish?: (tx: DbTransaction, prepared: PreparedDocumentPublication<Document>) => Promise<void>;
-  publishMany?: (
-    tx: DbTransaction,
-    prepared: readonly PreparedDocumentPublication<Document>[],
-  ) => Promise<readonly number[]>;
-  lockAndPublishMany?: (
+  lockAndPublishMany: (
     tx: DbTransaction,
     prepared: readonly PreparedDocumentPublication<Document>[],
   ) => Promise<DocumentLockAndPublishResult>;
   publicationPayload?: (document: Document) => unknown;
-  afterPublish?: (prepared: PreparedDocumentPublication<Document>) => Promise<void>;
   jobProducer: DocumentUpdateJobs<Source>;
   clock?: DocumentUpdateClock;
   lockTimeoutMs?: number;
@@ -337,43 +331,9 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     }
   }
 
-  async function publishPrepared(prepared: PreparedDocumentPublication<Document>) {
-    const publish = input.publish;
-    if (!publish) throw new Error("Single document publication requires a publish callback");
-    let result: { status: "published" | "stale" };
-    try {
-      result = await input.db.transaction(async (tx) => {
-        const [current] = await tx.execute<{ version: string; status: string; token: string | null }>(
-          sql`SELECT version::text AS version, status, processing_token AS token FROM ${rebuildState}
-              WHERE ${targetId}=${prepared.targetId} FOR UPDATE`,
-        );
-        if (
-          current?.status !== "processing" ||
-          current.version !== prepared.version ||
-          current.token !== prepared.processingToken
-        )
-          return { status: "stale" as const };
-        await publish(tx, prepared);
-        const processedAt = clock.nowDate();
-        await tx.execute(sql`UPDATE ${rebuildState} SET status='processed', processing_token=NULL,
-          processing_started_at=NULL, last_error=NULL, processed_at=${processedAt.toISOString()}, updated_at=${processedAt.toISOString()}
-          WHERE ${targetId}=${prepared.targetId}`);
-        return { status: "published" as const };
-      });
-    } catch (error) {
-      await failRebuilds([prepared], error);
-      throw error;
-    }
-    if (result.status === "published") await input.afterPublish?.(prepared);
-    return result;
-  }
-
   async function publishPreparedBatch(
     raw: readonly PreparedDocumentPublication<Document>[],
   ): Promise<DocumentBatchPublicationResult<Document>> {
-    const publishMany = input.publishMany;
-    const lockAndPublishMany = input.lockAndPublishMany;
-    if (!publishMany && !lockAndPublishMany) throw new Error("Document batch publication requires a bulk publisher");
     if (raw.length > SQL_TARGET_BATCH_SIZE) throw new RangeError("Document publication batch exceeds its target limit");
     const identities = new Set<number>();
     for (const prepared of raw) {
@@ -438,7 +398,7 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
       let callbackCompleted = false;
       let callbackFailed = false;
       let callbackFailure: unknown;
-      let phase: "budget" | "lock" | "publish" | "processed" = "budget";
+      let phase: "budget" | "publish" | "processed" = "budget";
       try {
         const completed = await input.db.transaction(async (tx) => {
           try {
@@ -447,56 +407,18 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
               statementTimeoutMs: Math.min(remaining, 15_000),
               lockTimeoutMs: Math.min(remaining, lockTimeoutMs),
             });
-            let eligible: PreparedDocumentPublication<Document>[];
-            let stale: PreparedDocumentPublication<Document>[];
-            if (lockAndPublishMany) {
-              phase = "publish";
-              const { eligibleIds, publishedIds } = await lockAndPublishMany(tx, group);
-              remainingBudget();
-              const eligibleSet = new Set(eligibleIds);
-              if (eligibleSet.size !== eligibleIds.length) throw new DocumentPublicationCoverageError();
-              eligible = [];
-              stale = [];
-              for (const prepared of group) {
-                if (eligibleSet.has(prepared.targetId)) eligible.push(prepared);
-                else stale.push(prepared);
-              }
-              if (eligible.length !== eligibleSet.size) throw new DocumentPublicationCoverageError();
-              assertPublicationCoverage(eligible, publishedIds);
-            } else {
-              phase = "lock";
-              const locked = await tx.execute<{
-                targetId: number;
-                version: string;
-                status: string;
-                token: string | null;
-              }>(
-                sql`SELECT ${targetId} AS "targetId",version::text AS version,status,processing_token AS token
-                  FROM ${rebuildState}
-                  WHERE ${targetId}=ANY(${sql.param(group.map(({ targetId }) => targetId))}::integer[])
-                  ORDER BY ${targetId} FOR UPDATE OF ${rebuildState}`,
-              );
-              remainingBudget();
-              const current = new Map(locked.map((row) => [row.targetId, row]));
-              eligible = [];
-              stale = [];
-              for (const prepared of group) {
-                const row = current.get(prepared.targetId);
-                if (
-                  row?.status === "processing" &&
-                  row.version === prepared.version &&
-                  row.token === prepared.processingToken
-                )
-                  eligible.push(prepared);
-                else stale.push(prepared);
-              }
-              if (eligible.length && publishMany) {
-                phase = "publish";
-                const published = await publishMany(tx, eligible);
-                remainingBudget();
-                assertPublicationCoverage(eligible, published);
-              }
+            phase = "publish";
+            const { eligibleIds, publishedIds } = await input.lockAndPublishMany(tx, group);
+            remainingBudget();
+            const eligibleSet = new Set(eligibleIds);
+            const eligible: PreparedDocumentPublication<Document>[] = [];
+            const stale: PreparedDocumentPublication<Document>[] = [];
+            for (const prepared of group) {
+              if (eligibleSet.has(prepared.targetId)) eligible.push(prepared);
+              else stale.push(prepared);
             }
+            if (eligible.length !== eligibleIds.length) throw new DocumentPublicationCoverageError();
+            assertPublicationCoverage(eligible, publishedIds);
             if (eligible.length) {
               phase = "processed";
               const now = clock.nowDate().toISOString();
@@ -646,13 +568,8 @@ export function createDocumentUpdateProcessor<Source, Document>(input: {
     claimRebuilds,
     failRebuilds,
     prepareRebuild,
-    publishPrepared,
     publishPreparedBatch,
     processRebuildBatch,
-    async processRebuild(request: DocumentRebuildRequest) {
-      const prepared = await prepareRebuild(request);
-      return prepared ? await publishPrepared(prepared) : { status: "skipped" as const };
-    },
     repairFailedOrStale,
   };
 }
