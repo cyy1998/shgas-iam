@@ -127,6 +127,8 @@ describe("request auth redirect", () => {
   it.each([
     "?client=iam-admin&redirectUrl=https%3A%2F%2Fadmin.example.test%2Fusers",
     `?oidcReturn=${"a".repeat(43)}&ssoReturn=${"b".repeat(43)}`,
+    `?oidcReturn=${"a".repeat(43)}&ssoReturn=`,
+    `?ssoReturn=${"b".repeat(43)}&oidcReturn=`,
     "?oidcReturn=",
     "?ssoReturn=malformed",
   ])("starts a new first-party authorization for an unusable context %s", async (query) => {
