@@ -66,8 +66,8 @@ export function createLoginEntryController(entry: LoginEntry, port: LoginEntryPo
     for (const listener of submissionListeners) listener();
   }
 
-  function continueNow() {
-    if (!lifetime || !continuation || submissionPhase === "continuing") return;
+  function resume() {
+    if (!lifetime || !continuation) return;
     submissionPhase = "continuing";
     publishSubmission();
     port.replaceLocation(loginResumeUrl(continuation));
@@ -85,7 +85,7 @@ export function createLoginEntryController(entry: LoginEntry, port: LoginEntryPo
         await operation({
           isCurrent,
           continueNow() {
-            if (isCurrent()) continueNow();
+            if (isCurrent()) resume();
           },
         });
         return true;
@@ -96,7 +96,9 @@ export function createLoginEntryController(entry: LoginEntry, port: LoginEntryPo
         }
       }
     },
-    continueNow,
+    continueNow() {
+      if (submissionPhase === "idle") resume();
+    },
     subscribe(listener) {
       submissionListeners.add(listener);
       return () => submissionListeners.delete(listener);
