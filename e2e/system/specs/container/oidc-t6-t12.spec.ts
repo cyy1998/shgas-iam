@@ -245,9 +245,12 @@ test("T12 worker delivers signed Logout Tokens for RP logout and Admin session r
       sub: claims.sub,
       sid: claims.sid,
       iat: expect.any(Number),
+      exp: logout.claims.iat + 120,
       jti: expect.any(String),
       events: { "http://schemas.openid.net/event/backchannel-logout": {} },
     });
+    expect(Number.isSafeInteger(logout.claims.iat)).toBe(true);
+    expect(logout.claims.exp).toBeGreaterThan(Date.now() / 1000);
     expect(logout.claims).not.toHaveProperty("nonce");
   }
   await rp.close();

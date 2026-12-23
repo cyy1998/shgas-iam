@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createOidcSigningKeys, OidcSigningKeyConfigurationError } from "../signing";
-import { signingKeys } from "../testing/signing";
+import { signingKeys, verifySignedLogoutToken } from "../testing/signing";
 
 test("OIDC signing rejects public-only or duplicate-kid configuration and supports current-only", () => {
   const current = signingKeys("one");
@@ -44,6 +44,7 @@ test("signs a typed, nonce-free Logout Token with the current key and exact logo
     expect(JSON.parse(Buffer.from(payload, "base64url").toString())).toStrictEqual({
       ...base,
       ...identity,
+      exp: 162,
       events: { "http://schemas.openid.net/event/backchannel-logout": {} },
     });
     expect(verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), key, Buffer.from(signature, "base64url"))).toBe(
@@ -51,9 +52,27 @@ test("signs a typed, nonce-free Logout Token with the current key and exact logo
     );
     expect(await captureRejection(keys.verifyLogoutHint(token, base.iss))).toBeInstanceOf(Error);
   }
-  for (const invalid of [{}, { sid: "" }, { sub: "" }, { sub: "subject", nonce: "bad" }]) {
+  for (const invalid of [
+    {},
+    { sid: "" },
+    { sub: "" },
+    { sub: "subject", nonce: "bad" },
+    { sub: "subject", exp: 999 },
+  ]) {
     expect(await captureRejection(keys.signLogoutToken({ ...base, ...invalid }))).toBeInstanceOf(Error);
   }
+});
+
+test("RP requires exp and rejects signed Logout Tokens at and after expiry", async () => {
+  const keys = createOidcSigningKeys({ currentJwkJson: signingKeys() });
+  const { keys: publicKeys } = keys.jwks();
+  const token = await keys.signLogoutToken({ iss: "issuer", aud: "rp", sub: "subject", iat: 42, jti: "id" });
+  const { exp, ...claims } = verifySignedLogoutToken(token, publicKeys, 161);
+  expect(exp).toBe(162);
+  expect(() => verifySignedLogoutToken(token, publicKeys, 162)).toThrow();
+  expect(() => verifySignedLogoutToken(token, publicKeys, 163)).toThrow();
+  const missing = await keys.sign(claims, { typ: "logout+jwt" });
+  expect(() => verifySignedLogoutToken(missing, publicKeys, 161)).toThrow();
 });
 
 test("valid ID Token claims cannot override a logout type or an events claim", async () => {

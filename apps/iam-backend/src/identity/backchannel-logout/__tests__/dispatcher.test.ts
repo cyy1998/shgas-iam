@@ -1,4 +1,6 @@
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
+import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
+import { signingKeys, verifySignedLogoutToken } from "@backend/protocols/oidc/testing/signing";
 import { sendLogout } from "../internal/dispatcher";
 import { LogoutDestinationRejected } from "../internal/ssrf";
 
@@ -32,25 +34,34 @@ test("400 and policy errors are permanent", async () => {
     }),
   ).toEqual({ status: "failed", lastHttpStatus: null, lastError: "destination_rejected" });
 });
-test("signs a fresh token on retry and omits absent sid", async () => {
-  const signLogoutToken = mock(async (_claims: object) => "jwt");
-  const send = mock(async () => 500);
+test("delivers a fresh signed token on retry after expiry and omits absent sid", async () => {
+  const keys = createOidcSigningKeys({ currentJwkJson: signingKeys() });
+  const { keys: publicKeys } = keys.jwks();
+  const send = mock(async (_uri: string, _token: string) => 500);
   const attempt = { ...row, sid: null };
-  expect(await sendLogout(attempt, { signLogoutToken }, send)).toMatchObject({ status: "pending", delaySeconds: 1 });
-  send.mockResolvedValue(200);
-  expect(await sendLogout({ ...attempt, attempts: 2 }, { signLogoutToken }, send)).toMatchObject({
-    status: "delivered",
+  const now = 1_800_000_000;
+  using clock = spyOn(Date, "now").mockReturnValue(now * 1000);
+  expect(await sendLogout(attempt, keys, send)).toMatchObject({ status: "pending", delaySeconds: 1 });
+  const token = send.mock.calls[0]?.[1] ?? "";
+  const first = verifySignedLogoutToken(token, publicKeys, now);
+  expect(first).toEqual({
+    iss: row.issuer,
+    aud: row.clientCode,
+    sub: row.subjectIdentifier,
+    iat: now,
+    exp: now + 120,
+    jti: expect.any(String),
+    events: { "http://schemas.openid.net/event/backchannel-logout": {} },
   });
-  expect(signLogoutToken.mock.calls[0]).not.toEqual(signLogoutToken.mock.calls[1]);
-  expect(signLogoutToken.mock.calls[0]).toEqual([
-    {
-      iss: row.issuer,
-      aud: row.clientCode,
-      sub: row.subjectIdentifier,
-      iat: expect.any(Number),
-      jti: expect.any(String),
-    },
-  ]);
+
+  const retryAt = now + 300;
+  clock.mockReturnValue(retryAt * 1000);
+  expect(() => verifySignedLogoutToken(token, publicKeys, retryAt)).toThrow();
+  send.mockResolvedValue(200);
+  expect(await sendLogout({ ...attempt, attempts: 2 }, keys, send)).toMatchObject({ status: "delivered" });
+  const retry = verifySignedLogoutToken(send.mock.calls[1]?.[1] ?? "", publicKeys, retryAt);
+  expect(retry).toEqual({ ...first, iat: retryAt, exp: retryAt + 120, jti: expect.any(String) });
+  expect(retry.jti).not.toBe(first.jti);
 });
 test.each([302, 429, 500, 503])("backs off HTTP %i through exhaustion", async (status) => {
   const results = await Promise.all(
