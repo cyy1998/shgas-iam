@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { LoginRestrictionUnavailableError } from "@backend/identity/login-restriction/login-restriction";
 import { CustomError } from "@backend/platform/runtime/errors";
 import { AuthErrorCode } from "@iam/contracts-auth";
+import { mobileNumberCases } from "@iam/contracts-auth/testing";
 import { captureRejection } from "@iam/test-support/assertions";
 import { HumanVerificationAction } from "../human-verification";
 import type { LoginWithMobileDeps } from "../login";
@@ -85,6 +86,24 @@ function createFixture(
     recordFailure,
   };
 }
+
+test.each(mobileNumberCases)("SMS login validates '$input' before spending a code", async ({ input, normalized }) => {
+  const fixture = createFixture({ codeValid: true });
+  const login = fixture.execute({ ...credentials, phoneNumber: input });
+  if (normalized === null) {
+    expect(await captureRejection(login)).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
+    expect(fixture.recordLoginFailure).toHaveBeenCalledTimes(1);
+    expect(fixture.consume).not.toHaveBeenCalled();
+    expect(fixture.createPrincipalSession).not.toHaveBeenCalled();
+  } else {
+    await login;
+    expect(fixture.consume).toHaveBeenCalledWith(
+      { purpose: "login", userId: userDetail.id, phone: normalized },
+      credentials.code,
+    );
+    expect(fixture.createPrincipalSession).toHaveBeenCalledTimes(1);
+  }
+});
 
 test("invalid code delegates one atomic failure transition with the mobile trigger method", async () => {
   const fixture = createFixture();

@@ -33,7 +33,12 @@ it("recovers mobile binding after a missing response and a spent SMS code", asyn
   );
   const { user } = renderSsoApp("/portal/userInfo");
   await user.click(await screen.findByRole("tab", { name: /绑定手机号/ }));
-  fireEvent.change(screen.getByPlaceholderText("请输入手机号"), { target: { value: "13900000001" } });
+  const phone = screen.getByPlaceholderText("请输入手机号");
+  fireEvent.change(phone, { target: { value: "12000000000" } });
+  await user.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByText("请输入正确的手机号")).toBeVisible();
+  expect(phones).toEqual([]);
+  fireEvent.change(phone, { target: { value: " 13900000001 " } });
   const code = screen.getByPlaceholderText("请输入验证码");
   fireEvent.change(code, { target: { value: "123456" } });
   const submit = screen.getByRole("button", { name: "保存设置" });
