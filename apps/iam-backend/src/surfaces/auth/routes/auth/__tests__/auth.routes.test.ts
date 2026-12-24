@@ -105,6 +105,20 @@ describe("auth routes", () => {
     ).toBe(true);
   });
 
+  test("password and mobile login accept only well-formed optional OIDC handles", () => {
+    const mobile = loginMobile.request.body.content["application/json"].schema;
+    for (const [schema, body] of [
+      [loginPasswordSchema, { credential: "iam-login-v1.payload" }],
+      [mobile, { phoneNumber: "17721462865", code: "001234" }],
+    ] as const) {
+      expect(schema.safeParse(body).success).toBe(true);
+      expect(schema.safeParse({ ...body, oidcReturn: "a".repeat(43) }).success).toBe(true);
+      for (const oidcReturn of ["", "invalid", null]) {
+        expect(schema.safeParse({ ...body, oidcReturn }).success).toBe(false);
+      }
+    }
+  });
+
   test("password login rejects legacy plaintext payload", () => {
     expect(
       loginPasswordSchema.safeParse({

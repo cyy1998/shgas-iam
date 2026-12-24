@@ -189,6 +189,27 @@ it.each(["sso", "oidc"])("checks the %s guard again on reload at the binding pro
   expect(screen.queryByRole("button", { name: "跳过" })).not.toBeInTheDocument();
 });
 
+it.each(["password", "mobile"])("posts the current OIDC handle with %s credentials", async (method) => {
+  const replace = observeContinuation();
+  const oidcReturn = "b".repeat(43);
+  const submitted = vi.fn();
+  server.use(
+    http.post(`*/api/iam/auth/login/${method}`, async ({ request }) => {
+      submitted(await request.json());
+      return ok({ nextStep: "continue" });
+    }),
+  );
+  renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}&loginType=${method === "mobile" ? "SMS" : "PWD"}`);
+  if (method === "password") await submitPassword();
+  else {
+    fill(await screen.findByPlaceholderText("请输入手机号"), "17721462865");
+    fill(screen.getByPlaceholderText("验证码"), "001234");
+    fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
+  }
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/oidc/resume?oidcReturn=${oidcReturn}`));
+  expect(submitted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ oidcReturn }));
+});
+
 it("resumes directly after password login with a bound mobile", async () => {
   const replace = observeContinuation();
   renderSsoApp(loginPath);
@@ -238,8 +259,9 @@ it("uses the Custom SSO guard label and resumes after submitting a whitespace-se
     http.get("*/api/iam/auth/login-credential-key", getLoginKey),
     http.get("*/sso/.well-known/authentication-configuration", discovery),
     http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
-      const { credential } = await request.json();
-      submitted.push(decryptLoginCredential(credential, loginCredentialPrivateKeys).payload.password);
+      const body = await request.json();
+      expect(body).not.toHaveProperty("oidcReturn");
+      submitted.push(decryptLoginCredential(body.credential, loginCredentialPrivateKeys).payload.password);
       return ok({ nextStep: "continue" });
     }),
   );

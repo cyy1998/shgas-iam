@@ -3,16 +3,19 @@ import type {
   LoginWithMobileUseCase,
   LoginWithPasswordUseCase,
 } from "@backend/identity/authentication/login";
+import type { UserSessionBinding } from "@backend/identity/session-kernel/core";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
 import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
+import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { AuthRouteHandler } from "./auth.type";
 
 export interface CreateAuthHandlersDeps {
+  prepareOidcLogin(c: Context, handle: string): Promise<UserSessionBinding>;
   authentication: {
     loginWithMobile: Pick<LoginWithMobileUseCase, "execute">;
     loginWithPassword: Pick<LoginWithPasswordUseCase, "execute">;
@@ -25,17 +28,21 @@ export interface CreateAuthHandlersDeps {
 }
 
 export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
-  const loginPassword: AuthRouteHandler<"loginPassword"> = async (c) => {
-    const { credential, capToken } = c.req.valid("json");
-    const { username, password } = await deps.loginCredentialParser.parseLoginPasswordCredential(credential);
-    const requestContext = getAuditRequestContext(c, "auth-api");
-    const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
+  async function loginOptions(c: Context, oidcReturn?: string) {
     const existingSessionToken = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
+    return {
+      requestContext: getAuditRequestContext(c, "auth-api"),
+      ...(existingSessionToken ? { existingSessionToken } : {}),
+      ...(oidcReturn ? { bindSession: await deps.prepareOidcLogin(c, oidcReturn) } : {}),
+    };
+  }
+  const loginPassword: AuthRouteHandler<"loginPassword"> = async (c) => {
+    const { credential, capToken, oidcReturn } = c.req.valid("json");
+    const options = await loginOptions(c, oidcReturn);
+    const { username, password } = await deps.loginCredentialParser.parseLoginPasswordCredential(credential);
+    const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     const data = await deps.authentication.loginWithPassword
-      .execute(
-        { capToken, password, username, ...(imageCaptchaProof && { imageCaptchaProof }) },
-        { requestContext, ...(existingSessionToken ? { existingSessionToken } : {}) },
-      )
+      .execute({ capToken, password, username, ...(imageCaptchaProof && { imageCaptchaProof }) }, options)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
     setCookie(
       c,
@@ -53,14 +60,12 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
   };
 
   const loginMobile: AuthRouteHandler<"loginMobile"> = async (c) => {
-    const { code, phoneNumber, capToken } = c.req.valid("json");
-    const requestContext = getAuditRequestContext(c, "auth-api");
+    const { code, phoneNumber, capToken, oidcReturn } = c.req.valid("json");
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
-    const existingSessionToken = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
     const data = await deps.authentication.loginWithMobile
       .execute(
         { capToken, code, phoneNumber, ...(imageCaptchaProof && { imageCaptchaProof }) },
-        { requestContext, ...(existingSessionToken ? { existingSessionToken } : {}) },
+        await loginOptions(c, oidcReturn),
       )
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
     setCookie(

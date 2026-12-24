@@ -393,11 +393,12 @@ test("OIDC resumes matching admission with the accepted PKCE and scope", async (
   try {
     await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
     await publishUserDocument(f.db, 1);
-    const initial = await f.authorize({ nonce: "accepted-nonce" });
+    const initial = await f.authorize({ nonce: "accepted-nonce", prompt: "login" });
     const login = redirect(initial, "https://iam.example");
     const handle = login.searchParams.get("oidcReturn");
     if (!handle) throw new Error("Expected OIDC continuation");
     await f.login();
+    await f.bindLogin(login);
     const before = f.state.acquisitions;
     const response = await f.request(`/oidc/resume?oidcReturn=${handle}`);
     expect(response.status).toBe(303);

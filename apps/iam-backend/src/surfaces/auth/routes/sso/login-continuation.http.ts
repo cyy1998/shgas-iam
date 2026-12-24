@@ -1,14 +1,14 @@
-import type { PrepareWechatQrContinuation } from "@backend/identity/authentication/wechat-qr";
 import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
 import { SessionStorageError } from "@backend/identity/session-kernel";
+import type { UserSessionBinding } from "@backend/identity/session-kernel/core";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import type { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/auth";
 import {
-  type createOidcWechatQrContinuation,
+  type createOidcLoginContinuation,
   OidcProtocolError,
   OidcStateUnavailableError,
-} from "@backend/protocols/oidc/wechat-qr";
+} from "@backend/protocols/oidc/auth";
 import { z } from "@hono/zod-openapi";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { CommonErrorCode } from "@iam/contracts-core";
@@ -38,9 +38,9 @@ function requireBinding(c: Context, name: string) {
   return browserBinding;
 }
 
-export function createWechatQrContinuationHttp(deps: {
+export function createLoginContinuationHttp(deps: {
   customSso: ReturnType<typeof createCustomSsoWechatQrContinuation>;
-  oidc: ReturnType<typeof createOidcWechatQrContinuation>;
+  oidc: ReturnType<typeof createOidcLoginContinuation>;
   oidcIssuer: string;
   retryAfterSeconds: number;
 }) {
@@ -62,6 +62,17 @@ export function createWechatQrContinuationHttp(deps: {
     return mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
   }
 
+  const oidc = deps.oidc.forIssuer(deps.oidcIssuer);
+  function bindSession(c: Context, complete: UserSessionBinding): UserSessionBinding {
+    return async (...args) => {
+      try {
+        await complete(...args);
+      } catch (error) {
+        throw mapError(c, error);
+      }
+    };
+  }
+
   return {
     async inspect(c: Context) {
       const query = readContinuation(c);
@@ -69,35 +80,36 @@ export function createWechatQrContinuationHttp(deps: {
       try {
         if (query.protocol === "oidc") {
           const browserBinding = requireBinding(c, "oidc_interaction_binding");
-          const continuation = await deps.oidc.forIssuer(deps.oidcIssuer).inspectLoginContinuation(query.oidcReturn, {
+          const continuation = await oidc.inspectLoginContinuation(query.oidcReturn, {
             browserBinding,
             globalSessionToken,
           });
           return {
             ...continuation,
+            bindSession: bindSession(c, continuation.bindSession),
             browser: { protocol: query.protocol, continuation: query.oidcReturn, browserBinding },
           };
         }
         const browserBinding = requireBinding(c, "custom_sso_continuation");
-        const continuation = await deps.customSso.inspectLoginContinuation({
+        const { hasRoot, ...continuation } = await deps.customSso.inspectLoginContinuation({
           continuation: query.ssoReturn,
           browserBinding,
           globalSessionToken,
         });
         return {
           ...continuation,
+          decision: hasRoot ? ("continue" as const) : ("login" as const),
           browser: { protocol: query.protocol, continuation: query.ssoReturn, browserBinding },
         };
       } catch (error) {
         throw mapError(c, error);
       }
     },
-    async prepareContinuation(c: Context, root: Parameters<PrepareWechatQrContinuation>[0]) {
-      const query = readContinuation(c);
-      if (query.protocol === "custom_sso") return;
+    async prepareOidcLogin(c: Context, handle: string) {
+      const browserBinding = requireBinding(c, "oidc_interaction_binding");
       try {
-        const browserBinding = requireBinding(c, "oidc_interaction_binding");
-        await deps.oidc.forIssuer(deps.oidcIssuer).prepareWechatQrCompletion(query.oidcReturn, browserBinding, root);
+        const complete = await oidc.prepareLogin(handle, browserBinding, getCookie(c, "global_session"));
+        return bindSession(c, complete);
       } catch (error) {
         throw mapError(c, error);
       }

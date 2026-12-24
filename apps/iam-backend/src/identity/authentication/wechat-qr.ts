@@ -16,7 +16,6 @@ export {
 } from "./internal/wechat-qr/wechat-qr-binding.use-case";
 export {
   createWechatQrCompletionUseCase,
-  type PrepareWechatQrContinuation,
   type WechatQrCompletionUseCase,
   type WechatQrDesktopContinuation,
 } from "./internal/wechat-qr/wechat-qr-completion.use-case";

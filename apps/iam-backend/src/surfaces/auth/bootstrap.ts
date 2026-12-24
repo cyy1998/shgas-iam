@@ -64,7 +64,7 @@ import {
   InvalidSsoClientError,
   shouldPreserveCustomSsoSessionCookie,
 } from "@backend/protocols/custom-sso/auth";
-import { createOidcWechatQrContinuation } from "@backend/protocols/oidc/wechat-qr";
+import { createOidcLoginContinuation } from "@backend/protocols/oidc/auth";
 import { createAuthAppConfig } from "@backend/surfaces/auth/app.config";
 import { type Env, parseAuthApiEnv } from "@backend/surfaces/auth/env";
 import { deriveLoginCredentialKey } from "@backend/surfaces/auth/login-credential-key";
@@ -76,13 +76,13 @@ import { createOpenRoute } from "@backend/surfaces/auth/routes/open/open.index";
 import { createPublicSourceResolver } from "@backend/surfaces/auth/routes/open/public-source";
 import { createPublicHandlers } from "@backend/surfaces/auth/routes/public/public.handlers";
 import * as accountRoutes from "@backend/surfaces/auth/routes/public/public.routes";
+import { createLoginContinuationHttp } from "@backend/surfaces/auth/routes/sso/login-continuation.http";
 import { createRootSsoHandlers } from "@backend/surfaces/auth/routes/sso/sso.handlers";
 import * as ssoRoutes from "@backend/surfaces/auth/routes/sso/sso.routes";
 import {
   createWechatQrDesktopRouter,
   createWechatQrMobileRouter,
 } from "@backend/surfaces/auth/routes/sso/wechat-qr.http";
-import { createWechatQrContinuationHttp } from "@backend/surfaces/auth/routes/sso/wechat-qr-continuation.http";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import { sleep } from "bun";
 import type { MiddlewareHandler } from "hono";
@@ -317,7 +317,23 @@ function composeAuthHttp(options: {
       wechat,
     }),
   };
-  const login = createRootAuthHandlers({ authentication, config, loginCredentialParser });
+  const continuation = {
+    db,
+    kernel,
+    clients,
+  };
+  const httpContinuation = createLoginContinuationHttp({
+    customSso: createCustomSsoWechatQrContinuation(continuation),
+    oidc: createOidcLoginContinuation(continuation),
+    oidcIssuer: `${env.sso.origin}/oidc`,
+    retryAfterSeconds,
+  });
+  const login = createRootAuthHandlers({
+    authentication,
+    config,
+    loginCredentialParser,
+    prepareOidcLogin: httpContinuation.prepareOidcLogin,
+  });
   const callbacks = createRootSsoHandlers({
     authentication,
     config,
@@ -475,20 +491,9 @@ function composeAuthHttp(options: {
         getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
       },
     });
-    const continuation = {
-      db,
-      kernel,
-      clients,
-    };
-    const httpContinuation = createWechatQrContinuationHttp({
-      customSso: createCustomSsoWechatQrContinuation(continuation),
-      oidc: createOidcWechatQrContinuation(continuation),
-      oidcIssuer: `${env.sso.origin}/oidc`,
-      retryAfterSeconds: env.sso.projectionRetryAfterSeconds,
-    });
     return {
       desktop: createWechatQrDesktopRouter({
-        ...httpContinuation,
+        inspect: httpContinuation.inspect,
         qr: start,
         state,
         complete,

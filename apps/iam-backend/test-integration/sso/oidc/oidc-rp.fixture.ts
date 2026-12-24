@@ -2,10 +2,12 @@ import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { clients, customAttributeDefinitions } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
+import { createOidcLoginContinuation } from "@backend/protocols/oidc/auth";
 import { verifySignedLogoutToken } from "@backend/protocols/oidc/testing/signing";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
@@ -58,6 +60,11 @@ export async function createOidcRpFixture(
       }),
     });
     const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
+    const oidc = createOidcLoginContinuation({
+      kernel,
+      db: pg.db,
+      clients: createClientSnapshotRuntime({ db: pg.db, redis }).client,
+    });
     await pg.db.insert(customAttributeDefinitions).values({
       entityType: "user",
       code: "remote",
@@ -135,10 +142,18 @@ export async function createOidcRpFixture(
           if (new URL(request.url).pathname === "/__fixture/login") {
             const subject = fixtureIdentities.get(request.headers.get("X-Fixture-Login-Key") ?? "");
             if (request.method !== "POST" || !subject) return new Response(null, { status: 404 });
-            const existingSessionToken = /(?:^|;\s*)global_session=([^;]+)/u.exec(
-              request.headers.get("Cookie") ?? "",
-            )?.[1];
-            const { token } = await sessions.createPrincipalSession(subject, { amr: ["pwd"], existingSessionToken });
+            const cookies = new Bun.CookieMap(request.headers.get("Cookie") ?? "");
+            const handle = new URL(request.url).searchParams.get("oidcReturn");
+            const bindSession = handle
+              ? await oidc
+                  .forIssuer(`${origins[entry]}/oidc`)
+                  .prepareLogin(handle, cookies.get("oidc_interaction_binding") ?? "")
+              : undefined;
+            const { token } = await sessions.createPrincipalSession(subject, {
+              amr: ["pwd"],
+              existingSessionToken: cookies.get("global_session") ?? undefined,
+              bindSession,
+            });
             return new Response(null, {
               headers: { "Set-Cookie": `global_session=${token}; Path=/; HttpOnly; SameSite=Lax` },
             });

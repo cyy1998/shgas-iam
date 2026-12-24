@@ -32,7 +32,7 @@ export interface LoginWithPasswordDeps {
 
 export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
   async function execute(input: LoginWithPasswordInput, options: LoginWithPasswordOptions = {}) {
-    const requestContext = options.requestContext;
+    const { requestContext, ...sessionOptions } = options;
     const humanAttempt = await deps.humanVerification.beginLoginAttempt(
       HumanVerificationAction.PasswordLogin,
       input.username,
@@ -101,9 +101,9 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
     const { token, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
       activeUser.subjectIdentifier,
       {
+        ...sessionOptions,
         amr: ["pwd"],
         origin: toSessionOrigin(requestContext),
-        ...(options.existingSessionToken ? { existingSessionToken: options.existingSessionToken } : {}),
       },
     );
     await deps.auditLogWriter.recordAuditLog({

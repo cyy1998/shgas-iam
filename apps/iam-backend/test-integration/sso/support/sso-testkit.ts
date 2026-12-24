@@ -18,6 +18,7 @@ import { testSsoPeppers, testSsoSlot } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
 import { createCustomSsoPostgresTestScope } from "@backend/protocols/custom-sso/testing";
+import { createOidcLoginContinuation } from "@backend/protocols/oidc/auth";
 import type { OidcAuthorizationOptions } from "@backend/protocols/oidc/sso";
 import { createOidcSigningKeys, OidcTokenResponseSchema } from "@backend/protocols/oidc/sso";
 import { createOidcPostgresTestScope, signingKeys } from "@backend/protocols/oidc/testing";
@@ -597,6 +598,7 @@ export async function oidcFixture(
       return token;
     }
     const preparedAccessTokens: string[] = [];
+    const oidcLogin = createOidcLoginContinuation(oidcOptions.authorization);
     function startIssuer(issuer: string) {
       const composition = createOidcComposition({ ...oidcOptions, issuer });
       // Observe the public delivery value before HTTP finalization; keep real owner persistence and failure handling.
@@ -648,11 +650,22 @@ export async function oidcFixture(
               body: params,
             });
       }
-      return { ...composition, issuer, app, request, authorize };
+      async function bindLogin(login: URL) {
+        const handle = login.searchParams.get("oidcReturn");
+        const binding = cookies.get("oidc_interaction_binding");
+        const token = cookies.get("global_session");
+        if (!handle || !binding || !token) throw new Error("Expected a login request and root session");
+        const complete = await oidcLogin.forIssuer(issuer).prepareLogin(handle, binding, token);
+        const root = await kernel.run((sessions) => sessions.resolveUserSession(token));
+        if (root.status !== "resolved") throw new Error("Expected login session");
+        await complete(root.value.userSession.userSessionId);
+      }
+      return { ...composition, issuer, app, request, authorize, bindLogin };
     }
     assertOpen();
     return {
       ...startIssuer(issuer),
+      oidcLogin,
       ...custom,
       startIssuer,
       preparedAccessTokens,

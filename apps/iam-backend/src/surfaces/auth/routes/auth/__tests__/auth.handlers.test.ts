@@ -18,6 +18,9 @@ const loginMobileService = mock(async () => ({
 }));
 function createHandlers() {
   return createRootAuthHandlers({
+    prepareOidcLogin: async () => {
+      throw new Error("Unexpected OIDC login");
+    },
     authentication: {
       loginWithMobile: { execute: loginMobileService },
       loginWithPassword: { execute: loginPasswordService },

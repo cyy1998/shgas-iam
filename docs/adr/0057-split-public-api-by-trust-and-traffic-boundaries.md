@@ -8,7 +8,7 @@ status: accepted
 
 ## 进程、凭据与连接池
 
-- `auth`（30000）负责登录、企微扫码、短信及账号自助。其企微续接只使用 `protocols/oidc/wechat-qr.ts` 的窄接口。OIDC 签名私钥由 `sso` 持有。扫码绑定 Cookie 使用 `Path=/`，桌面入口通过 `GET /api/iam/auth/capabilities` 发现 `wechatQrEnabled`。
+- `auth`（30000）负责登录、企微扫码、短信及账号自助。其 OIDC 登录续接只使用 `protocols/oidc/auth.ts` 的窄接口。OIDC 签名私钥由 `sso` 持有。登录续接的浏览器绑定 Cookie 使用 `Path=/`，桌面入口通过 `GET /api/iam/auth/capabilities` 发现 `wechatQrEnabled`。
 - `sso`（30002）负责 OIDC、Custom SSO 和网关用户鉴权。协议实现在后端内部独立维护。内外网各自运行独立的 `auth` 和 `sso` 实例，每个实例绑定单一 origin。
 - `integration`（30005）负责应用密钥鉴权、目录查询、委托与三个历史内部写接口。目录查询与委托解析使用专用查询池和语句超时。个人委托仅接受 `Client: iam` 根会话。
 - `admin`（30001）通过 `/api/iam/rpc/*` 提供管理 tRPC，单独暴露 `/ready` 探针。Worker 消费后台任务，Ops 从独立入口执行一次性维护，Gateway 独立读库认证配置发布者并调用 APISIX Admin API。

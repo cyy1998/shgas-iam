@@ -173,7 +173,7 @@ test.each(scenarios)(
     expect(loginRedirect.headers.get("location")).toStartWith("/login?");
     const loginUrl = new URL(loginRedirect.headers.get("location")!, origin);
     expect(loginUrl.pathname).toBe("/login");
-    const login = await browserRequest(`${origin}/__fixture/login`, {
+    const login = await browserRequest(`${origin}/__fixture/login${loginUrl.search}`, {
       method: "POST",
       headers: { "X-Fixture-Login-Key": identity.fixtureLoginKey },
     });
@@ -274,8 +274,8 @@ test("an independent RP observes fresh ID Tokens without losing sibling tokens u
   const secondAccount = await candidate.createIdentity();
   const origin = candidate.origins.external;
   const { cookies, request } = createBrowserRequest();
-  const login = async (fixtureLoginKey: string) => {
-    const response = await request(`${origin}/__fixture/login`, {
+  const login = async (fixtureLoginKey: string, search = "") => {
+    const response = await request(`${origin}/__fixture/login${search}`, {
       method: "POST",
       headers: { "X-Fixture-Login-Key": fixtureLoginKey },
     });
@@ -305,7 +305,7 @@ test("an independent RP observes fresh ID Tokens without losing sibling tokens u
       expect(callback.pathname).toBe("/login");
       const guard = await request(`${origin}/oidc/login-guard${callback.search}`);
       expect(await guard.json()).toMatchObject({ decision: "login", reauth: true });
-      await login(fixtureLoginKey);
+      await login(fixtureLoginKey, callback.search);
       const resume = await request(`${origin}/oidc/resume${callback.search}`);
       const resumedLocation = resume.headers.get("Location");
       if (!resumedLocation) throw new Error("Expected a callback after reauthentication");

@@ -1,7 +1,8 @@
 import type { SessionKernel, SessionOrigin, SessionScope } from "@backend/identity/session-kernel/core";
 import type { LoginIdentity } from "@backend/identity/subject-access/core";
+import type { LoginSessionOptions } from "./login-principal-sessions.type";
 
-type PrincipalSessionOptions = { amr?: readonly string[]; origin?: SessionOrigin; existingSessionToken?: string };
+type PrincipalSessionOptions = LoginSessionOptions & { amr?: readonly string[]; origin?: SessionOrigin };
 
 /** The credential use cases remain the only callers that supply authenticated identity. */
 export function createUserSessionAuthenticationAdapter(
@@ -12,9 +13,9 @@ export function createUserSessionAuthenticationAdapter(
     sessions: SessionScope,
     login: LoginIdentity,
     options: PrincipalSessionOptions,
-    beforeDelivery?: (userSessionId: string) => Promise<void>,
+    beforeDelivery?: () => Promise<void>,
   ) {
-    const { existingSessionToken, amr = [] } = options;
+    const { existingSessionToken, amr = [], bindSession } = options;
     const existing =
       existingSessionToken && existingSessionToken.length <= 4096
         ? await sessions.resolveUserSession(existingSessionToken)
@@ -26,30 +27,32 @@ export function createUserSessionAuthenticationAdapter(
       previous.userSession.userId === login.userId &&
       previous.userSession.accessVersion === login.accessVersion
     ) {
-      const refreshed = await sessions.reauthenticateObservedUserSession(previous, amr);
+      const refreshed = await sessions.reauthenticateObservedUserSession(previous, amr, bindSession);
       if (refreshed.status === "reauthenticated") {
-        await beforeDelivery?.(refreshed.value.userSession.userSessionId);
+        await beforeDelivery?.();
         return { token: existingSessionToken, remainingSeconds: refreshed.value.remainingSeconds };
       }
     }
 
-    const { bearer, observation } = await sessions.createUserSession({
-      ...login,
-      amr: [...amr],
-      origin: options.origin,
-    });
+    const { bearer, observation } = await sessions.createUserSession(
+      {
+        ...login,
+        amr: [...amr],
+        origin: options.origin,
+      },
+      bindSession,
+    );
     if (beforeDelivery) {
       try {
-        await beforeDelivery(observation.userSession.userSessionId);
+        await beforeDelivery();
       } catch (error) {
-        // The claim stays consumed. A root whose bearer was never sent can be revoked exactly.
         try {
           const result = await sessions.revokeObservedUserSession(observation);
           if (result.status === "unknown") {
-            throw new Error("Undelivered WeChat QR session revocation was not confirmed");
+            throw new Error("Undelivered session revocation was not confirmed");
           }
         } catch (cleanupError) {
-          throw new AggregateError([error, cleanupError], "WeChat QR completion and session cleanup failed");
+          throw new AggregateError([error, cleanupError], "Login completion and session cleanup failed");
         }
         throw error;
       }
@@ -67,7 +70,7 @@ export function createUserSessionAuthenticationAdapter(
       subjectIdentifier: string,
       options: PrincipalSessionOptions,
       claim: () => Promise<boolean>,
-      beforeDelivery: (userSessionId: string) => Promise<void>,
+      beforeDelivery: () => Promise<void>,
     ) {
       const login = await checkLogin(subjectIdentifier);
       if (!(await claim())) return null;

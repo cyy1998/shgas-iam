@@ -25,7 +25,7 @@ export interface LoginWithMobileDeps {
 
 export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
   async function execute(input: LoginWithMobileInput, options: LoginWithMobileOptions = {}) {
-    const requestContext = options.requestContext;
+    const { requestContext, ...sessionOptions } = options;
     const phone = input.phoneNumber.trim();
     const humanAttempt = await deps.humanVerification.beginLoginAttempt(
       HumanVerificationAction.MobileLogin,
@@ -92,9 +92,9 @@ export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
     const { token, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
       activeUser.subjectIdentifier,
       {
+        ...sessionOptions,
         amr: ["sms"],
         origin: toSessionOrigin(requestContext),
-        ...(options.existingSessionToken ? { existingSessionToken: options.existingSessionToken } : {}),
       },
     );
     await deps.auditLogWriter.recordAuditLog({

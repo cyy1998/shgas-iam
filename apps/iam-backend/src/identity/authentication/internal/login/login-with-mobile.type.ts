@@ -1,4 +1,5 @@
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
+import type { LoginSessionOptions } from "./login-principal-sessions.type";
 
 export interface LoginWithMobileInput {
   phoneNumber: string;
@@ -7,9 +8,8 @@ export interface LoginWithMobileInput {
   imageCaptchaProof?: string;
 }
 
-export interface LoginWithMobileOptions {
+export interface LoginWithMobileOptions extends LoginSessionOptions {
   requestContext?: AuditRequestContext;
-  existingSessionToken?: string;
 }
 
 export interface LoginWithMobileResult {

@@ -1,9 +1,10 @@
 import { Buffer } from "node:buffer";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
-import { createPkceS256Pair } from "../../src/journeys/oidc-rp.ts";
+import { createPkceS256Pair, receiveOidcAuthorizationCallback } from "../../src/journeys/oidc-rp.ts";
 import type { E2ERunContext } from "../../src/runtime/e2e-context.ts";
 import { test } from "../../src/runtime/e2e-test.ts";
+import { smsBindingUsername } from "../../src/stubs/sms-provider.ts";
 
 test.beforeEach(({ runtime }) => {
   expect(new URL(runtime.internalOrigin).hostname).not.toBe(new URL(runtime.origin).hostname);
@@ -27,6 +28,104 @@ async function login(page: Page, origin: string, runtime: E2ERunContext) {
   await page.getByRole("button", { name: "安全登录" }).click();
   await page.getByRole("button", { name: "跳过", exact: true }).click();
 }
+
+async function openOidcLogin(tab: Page, runtime: E2ERunContext, state: string, extra: Record<string, string>) {
+  const pkce = createPkceS256Pair();
+  const params = new URLSearchParams({
+    client_id: `${runtime.references.oidcClientCode}-dual`,
+    redirect_uri: runtime.references.oidcRedirectUri,
+    response_type: "code",
+    scope: "openid",
+    state,
+    nonce: state,
+    code_challenge: pkce.challenge,
+    code_challenge_method: "S256",
+    ...extra,
+  });
+  await tab.goto(`${runtime.origin}/oidc/auth?${params}`);
+  await expect(tab.getByLabel("工号 / 账号")).toBeVisible();
+  const handle = new URL(tab.url()).searchParams.get("oidcReturn");
+  expect(handle).toMatch(/^[\w-]{43}$/u);
+  return { state, pkce, resume: `/oidc/resume?oidcReturn=${handle}` };
+}
+
+test("two forced OIDC logins share a browser but only resume their own authentication", async ({ page, runtime }) => {
+  const context = page.context();
+  const second = await context.newPage();
+  const ordinary = await context.newPage();
+  const clientId = `${runtime.references.oidcClientCode}-dual`;
+  const redirectUri = runtime.references.oidcRedirectUri;
+  async function checkCallback(tab: Page, login: Awaited<ReturnType<typeof openOidcLogin>>) {
+    await expect(tab).toHaveURL((url) => url.searchParams.has("code"));
+    const { code } = receiveOidcAuthorizationCallback(tab.url(), { redirectUri, state: login.state });
+    expect(new URL(tab.url()).searchParams.get("iss")).toBe(`${runtime.origin}/oidc`);
+    const token = await gatewayRequest(context.request, runtime.origin, "/oidc/token", {
+      method: "POST",
+      form: {
+        client_id: clientId,
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: login.pkce.verifier,
+      },
+    });
+    expect(token.status()).toBe(200);
+    const { id_token } = await token.json();
+    expect(JSON.parse(Buffer.from(id_token.split(".")[1], "base64url").toString("utf8")).nonce).toBe(login.state);
+    expect((await gatewayRequest(context.request, runtime.origin, login.resume)).status()).toBe(400);
+  }
+
+  const firstLogin = await openOidcLogin(page, runtime, "first", { prompt: "login" });
+  const secondLogin = await openOidcLogin(second, runtime, "second", { max_age: "0" });
+  const reusable = await openOidcLogin(ordinary, runtime, "reusable", {});
+  expect((await context.cookies()).some((cookie) => cookie.name === "oidc_login_completion")).toBe(false);
+  await page.getByLabel("工号 / 账号").fill(runtime.references.adminUsername);
+  await page.getByPlaceholder("请输入登录密码").fill(runtime.adminPassword);
+  await page.getByRole("button", { name: "安全登录" }).click();
+  await expect(page.getByRole("button", { name: "跳过", exact: true })).toBeVisible();
+  await second.reload();
+  await expect(second.getByText(/要求重新验证身份/)).toBeVisible();
+  const denied = await gatewayRequest(context.request, runtime.origin, secondLogin.resume);
+  const location = denied.headers().location;
+  if (!location) throw new Error("Expected the second request to redirect to the RP");
+  const failure = new URL(location);
+  expect(failure.searchParams.get("error")).toBe("login_required");
+  expect(failure.searchParams.get("state")).toBe(secondLogin.state);
+  expect(failure.searchParams.has("code")).toBe(false);
+  await page.reload({ waitUntil: "commit" });
+  await checkCallback(page, firstLogin);
+  await ordinary.reload({ waitUntil: "commit" });
+  await checkCallback(ordinary, reusable);
+  await login(second, runtime.origin, runtime);
+  await checkCallback(second, secondLogin);
+});
+
+test("switching accounts in another tab prevents a pending phone prompt from authorizing the new account", async ({
+  page,
+  runtime,
+}) => {
+  const first = await openOidcLogin(page, runtime, "pending-phone", { prompt: "login" });
+  await page.getByLabel("工号 / 账号").fill(runtime.references.adminUsername);
+  await page.getByPlaceholder("请输入登录密码").fill(runtime.adminPassword);
+  await page.getByRole("button", { name: "安全登录" }).click();
+  const skip = page.getByRole("button", { name: "跳过", exact: true });
+  await expect(skip).toBeVisible();
+  const second = await page.context().newPage();
+  const switched = await openOidcLogin(second, runtime, "switch", { prompt: "login" });
+  await second.getByLabel("工号 / 账号").fill(smsBindingUsername);
+  await second.getByPlaceholder("请输入登录密码").fill(runtime.adminPassword);
+  await second.getByRole("button", { name: "安全登录" }).click();
+  await expect(second).toHaveURL((url) => url.searchParams.has("code"));
+  receiveOidcAuthorizationCallback(second.url(), {
+    redirectUri: runtime.references.oidcRedirectUri,
+    state: switched.state,
+  });
+  await skip.click();
+  await expect(page).toHaveURL((url) => url.searchParams.get("error") === "login_required");
+  const callback = new URL(page.url());
+  expect(callback.searchParams.get("state")).toBe(first.state);
+  expect(callback.searchParams.has("code")).toBe(false);
+});
 
 for (const entry of ["internal", "external"] as const) {
   test(`${entry} Discovery preserves configured identity with forged entry headers`, async ({ request, runtime }) => {
@@ -99,9 +198,7 @@ for (const entry of ["internal", "external"] as const) {
       });
       const completion = page.waitForResponse((response) => new URL(response.url()).pathname === "/oidc/resume");
       await login(page, entryOrigin, runtime);
-      expect(await (await completion).headerValue("set-cookie")).toMatch(
-        /oidc_login_completion=[^\r\n]*; Path=\/oidc;/u,
-      );
+      expect(await (await completion).headerValues("set-cookie")).toEqual([]);
       await expect(page).toHaveURL(
         (url) => url.origin === runtime.origin && url.pathname === "/e2e/oidc/callback" && url.searchParams.has("code"),
       );

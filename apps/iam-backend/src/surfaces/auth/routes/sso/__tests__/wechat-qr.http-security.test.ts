@@ -25,7 +25,7 @@ function desktopFixture() {
     clientCode: "app",
     clientName: "Application",
     expiresAt: Date.now() + 60_000,
-    hasRoot: false,
+    decision: "login",
   }));
   const startDesktop = mock(async () => ({
     requestId,

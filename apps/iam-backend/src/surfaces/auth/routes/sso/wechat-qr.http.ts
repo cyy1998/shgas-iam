@@ -1,6 +1,5 @@
 import type {
   AuthorizedWechatQrBinding,
-  PrepareWechatQrContinuation,
   WechatQrBindingUseCase,
   WechatQrCompletionUseCase,
   WechatQrDesktopContinuation,
@@ -59,7 +58,6 @@ export function createWechatQrDesktopRouter(options: {
   complete?: WechatQrCompletionUseCase;
   binding?: WechatQrBindingUseCase;
   publicSourceIp: ReturnType<typeof createPublicSourceResolver>;
-  prepareContinuation?: (c: Context, root: Parameters<PrepareWechatQrContinuation>[0]) => Promise<void>;
 }) {
   const router = createRouter<OpenBindings>();
   registerWechatQrDesktopPaths(router);
@@ -76,8 +74,9 @@ export function createWechatQrDesktopRouter(options: {
   });
   router.post("/", async (c) => {
     const continuation = await options.inspect(c);
-    if (continuation.hasRoot) {
-      await options.prepareContinuation?.(c, { kind: "existing" });
+    if (continuation.decision === "restart")
+      return c.json(resp.fail(CommonErrorCode.BadRequest, "登录请求已失效"), HttpStatusCodes.BAD_REQUEST);
+    if (continuation.decision === "continue") {
       return c.json(resp.ok({ decision: "continue" }));
     }
     const request = await options.qr.startDesktop({
@@ -90,7 +89,7 @@ export function createWechatQrDesktopRouter(options: {
     if (!request) return c.json(resp.fail(CommonErrorCode.BadRequest, "登录请求已失效"), HttpStatusCodes.BAD_REQUEST);
     return c.json(resp.ok(WechatQrStartResultSchema.parse({ decision: "scan", ...request })));
   });
-  const { complete, binding, prepareContinuation } = options;
+  const { complete, binding } = options;
   if (complete) {
     const finish = async (
       c: Context,
@@ -98,14 +97,7 @@ export function createWechatQrDesktopRouter(options: {
       requestId: string,
       requestContext: AuditRequestContext,
     ) => {
-      const result = await subjectAccess.run(c, {}, () =>
-        complete.execute(
-          continuation,
-          requestId,
-          requestContext,
-          prepareContinuation && ((root) => prepareContinuation(c, root)),
-        ),
-      );
+      const result = await subjectAccess.run(c, {}, () => complete.execute(continuation, requestId, requestContext));
       if (result.kind === "pending" || result.kind === "restart") return c.json(resp.ok({ decision: result.kind }));
       if (result.kind === "created") {
         setCookie(

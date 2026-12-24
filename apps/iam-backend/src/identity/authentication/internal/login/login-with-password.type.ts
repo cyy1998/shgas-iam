@@ -1,4 +1,5 @@
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
+import type { LoginSessionOptions } from "./login-principal-sessions.type";
 
 export interface LoginWithPasswordInput {
   username: string;
@@ -7,9 +8,8 @@ export interface LoginWithPasswordInput {
   imageCaptchaProof?: string;
 }
 
-export interface LoginWithPasswordOptions {
+export interface LoginWithPasswordOptions extends LoginSessionOptions {
   requestContext?: AuditRequestContext;
-  existingSessionToken?: string;
 }
 
 export interface LoginWithPasswordResult {

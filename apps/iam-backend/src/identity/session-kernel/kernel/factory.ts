@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
-import type { DbClient } from "@backend/platform/db";
+import type { DbClient, SqlSession } from "@backend/platform/db";
 import * as pg from "../postgres";
+import { inTransaction } from "../postgres/shared";
 import { deriveOidcExternalSid } from "../sid";
 import {
   type ClientSession,
@@ -29,6 +30,8 @@ export interface SessionKernelOptions {
   db: DbClient;
   readSessionTtls: () => Promise<{ userSessionTtlSeconds: number; clientSessionTtlSeconds: number }>;
 }
+
+export type UserSessionBinding = (userSessionId: string, tx: SqlSession) => Promise<void>;
 
 export type ClientSessionTarget = { userSessionId: string; clientSessionId: string; clientId: string };
 
@@ -66,6 +69,17 @@ function createScope(db: pg.SessionDb, readSessionTtls: SessionKernelOptions["re
     });
     active();
     return result;
+  }
+  async function writeUserSession<T extends { record: { userSessionId: string } } | null>(
+    write: (source: pg.SessionDb) => Promise<T>,
+    bind?: UserSessionBinding,
+  ): Promise<T> {
+    if (!bind) return read(() => write(db));
+    return inTransaction(db, async (tx) => {
+      const result = await read(() => write(tx));
+      if (result) await bind(result.record.userSessionId, tx);
+      return result;
+    });
   }
   function requireObservation(observation: Observation) {
     active();
@@ -161,10 +175,11 @@ function createScope(db: pg.SessionDb, readSessionTtls: SessionKernelOptions["re
     };
   }
   return {
-    async createUserSession(authentication: UserSessionAuthentication) {
+    async createUserSession(authentication: UserSessionAuthentication, bind?: UserSessionBinding) {
       const { userSessionTtlSeconds } = await read(readSessionTtls);
-      const result = await read(() =>
-        pg.createUserSession(db, { ...authentication, ttlSeconds: userSessionTtlSeconds }),
+      const result = await writeUserSession(
+        (source) => pg.createUserSession(source, { ...authentication, ttlSeconds: userSessionTtlSeconds }),
+        bind,
       );
       if (!result) throw new SubjectAccessDisabledError();
       return {
@@ -195,10 +210,17 @@ function createScope(db: pg.SessionDb, readSessionTtls: SessionKernelOptions["re
     },
     resolveUserSession: (bearer: string) => resolveUserSessionByDigest(pg.digest(bearer)),
     resolveUserSessionByDigest,
-    async reauthenticateObservedUserSession(observation: UserSessionObservation, amr: readonly string[]) {
+    async reauthenticateObservedUserSession(
+      observation: UserSessionObservation,
+      amr: readonly string[],
+      bind?: UserSessionBinding,
+    ) {
       requireObservation(observation);
       if ("clientSession" in observation) throw new SessionObservationRequiredError();
-      const result = await read(() => pg.reauthenticateUserSession(db, observation.userSession.userSessionId, amr));
+      const result = await writeUserSession(
+        (source) => pg.reauthenticateUserSession(source, observation.userSession.userSessionId, amr),
+        bind,
+      );
       return result
         ? { status: "reauthenticated" as const, value: observe(result.observedAt, userRecord(result.record)) }
         : { status: "missing" as const };

@@ -230,10 +230,12 @@ for (const entry of entries) {
     const f = await multiIssuerFixture();
     try {
       const start = await f.instances[entry].authorize({ prompt: "login" });
-      const handle = new URL(start.headers.get("Location")!, "https://browser.example").searchParams.get("oidcReturn")!;
-      const binding = f.cookies.get("oidc_interaction_binding")!;
-      const saved = await f.oidcState.readContinuation(handle, binding);
-      expect(saved?.authorization.issuer).toBe(f.instances[entry].issuer);
+      const login = new URL(start.headers.get("Location") ?? "", f.instances[entry].issuer);
+      const handle = login.searchParams.get("oidcReturn");
+      const binding = f.cookies.get("oidc_interaction_binding");
+      if (!handle || !binding) throw new Error("Expected a bound OIDC continuation");
+      const record = await f.oidcState.readContinuation(handle, binding);
+      expect(record?.saved.authorization.issuer).toBe(f.instances[entry].issuer);
       for (const loggedIn of [false, true]) {
         if (loggedIn) await f.login();
         for (const path of ["login-guard", "resume"]) {
@@ -251,9 +253,14 @@ for (const entry of entries) {
           expect(guard.status).toBe(200);
         }
       }
+      await f.instances[entry].bindLogin(login);
       const resumed = await f.instances[entry].request(`/oidc/resume?oidcReturn=${handle}`);
       expect(resumed.status).toBe(303);
-      expect(new URL(resumed.headers.get("Location")!).searchParams.get("iss")).toBe(f.instances[entry].issuer);
+      const location = resumed.headers.get("Location");
+      if (!location) throw new Error("Expected authorization callback");
+      const callback = new URL(location);
+      expect(callback.searchParams.get("code")).toBeTruthy();
+      expect(callback.searchParams.get("iss")).toBe(f.instances[entry].issuer);
     } finally {
       await f.close();
     }

@@ -38,7 +38,6 @@ function fixture({ terminatedRoot = false } = {}) {
       readContinuation: unexpected,
       consumeContinuation: unexpected,
       saveCode: unexpected,
-      updateCompletion: unexpected,
       async saveContinuation(pending) {
         writes.push(JSON.parse(JSON.stringify(pending)));
         return "a".repeat(43);

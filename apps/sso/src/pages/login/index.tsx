@@ -92,6 +92,7 @@ function AuthenticationStep({
   const navigate = useNavigate();
   const { search } = useLocation();
   const [loginState, setLoginState] = useState(() => initialLoginState(search));
+  const oidc = continuation.protocol === "oidc" ? { oidcReturn: continuation.handle } : {};
   const { mode, showWechatQr } = loginState;
   const [pwdForm] = Form.useForm<PasswordLoginValues>();
   const wechatQrActive = canWechatQr && showWechatQr;
@@ -129,7 +130,10 @@ function AuthenticationStep({
   function handlePwdLogin(values: PasswordLoginValues) {
     return authenticate("password", () =>
       verify("passwordLogin", (capToken, imageCaptchaProof) =>
-        login({ username: values.username.trim(), password: values.password, capToken }, { imageCaptchaProof }),
+        login(
+          { username: values.username.trim(), password: values.password, capToken, ...oidc },
+          { imageCaptchaProof },
+        ),
       ),
     );
   }
@@ -137,7 +141,7 @@ function AuthenticationStep({
   function handleSmsLogin(values: SmsLoginValues) {
     return authenticate("sms", () =>
       verify("mobileLogin", (capToken, imageCaptchaProof) =>
-        mobileLogin({ ...values, capToken }, { imageCaptchaProof }),
+        mobileLogin({ ...values, capToken, ...oidc }, { imageCaptchaProof }),
       ),
     );
   }

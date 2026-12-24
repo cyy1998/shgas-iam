@@ -4,6 +4,7 @@ import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { buildWechatLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "../login/login.error";
+import type { LoginSessionOptions } from "../login/login-principal-sessions.type";
 import { LoginProtectionUnavailableError } from "../login/login-protection.error";
 import type { AuthenticationLoginRestriction } from "../login/login-restriction.type";
 import { formatTemporaryLoginRestrictionMessage } from "../login/login-restriction-message";
@@ -22,33 +23,21 @@ interface WechatQrCompletionDeps {
   auditLogWriter: AuditLogWriter;
 }
 
-export interface WechatQrDesktopContinuation {
+export interface WechatQrDesktopContinuation extends LoginSessionOptions {
   browser: WechatQrBrowser;
   clientCode: string;
   clientName: string;
   expiresAt: number;
-  hasRoot: boolean;
-  existingSessionToken?: string;
+  decision: "login" | "continue" | "restart";
 }
-
-export type PrepareWechatQrContinuation = (
-  root: { kind: "existing" } | { kind: "created"; userSessionId: string },
-) => Promise<void>;
 
 export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps) {
   const { state, principalSessions, users, loginRestriction, auditLogWriter } = options;
 
   return {
-    async execute(
-      continuation: WechatQrDesktopContinuation,
-      requestId: string,
-      requestContext: AuditRequestContext,
-      prepareContinuation?: PrepareWechatQrContinuation,
-    ) {
-      if (continuation.hasRoot) {
-        await prepareContinuation?.({ kind: "existing" });
-        return { kind: "existing" as const };
-      }
+    async execute(continuation: WechatQrDesktopContinuation, requestId: string, requestContext: AuditRequestContext) {
+      if (continuation.decision === "continue") return { kind: "existing" as const };
+      if (continuation.decision === "restart") return { kind: "restart" as const };
       const request = await state.readDesktop(continuation.browser, requestId);
       if (request?.status === "waiting" || request?.status === "binding_required") return { kind: "pending" as const };
       if (request?.status !== "confirmed") return { kind: "restart" as const };
@@ -68,12 +57,12 @@ export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps)
         member.subjectIdentifier,
         {
           amr: ["wechat"],
+          bindSession: continuation.bindSession,
           origin: toSessionOrigin(requestContext),
           ...(continuation.existingSessionToken ? { existingSessionToken: continuation.existingSessionToken } : {}),
         },
         () => state.claimDesktop(continuation.browser, requestId, member, continuation.expiresAt),
-        async (userSessionId) => {
-          await prepareContinuation?.({ kind: "created", userSessionId });
+        async () => {
           await auditLogWriter.recordAuditLog({
             ...requestContext,
             ...buildWechatLoginSuccessAudit({ ...profile, id: member.userId }, "cross_device"),

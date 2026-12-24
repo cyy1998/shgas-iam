@@ -78,7 +78,7 @@ const namedInterfacesByOwner = {
     "jobs/documents/user/write-resources.ts",
     "jobs/options.ts",
   ],
-  protocols: ["custom-sso/auth.ts", "custom-sso/sso.ts", "oidc/sso.ts", "oidc/wechat-qr.ts"],
+  protocols: ["custom-sso/auth.ts", "custom-sso/sso.ts", "oidc/sso.ts", "oidc/auth.ts"],
   platform: [
     "db/audit/index.ts",
     "db/index.ts",

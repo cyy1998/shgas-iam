@@ -1,43 +1,24 @@
 import type { SessionDb } from "@backend/identity/session-kernel/postgres";
 import {
-  consumeTransientState,
+  commitOidcContinuation,
   digest as hash,
   readAuthorizationCode,
   readTransientState,
   saveAuthorizationCode,
   saveTransientState,
-  updateTransientState,
 } from "@backend/identity/session-kernel/postgres";
-import { z } from "zod";
 import { matchesCodeBinding, opaqueAuthorizationCode, parseAuthorizationCode } from "../authorization-code";
 import { OidcStateUnavailableError } from "./errors";
 import {
   codeRecordSchema,
   continuationSchema,
-  digest,
-  digestSchema,
   type OidcCodeRecord,
   type OidcContinuation,
   OidcReturnHandleSchema,
-  parseCompletionDigest,
   randomHandle,
 } from "./wire";
 
 export { digest } from "./wire";
-
-type Proof = { kind: "guard" | "qr"; digest: string } | { kind: "existing" };
-const completionPayload = z.object({
-  authorization: z.object({ issuer: z.string() }),
-  reauthFrom: z.unknown().optional(),
-});
-
-function nextCompletion(current: string | null, reauthFrom: unknown, proof: Proof) {
-  let { root, guard } = parseCompletionDigest(current);
-  if (proof.kind === "qr") root = digestSchema.parse(proof.digest);
-  else if (proof.kind === "guard") guard = digestSchema.parse(proof.digest);
-  else if (!reauthFrom) guard = "";
-  return root ? `qr:${root}:${guard}` : guard || null;
-}
 
 export function createOidcState(db: SessionDb) {
   function run<T>(work: Promise<T>) {
@@ -82,49 +63,34 @@ export function createOidcState(db: SessionDb) {
         throw new OidcStateUnavailableError("corrupt");
       return parsed.data;
     },
-    async saveContinuation(
-      input: Omit<OidcContinuation, "version" | "expiresAt" | "browserDigest">,
-      binding: string,
-      ttlSeconds: number,
-    ) {
+    async saveContinuation(input: Omit<OidcContinuation, "version">, binding: string, ttlSeconds: number) {
       const handle = randomHandle();
-      await run(
-        saveTransientState(db, {
-          ...key(handle, binding),
-          ttlSeconds,
-          payload: input,
-          completionDigest: input.completionDigest,
-        }),
-      );
+      const payload = continuationSchema.parse({ ...input, version: 2 });
+      await run(saveTransientState(db, { ...key(handle, binding), ttlSeconds, payload }));
       return handle;
     },
     async readContinuation(handle: string, binding: string) {
       if (!OidcReturnHandleSchema.safeParse(handle).success || !binding) return null;
       const row = await run(readTransientState(db, key(handle, binding)));
-      if (!row) return null;
-      const parsed = continuationSchema.safeParse({
-        ...row.payload,
-        version: 1,
-        completionDigest: row.completionDigest,
-        browserDigest: digest(binding),
-        expiresAt: row.expiresAt.getTime(),
-      });
+      if (row?.payload.version !== 2) return null;
+      const parsed = continuationSchema.safeParse(row.payload);
       if (!parsed.success) throw new OidcStateUnavailableError("corrupt");
-      return parsed.data;
+      return { saved: parsed.data, expiresAt: row.expiresAt.getTime() };
     },
-    async consumeContinuation(handle: string, binding: string) {
-      if (!OidcReturnHandleSchema.safeParse(handle).success || !binding) return false;
-      return (await run(consumeTransientState(db, key(handle, binding)))) !== null;
+    async consumeContinuation(handle: string, binding: string, saved: OidcContinuation) {
+      return run(commitOidcContinuation(db, key(handle, binding), saved, { kind: "consume" }));
     },
-    async updateCompletion(handle: string, binding: string, issuer: string, proof: Proof) {
-      if (!OidcReturnHandleSchema.safeParse(handle).success || !binding) return false;
-      return run(
-        updateTransientState(db, key(handle, binding), (row) => {
-          const { authorization, reauthFrom } = completionPayload.parse(row.payload);
-          if (authorization.issuer !== issuer) return null;
-          return { completionDigest: nextCompletion(row.completionDigest, reauthFrom, proof) };
-        }),
-      );
+    async bindSession(
+      handle: string,
+      binding: string,
+      saved: OidcContinuation,
+      userSessionId: string,
+      source: SessionDb = db,
+    ) {
+      if (saved.authentication.kind === "authenticated" && saved.authentication.userSessionId !== userSessionId)
+        return false;
+      const payload = continuationSchema.parse({ ...saved, authentication: { kind: "authenticated", userSessionId } });
+      return run(commitOidcContinuation(source, key(handle, binding), saved, { kind: "bind", payload }));
     },
   };
 }

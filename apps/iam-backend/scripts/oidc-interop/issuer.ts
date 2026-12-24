@@ -6,10 +6,13 @@ import {
   type BackchannelLogoutDispatcherConfig,
   createBackchannelLogoutDispatcher,
 } from "@backend/identity/backchannel-logout";
+import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
+import type { UserSessionBinding } from "@backend/identity/session-kernel/core";
 import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { createDrizzle } from "@backend/platform/db";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
+import { createOidcLoginContinuation } from "@backend/protocols/oidc/auth";
 import { signingKeys } from "@backend/protocols/oidc/testing/signing";
 import { createSsoApiApp } from "@backend/surfaces/sso/bootstrap";
 import { parseSsoApiEnv } from "@backend/surfaces/sso/env";
@@ -64,7 +67,14 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
     readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
   });
   const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
-  const login = () => sessions.createPrincipalSession(user.subjectIdentifier, { amr: ["pwd"] });
+  const login = (bindSession?: UserSessionBinding) =>
+    sessions.createPrincipalSession(user.subjectIdentifier, { amr: ["pwd"], bindSession });
+  const snapshots = await redis.openScope("interop", ["snapshot"]);
+  const oidc = createOidcLoginContinuation({
+    db,
+    kernel,
+    clients: createClientSnapshotRuntime({ db, redis: snapshots.clients.snapshot }).client,
+  });
   const password = randomUUID();
   async function loginPage(request: Request, url: URL) {
     const oidcReturn = url.searchParams.get("oidcReturn");
@@ -84,7 +94,11 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
     const form = await request.formData();
     if (form.get("username") !== user.username || form.get("password") !== password)
       return new Response(null, { status: 403 });
-    const { token } = await login();
+    const cookies = new Bun.CookieMap(request.headers.get("Cookie") ?? "");
+    const bindSession = await oidc
+      .forIssuer(`${origin}/oidc`)
+      .prepareLogin(oidcReturn, cookies.get("oidc_interaction_binding") ?? "");
+    const { token } = await login(bindSession);
     return new Response(null, {
       status: 303,
       headers: {
