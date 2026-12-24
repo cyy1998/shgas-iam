@@ -8,9 +8,11 @@ status: accepted
 
 统一登录页仅承接有效 Authentication Continuation。已有有效 `UserSession` 且满足授权请求时直接续接原授权。`forceLogin` 等普通页面查询参数没有重认证或换号权限。
 
-### OIDC 按授权请求记录认证结果
+### OIDC 和 Custom SSO 按授权请求记录认证结果
 
-同一浏览器的登录页共享 Cookie。先后打开两个强制登录页时，第二次展示页面曾覆盖第一个请求的完成证明。现在 `protocol_transient_state` 中每个 `oidcReturn` 独立记录认证状态。
+同一浏览器的标签页共享根会话。用根会话 ID 或认证时间的变化推断本次登录是否成功，会让另一页的登录满足当前请求的强制认证要求。用户在手机补绑页停留时，另一页还可能切换账号。
+
+两种协议在 `protocol_transient_state` 中按授权请求记录认证状态。OIDC 用 `oidcReturn` 查找 `oidc_cont`，Custom SSO 用 `ssoReturn` 查找 `custom_sso_cont`。
 
 | 状态            | 续接条件                                                                               |
 | --------------- | -------------------------------------------------------------------------------------- |
@@ -18,13 +20,13 @@ status: accepted
 | `required`      | `prompt=login` 或 `max_age=0` 要求本次请求主动认证。其他请求刷新同一根会话也不能满足。 |
 | `authenticated` | 当前有效根会话必须匹配本次认证记录的 `userSessionId`。                                 |
 
-Auth API 按入口 issuer、浏览器绑定和有效期检查句柄。密码、短信验证成功或原桌面浏览器领取企微扫码结果后，服务端在同一事务中新建或刷新根会话，并把续接更新为 `authenticated`。写入失败时两者一起回滚，原会话不会因这次失败获得新的认证时间。复用已有会话不写记录。更新和一次性消费都要求原记录仍有效且内容与读取时一致。迟到的写入不能替换已确认的根，读取旧状态的请求也无法发码。
+Auth API 校验协议、句柄、浏览器绑定和有效期。OIDC 还校验入口 issuer。密码、短信验证成功或原桌面浏览器领取企微扫码结果后，服务端在同一事务中新建或刷新根会话，并把续接更新为 `authenticated`。写入失败时两者一起回滚，原会话不会因这次失败获得新的认证时间。复用已有会话不写记录。绑定和一次性消费都核对读取时的记录快照，取得行锁后再检查期限。迟到的写入不能替换已确认的根，读取旧状态的请求也无法发码。SSO API 在同一事务里消费续接并保存授权码。若保存失败，事务回滚，浏览器可以在句柄过期前重试。
 
-登录守卫、扫码入口和续接共用上述判定。守卫只读续接记录。正数 `max_age` 和已验证的 `id_token_hint` 所指主体始终生效。已绑定的认证超龄后，可在同一根会话上重新认证。若已绑定的根会话失效、被替换或主体不符，登录页提示重新发起授权，扫码入口不再生成二维码。SSO API 续接时重新检查账号资格、客户端状态和应用准入。`prompt=none` 需要交互时直接返回 `login_required`。
+登录守卫、扫码入口和续接共用上述判定。守卫只读续接记录。两种协议在等待期间和应用准入后、发码前都检查正数 `max_age`。OIDC 还核对已验证的 `id_token_hint` 指定的主体。已绑定的认证超龄后，可在同一根会话上重新认证。若已绑定的根会话失效、被替换或主体不符，登录页提示重新发起授权，扫码入口不再生成二维码。SSO API 续接时重新检查账号资格、客户端状态和应用准入。`prompt=none` 需要交互时直接返回 `login_required`。
 
-同一账号和访问上下文重新认证时，`reauthenticateObservedUserSession` 刷新 `authTime` 和 `amr`，保留原根、到期时间和应用会话。换号会创建新根并尽力撤销旧根。各标签页仍共享 `global_session`，不能同时维持不同账号。可跳过的手机补绑不改变认证结果。见[登录守卫](../engineering/frontend-architecture.md#sso-登录守卫)和[版本切换](../releases/authentication-and-session.md#oidc-登录续接切换)。
+同一账号和访问上下文重新认证时，`reauthenticateObservedUserSession` 刷新 `authTime` 和 `amr`，保留原根、到期时间和应用会话。换号会创建新根并尽力撤销旧根。各标签页仍共享 `global_session`，不能同时维持不同账号。可跳过的手机补绑不改变认证结果。见[登录守卫](../engineering/frontend-architecture.md#sso-登录守卫)和[版本切换](../releases/authentication-and-session.md#登录续接切换)。
 
-Custom SSO 保留原有 `reauthFrom` 判定。两种协议在已有有效根且仍需认证时返回 `decision: "login"` 和 `reauth: true`。暂态故障时保留 Cookie。
+两种协议在已有有效根且仍需认证时返回 `decision: "login"` 和 `reauth: true`。暂态故障时保留 Cookie。各协议继续处理自己的授权参数、回调和错误响应。Custom SSO 在授权时校验最终落地地址，续接时复核原回调仍在登记列表内。OA 和微信可信登录使用独立的 `resumeHandle` 与 `sso_trusted_resume`。
 
 ## 图片验证码绑定触发操作
 
