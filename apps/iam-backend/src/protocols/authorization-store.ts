@@ -14,16 +14,11 @@ import type { z } from "zod";
 import type { Authentication, LoginResume } from "./authentication-continuation";
 import {
   type CodeRecord,
-  matchesCodeBinding,
+  codeOwner,
   opaqueAuthorizationCode,
   parseAuthorizationCode,
+  parseCodeRow,
 } from "./authorization-code";
-
-function codeOwner(record: CodeRecord) {
-  return record.protocol === "oidc"
-    ? { clientCode: record.clientId, issuer: record.issuer }
-    : { clientCode: record.clientCode };
-}
 
 export function createAuthorizationStore<
   Saved extends { version: 2; authentication: Authentication },
@@ -63,12 +58,9 @@ export function createAuthorizationStore<
       if (!identity) return null;
       const row = await run(readAuthorizationCode(db, { protocol, clientCode, codeDigest: identity.codeDigest }));
       if (!row) return null;
-      const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
-      if (!parsed.success || !matchesCodeBinding(parsed.data, row)) throw new StateError("corrupt");
-      const owner = codeOwner(parsed.data);
-      if (owner.clientCode !== clientCode || (owner.issuer !== undefined && owner.issuer !== row.issuer))
-        throw new StateError("corrupt");
-      return parsed.data;
+      const parsed = parseCodeRow(row, identity.codeId, codeRecordSchema, { clientCode });
+      if (parsed.kind !== "valid") throw new StateError("corrupt");
+      return parsed.code;
     },
     async saveCode(record: Code, resume?: LoginResume<Saved>) {
       const parsed = codeRecordSchema.parse(record);

@@ -3,13 +3,9 @@ import type {
   ClientSnapshotValue,
   createClientSecretAuthenticator,
 } from "@backend/identity/client-snapshot";
-import {
-  type OnlineRefreshIssuanceLifetime,
-  resolveOnlineRefreshLifetimes,
-} from "@backend/identity/refresh-token-family/online-session";
+import type { OnlineRefreshIssuanceLifetime } from "@backend/identity/refresh-token-family/online-session";
 import type { AuthenticatedClient, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
 import { createSubjectProjection } from "@backend/identity/subject-access/core";
-import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import {
   ClientCodeSchema,
   ClientSsoProtocol,
@@ -28,7 +24,13 @@ import {
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import { SUBJECT_CLAIM_CATALOG } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
-import { matchesCodeBinding, parseAuthorizationCode } from "../authorization-code";
+import { matchesCodePkce, parseAuthorizationCode, parseCodeRow } from "../authorization-code";
+import {
+  resolveCodeLifetimes,
+  resolveCodeSession,
+  type TokenLifetimeOptions,
+  tokenLifetimeDefaults,
+} from "../code-exchange-policy";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import { effectiveRefreshScopes, executeOidcRefreshToken } from "./refresh";
@@ -36,15 +38,12 @@ import type { OidcSigningPort } from "./signing";
 import type { OidcIntrospectionResponse, OidcTokenResponse } from "./wire";
 import { codeRecordSchema, randomHandle } from "./wire";
 
-export interface OidcTokenCoreOptions {
+export interface OidcTokenCoreOptions extends TokenLifetimeOptions {
   kernel: SessionKernel;
   clients: ClientSnapshotReader;
   credentials: ReturnType<typeof createClientSecretAuthenticator>;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   signing: OidcSigningPort;
-  tokenTtlSeconds: number;
-  refreshAccessTokenTtlSeconds?: number;
-  refreshTokenTtlSeconds?: number;
   refreshTokenGraceWindowMs?: number;
   failureEffectTimeoutMs?: number;
 }
@@ -120,10 +119,7 @@ export function createOidcTokensCore(
   options: OidcTokenCoreOptions,
   stores: Omit<OidcProtocolStores, "logout" | "codes">,
 ) {
-  const ttlSeconds = z.number().int().positive();
-  const ttl = ttlSeconds.parse(options.tokenTtlSeconds);
-  const refreshAccessTtl = ttlSeconds.parse(options.refreshAccessTokenTtlSeconds ?? Math.min(900, ttl));
-  const refreshTtl = ttlSeconds.parse(options.refreshTokenTtlSeconds ?? 86_400);
+  const defaults = tokenLifetimeDefaults(options);
   const graceWindowMs = options.refreshTokenGraceWindowMs ?? 5_000;
   const timeout = z
     .number()
@@ -222,57 +218,31 @@ export function createOidcTokensCore(
         const identity = parseAuthorizationCode(input.code);
         if (!identity) throw invalidGrant();
         try {
+          const key = {
+            protocol: "oidc",
+            clientCode: input.clientId,
+            expectedIssuer: issuer,
+            codeDigest: identity.codeDigest,
+          } as const;
           const taken = await exchange(
-            {
-              protocol: "oidc",
-              clientCode: input.clientId,
-              expectedIssuer: issuer,
-              codeDigest: identity.codeDigest,
-            },
+            key,
             async (tx, row) => {
-              const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
-              if (!parsed.success)
+              const parsed = parseCodeRow(row, identity.codeId, codeRecordSchema, key);
+              if (parsed.kind === "corrupt")
                 throw new OidcExchangeFailure(new OidcStateUnavailableError("corrupt"), "corrupt", { kind: "none" });
-              const code = parsed.data;
-              if (code.clientId !== input.clientId || code.issuer !== issuer || !matchesCodeBinding(code, row)) {
-                throw invalidGrant();
-              }
-              if (code.codeChallenge !== undefined) {
-                if (!input.codeVerifier) throw new OidcProtocolError("invalid_request", "code_verifier is required");
-                if (!verifyPkceS256(input.codeVerifier, code.codeChallenge)) throw invalidGrant();
-              } else if (input.codeVerifier !== undefined || isClientSsoPkceRequired(config)) {
-                throw invalidGrant();
-              }
+              if (parsed.kind === "mismatch") throw invalidGrant();
+              const { code } = parsed;
+              if (code.codeChallenge !== undefined && !input.codeVerifier)
+                throw new OidcProtocolError("invalid_request", "code_verifier is required");
+              if (code.codeChallenge === undefined && isClientSsoPkceRequired(config)) throw invalidGrant();
+              if (!matchesCodePkce(code.codeChallenge, input.codeVerifier)) throw invalidGrant();
               if (input.redirectUri !== code.redirectUri) throw invalidGrant();
-              const target = {
-                userSessionId: row.userSessionId,
-                clientSessionId: row.clientSessionId,
-                clientId: input.clientId,
-              };
-              const resolved = await sessions.authenticateClient(target, tx);
+              const resolved = await resolveCodeSession(sessions, tx, row);
               if (resolved.status !== "resolved") throw invalidGrant();
               const observed = resolved.value;
-              if (
-                code.expiresAt > observed.userSession.expiresAt ||
-                code.expiresAt > observed.clientSession.expiresAt
-              ) {
-                throw invalidGrant();
-              }
-              const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
-              let lifetime: OnlineRefreshIssuanceLifetime;
-              let refreshLifetime: OnlineRefreshIssuanceLifetime | undefined;
-              if (refreshEnabled) {
-                const lifetimes = await resolveOnlineRefreshLifetimes(sessions, observed, {
-                  accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? refreshAccessTtl,
-                  refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? refreshTtl,
-                });
-                if (!lifetimes) throw invalidGrant();
-                lifetime = lifetimes.access;
-                refreshLifetime = lifetimes.refresh;
-              } else {
-                lifetime = await sessions.getIssuanceLifetime(observed, ttl);
-                if (lifetime.remainingSeconds <= 0) throw invalidGrant();
-              }
+              const lifetimes = await resolveCodeLifetimes(sessions, observed, config, defaults);
+              if (!lifetimes) throw invalidGrant();
+              const { access: lifetime, refresh: refreshLifetime } = lifetimes;
 
               const { response } = await prepareTokens(sessions, observed, code.scope, lifetime, code.nonce);
               const refresh = refreshLifetime
@@ -513,7 +483,7 @@ export function createOidcTokensCore(
                 config,
                 sessions,
                 refreshTokens,
-                defaults: { accessTtlSeconds: refreshAccessTtl, refreshTtlSeconds: refreshTtl, graceWindowMs },
+                defaults: { ...defaults.refresh, graceWindowMs },
                 bounded,
                 prepareTokens: (...args) => prepareTokens(sessions, ...args),
                 deliver: deliverAndClear,

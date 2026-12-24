@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { CodeRow } from "@backend/identity/session-kernel/postgres";
+import type { CodeKey, CodeRow } from "@backend/identity/session-kernel/postgres";
+import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
 
@@ -24,11 +25,40 @@ export function parseAuthorizationCode(code: string): { codeId: string; codeDige
   return { codeId: code.slice(3), codeDigest: createHash("sha256").update(code).digest() };
 }
 
-export function matchesCodeBinding(code: CodeRecord, row: CodeRow) {
-  return (
-    code.userSessionId === row.userSessionId &&
-    code.clientSessionId === row.clientSessionId &&
-    code.issuedAt === row.issuedAt.getTime() &&
-    code.expiresAt === row.expiresAt.getTime()
-  );
+export function codeOwner(record: CodeRecord) {
+  return record.protocol === "oidc"
+    ? { clientCode: record.clientId, issuer: record.issuer }
+    : { clientCode: record.clientCode };
+}
+
+export function parseCodeRow<Code extends CodeRecord>(
+  row: CodeRow,
+  codeId: string,
+  schema: z.ZodType<Code>,
+  key: Pick<CodeKey, "clientCode" | "expectedIssuer">,
+): { kind: "valid"; code: Code } | { kind: "corrupt" } | { kind: "mismatch" } {
+  const parsed = schema.safeParse({ ...row.payload, codeId });
+  if (!parsed.success) return { kind: "corrupt" };
+  const code = parsed.data;
+  const owner = codeOwner(code);
+  if (
+    code.protocol !== row.protocol ||
+    owner.clientCode !== row.clientCode ||
+    owner.clientCode !== key.clientCode ||
+    (owner.issuer !== undefined && owner.issuer !== row.issuer) ||
+    (key.expectedIssuer !== undefined && owner.issuer !== key.expectedIssuer) ||
+    code.userSessionId !== row.userSessionId ||
+    code.clientSessionId !== row.clientSessionId ||
+    code.issuedAt !== row.issuedAt.getTime() ||
+    code.expiresAt !== row.expiresAt.getTime()
+  ) {
+    return { kind: "mismatch" };
+  }
+  return { kind: "valid", code };
+}
+
+export function matchesCodePkce(challenge: string | undefined, verifier: string | undefined) {
+  return challenge === undefined
+    ? verifier === undefined
+    : verifier !== undefined && verifyPkceS256(verifier, challenge);
 }

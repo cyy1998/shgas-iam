@@ -1,19 +1,20 @@
 import { Buffer } from "node:buffer";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import {
-  type OnlineRefreshIssuanceLifetime,
-  resolveOnlineRefreshLifetimes,
-} from "@backend/identity/refresh-token-family/online-session";
 import type { SessionKernel } from "@backend/identity/session-kernel/core";
 import { SubjectAccessUnavailableError } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
-import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
-import { ClientSsoProtocol, ClientStatus, isClientSsoRefreshTokenEnabled, SubjectClaim } from "@iam/contracts-core";
+import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import type { CustomSsoSubjectProjection } from "@iam/contracts-core/custom-sso-wire";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
-import { matchesCodeBinding, parseAuthorizationCode } from "../../authorization-code";
+import { matchesCodePkce, parseAuthorizationCode, parseCodeRow } from "../../authorization-code";
+import {
+  resolveCodeLifetimes,
+  resolveCodeSession,
+  type TokenLifetimeOptions,
+  tokenLifetimeDefaults,
+} from "../../code-exchange-policy";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
   CustomSsoClientAuthError,
@@ -34,21 +35,18 @@ import {
 } from "./refresh";
 import { projectCustomSsoSubject, type SubjectFactsReader } from "./subject-projection";
 import {
-  authenticateCustomSsoClientSession,
   authenticateCustomSsoToken,
   mapSessionStorageError,
+  requireCustomSsoClientSession,
 } from "./token-authentication";
 
-export interface CustomSsoOperationsCoreOptions {
+export interface CustomSsoOperationsCoreOptions extends TokenLifetimeOptions {
   kernel: SessionKernel;
   clients: ClientSnapshotReader;
   credentials: {
     authenticate: (clientCode: string, secret: string) => Promise<{ clientCode: string } | null>;
   };
   subjectFacts: SubjectFactsReader;
-  tokenTtlSeconds: number;
-  refreshAccessTokenTtlSeconds?: number;
-  refreshTokenTtlSeconds?: number;
   refreshTokenGraceWindowMs?: number;
   business?: {
     audit: { recordAuditLog: (input: AuditLogInput) => Promise<void> };
@@ -92,15 +90,7 @@ export function createCustomSsoOperationsCore(
   options: CustomSsoOperationsCoreOptions,
   stores: Omit<CustomSsoProtocolStores, "codes">,
 ) {
-  const tokenTtl = z.number().int().positive().parse(options.tokenTtlSeconds);
-  const defaultRefreshAccessTtl = z
-    .int()
-    .positive()
-    .parse(options.refreshAccessTokenTtlSeconds ?? Math.min(900, tokenTtl));
-  const defaultRefreshTtl = z
-    .int()
-    .positive()
-    .parse(options.refreshTokenTtlSeconds ?? 86_400);
+  const defaults = tokenLifetimeDefaults(options);
   const graceWindowMs = options.refreshTokenGraceWindowMs ?? 5_000;
   const failureTimeout = z
     .number()
@@ -161,45 +151,33 @@ export function createCustomSsoOperationsCore(
       if (!identity)
         throw new CustomSsoExchangeFailure(new BadRequestError("非法 Code"), "not_attempted", { kind: "none" });
       try {
+        const key = {
+          protocol: "custom_sso",
+          clientCode: input.clientCode,
+          codeDigest: identity.codeDigest,
+        } as const;
         const taken = await exchange(
-          {
-            protocol: "custom_sso",
-            clientCode: input.clientCode,
-            codeDigest: identity.codeDigest,
-          },
+          key,
           (tx, row) =>
             options.kernel.run(async (sessions) => {
-              const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
-              if (!parsed.success)
+              const parsed = parseCodeRow(row, identity.codeId, codeRecordSchema, key);
+              if (parsed.kind === "corrupt")
                 throw new CustomSsoExchangeFailure(new CustomSsoStateUnavailableError("corrupt"), "corrupt", {
                   kind: "none",
                 });
-              const code = parsed.data;
-              if (code.clientCode !== input.clientCode || !matchesCodeBinding(code, row)) {
-                throw new BadRequestError("Code 原实例已失效");
-              }
+              if (parsed.kind === "mismatch") throw new BadRequestError("Code 原实例已失效");
+              const { code } = parsed;
               if (
                 code.redirectUrl !== input.redirectUri ||
                 !config.callbackEndpoints.some((endpoint) => new URL(endpoint).href === code.callbackEndpoint)
               ) {
                 throw new BadRequestError("Code 重定向地址或回调地址不匹配");
               }
-              const { codeVerifier } = input;
-              const pkceMatches =
-                code.codeChallenge === undefined
-                  ? codeVerifier === undefined
-                  : codeVerifier !== undefined && verifyPkceS256(codeVerifier, code.codeChallenge);
-              if (!pkceMatches) throw new BadRequestError("Code PKCE 参数不匹配");
-              const target = {
-                userSessionId: row.userSessionId,
-                clientSessionId: row.clientSessionId,
-                clientId: input.clientCode,
-              };
-              const observation = await authenticateCustomSsoClientSession(sessions, target);
-              const { userSession, clientSession } = observation;
-              if (code.expiresAt > userSession.expiresAt || code.expiresAt > clientSession.expiresAt) {
-                throw new BadRequestError("Code 原实例已失效");
-              }
+              if (!matchesCodePkce(code.codeChallenge, input.codeVerifier))
+                throw new BadRequestError("Code PKCE 参数不匹配");
+              const resolved = await resolveCodeSession(sessions, tx, row).catch(mapSessionStorageError);
+              if (resolved.status === "code_outlives_session") throw new BadRequestError("Code 原实例已失效");
+              const observation = requireCustomSsoClientSession(resolved);
               const subject = await projectCustomSsoSubject(
                 sessions,
                 options.subjectFacts,
@@ -207,21 +185,9 @@ export function createCustomSsoOperationsCore(
                 input.clientCode,
                 config.subjectClaims,
               );
-              const refreshEnabled = isClientSsoRefreshTokenEnabled(config);
-              let accessLifetime: OnlineRefreshIssuanceLifetime;
-              let refreshLifetime: OnlineRefreshIssuanceLifetime | undefined;
-              if (refreshEnabled) {
-                const lifetimes = await resolveOnlineRefreshLifetimes(sessions, observation, {
-                  accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? defaultRefreshAccessTtl,
-                  refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? defaultRefreshTtl,
-                });
-                if (!lifetimes) throw new AuthzUnauthorizedError();
-                accessLifetime = lifetimes.access;
-                refreshLifetime = lifetimes.refresh;
-              } else {
-                accessLifetime = await sessions.getIssuanceLifetime(observation, tokenTtl);
-                if (accessLifetime.remainingSeconds <= 0) throw new AuthzUnauthorizedError();
-              }
+              const lifetimes = await resolveCodeLifetimes(sessions, observation, config, defaults);
+              if (!lifetimes) throw new AuthzUnauthorizedError();
+              const { access: accessLifetime, refresh: refreshLifetime } = lifetimes;
               const bearer = `cs_${randomHandle()}`;
               const refresh = refreshLifetime
                 ? {
@@ -249,7 +215,7 @@ export function createCustomSsoOperationsCore(
                 refresh,
                 deliver: async () => ({
                   delivered: deliver ? await deliver(result) : result,
-                  subjectIdentifier: userSession.subjectIdentifier,
+                  subjectIdentifier: observation.userSession.subjectIdentifier,
                 }),
               };
             }, tx),
@@ -319,11 +285,7 @@ export function createCustomSsoOperationsCore(
           clients: options.clients,
           sessions,
           refreshTokens,
-          defaults: {
-            accessTtlSeconds: defaultRefreshAccessTtl,
-            refreshTtlSeconds: defaultRefreshTtl,
-            graceWindowMs,
-          },
+          defaults: { ...defaults.refresh, graceWindowMs },
           bounded,
         }),
       );

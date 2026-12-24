@@ -1,6 +1,8 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import {
+  type AuthenticatedClient,
   type ClientSessionTarget,
+  type SessionResolution,
   type SessionScope,
   SessionStorageError,
 } from "@backend/identity/session-kernel/core";
@@ -19,6 +21,10 @@ export async function authenticateCustomSsoClientSession(
   target: ClientSessionTarget,
 ) {
   const resolved = await sessions.authenticateClient(target).catch(mapSessionStorageError);
+  return requireCustomSsoClientSession(resolved);
+}
+
+export function requireCustomSsoClientSession(resolved: SessionResolution<AuthenticatedClient>) {
   if (resolved.status === "user_disabled" || resolved.status === "version_stale")
     throw new SubjectAccessDisabledError();
   if (resolved.status !== "resolved") throw new AuthzUnauthorizedError();
