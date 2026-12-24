@@ -127,7 +127,7 @@ function boundState(input: StateKey) {
     eq(states.handleDigest, input.handleDigest),
     eq(states.browserDigest, input.browserDigest),
     input.kind === "oidc_logout" ? eq(states.csrfDigest, input.csrfDigest) : undefined,
-    gt(states.expiresAt, sql`now()`),
+    gt(states.expiresAt, input.kind === "oidc_cont" ? sql`clock_timestamp()` : sql`now()`),
   );
 }
 
@@ -137,6 +137,15 @@ export async function readTransientState(db: SessionDb, input: StateKey) {
 }
 
 export async function consumeTransientState(db: SessionDb, input: StateKey) {
+  if (input.kind === "oidc_cont") {
+    return inTransaction(db, async (tx) => {
+      const where = boundState(input);
+      const [locked] = await tx.select({ kind: states.kind }).from(states).where(where).for("update");
+      if (!locked) return null;
+      const [row] = await tx.delete(states).where(where).returning();
+      return row ?? null;
+    });
+  }
   const [row] = await db.delete(states).where(boundState(input)).returning();
   return row ?? null;
 }
@@ -154,7 +163,7 @@ export function updateTransientState(
     if (!row) return false;
     const patch = updater(row);
     if (!patch) return false;
-    await tx.update(states).set(patch).where(where);
-    return true;
+    const [updated] = await tx.update(states).set(patch).where(where).returning({ kind: states.kind });
+    return !!updated;
   });
 }

@@ -6,11 +6,16 @@ import {
   readTransientState,
   revokeClientSession as revokeClient,
   saveTransientState,
+  updateTransientState,
 } from "@backend/identity/session-kernel/postgres";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createOidcState } from "@backend/protocols/oidc/state";
 import { randomHandle } from "@backend/protocols/oidc/wire";
-import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  createExclusiveRedisTestHarness,
+  runWithOwnedTestResources,
+  waitForCondition,
+} from "@iam/test-support/external-test-resources";
 import type Redis from "ioredis";
 import { createOidcProtocolFixture } from "./oidc-protocol.fixture";
 
@@ -104,4 +109,34 @@ test("OIDC completion keeps QR and guard independently, preserves reauthenticati
     expect(await consumeTransientState(db, key)).not.toBeNull();
     expect(await update({ kind: "existing" })).toBe(false);
   }
+});
+
+test("expired OIDC state cannot be claimed or consumed by requests waiting for a lock", async () => {
+  const { db, sql } = pg();
+  const makeKey = () => ({
+    handleDigest: digest(randomHandle()),
+    browserDigest: digest(randomHandle()),
+    kind: "oidc_cont" as const,
+  });
+  const first = makeKey();
+  const second = makeKey();
+  for (const key of [first, second]) await saveTransientState(db, { ...key, ttlSeconds: 1, payload: { test: true } });
+  const { attempts } = await sql.begin(async (tx) => {
+    await tx`select handle_digest from protocol_transient_state where kind='oidc_cont' for update`;
+    const attempts = Promise.all([
+      updateTransientState(db, first, () => ({ payload: { test: false } })),
+      consumeTransientState(db, second),
+    ]);
+    await waitForCondition(
+      async () => {
+        const [row] =
+          await tx`select count(*)::int as waiting from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid))`;
+        return row?.waiting === 2;
+      },
+      { timeoutMs: 2000, intervalMs: 5, description: "both requests reached PostgreSQL" },
+    );
+    await tx`select pg_sleep(1.05)`;
+    return { attempts };
+  });
+  expect(await attempts).toEqual([false, null]);
 });
