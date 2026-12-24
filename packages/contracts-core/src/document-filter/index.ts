@@ -15,8 +15,8 @@ export {
   FILTER_MAX_RAW_VALUES,
   type FilterIssue,
   FilterValidationError,
+  filterIssues,
   findFilterBudgetViolation,
-  findFilterIssue,
   type ParsedFilter,
 } from "./filter-engine";
 export { searchStructureFromSchema } from "./schema-structure";

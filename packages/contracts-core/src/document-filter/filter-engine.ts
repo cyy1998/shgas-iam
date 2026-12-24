@@ -166,13 +166,14 @@ export type FilterIssue = {
 };
 
 // Each recursive union reports paths relative to its own expression.
-export function findFilterIssue(issues: readonly z.core.$ZodIssue[]): FilterIssue | undefined {
+export function* filterIssues(issues: readonly z.core.$ZodIssue[]): Generator<FilterIssue> {
   for (const issue of issues) {
-    if (issue.code === "custom") return { path: issue.path, limit: issue.params?.limit };
+    if (issue.code === "custom") yield { path: issue.path, limit: issue.params?.limit };
     if (issue.code !== "invalid_union") continue;
     for (const branch of issue.errors) {
-      const nested = findFilterIssue(branch);
-      if (nested) return { path: [...issue.path, ...nested.path], limit: nested.limit };
+      for (const nested of filterIssues(branch)) {
+        yield { path: [...issue.path, ...nested.path], limit: nested.limit };
+      }
     }
   }
 }

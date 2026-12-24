@@ -7,7 +7,7 @@ import {
   UserType,
 } from "@iam/contracts-core";
 import { OrganizationDocumentSchema, UserDocumentSchema } from "../document";
-import { findFilterIssue, UserDocumentFilterSchema } from "../document-filter";
+import { filterIssues, UserDocumentFilterSchema } from "../document-filter";
 
 test("user filters locate the distinct-value limit inside an employment without disclosing role names", () => {
   const result = UserDocumentFilterSchema.safeParse({
@@ -22,10 +22,9 @@ test("user filters locate the distinct-value limit inside an employment without 
     },
   });
   if (result.success) throw new Error("Expected a filter validation error");
-  expect(findFilterIssue(result.error.issues)).toEqual({
-    path: ["exists", "where", "and", 1, "not", "value"],
-    limit: "distinct",
-  });
+  expect([...filterIssues(result.error.issues)]).toEqual([
+    { path: ["exists", "where", "and", 1, "not", "value"], limit: "distinct" },
+  ]);
 });
 
 test("published organization references retain complete path coordinates and remove storage fields", () => {

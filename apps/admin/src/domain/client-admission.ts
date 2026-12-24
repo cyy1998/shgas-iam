@@ -10,7 +10,7 @@ import {
   type FilterExpression,
   type FilterIssue,
   type FilterScalarValue,
-  findFilterIssue,
+  filterIssues,
   type SearchScope,
   type UserDocumentFilter,
   UserDocumentFilterSchema,
@@ -273,8 +273,11 @@ type DraftValidation = { filter: UserDocumentFilter; issue?: never } | { filter:
 export function validateDraft(draft: ConditionDraft, scope: ConditionScope): DraftValidation {
   const result = UserDocumentFilterSchema.safeParse(rawDraftExpression(draft));
   if (result.success) return { filter: result.data };
-  const issue = findFilterIssue(result.error.issues);
-  return { filter: undefined, issue: issue && conditionIssue(draft, scope, issue) };
+  for (const error of filterIssues(result.error.issues)) {
+    const issue = conditionIssue(draft, scope, error);
+    if (issue) return { filter: undefined, issue };
+  }
+  return { filter: undefined };
 }
 
 export function classifyAdmissionFailure(status: number | undefined) {
