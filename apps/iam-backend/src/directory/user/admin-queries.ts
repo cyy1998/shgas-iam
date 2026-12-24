@@ -33,7 +33,11 @@ export {
 type UserRecord = NonNullable<Awaited<ReturnType<UserFacts["getUserByUsernameForAdmin"]>>>;
 
 interface UserEmploymentQueryPort {
-  getAllEmploymentsByUserIdForAdmin(userId: number, user: UserRecord): Promise<readonly EmploymentDetail[]>;
+  getAllEmploymentsByUserIdForAdmin(
+    userId: number,
+    user: UserRecord,
+    fullAdmin: boolean,
+  ): Promise<readonly EmploymentDetail[]>;
 }
 
 export interface AdminUserQueryDeps {
@@ -46,16 +50,13 @@ export interface AdminUserQueryDeps {
 }
 
 export function createAdminUserQueries(deps: AdminUserQueryDeps) {
-  async function getUserDetailByUsernameForAdmin(
-    username: string,
-    includeCustomAttributes = false,
-  ): Promise<UserDetailDto> {
+  async function getUserDetailByUsernameForAdmin(username: string, fullAdmin = false): Promise<UserDetailDto> {
     const user = await deps.userRepository.getUserByUsernameForAdmin(username);
     if (user === null) {
       throw new UserNotFoundError("用户不存在");
     }
-    const detail = await getUserDetailForAdmin(user);
-    if (includeCustomAttributes) {
+    const detail = await getUserDetailForAdmin(user, fullAdmin);
+    if (fullAdmin) {
       const definitions = await deps.customAttributeDefinitions.list("user", true);
       detail.customAttributeDefinitions = definitions.map((definition) =>
         CustomAttributeDefinitionSchema.parse(definition),
@@ -65,9 +66,9 @@ export function createAdminUserQueries(deps: AdminUserQueryDeps) {
     return detail;
   }
 
-  async function getUserDetailForAdmin(user: UserRecord): Promise<UserDetailDto> {
+  async function getUserDetailForAdmin(user: UserRecord, fullAdmin: boolean): Promise<UserDetailDto> {
     const userDto = UserProfileDetailSchema.parse(user);
-    const employments = await deps.employmentRepository.getAllEmploymentsByUserIdForAdmin(userDto.id, user);
+    const employments = await deps.employmentRepository.getAllEmploymentsByUserIdForAdmin(userDto.id, user, fullAdmin);
     const rolesByEmployment = await deps.roleAssignmentResolver.resolveEffectiveRoleDetails({
       employmentIds: employments.map((employment) => employment.id),
     });
