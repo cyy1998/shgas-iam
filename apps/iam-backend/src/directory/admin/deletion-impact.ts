@@ -203,7 +203,8 @@ export async function readDeletionImpact<T extends DeletionTarget>(
     )
   )
     return { state: "blocked", target, reason: "restricted" } as const;
-  const impact = { target, employments, assignments, delegations };
+  const includesOwnEmployment = employments.some((row) => row.userId === authorization.actorUserId);
+  const impact = { target, employments, assignments, delegations, includesOwnEmployment };
   const version = createHash("sha256").update(JSON.stringify(impact)).digest("hex");
   return { state: "ready", ...impact, version } as const;
 }

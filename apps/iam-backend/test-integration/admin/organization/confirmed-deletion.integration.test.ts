@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
+import { createDelegationService } from "@backend/directory/delegation";
 import { bindEmploymentParticipants } from "@backend/directory/employment/admin";
 import { createCreateEmploymentUseCase } from "@backend/directory/employment/internal/create";
 import { createTransferEmploymentUseCase } from "@backend/directory/employment/internal/transfer";
 import { createOrganizationAdmin } from "@backend/directory/organization/admin";
 import { createPositionAdmin } from "@backend/directory/position/admin";
+import type { SourceTx } from "@backend/platform/db";
+import { createAuditRepository } from "@backend/platform/db/audit";
 import {
   organizationResponsibilityAssignments as assignments,
   auditLogs,
@@ -22,6 +25,7 @@ import {
   seedPosition,
   seedUser,
 } from "@backend/platform/db/testing/seed";
+import { createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import { createAdminApiRepositories } from "@backend/surfaces/admin/bootstrap";
 import { createOrganizationAdapter } from "@backend/surfaces/admin/routes/admin/organization/organization.adapter";
 import { createPositionAdapter } from "@backend/surfaces/admin/routes/admin/position/position.adapter";
@@ -31,10 +35,12 @@ import {
   ClientDelegationStatus,
   EmploymentStatus,
   OrganizationResponsibilityAssignmentCardinality,
+  OrganizationType,
 } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { captureRejection } from "@iam/test-support/assertions";
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import {
   createTestAdminPolicy,
   createTestSourceCommandDependencies,
@@ -44,6 +50,7 @@ import {
 import { waitForPostgresLock } from "../support/postgres-lock";
 import { expectUserRebuild, useDocumentQueue } from "../support/user-document-workflow";
 
+const batchAudit = z.object({ batchId: z.uuid() });
 const harness = useDrizzlePostgresTestHarness();
 const boss = useDocumentQueue(harness);
 
@@ -197,8 +204,12 @@ test("one confirmation ends the union of incoming and held assignments once, pre
     audits.find((row) => row.action === "admin.employment.end" && row.targetId === local.id)?.details,
   ).toMatchObject({
     username: user.username,
+    userName: user.name,
     orgCode: org.orgCode,
+    orgName: org.orgName,
     posCode: pos.posCode,
+    posName: pos.posName,
+    status: local.status,
     endTime: "2026-09-07",
   });
   expect(audits.find((row) => row.action === "admin.delegation.update")?.details).toMatchObject({
@@ -210,10 +221,10 @@ test("one confirmation ends the union of incoming and held assignments once, pre
   const summary = audits.at(-1);
   expect(summary).toMatchObject({
     action: "admin.organization.delete",
-    details: { batchId: expect.any(String), endedEmployments: 3, endedAssignments: 3, endedDelegations: 3 },
+    details: { endedEmployments: 3, endedAssignments: 3, endedDelegations: 3 },
   });
   if (!summary) throw new Error("Missing deletion summary");
-  const { batchId } = summary.details as { batchId: string };
+  const { batchId } = batchAudit.parse(summary.details);
   for (const audit of audits.slice(0, -1))
     expect(audit.details).toMatchObject({ cause: { batchId, id: org.id, kind: "organization" } });
   await expectUserRebuild(db, user.id);
@@ -286,6 +297,33 @@ test("a position preview cannot be reused after a same-count replacement, then e
   });
   expect(await db.query.employments.findFirst({ where: { id: remote.id } })).toEqual(remote);
   expect(await db.select().from(assignments)).toMatchObject([{ status: AssignmentStatus.Disable }]);
+  const logs = await db.select().from(auditLogs).orderBy(auditLogs.id);
+  expect(logs).toHaveLength(3);
+  const { batchId } = batchAudit.parse(logs.at(-1)?.details);
+  expect(logs.at(-1)).toMatchObject({
+    action: "admin.position.delete",
+    targetId: pos.id,
+    details: { endedEmployments: 1, endedAssignments: 1, endedDelegations: 0 },
+  });
+  for (const log of logs.slice(0, -1)) {
+    expect(log.details).toMatchObject({ cause: { batchId, kind: "position", id: pos.id } });
+  }
+  await expectUserRebuild(db, user.id);
+});
+
+test("confirmation deletes a vacant position without ending any relationships", async () => {
+  const { db } = harness();
+  const pos = await seedPosition(db);
+  const target = { posCode: pos.posCode, targetId: pos.id };
+  const api = caller().pos;
+  const preview = await api.previewDelete(target);
+  if (preview.state !== "ready") throw new Error("Expected ready preview");
+  expect(preview).toMatchObject({ employments: [], assignments: [], delegations: [], includesOwnEmployment: false });
+  await api.confirmDelete({ ...target, version: preview.version });
+  expect(await db.select().from(positions)).toMatchObject([{ id: pos.id, isDelete: true }]);
+  expect(await db.select().from(auditLogs)).toMatchObject([
+    { action: "admin.position.delete", details: { endedEmployments: 0, endedAssignments: 0, endedDelegations: 0 } },
+  ]);
 });
 
 test("no relationships requires one confirmation, children and reused codes invalidate the old preview", async () => {
@@ -339,8 +377,13 @@ test("a late document failure rolls back every relationship, audit, job and dele
   expect(await db.query.userDocuments.findMany()).toEqual([]);
 });
 
-test("a concurrent employment creation waits for deletion and cannot attach to the tombstone", async () => {
-  const { db, org, pos, target, outside } = await fixture();
+test("new employments, children and delegations cannot attach to a concurrently deleted organization", async () => {
+  const { db, org, pos, target, outside, user } = await fixture();
+  const client = await seedClient(db);
+  const delegations = createDelegationService({
+    db,
+    recordAudit: async (tx, event) => createAdminAuditWriter(createAuditRepository(tx)).recordAuditLog(event),
+  });
   const source = dependencies();
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -363,14 +406,40 @@ test("a concurrent employment creation waits for deletion and cannot attach to t
       orgCode: org.orgCode,
     }),
   );
+  const child = captureRejection(
+    api.create({
+      orgCode: "NEW-CHILD",
+      orgName: "Child",
+      orgType: OrganizationType.Department,
+      parentCode: org.orgCode,
+    }),
+  );
+  const delegation = captureRejection(
+    delegations.create(
+      {
+        clientId: client.id,
+        delegatorUsername: user.username,
+        delegateeUsername: outside.username,
+        orgCode: org.orgCode,
+        startTime: new Date("2026-09-06T00:00:00Z"),
+        endTime: new Date("2026-09-08T00:00:00Z"),
+      },
+      { kind: "all" },
+      { actionPrefix: "admin", actor: { actorType: "user", actorUserId: user.id } },
+    ),
+  );
   try {
-    await waitForPostgresLock(harness().sql, "organization");
+    await waitForPostgresLock(harness().sql, "organization", 3);
   } finally {
     release.resolve();
-    await Promise.allSettled([deleting, creating]);
+    await Promise.allSettled([deleting, creating, child, delegation]);
   }
   expect(await deleting).toEqual({ changed: true, result: null });
   expect(await creating).toMatchObject({ code: DirectoryErrorCode.OrganizationNotFound });
+  expect(await child).toMatchObject({ code: "NOT_FOUND" });
+  expect(await delegation).toMatchObject({ code: DirectoryErrorCode.OrganizationNotFound });
+  expect(await db.select().from(clientDelegations)).toEqual([]);
+  expect(await db.select().from(organizations).where(eq(organizations.parentId, org.id))).toEqual([]);
   expect(await db.select().from(employments).where(eq(employments.orgId, org.id))).toMatchObject([
     { status: EmploymentStatus.Disable },
   ]);
@@ -464,39 +533,59 @@ test("an ended tenure on a deleted position is visible only to full administrato
   ).toEqual({ rows: [], total: 0 });
 });
 
-test("an in-flight transfer within the same organization leaves deletion pending a fresh review", async () => {
-  const { local, org, otherPos, target } = await fixture();
-  const api = caller().org;
-  const preview = await api.previewDelete(target);
-  if (preview.state !== "ready") throw new Error("Expected ready preview");
-  const waiting = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const transfer = createTransferEmploymentUseCase(dependencies(), (tx) => {
-    const participants = bindEmploymentParticipants(tx);
-    return {
-      ...participants,
-      employmentStore: {
-        ...participants.employmentStore,
-        async createEmploymentRecord(input) {
-          waiting.resolve();
-          await release.promise;
-          return participants.employmentStore.createEmploymentRecord(input);
+test.each(["transfer", "new primary"])(
+  "an in-flight %s in the same organization requires a fresh deletion review",
+  async (operation) => {
+    const { local, user, org, otherPos, target } = await fixture();
+    const api = caller().org;
+    const preview = await api.previewDelete(target);
+    if (preview.state !== "ready") throw new Error("Expected ready preview");
+    const waiting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    function beforeInsert(tx: SourceTx) {
+      const participants = bindEmploymentParticipants(tx);
+      return {
+        ...participants,
+        employmentStore: {
+          ...participants.employmentStore,
+          async createEmploymentRecord(
+            input: Parameters<typeof participants.employmentStore.createEmploymentRecord>[0],
+          ) {
+            waiting.resolve();
+            await release.promise;
+            return participants.employmentStore.createEmploymentRecord(input);
+          },
         },
-      },
-    };
-  }).execute({ employmentId: local.id, newOrgCode: org.orgCode, newPosCode: otherPos.posCode, isPrimary: true });
-  await Promise.race([transfer, waiting.promise]);
-  const timeout = setTimeout(() => release.resolve(), 5000);
-  try {
-    expect(await api.previewDelete(target)).toEqual(preview);
-    const error = await captureRejection(api.confirmDelete({ ...target, version: preview.version }));
-    expect(error).toMatchObject({ code: "CONFLICT", cause: { code: DirectoryErrorCode.DeletionPreviewExpired } });
-  } finally {
-    clearTimeout(timeout);
-    release.resolve();
-    await Promise.allSettled([transfer]);
-  }
-  expect(await transfer).toMatchObject({ changed: true });
-  const refreshed = await api.previewDelete(target);
-  expect(refreshed).toMatchObject({ state: "ready", employments: [{ posId: otherPos.id }] });
-});
+      };
+    }
+    const write =
+      operation === "transfer"
+        ? createTransferEmploymentUseCase(dependencies(), beforeInsert).execute({
+            employmentId: local.id,
+            newOrgCode: org.orgCode,
+            newPosCode: otherPos.posCode,
+            isPrimary: true,
+          })
+        : createCreateEmploymentUseCase(dependencies(), beforeInsert).execute({
+            username: user.username,
+            orgCode: org.orgCode,
+            posCode: otherPos.posCode,
+            isPrimary: true,
+          });
+    await Promise.race([write, waiting.promise]);
+    const timeout = setTimeout(() => release.resolve(), 5000);
+    try {
+      expect(await api.previewDelete(target)).toEqual(preview);
+      const error = await captureRejection(api.confirmDelete({ ...target, version: preview.version }));
+      expect(error).toMatchObject({ code: "CONFLICT", cause: { code: DirectoryErrorCode.DeletionPreviewExpired } });
+    } finally {
+      clearTimeout(timeout);
+      release.resolve();
+      await Promise.allSettled([write]);
+    }
+    expect(await write).toMatchObject({ changed: true });
+    const refreshed = await api.previewDelete(target);
+    if (refreshed.state !== "ready") throw new Error("Expected refreshed preview");
+    expect(refreshed.employments).toContainEqual(expect.objectContaining({ posId: otherPos.id, isPrimary: true }));
+  },
+);

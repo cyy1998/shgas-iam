@@ -646,6 +646,7 @@ type Shape64 = {
   employments: Array<Shape65>;
   assignments: Array<Shape66>;
   delegations: Array<Shape67>;
+  includesOwnEmployment: false | true;
   state: "ready";
   reason?: undefined;
 };
@@ -911,6 +912,7 @@ type Shape111 = {
   employments: Array<Shape112>;
   assignments: Array<Shape113>;
   delegations: Array<Shape67>;
+  includesOwnEmployment: false | true;
   state: "ready";
   reason?: undefined;
 };

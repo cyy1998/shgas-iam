@@ -213,7 +213,16 @@ export default function DeletionModal({ target, onClose, onInvalidated, onViewCh
               type="warning"
               showIcon
               title={`将结束 ${counts}`}
-              description="删除和结束关联均不可恢复。账号、其他任职和历史记录会保留，相关人员的角色和权限可能变化。"
+              description={
+                <>
+                  {preview.includesOwnEmployment && (
+                    <p>
+                      <strong>你本人的任职也会结束，可能失去管理权限。请确认还有其他管理员可以接手。</strong>
+                    </p>
+                  )}
+                  删除和结束关联均不可恢复。账号、其他任职和历史记录会保留，相关人员的角色和权限可能变化。
+                </>
+              }
             />
             <div style={{ maxHeight: "48vh", overflowY: "auto", overflowWrap: "anywhere" }}>
               <Impact {...preview} />

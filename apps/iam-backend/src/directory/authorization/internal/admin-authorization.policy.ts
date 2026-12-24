@@ -83,6 +83,7 @@ export interface AdminSessionManagementAllowedActions {
 }
 
 export interface AdminAuthorizedOperation extends AdminOperationAuthorization {
+  readonly actorUserId: number;
   readonly operationId: AdminOperationId;
   readonly isFullAdmin: boolean;
   user(): AdminUserAuthorization;
@@ -580,6 +581,7 @@ export function createAdminAuthorizationPolicy(deps: CreateAdminAuthorizationPol
 
     return {
       operationId,
+      actorUserId: actor.userId,
       isFullAdmin,
       hrAdministrationScope,
       user: () => createUserAuthorization(actor, hrAdministrationScope),
