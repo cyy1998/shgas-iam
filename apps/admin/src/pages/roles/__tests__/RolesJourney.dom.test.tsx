@@ -90,7 +90,7 @@ it("corrects a rejected Global Composite Role creation without losing form choic
     "admin.role.detail": () => role,
     "admin.role.assignments.search": () => ({ result: [], total: 0 }),
     "admin.role.create": (input) => {
-      if (++tries === 1) return rpcFailure(409, undefined, "角色编码已存在");
+      if (++tries === 1) return rpcFailure(409, undefined, "编码已存在");
       role = { ...composite, roleCode: input.roleCode, roleName: input.roleName };
       return { changed: true, result: role };
     },
@@ -110,7 +110,7 @@ it("corrects a rejected Global Composite Role creation without losing form choic
   await user.paste("global:reviewer");
   fill(form.getByRole("textbox", { name: "角色名称" }), "审核职责");
   await submitModal(form);
-  expect(await screen.findByText("角色编码已存在")).toBeVisible();
+  expect(await screen.findByText("编码已存在")).toBeVisible();
   expect(form.queryByRole("combobox", { name: "所属应用" })).not.toBeInTheDocument();
   expect(form.getByRole("textbox", { name: "角色名称" })).toHaveValue("审核职责");
   fill(code, "review-duty");
@@ -414,11 +414,11 @@ describe("Role mutations", () => {
       await user.click(screen.getByRole("button", { name: "删除" }));
       expect(requests).toEqual([]);
       await confirmModal("删除角色 阅读角色？");
-      expect(await screen.findByText(rejected ? "角色写入失败" : "角色已删除")).toBeVisible();
+      expect(await screen.findByText(rejected ? "角色写入失败" : "已删除")).toBeVisible();
       expect(requests).toEqual([{ "0": { roleCode: role.roleCode } }]);
       if (rejected) {
         expect(screen.getByText(role.roleName)).toBeVisible();
-        expect(screen.queryByText("角色已删除")).not.toBeInTheDocument();
+        expect(screen.queryByText("已删除")).not.toBeInTheDocument();
         expect(reads.search).toHaveBeenCalledTimes(before);
       }
     }
