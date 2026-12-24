@@ -1,7 +1,7 @@
+import { parseMobileNumber } from "@iam/contracts-auth";
 import { reportSmsSendError } from "@sso/components/feedback";
 import type { SubmissionCoordinator } from "@sso/domain/login-entry-controller";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
-import { PHONE_REGEX } from "@sso/utils/form-check";
 import { message } from "antd";
 import { useState } from "react";
 
@@ -14,13 +14,14 @@ export function useLoginSms(
 
   async function onSendCode(phoneNumber?: string) {
     if (isCounting || submission.isSubmitting() || smsSending) return;
-    if (!phoneNumber || !PHONE_REGEX.test(phoneNumber)) {
+    const phone = parseMobileNumber(phoneNumber ?? "");
+    if (!phone) {
       message.error("请填写正确的手机号");
       return;
     }
     try {
       setSmsSending(true);
-      const { retryAfterSeconds } = await send(phoneNumber);
+      const { retryAfterSeconds } = await send(phone);
       startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);

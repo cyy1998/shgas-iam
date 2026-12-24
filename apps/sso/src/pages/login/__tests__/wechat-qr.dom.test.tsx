@@ -139,12 +139,24 @@ it("rejects malformed WeCom codes and submits a six-digit string with leading ze
     }),
   );
   const replace = vi.spyOn(navigation, "replaceBrowserLocation").mockImplementation(() => {});
+  const sends: unknown[] = [];
   server.use(
-    http.post(`*${basePath}/${requestId}/bind/sms/send`, () => ok({ decision: "sent", retryAfterSeconds: 37 })),
+    http.post(`*${basePath}/${requestId}/bind/sms/send`, async ({ request }) => {
+      sends.push(await request.json());
+      return ok({ decision: "sent", retryAfterSeconds: 37 });
+    }),
   );
   await openWechatSmsBinding();
-  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  const phone = screen.getByLabelText("IAM 已登记的手机号");
+  const send = screen.getByRole("button", { name: "获取验证码" });
+  fireEvent.change(phone, { target: { value: "12000000000" } });
+  fireEvent.click(send);
+  expect(await screen.findByText("请输入正确的手机号")).toBeVisible();
+  expect(sends).toEqual([]);
+  fireEvent.change(phone, { target: { value: " 13800005558 " } });
+  fireEvent.click(send);
   expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
+  expect(sends).toEqual([{ phoneNumber: "13800005558" }]);
   const code = screen.getByLabelText("短信验证码", { exact: true });
   const form = code.closest("form");
   if (!form) throw new Error("Expected a WeCom binding form");

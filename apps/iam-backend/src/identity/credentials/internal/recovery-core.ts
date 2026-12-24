@@ -1,17 +1,23 @@
 import { maskMobileForAudit } from "@backend/directory/domain/audit";
-import { InvalidMobileError, UserNotFoundError } from "@backend/directory/domain/user";
+import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { HumanVerification, HumanVerificationEvidence } from "@backend/identity/authentication/human-verification";
 import {
   buildSmsCodeSendAudit,
   InvalidVerificationCodeError,
-  isValidMobileNumber,
+  requireMobileNumber,
   type SmsChallengeService,
 } from "@backend/identity/authentication/sms-challenge";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { SystemLogEvent } from "@backend/platform/runtime/logger";
 import { pickObservabilityContext } from "@backend/platform/runtime/observability";
 import type { UnitOfWorkPort } from "@backend/platform/unit-of-work";
-import { AuthErrorCode, type PasswordResetResult, type PublicSmsUsage, SMS_CODE_REGEX } from "@iam/contracts-auth";
+import {
+  AuthErrorCode,
+  type PasswordResetResult,
+  type PublicSmsUsage,
+  parseMobileNumber,
+  SMS_CODE_REGEX,
+} from "@iam/contracts-auth";
 import { INTERNAL_SERVER_ERROR, SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS } from "@iam/contracts-core/http";
 import type { AuditLogInput } from "@iam/contracts-directory/audit";
 import { type UserAuditTarget, userAuditTarget } from "../../authentication/user-audit-target";
@@ -81,16 +87,18 @@ function requireRecoveryUsername(username?: string): string {
 
 function requireLoginMobile(phoneNumber?: string): string {
   if (!phoneNumber) throw new BadRequestError("手机号不能为空");
-  const phone = phoneNumber.trim();
-  if (!isValidMobileNumber(phone)) throw new InvalidMobileError("无效手机号");
-  return phone;
+  return requireMobileNumber(phoneNumber);
 }
 
 export function createRecoveryCore(deps: RecoveryCoreDeps) {
   async function resolveBoundAccount(username: string, phoneNumber?: string): Promise<BoundRecoveryAccount | null> {
     const user = await deps.users.getUserByUsername(username);
     if (!user?.mobile) return null;
-    if (phoneNumber !== undefined && phoneNumber !== user.mobile && phoneNumber !== maskMobile(user.mobile)) {
+    if (
+      phoneNumber !== undefined &&
+      phoneNumber !== maskMobile(user.mobile) &&
+      parseMobileNumber(phoneNumber) !== user.mobile
+    ) {
       return null;
     }
     const { id, name, subjectIdentifier, mobile } = user;

@@ -15,6 +15,32 @@ registerSsoAppLifecycle();
 
 const userInfoPath = "*/api/iam/sso/user-info";
 
+it("requires an exact confirmation and preserves spaces in old and new passwords", async () => {
+  const writes: unknown[] = [];
+  server.use(
+    http.post("*/api/iam/auth/account/password", async ({ request }) => {
+      writes.push(await request.json());
+      return ok(true);
+    }),
+  );
+  const { user } = renderSsoApp("/portal/userInfo");
+  const oldPassword = " old ";
+  const newPassword = " Abc 123 ";
+  fireEvent.change(await screen.findByPlaceholderText("请输入当前密码"), { target: { value: oldPassword } });
+  fireEvent.change(screen.getByPlaceholderText("请输入新密码"), { target: { value: newPassword } });
+  const confirmation = screen.getByPlaceholderText("请再次输入新密码");
+  fireEvent.change(confirmation, { target: { value: newPassword.trim() } });
+  const save = screen.getByRole("button", { name: "保存设置" });
+  await user.click(save);
+  expect(await screen.findByText("两次输入的密码不一致")).toBeVisible();
+  expect(writes).toEqual([]);
+
+  fireEvent.change(confirmation, { target: { value: newPassword } });
+  await user.click(save);
+  expect(await screen.findByText("更换成功！")).toBeVisible();
+  expect(writes).toEqual([{ oldPassword, newPassword }]);
+});
+
 it("recovers mobile binding after a missing response and a spent SMS code", async () => {
   const phones: unknown[] = [];
   const writes: { phoneNumber: string; code: string }[] = [];

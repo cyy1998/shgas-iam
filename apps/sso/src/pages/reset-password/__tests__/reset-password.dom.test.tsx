@@ -61,11 +61,11 @@ it("sends a recovery SMS, retains the code after validation and resets with the 
   expect(await screen.findByText("密码必须同时包含字母和数字")).toBeVisible();
   expect(screen.getByPlaceholderText("请输入验证码")).toHaveValue("012345");
   expect(writes).toEqual([]);
-  setPasswords("Abc12345");
+  setPasswords(" Abc 123 ");
   fireEvent.click(submit);
   expect(await screen.findByRole("dialog", { name: "密码重置完成" })).toBeVisible();
   expect(writes).toEqual([
-    { username: "zhangsan", phoneNumber: "138****0000", code: "012345", newPassword: "Abc12345" },
+    { username: "zhangsan", phoneNumber: "138****0000", code: "012345", newPassword: " Abc 123 " },
   ]);
 });
 

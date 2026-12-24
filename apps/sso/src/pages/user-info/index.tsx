@@ -7,6 +7,7 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
+import { normalizeMobileNumber } from "@iam/contracts-auth";
 import { reportServiceError, reportSmsSendError, reportSmsSubmissionError } from "@sso/components/feedback";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { useSmsCodeCountdown } from "@sso/hooks/useSmsCodeCountdown";
@@ -41,15 +42,16 @@ export default function UserInfoPage() {
   const [mobileForm] = Form.useForm();
 
   const sendCode = async () => {
-    const phoneNumber = mobileForm.getFieldValue("phoneNumber");
-    if (!phoneNumber) {
+    if (!mobileForm.getFieldValue("phoneNumber")) {
       message.error("请填写手机号");
       return;
     }
     if (isCounting || smsSending || submitting) return;
+    const values = await mobileForm.validateFields(["phoneNumber"]).catch(() => undefined);
+    if (!values) return;
     try {
       setSmsSending(true);
-      const { retryAfterSeconds } = await sendMobileBindingCode(phoneNumber);
+      const { retryAfterSeconds } = await sendMobileBindingCode(values.phoneNumber);
       startCountdown(retryAfterSeconds);
     } catch (error) {
       restoreCountdown(error);
@@ -60,7 +62,8 @@ export default function UserInfoPage() {
   };
 
   const submitPassword = async () => {
-    const v = await pwdForm.validateFields();
+    const v = await pwdForm.validateFields().catch(() => undefined);
+    if (!v) return;
     setSubmitting(true);
     try {
       await passwordChange({
@@ -274,7 +277,12 @@ export default function UserInfoPage() {
                                   <span>当前手机号</span>
                                   <strong>{userInfo?.profile?.phone || "-"}</strong>
                                 </div>
-                                <Form.Item label="新手机号" name="phoneNumber" rules={[phoneRule]}>
+                                <Form.Item
+                                  label="新手机号"
+                                  name="phoneNumber"
+                                  normalize={normalizeMobileNumber}
+                                  rules={[phoneRule]}
+                                >
                                   <Input size="large" placeholder="请输入手机号" prefix={<MobileOutlined />} />
                                 </Form.Item>
                                 <Form.Item label="验证码" name="code" rules={[smsCodeRule]}>

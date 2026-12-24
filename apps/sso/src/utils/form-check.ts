@@ -1,6 +1,4 @@
-import { SMS_CODE_REGEX } from "@iam/contracts-auth";
-
-export const PHONE_REGEX = /^1\d{10}$/;
+import { getNewPasswordIssue, MOBILE_NUMBER_REGEX, parseMobileNumber, SMS_CODE_REGEX } from "@iam/contracts-auth";
 
 export function createSmsCodeRule(message: string) {
   return { required: true, pattern: SMS_CODE_REGEX, message };
@@ -8,12 +6,12 @@ export function createSmsCodeRule(message: string) {
 
 export const smsCodeRule = createSmsCodeRule("请输入 6 位数字验证码");
 
-export const strictPhoneRule = { required: true, pattern: /^1[3-9]\d{9}$/u, message: "请输入正确的手机号" };
+export const wechatPhoneRule = { required: true, pattern: MOBILE_NUMBER_REGEX, message: "请输入正确的手机号" };
 
 export const phoneRule = {
   validator: (_rule: unknown, value: string) => {
     if (!value) return Promise.reject(new Error("请输入手机号"));
-    if (!PHONE_REGEX.test(value)) return Promise.reject(new Error("请输入正确的手机号"));
+    if (!parseMobileNumber(value)) return Promise.reject(new Error("请输入正确的手机号"));
     return Promise.resolve();
   },
 };
@@ -21,9 +19,9 @@ export const phoneRule = {
 export const passwordRule = {
   validator: (_rule: unknown, value: string) => {
     if (!value) return Promise.reject(new Error("请输入密码"));
-    if (value.length < 8) return Promise.reject(new Error("密码长度不得小于 8 位"));
-    if (!/[A-Z]/i.test(value) || !/\d/.test(value)) return Promise.reject(new Error("密码必须同时包含字母和数字"));
-    if (/\s/.test(value)) return Promise.reject(new Error("密码不能包含空格"));
+    const issue = getNewPasswordIssue(value);
+    if (issue === "too_short") return Promise.reject(new Error("密码长度不得小于 8 位"));
+    if (issue === "missing_letter_or_digit") return Promise.reject(new Error("密码必须同时包含字母和数字"));
     return Promise.resolve();
   },
 };

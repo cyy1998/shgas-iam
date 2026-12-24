@@ -1,6 +1,5 @@
 import { maskMobileForAudit } from "@backend/directory/domain/audit";
 import {
-  InvalidMobileError,
   InvalidOldPasswordError,
   MobileAlreadyExistsError,
   UserNotFoundError,
@@ -10,7 +9,7 @@ import type { UserDocumentSourceChange } from "@backend/directory/source-changes
 import {
   buildSmsCodeSendAudit,
   InvalidVerificationCodeError,
-  isValidMobileNumber,
+  requireMobileNumber,
   type SmsChallengeService,
   SmsCooldownError,
   SmsUnavailableError,
@@ -110,7 +109,7 @@ export function createSelfCommandsCore(deps: SelfCommandsCoreDeps) {
     code: string,
     options: CredentialRequestOptions = {},
   ) {
-    const phoneNumber = inputPhoneNumber.trim();
+    const phoneNumber = requireMobileNumber(inputPhoneNumber);
     await consumeBindingCode(userId, phoneNumber, code, options);
     await deps.uow.transaction(
       async (tx) => {
@@ -129,8 +128,7 @@ export function createSelfCommandsCore(deps: SelfCommandsCoreDeps) {
   }
 
   async function sendBindingCode(userId: number, inputPhoneNumber: string, options: CredentialRequestOptions = {}) {
-    const phone = inputPhoneNumber.trim();
-    if (!isValidMobileNumber(phone)) throw new InvalidMobileError("无效手机号");
+    const phone = requireMobileNumber(inputPhoneNumber);
     const wait = await deps.acquireSubjectBudget(userId, SUBJECT_SEND_LIMIT, SUBJECT_WINDOW_SECONDS).catch(() => {
       throw new SmsUnavailableError();
     });
@@ -155,9 +153,6 @@ export function createSelfCommandsCore(deps: SelfCommandsCoreDeps) {
     code: string,
     options: CredentialRequestOptions = {},
   ) {
-    if (!isValidMobileNumber(phoneNumber)) {
-      throw new InvalidMobileError("无效手机号");
-    }
     const result = await deps.smsChallenge.consume({ purpose: "bind_mobile", userId, phone: phoneNumber }, code);
     if (result !== "verified") {
       await deps.auditLogWriter.recordAuditLog({

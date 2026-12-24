@@ -1,4 +1,5 @@
 import { LockOutlined, MobileOutlined } from "@ant-design/icons";
+import { normalizeMobileNumber } from "@iam/contracts-auth";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
 import { phoneRule, smsCodeRule } from "@sso/utils/form-check";
 import { Button, Form, Input } from "antd";
@@ -41,12 +42,12 @@ export function SmsLoginForm({
       form={form}
       layout="vertical"
       onFinish={(values) => {
-        if (!smsSending) return onSubmit({ phoneNumber: values.phoneNumber.trim(), code: values.code.trim() });
+        if (!smsSending) return onSubmit(values);
       }}
       onValuesChange={onValuesChange}
       requiredMark={false}
     >
-      <Form.Item label="手机号" name="phoneNumber" required rules={[phoneRule]}>
+      <Form.Item label="手机号" name="phoneNumber" required normalize={normalizeMobileNumber} rules={[phoneRule]}>
         <Input size="large" placeholder="请输入手机号" prefix={<MobileOutlined />} />
       </Form.Item>
       <Form.Item label="验证码" name="code" rules={[smsCodeRule]}>

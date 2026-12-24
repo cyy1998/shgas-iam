@@ -259,7 +259,7 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
 
 it("uses the Custom SSO guard label and resumes after submitting a whitespace-sensitive password", async () => {
   const replace = observeContinuation();
-  const password = "  secret 123  ";
+  const password = " old ";
   const submitted: string[] = [];
   const getLoginKey = vi.fn(() => ok(loginCredentialKey));
   const discovery = vi.fn(() => new HttpResponse(null, { status: 503 }));

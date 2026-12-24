@@ -118,7 +118,7 @@ test("accepts SMS cooldowns silently and warns when delivery is unconfirmed", as
   expect(deps.auditLogWriter.recordAuditLog).not.toHaveBeenCalled();
 });
 
-test.each([undefined, "17721462865", "177****2865"])(
+test.each([undefined, "17721462865", " 17721462865 ", "177****2865"])(
   "accepts the bound mobile %s for password reset verification",
   async (phoneNumber) => {
     const { deps, operations } = fixture();
@@ -133,10 +133,13 @@ test.each([undefined, "17721462865", "177****2865"])(
   },
 );
 
-test("rejects a reset for a different mobile without consuming the SMS code", async () => {
-  const { deps, operations } = fixture();
-  const failure = await captureRejection(operations.resetPassword({ ...resetInput, phoneNumber: "138****1234" }));
+test.each(["138****1234", " 177****2865 "])(
+  "rejects an inexact mask %s without consuming the SMS code",
+  async (phoneNumber) => {
+    const { deps, operations } = fixture();
+    const failure = await captureRejection(operations.resetPassword({ ...resetInput, phoneNumber }));
 
-  expect(failure).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
-  expect(deps.smsChallenge.consume).not.toHaveBeenCalled();
-});
+    expect(failure).toMatchObject({ code: AuthErrorCode.InvalidVerificationCode });
+    expect(deps.smsChallenge.consume).not.toHaveBeenCalled();
+  },
+);

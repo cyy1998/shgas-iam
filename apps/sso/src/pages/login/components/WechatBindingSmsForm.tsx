@@ -1,5 +1,6 @@
+import { normalizeMobileNumber } from "@iam/contracts-auth";
 import { VerificationCodeInput } from "@sso/components/VerificationCodeInput";
-import { createSmsCodeRule, strictPhoneRule } from "@sso/utils/form-check";
+import { createSmsCodeRule, wechatPhoneRule } from "@sso/utils/form-check";
 import { Button, Form, Input } from "antd";
 import type { ReactNode } from "react";
 import type { SmsLoginValues } from "./SmsLoginForm";
@@ -36,7 +37,12 @@ export function WechatBindingSmsForm({
       onValuesChange={onChange}
       onFinish={onSubmit}
     >
-      <Form.Item label="IAM 已登记的手机号" name="phoneNumber" rules={[strictPhoneRule]}>
+      <Form.Item
+        label="IAM 已登记的手机号"
+        name="phoneNumber"
+        normalize={normalizeMobileNumber}
+        rules={[wechatPhoneRule]}
+      >
         <Input autoComplete="tel" inputMode="tel" disabled={busy} />
       </Form.Item>
       <Form.Item label="短信验证码" name="code" rules={[wechatSmsCodeRule]}>
