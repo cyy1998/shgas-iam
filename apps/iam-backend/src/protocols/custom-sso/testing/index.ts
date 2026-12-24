@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { protocolRows } from "@backend/identity/session-kernel/testing";
 import type { Database } from "@backend/platform/db";
 import Redis from "ioredis";
-import { codeDigest, createCustomSsoState, parseAuthorizationCode } from "../protocol/state";
+import { createCustomSsoState } from "../protocol/state";
 
 export * from "../internal/audit";
 export * from "../redirect-url.validator";
@@ -62,11 +62,7 @@ export async function createCustomSsoPostgresTestScope(
   };
 
   const state = createCustomSsoState(db);
-  const rows = protocolRows(db, "custom_sso", (client, code) => {
-    const parsed = parseAuthorizationCode(code);
-    if (!parsed) throw new Error("Invalid code");
-    return Buffer.from(codeDigest(client, parsed), "hex");
-  });
+  const rows = protocolRows(db, "custom_sso");
   return {
     ...rows,
     namespace,

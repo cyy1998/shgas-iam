@@ -52,11 +52,6 @@ export const continuationSchema = pendingAuthorizationSchema.safeExtend({
 export const randomHandle = () => randomBytes(32).toString("base64url");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-export {
-  codeDigest,
-  parseAuthorizationCode,
-} from "../../authorization-code";
-
 interface CustomSsoContinuationOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
   clients: ClientSnapshotReader;

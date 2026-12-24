@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { protocolRows } from "@backend/identity/session-kernel/testing";
 import type { Database } from "@backend/platform/db";
 import Redis from "ioredis";
-import { codeDigest, createOidcState, parseOidcCode } from "../state";
+import { createOidcState } from "../state";
 
 /** Owner-only state observation and faults. Tests do not reimplement persistence or a Redis server. */
 export async function createOidcPostgresTestScope(
@@ -72,11 +72,7 @@ export async function createOidcPostgresTestScope(
   };
 
   const state = createOidcState(db);
-  const rows = protocolRows(db, "oidc", (client, code) => {
-    const parsed = parseOidcCode(code);
-    if (!parsed) throw new Error("Invalid code");
-    return Buffer.from(codeDigest(client, parsed), "hex");
-  });
+  const rows = protocolRows(db, "oidc");
   return {
     ...rows,
     namespace,

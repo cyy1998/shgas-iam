@@ -120,11 +120,6 @@ export const continuationSchema = z
   .strict();
 export type OidcContinuation = z.infer<typeof continuationSchema>;
 
-export {
-  codeDigest,
-  parseAuthorizationCode as parseOidcCode,
-} from "../authorization-code";
-
 export const logoutRecordSchema = z
   .object({
     issuer: z.url(),

@@ -456,8 +456,7 @@ async function expectCrossIssuerFailure(entry: Entry, failure: (typeof crossIssu
       f.addClient(differentClient);
       extra.client_id = differentClient;
     }
-    if (failure === "missing")
-      code = `${"x".repeat(43)}.${issued.record.userSessionId}.${issued.record.clientSessionId}`;
+    if (failure === "missing") code = `ac_${"x".repeat(43)}`;
     if (failure === "expired") await f.oidcState.patchCode(f.clientId, code, { expiresAt: Date.now() - 1 });
     let firstAccessToken: string | undefined;
     if (failure === "replay") {

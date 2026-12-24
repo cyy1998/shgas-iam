@@ -87,13 +87,7 @@ describe("authentication HTTP handlers", () => {
 
     const result: unknown = await handlers.loginPassword(context as never, undefined as never);
 
-    expect(result).toEqual(
-      resp.ok({
-        token: "session-id",
-        isMobileSet: true,
-        nextStep: "continue",
-      }),
-    );
+    expect(result).toEqual(resp.ok({ nextStep: "continue" }));
 
     expect(parseLoginPasswordCredential).toHaveBeenCalledWith("iam-login-v1.payload");
     expect(loginPasswordService).toHaveBeenCalledWith(
@@ -127,8 +121,8 @@ describe("authentication HTTP handlers", () => {
 
     const password: unknown = await handlers.loginPassword(makeLoginContext() as never, undefined as never);
     const sms: unknown = await handlers.loginMobile(makeMobileLoginContext() as never, undefined as never);
-    expect(password).toEqual(resp.ok({ ...account, nextStep: "suggest_mobile_binding" }));
-    expect(sms).toEqual(resp.ok({ ...account, nextStep: "continue" }));
+    expect(password).toEqual(resp.ok({ nextStep: "suggest_mobile_binding" }));
+    expect(sms).toEqual(resp.ok({ nextStep: "continue" }));
   });
 
   test("password login stops before the workflow when credential parsing fails", async () => {
@@ -154,13 +148,7 @@ describe("authentication HTTP handlers", () => {
 
     const result: unknown = await handlers.loginMobile(context as never, undefined as never);
 
-    expect(result).toEqual(
-      resp.ok({
-        token: "mobile-session-id",
-        isMobileSet: true,
-        nextStep: "continue",
-      }),
-    );
+    expect(result).toEqual(resp.ok({ nextStep: "continue" }));
     expect(loginMobileService).toHaveBeenCalledWith(
       {
         capToken: "cap-token",

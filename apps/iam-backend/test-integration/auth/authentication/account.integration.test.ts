@@ -29,7 +29,12 @@ import {
   createTrustedSsoResumeStore,
 } from "@backend/protocols/custom-sso/sso";
 import { createAuthApiApp, createAuthApiComposition } from "@backend/surfaces/auth/bootstrap";
-import { AuthErrorCode, IMAGE_CAPTCHA_PROOF_HEADER, IMAGE_CAPTCHA_TICKET_HEADER } from "@iam/contracts-auth";
+import {
+  AuthErrorCode,
+  IMAGE_CAPTCHA_PROOF_HEADER,
+  IMAGE_CAPTCHA_TICKET_HEADER,
+  type LoginResult,
+} from "@iam/contracts-auth";
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import { ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core";
 import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
@@ -56,6 +61,7 @@ async function fixture(
   overrides: NodeJS.ProcessEnv = {},
   fixtureLogger = logger,
   config?: {
+    hasMobile?: boolean;
     humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
     smsChallenge?: Partial<SystemConfigValueMap["sms_challenge"]>;
     smsProviderResultCode?: string;
@@ -110,7 +116,13 @@ async function fixture(
       },
     });
   const [{ id: userId, subjectIdentifier }] = await Promise.all([
-    seedAuthUser(pg.db, redis, { username, name: "Fixture User", password, mobile, wxId: "fixture-member" }),
+    seedAuthUser(pg.db, redis, {
+      username,
+      name: "Fixture User",
+      password,
+      mobile: config?.hasMobile === false ? null : mobile,
+      wxId: "fixture-member",
+    }),
     seedSsoClient("iam"),
   ]);
   const kernel = createSessionKernel<SubjectAccessOperation>({
@@ -244,11 +256,14 @@ function oaPath(loginId: string, ts = String(Date.now())) {
   return `${ssoOrigin}/sso/thirdparty/iam?${query}`;
 }
 
-async function loginToken(response: Response) {
+async function loginToken(response: Response, nextStep: LoginResult["nextStep"] = "continue") {
   expect(response.status).toBe(200);
-  const { data } = await response.json();
-  expect(response.headers.getSetCookie()[0]).toContain(`global_session=${data.token};`);
-  return String(data.token);
+  expect(await response.json()).toEqual({ code: 200, message: "success", data: { nextStep } });
+  const cookie = response.headers.getSetCookie().find((entry) => entry.startsWith("global_session="));
+  const token = /^global_session=([^;]+);/u.exec(cookie ?? "")?.[1];
+  if (!token) throw new Error("Expected a global session cookie");
+  expect(cookie?.split("; ")).toContain("HttpOnly");
+  return token;
 }
 
 function deliveredCode(sms: { message: string } | undefined, prefix = "") {
@@ -833,6 +848,14 @@ test("production rejects the former bypass value for password and SMS login", as
   expect(mobileResponse.headers.getSetCookie()).toEqual([]);
 });
 
+test("password login without a mobile suggests binding and its cookie authorizes the binding request", async () => {
+  const f = await fixture({}, logger, { hasMobile: false });
+  const root = await loginToken(await f.passwordLogin(), "suggest_mobile_binding");
+  const sent = await f.sendBindingCode(mobile, f.accountHeaders(root));
+  expect(sent.status).toBe(200);
+  expect(f.sms[0]?.mobile).toBe(mobile);
+});
+
 test("password and SMS credentials refresh an existing root, and switching accounts terminates the old root", async () => {
   const f = await fixture();
   const other = await f.createOtherAccount();
@@ -910,6 +933,8 @@ test("the login endpoint consumes the exact six-digit string with leading zeros"
   const token = await loginToken(await f.post("/auth/login/mobile", { phoneNumber: mobile, code: "001234" }));
   const session = await f.resolveRoot(token);
   expect(session).toMatchObject({ status: "resolved", value: { userSession: { amr: ["sms"] } } });
+  const sent = await f.sendBindingCode("17721462866", f.accountHeaders(token));
+  expect(sent.status).toBe(200);
 });
 
 test("unknown and paused accounts share the invalid login response and do not receive SMS", async () => {

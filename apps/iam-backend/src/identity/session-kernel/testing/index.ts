@@ -138,17 +138,13 @@ export function createSessionPostgresTestScope(db: Database, ttl: { user?: numbe
   };
 }
 
-export function protocolRows(
-  db: Database,
-  protocol: "custom_sso" | "oidc",
-  codeKey: (client: string, code: string) => Buffer,
-) {
+export function protocolRows(db: Database, protocol: "custom_sso" | "oidc") {
   let failure: string | undefined;
   const codeWhere = (client: string, code: string) =>
     and(
       eq(authorizationCodes.protocol, protocol),
       eq(authorizationCodes.clientCode, client),
-      eq(authorizationCodes.codeDigest, codeKey(client, code)),
+      eq(authorizationCodes.codeDigest, digest(code)),
     );
   async function codeBinding(client: string, code: string) {
     const [row] = await db
@@ -233,13 +229,6 @@ export function protocolRows(
       failure = fragment;
     },
     codeBinding,
-    async asLegacyCode(client: string, code: string) {
-      const { userSessionId, clientSessionId } = await codeBinding(client, code);
-      const codeId = code.slice(3);
-      const codeDigest = digest(JSON.stringify([client, userSessionId, clientSessionId, codeId]));
-      await db.update(authorizationCodes).set({ codeDigest }).where(codeWhere(client, code));
-      return `${codeId}.${userSessionId}.${clientSessionId}`;
-    },
     patchCode,
     readToken,
     tokens,

@@ -31,7 +31,7 @@ Confidential Client 的 Code 兑换、刷新、撤销和内省按 Client 与 IP 
 GET {authorization_endpoint}?response_type=code&client_id=tender&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&scope=openid%20profile&state={state}&nonce={nonce}&code_challenge={code_challenge}&code_challenge_method=S256
 ```
 
-2. **回调校验与兑换 Code**。核对 `state` 与 `iss` 后，由业务后端原样提交一次性授权码。IAM 签发 `ac_` 开头的不透明 Code，升级前签发的旧格式 Code 在有效期内仍可兑换。应用无需解析 Code。使用 Basic 时，分别对 `client_id` 和 SSO Secret 作表单 URL 编码，再用冒号连接并作 Base64 编码。若表单也有 `client_id`，须与 Basic 一致。
+2. **回调校验与兑换 Code**。核对 `state` 与 `iss` 后，由业务后端原样提交一次性授权码。IAM 只接受以 `ac_` 开头的 46 字符不透明 Code。收到旧版三段式 Code 时，重新发起授权。使用 Basic 时，分别对 `client_id` 和 SSO Secret 作表单 URL 编码，再用冒号连接并作 Base64 编码。若表单也有 `client_id`，须与 Basic 一致。
 
 ```http
 POST {token_endpoint}

@@ -37,11 +37,7 @@ async function openPage(page: Page) {
     window.history.pushState({}, "", `/portal/login?ssoReturn=${"a".repeat(43)}`);
     const view = render(<LoginPage />);
     if (page === "bmn") {
-      server.use(
-        http.post("*/api/iam/auth/login/password", () =>
-          ok({ token: "session", isMobileSet: false, nextStep: "suggest_mobile_binding" }),
-        ),
-      );
+      server.use(http.post("*/api/iam/auth/login/password", () => ok({ nextStep: "suggest_mobile_binding" })));
       fireEvent.change(await screen.findByPlaceholderText("请输入您的工号"), { target: { value: "zhangsan" } });
       fireEvent.change(screen.getByPlaceholderText("请输入登录密码"), { target: { value: "secret123" } });
       fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
