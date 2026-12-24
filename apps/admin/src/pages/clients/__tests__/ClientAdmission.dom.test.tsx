@@ -309,6 +309,47 @@ it("builds and reopens a nested condition scoped to one active employment", asyn
   expect(screen.getByText("是", { exact: true })).toBeVisible();
 });
 
+it("blocks save and preview above 50 distinct values and submits the corrected draft to both", async () => {
+  const values = Array.from({ length: 50 }, (_, index) => `user-${index}`);
+  let filter: unknown = { field: "username", op: "in", value: values };
+  const rpc = mockAdminRpc({
+    "admin.clientAdmission.detail": () => ({ enabled: false, filter, allowedActions }),
+    "admin.clientAdmission.preview": () => ({ status: "match" }),
+    "admin.clientAdmission.save": ({ data }) => {
+      filter = data.filter;
+      return { changed: true, result: { enabled: false, filter } };
+    },
+  });
+  server.use(rpc.handler);
+  const { user } = open();
+  const selected = adminUsers[0];
+  fill(await screen.findByRole("combobox", { name: "试算用户" }), selected.username);
+  await user.click(await screen.findByTitle(`${selected.name} (${selected.username})`));
+  await user.click(screen.getByRole("button", { name: "添加值" }));
+  const added = screen.getAllByLabelText("条件值", { exact: true })[values.length];
+  fill(added, "new");
+  const preview = screen.getByRole("button", { name: "试算" });
+  expect(saveButton()).toBeDisabled();
+  expect(preview).toBeDisabled();
+  expect(saveButton()).toHaveAccessibleDescription(/50/);
+  expect(preview).toHaveAccessibleDescription(/50/);
+  expect(added).toHaveValue("new");
+  expect(rpc.collectMutationRequests()).toEqual([]);
+
+  fill(screen.getByDisplayValue("user-0"), "user-1");
+  expect(saveButton()).toBeEnabled();
+  expect(preview).toBeEnabled();
+  await user.click(preview);
+  await screen.findByText("匹配");
+  await user.click(saveButton());
+  await screen.findByText("准入条件已保存");
+  const corrected = { field: "username", op: "in", value: [...values.slice(1), "new"] };
+  expect(rpc.collectMutationRequests().map(({ input }) => input)).toEqual([
+    { clientCode: "expense", data: { userId: selected.id, filter: corrected } },
+    { clientCode: "expense", data: { filter: corrected } },
+  ]);
+});
+
 it("blocks saving and simulating a cleared reference, and debounces preview user search", async () => {
   const filter = { exists: { path: "employments", where: { field: "position.code", op: "eq", value: "OLD" } } };
   const rpc = mockAdminRpc({
