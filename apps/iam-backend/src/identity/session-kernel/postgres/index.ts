@@ -14,7 +14,6 @@ export {
   commitLoginContinuation,
   consumeTransientState,
   exchangeAuthorizationCode,
-  type LoginContinuationKind,
   readAuthorizationCode,
   readTransientState,
   revokeCodeCredentials,

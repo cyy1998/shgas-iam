@@ -7,13 +7,13 @@ import {
 } from "@backend/identity/subject-access/core";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
-import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
 import {
   authenticationDecision,
   authenticationSchema,
   type ContinuationReader,
 } from "../../authentication-continuation";
+import { codeFields } from "../../authorization-code";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 
 const acceptedSchema = z
@@ -33,13 +33,8 @@ const acceptedSchema = z
   );
 export type AcceptedAuthorization = z.infer<typeof acceptedSchema>;
 export const codeRecordSchema = acceptedSchema.safeExtend({
-  version: z.literal(1),
+  ...codeFields.shape,
   protocol: z.literal("custom_sso"),
-  codeId: ContinuationHandleSchema,
-  userSessionId: z.uuid(),
-  clientSessionId: z.uuid(),
-  issuedAt: z.number().int().nonnegative(),
-  expiresAt: z.number().int().positive(),
 });
 export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
 export const continuationSchema = z.strictObject({

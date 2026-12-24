@@ -107,7 +107,7 @@ export function revokeCodeCredentials(
   });
 }
 
-export type LoginContinuationKind = "oidc_cont" | "custom_sso_cont";
+type LoginContinuationKind = "oidc_cont" | "custom_sso_cont";
 
 type StateKey = { handleDigest: Buffer; browserDigest: Buffer } & (
   | { kind: "oidc_logout"; csrfDigest: Buffer }

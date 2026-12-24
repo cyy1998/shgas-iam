@@ -3,7 +3,7 @@ import {
   type AuthorizationCodeInput,
   commitLoginContinuation,
   digest,
-  type LoginContinuationKind,
+  readAuthorizationCode,
   readTransientState,
   type SessionDb,
   saveAuthorizationCode,
@@ -12,11 +12,27 @@ import {
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import type { z } from "zod";
 import type { Authentication, LoginResume } from "./authentication-continuation";
+import {
+  type CodeRecord,
+  matchesCodeBinding,
+  opaqueAuthorizationCode,
+  parseAuthorizationCode,
+} from "./authorization-code";
 
-export function createContinuationStore<Saved extends { version: 2; authentication: Authentication }>(
+function codeOwner(record: CodeRecord) {
+  return record.protocol === "oidc"
+    ? { clientCode: record.clientId, issuer: record.issuer }
+    : { clientCode: record.clientCode };
+}
+
+export function createAuthorizationStore<
+  Saved extends { version: 2; authentication: Authentication },
+  Code extends CodeRecord,
+>(
   db: SessionDb,
-  kind: LoginContinuationKind,
-  schema: z.ZodType<Saved>,
+  protocol: Code["protocol"],
+  continuationSchema: z.ZodType<Saved>,
+  codeRecordSchema: z.ZodType<Code>,
   StateError: new (outcome: "unknown" | "corrupt", options?: ErrorOptions) => Error,
 ) {
   function run<T>(work: Promise<T>) {
@@ -25,12 +41,12 @@ export function createContinuationStore<Saved extends { version: 2; authenticati
     });
   }
   function key(handle: string, binding: string) {
-    return { kind, handleDigest: digest(handle), browserDigest: digest(binding) };
+    return { kind: `${protocol}_cont` as const, handleDigest: digest(handle), browserDigest: digest(binding) };
   }
   return {
     async saveContinuation(input: Omit<Saved, "version">, binding: string, ttlSeconds: number) {
       const handle = randomBytes(32).toString("base64url");
-      const payload = schema.parse({ ...input, version: 2 });
+      const payload = continuationSchema.parse({ ...input, version: 2 });
       await run(saveTransientState(db, { ...key(handle, binding), ttlSeconds, payload }));
       return handle;
     },
@@ -38,11 +54,34 @@ export function createContinuationStore<Saved extends { version: 2; authenticati
       if (!ContinuationHandleSchema.safeParse(handle).success || !binding) return null;
       const row = await run(readTransientState(db, key(handle, binding)));
       if (row?.payload.version !== 2 || !row.payload.authentication) return null;
-      const parsed = schema.safeParse(row.payload);
+      const parsed = continuationSchema.safeParse(row.payload);
       if (!parsed.success) throw new StateError("corrupt");
       return { saved: parsed.data, expiresAt: row.expiresAt.getTime() };
     },
-    async issueCode(code: AuthorizationCodeInput, resume?: LoginResume<Saved>) {
+    async readCode(clientCode: string, code: string) {
+      const identity = parseAuthorizationCode(code);
+      if (!identity) return null;
+      const row = await run(readAuthorizationCode(db, { protocol, clientCode, codeDigest: identity.codeDigest }));
+      if (!row) return null;
+      const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
+      if (!parsed.success || !matchesCodeBinding(parsed.data, row)) throw new StateError("corrupt");
+      const owner = codeOwner(parsed.data);
+      if (owner.clientCode !== clientCode || (owner.issuer !== undefined && owner.issuer !== row.issuer))
+        throw new StateError("corrupt");
+      return parsed.data;
+    },
+    async saveCode(record: Code, resume?: LoginResume<Saved>) {
+      const parsed = codeRecordSchema.parse(record);
+      const { codeId, ...payload } = parsed;
+      const code: AuthorizationCodeInput = {
+        protocol,
+        ...codeOwner(parsed),
+        userSessionId: parsed.userSessionId,
+        clientSessionId: parsed.clientSessionId,
+        codeDigest: digest(opaqueAuthorizationCode(codeId)),
+        payload,
+        lifetime: { issuedAt: parsed.issuedAt, expiresAt: parsed.expiresAt },
+      };
       if (!resume) {
         await run(saveAuthorizationCode(db, code));
         return "committed" as const;
@@ -59,7 +98,7 @@ export function createContinuationStore<Saved extends { version: 2; authenticati
     async bindSession(handle: string, binding: string, saved: Saved, userSessionId: string, source: SessionDb = db) {
       if (saved.authentication.kind === "authenticated" && saved.authentication.userSessionId !== userSessionId)
         return false;
-      const payload = schema.parse({ ...saved, authentication: { kind: "authenticated", userSessionId } });
+      const payload = continuationSchema.parse({ ...saved, authentication: { kind: "authenticated", userSessionId } });
       const result = await run(commitLoginContinuation(source, key(handle, binding), saved, { kind: "bind", payload }));
       return result === "committed";
     },
