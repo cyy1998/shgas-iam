@@ -1,11 +1,12 @@
+import { revokeRefreshOnReplay, rotateAndDeliver } from "@backend/identity/refresh-token-family/delivery";
 import {
   type OnlineRefreshIssuanceLifetime,
   type OnlineRefreshSessionPort,
-  resolveOnlineRefreshLifetimes,
+  resolveRotationLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
 import type { AuthenticatedClient, SessionScope } from "@backend/identity/session-kernel/core";
 import { type ClientSsoConfig, type ClientSsoProtocol, isClientSsoRefreshTokenEnabled } from "@iam/contracts-core";
-import type { OidcExchangeEffect } from "./errors";
+import type { RefreshDefaults } from "../code-exchange-policy";
 import { OidcExchangeFailure, OidcProtocolError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import type { OidcTokenResponse } from "./wire";
@@ -51,8 +52,7 @@ export async function executeOidcRefreshToken<T>(deps: {
   config: Extract<ClientSsoConfig, { protocol: ClientSsoProtocol.Oidc }>;
   sessions: OnlineRefreshSessionPort & Pick<SessionScope, "authenticateClient" | "recordOidcIssuer">;
   refreshTokens: OidcProtocolStores["refreshTokens"];
-  defaults: { accessTtlSeconds: number; refreshTtlSeconds: number; graceWindowMs: number };
-  bounded: <V>(effect: () => Promise<V>, fallback: V) => Promise<V>;
+  defaults: RefreshDefaults;
   prepareTokens: (
     observed: AuthenticatedClient,
     scope: string,
@@ -62,7 +62,8 @@ export async function executeOidcRefreshToken<T>(deps: {
   ) => Promise<OidcPreparedTokens>;
   deliver: (response: OidcTokenResponse) => Promise<T> | T;
 }): Promise<T> {
-  const { issuer, input, config, sessions, refreshTokens, defaults, bounded, prepareTokens, deliver } = deps;
+  const { issuer, input, config, sessions, refreshTokens, defaults, prepareTokens, deliver } = deps;
+  const { graceWindowMs, failureEffectTimeoutMs } = defaults;
   if (!isClientSsoRefreshTokenEnabled(config)) {
     throw new OidcProtocolError("unauthorized_client", "Refresh token is not enabled for this client");
   }
@@ -79,10 +80,7 @@ export async function executeOidcRefreshToken<T>(deps: {
   const { family } = inspected;
   if (family.metadata.issuer !== issuer) throw invalidGrant();
   if (inspected.kind === "replayed") {
-    const outcome = await bounded(
-      async () => (await refreshTokens.revokeOnReplay(refreshToken, clientId)).kind,
-      "unknown",
-    );
+    const outcome = await revokeRefreshOnReplay(refreshTokens, refreshToken, clientId, failureEffectTimeoutMs);
     const status = outcome === "mismatch" || outcome === "active" || outcome === "grace_eligible" ? "unknown" : outcome;
     throw new OidcExchangeFailure(invalidGrant(), "consumed", { kind: "replay_family_revoked", status });
   }
@@ -95,16 +93,7 @@ export async function executeOidcRefreshToken<T>(deps: {
   });
   if (resolved.status !== "resolved") throw invalidGrant();
   const observed = resolved.value;
-  const clientTtlSeconds = await sessions.getClientTtlSeconds();
-  const lifetimes = await resolveOnlineRefreshLifetimes(
-    sessions,
-    observed,
-    {
-      accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? defaults.accessTtlSeconds,
-      refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? defaults.refreshTtlSeconds,
-    },
-    clientTtlSeconds,
-  );
+  const lifetimes = await resolveRotationLifetimes(sessions, observed, { ...defaults, overrides: config.refreshToken });
   if (!lifetimes) throw invalidGrant();
 
   const prepared = await prepareTokens(observed, scope, lifetimes.access, undefined, {
@@ -115,43 +104,44 @@ export async function executeOidcRefreshToken<T>(deps: {
   const newRefreshToken = refreshTokens.generateBearer();
   const response = { ...prepared.response, refresh_token: newRefreshToken };
   const canonicalScope = [...new Set(scope.split(" ").filter(Boolean))].sort().join(" ");
-  let result: Awaited<ReturnType<typeof refreshTokens.rotateOrClaimGrace>>;
-  try {
-    result = await refreshTokens.rotateOrClaimGrace({
+  const result = await rotateAndDeliver(
+    refreshTokens,
+    {
       familyId: family.familyId,
       clientCode: clientId,
-      clientTtlSeconds,
+      clientTtlSeconds: lifetimes.clientTtlSeconds,
       refreshTtlSeconds: lifetimes.refresh.remainingSeconds,
-      graceWindowMs: defaults.graceWindowMs,
+      graceWindowMs,
       oldRefreshToken: refreshToken,
       newRefreshToken,
       access: { protocol: "oidc", issuer, scope, bearer: response.access_token, ttlSeconds: response.expires_in },
       graceFingerprint: `${issuer}|${canonicalScope}`,
       gracePayload: response,
       onIssued: response.id_token ? (tx, id) => sessions.recordOidcIssuer(id, issuer, tx) : undefined,
-    });
-  } catch (failure) {
-    throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });
-  }
-  if (result.kind === "replayed") {
-    throw new OidcExchangeFailure(invalidGrant(), "consumed", {
-      kind: "replay_family_revoked",
-      status: "revoked",
-    });
-  }
-  if (result.kind !== "rotated" && result.kind !== "grace_hit") throw invalidGrant();
-  try {
-    return await deliver(result.kind === "grace_hit" ? result.payload : response);
-  } catch (failure) {
-    if (defaults.graceWindowMs > 0) {
-      throw new OidcExchangeFailure(failure, "consumed", { kind: "refresh_delivery_retriable" });
-    }
-    const familyStatus = await bounded(async () => (await refreshTokens.revokeFamily(family.familyId)).kind, "unknown");
-    const effect: OidcExchangeEffect = {
-      kind: "refresh_family_compensated",
-      status: familyStatus,
-      familyStatus,
-    };
-    throw new OidcExchangeFailure(failure, "consumed", effect);
+    },
+    failureEffectTimeoutMs,
+    deliver,
+  );
+  switch (result.kind) {
+    case "delivered":
+      return result.value;
+    case "store_failed":
+      throw new OidcExchangeFailure(result.error, "unknown", { kind: "none" });
+    case "replayed":
+      throw new OidcExchangeFailure(invalidGrant(), "consumed", {
+        kind: "replay_family_revoked",
+        status: result.status,
+      });
+    case "delivery_retriable":
+      throw new OidcExchangeFailure(result.error, "consumed", { kind: "refresh_delivery_retriable" });
+    case "delivery_compensated":
+      throw new OidcExchangeFailure(result.error, "consumed", {
+        kind: "refresh_family_compensated",
+        status: result.status,
+        familyStatus: result.status,
+      });
+    case "invalid":
+    case "grace_conflict":
+      throw invalidGrant();
   }
 }

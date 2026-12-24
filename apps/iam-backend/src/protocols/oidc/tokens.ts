@@ -28,8 +28,8 @@ import { matchesCodePkce, parseAuthorizationCode, parseCodeRow } from "../author
 import {
   resolveCodeLifetimes,
   resolveCodeSession,
-  type TokenLifetimeOptions,
-  tokenLifetimeDefaults,
+  type TokenPolicyOptions,
+  tokenPolicyDefaults,
 } from "../code-exchange-policy";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
@@ -38,14 +38,12 @@ import type { OidcSigningPort } from "./signing";
 import type { OidcIntrospectionResponse, OidcTokenResponse } from "./wire";
 import { codeRecordSchema, randomHandle } from "./wire";
 
-export interface OidcTokenCoreOptions extends TokenLifetimeOptions {
+export interface OidcTokenCoreOptions extends TokenPolicyOptions {
   kernel: SessionKernel;
   clients: ClientSnapshotReader;
   credentials: ReturnType<typeof createClientSecretAuthenticator>;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
   signing: OidcSigningPort;
-  refreshTokenGraceWindowMs?: number;
-  failureEffectTimeoutMs?: number;
 }
 export type OidcTokenClientAuthentication =
   | {
@@ -119,29 +117,7 @@ export function createOidcTokensCore(
   options: OidcTokenCoreOptions,
   stores: Omit<OidcProtocolStores, "logout" | "codes">,
 ) {
-  const defaults = tokenLifetimeDefaults(options);
-  const graceWindowMs = options.refreshTokenGraceWindowMs ?? 5_000;
-  const timeout = z
-    .number()
-    .int()
-    .min(1)
-    .max(5000)
-    .parse(options.failureEffectTimeoutMs ?? 1000);
-  async function bounded<T>(effect: () => Promise<T>, fallback: T): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        Promise.resolve()
-          .then(effect)
-          .catch(() => fallback),
-        new Promise<T>((resolve) => {
-          timer = setTimeout(resolve, timeout, fallback);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  const defaults = tokenPolicyDefaults(options);
   const { exchange, refreshTokens, clientAuthRateLimiter } = stores;
   return {
     jwks: options.signing.jwks,
@@ -483,8 +459,7 @@ export function createOidcTokensCore(
                 config,
                 sessions,
                 refreshTokens,
-                defaults: { ...defaults.refresh, graceWindowMs },
-                bounded,
+                defaults: defaults.refresh,
                 prepareTokens: (...args) => prepareTokens(sessions, ...args),
                 deliver: deliverAndClear,
               }),

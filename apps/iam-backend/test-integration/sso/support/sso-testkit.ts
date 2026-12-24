@@ -374,6 +374,8 @@ export interface OidcFixtureOptions {
   withTokens?: boolean;
   listen?: boolean;
   tokenTtlSeconds?: number;
+  refreshTokenGraceWindowMs?: number;
+  failureEffectTimeoutMs?: number;
   subjectIdentifier?: string;
   db?: Database;
   subjectFacts?: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
@@ -393,6 +395,8 @@ export async function oidcFixture(
     withTokens = false,
     listen = false,
     tokenTtlSeconds = 45,
+    refreshTokenGraceWindowMs,
+    failureEffectTimeoutMs,
     subjectIdentifier = randomUUID(),
     db = apiRedis.db,
     subjectFacts,
@@ -527,7 +531,7 @@ export async function oidcFixture(
           codeTtlSeconds: ttl.code,
           continuationTtlSeconds: ttl.continuation,
         },
-        access: { credentials, tokenTtlSeconds },
+        access: { credentials, tokenTtlSeconds, refreshTokenGraceWindowMs, failureEffectTimeoutMs },
         subjectFacts: facts,
         logger,
         loginEndpoint: "/portal/login",
@@ -563,7 +567,8 @@ export async function oidcFixture(
                 ? {}
                 : { clientAuthRateLimit: { windowSeconds: clientAuthWindowSeconds } }),
               tokenTtlSeconds,
-              failureEffectTimeoutMs: 25,
+              refreshTokenGraceWindowMs,
+              failureEffectTimeoutMs: failureEffectTimeoutMs ?? 25,
               signing: {
                 jwks: signing.jwks,
                 async sign(claims: Record<string, unknown>) {

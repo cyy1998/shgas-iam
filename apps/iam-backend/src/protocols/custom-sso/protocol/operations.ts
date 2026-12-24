@@ -12,8 +12,8 @@ import { matchesCodePkce, parseAuthorizationCode, parseCodeRow } from "../../aut
 import {
   resolveCodeLifetimes,
   resolveCodeSession,
-  type TokenLifetimeOptions,
-  tokenLifetimeDefaults,
+  type TokenPolicyOptions,
+  tokenPolicyDefaults,
 } from "../../code-exchange-policy";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
@@ -40,20 +40,17 @@ import {
   requireCustomSsoClientSession,
 } from "./token-authentication";
 
-export interface CustomSsoOperationsCoreOptions extends TokenLifetimeOptions {
+export interface CustomSsoOperationsCoreOptions extends TokenPolicyOptions {
   kernel: SessionKernel;
   clients: ClientSnapshotReader;
   credentials: {
     authenticate: (clientCode: string, secret: string) => Promise<{ clientCode: string } | null>;
   };
   subjectFacts: SubjectFactsReader;
-  refreshTokenGraceWindowMs?: number;
   business?: {
     audit: { recordAuditLog: (input: AuditLogInput) => Promise<void> };
     logger: { warn: (fields: Record<string, unknown>, message: string) => void };
   };
-  /** Maximum wait for each synchronous compensation or revocation. */
-  failureEffectTimeoutMs?: number;
 }
 export interface CustomSsoExchangeResult {
   sid: string;
@@ -90,29 +87,7 @@ export function createCustomSsoOperationsCore(
   options: CustomSsoOperationsCoreOptions,
   stores: Omit<CustomSsoProtocolStores, "codes">,
 ) {
-  const defaults = tokenLifetimeDefaults(options);
-  const graceWindowMs = options.refreshTokenGraceWindowMs ?? 5_000;
-  const failureTimeout = z
-    .number()
-    .int()
-    .min(1)
-    .max(5000)
-    .parse(options.failureEffectTimeoutMs ?? 1000);
-  async function bounded<T, const F = T>(effect: () => Promise<T>, fallback: F): Promise<T | F> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        Promise.resolve()
-          .then(effect)
-          .catch(() => fallback),
-        new Promise<F>((resolve) => {
-          timer = setTimeout(resolve, failureTimeout, fallback);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  const defaults = tokenPolicyDefaults(options);
   const { exchange, refreshTokens, clientAuthRateLimiter } = stores;
   const clientAuth = createCustomSsoClientAuthGate({
     credentials: options.credentials,
@@ -285,8 +260,7 @@ export function createCustomSsoOperationsCore(
           clients: options.clients,
           sessions,
           refreshTokens,
-          defaults: { ...defaults.refresh, graceWindowMs },
-          bounded,
+          defaults: defaults.refresh,
         }),
       );
     },

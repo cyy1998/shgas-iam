@@ -19,34 +19,41 @@ export async function resolveCodeSession(
   return resolved;
 }
 
-export interface TokenLifetimeOptions {
+export interface TokenPolicyOptions {
   tokenTtlSeconds: number;
   refreshAccessTokenTtlSeconds?: number;
   refreshTokenTtlSeconds?: number;
+  refreshTokenGraceWindowMs?: number;
+  failureEffectTimeoutMs?: number;
 }
 
-export function tokenLifetimeDefaults(options: TokenLifetimeOptions) {
+export function tokenPolicyDefaults(options: TokenPolicyOptions) {
   const ttl = z.int().positive();
+  const timeout = z.int().min(1).max(5_000);
   const tokenTtlSeconds = ttl.parse(options.tokenTtlSeconds);
   return {
     tokenTtlSeconds,
     refresh: {
       accessTtlSeconds: ttl.parse(options.refreshAccessTokenTtlSeconds ?? Math.min(900, tokenTtlSeconds)),
       refreshTtlSeconds: ttl.parse(options.refreshTokenTtlSeconds ?? 86_400),
+      graceWindowMs: options.refreshTokenGraceWindowMs ?? 5_000,
+      failureEffectTimeoutMs: timeout.parse(options.failureEffectTimeoutMs ?? 1_000),
     },
   };
 }
+
+export type RefreshDefaults = ReturnType<typeof tokenPolicyDefaults>["refresh"];
 
 export async function resolveCodeLifetimes(
   sessions: Pick<SessionScope, "getIssuanceLifetime">,
   observation: AuthenticatedClient,
   config: ClientSsoConfig,
-  defaults: ReturnType<typeof tokenLifetimeDefaults>,
+  defaults: ReturnType<typeof tokenPolicyDefaults>,
 ) {
   if (isClientSsoRefreshTokenEnabled(config)) {
     return resolveOnlineRefreshLifetimes(sessions, observation, {
-      accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? defaults.refresh.accessTtlSeconds,
-      refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? defaults.refresh.refreshTtlSeconds,
+      ...defaults.refresh,
+      overrides: config.refreshToken,
     });
   }
   const access = await sessions.getIssuanceLifetime(observation, defaults.tokenTtlSeconds);
