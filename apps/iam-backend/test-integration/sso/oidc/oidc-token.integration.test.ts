@@ -209,29 +209,30 @@ for (const confidential of [false, true]) {
   });
 }
 
-test("OIDC exchanges a legacy code once and revokes its access token on replay", async () => {
+test("OIDC rejects legacy and malformed codes and revokes the issued token on replay", async () => {
   const f = await setup();
   try {
     const { code, record } = await f.authorizeCode();
-    const legacy = await f.oidcState.asLegacyCode(f.clientId, code);
-    expect(await f.oidcState.readCode(f.clientId, legacy)).toEqual(record);
-    const bearer = await f.issueAccessToken(legacy);
+    const legacy = `${record.codeId}.${record.userSessionId}.${record.clientSessionId}`;
+    for (const invalid of [legacy, code.slice(0, -1)]) {
+      expect(await f.oidcState.readCode(f.clientId, invalid)).toBeNull();
+      const rejected = await f.exchange(invalid);
+      expect(rejected.status).toBe(400);
+      expect(rejected.headers.getSetCookie()).toEqual([]);
+      expect(await rejected.json()).toEqual({ error: "invalid_grant", error_description: expect.any(String) });
+      expect(await f.oidcState.tokens()).toEqual([]);
+    }
+    expect(f.reports).toEqual([]);
+    const bearer = await f.issueAccessToken(code);
     expect((await f.userInfo(bearer)).status).toBe(200);
-    expect((await f.exchange(legacy)).status).toBe(400);
+    expect((await f.exchange(code)).status).toBe(400);
     expect((await f.userInfo(bearer)).status).toBe(401);
   } finally {
     await f.close();
   }
 });
 
-for (const failure of [
-  "wrong-secret",
-  "unknown-secret",
-  "malformed",
-  "missing-root",
-  "missing-session",
-  "wrong-client",
-] as const) {
+for (const failure of ["wrong-secret", "unknown-secret", "malformed", "wrong-client"] as const) {
   test(`OIDC ${failure} never passes authentication/location and preserves Code/session`, async () => {
     const f = await setup({ confidential: true });
     try {
@@ -246,9 +247,6 @@ for (const failure of [
         headers["X-Forwarded-For"] = "192.0.2.10";
       }
       if (failure === "malformed") code = "broken";
-      if (failure === "missing-root") code = `${issued.record.codeId}.${randomUUID()}.${issued.record.clientSessionId}`;
-      if (failure === "missing-session")
-        code = `${issued.record.codeId}.${issued.record.userSessionId}.${randomUUID()}`;
       if (failure === "wrong-client") extra.client_id = "another-client";
       const response = await f.exchange(code, extra, headers);
       expect(response.status).toBeGreaterThanOrEqual(400);
@@ -263,9 +261,7 @@ for (const failure of [
       expect(await f.oidcState.readCode(f.clientId, issued.code)).toEqual(issued.record);
       expect(await f.scope.inspect(issued.target)).toEqual(before);
       expect(await f.oidcState.tokens()).toEqual([]);
-      if (failure === "missing-root" || failure === "missing-session") {
-        expect(f.reports).toMatchObject([{ consumption: "missing" }]);
-      } else expect(f.reports).toEqual([]);
+      expect(f.reports).toEqual([]);
     } finally {
       await f.close();
     }
@@ -340,8 +336,7 @@ for (const confidential of [false, true]) {
     try {
       const issued = await f.authorizeCode();
       const bearer = await f.issueAccessToken(issued.code);
-      const { userSessionId, clientSessionId } = issued.record;
-      const unknown = `${randomBytes(32).toString("base64url")}.${userSessionId}.${clientSessionId}`;
+      const unknown = `ac_${randomBytes(32).toString("base64url")}`;
 
       const rejected = await f.exchange(unknown);
       expect(rejected.status).toBe(400);

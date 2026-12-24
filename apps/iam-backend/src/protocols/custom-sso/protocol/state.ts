@@ -9,26 +9,22 @@ import {
 } from "@backend/identity/session-kernel/postgres";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
-import { matchesCodeBinding, opaqueAuthorizationCode } from "../../authorization-code";
+import { matchesCodeBinding, opaqueAuthorizationCode, parseAuthorizationCode } from "../../authorization-code";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
   type CustomSsoCodeRecord,
-  codeDigest,
   codeRecordSchema,
   continuationSchema,
   digest,
   type PendingAuthorization,
-  parseAuthorizationCode,
   randomHandle,
 } from "./continuation";
 
 export {
   type AcceptedAuthorization,
   type CustomSsoCodeRecord,
-  codeDigest,
   codeRecordSchema,
   continuationSchema,
-  parseAuthorizationCode,
   randomHandle,
 } from "./continuation";
 
@@ -98,13 +94,12 @@ export function createCustomSsoState(db: SessionDb) {
     async readCode(clientCode: string, code: string) {
       const identity = parseAuthorizationCode(code);
       if (!identity) return null;
-      const expected = codeDigest(clientCode, identity);
       const row = await run(
-        readAuthorizationCode(db, { protocol: "custom_sso", clientCode, codeDigest: Buffer.from(expected, "hex") }),
+        readAuthorizationCode(db, { protocol: "custom_sso", clientCode, codeDigest: identity.codeDigest }),
       );
       if (!row) return null;
       const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
-      if (!parsed.success || parsed.data.clientCode !== clientCode || !matchesCodeBinding(identity, parsed.data, row))
+      if (!parsed.success || parsed.data.clientCode !== clientCode || !matchesCodeBinding(parsed.data, row))
         throw new CustomSsoStateUnavailableError("corrupt");
       return parsed.data;
     },

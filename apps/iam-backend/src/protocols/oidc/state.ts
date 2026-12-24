@@ -9,10 +9,9 @@ import {
   updateTransientState,
 } from "@backend/identity/session-kernel/postgres";
 import { z } from "zod";
-import { matchesCodeBinding, opaqueAuthorizationCode } from "../authorization-code";
+import { matchesCodeBinding, opaqueAuthorizationCode, parseAuthorizationCode } from "../authorization-code";
 import { OidcStateUnavailableError } from "./errors";
 import {
-  codeDigest,
   codeRecordSchema,
   continuationSchema,
   digest,
@@ -21,11 +20,10 @@ import {
   type OidcContinuation,
   OidcReturnHandleSchema,
   parseCompletionDigest,
-  parseOidcCode,
   randomHandle,
 } from "./wire";
 
-export { codeDigest, digest, parseOidcCode } from "./wire";
+export { digest } from "./wire";
 
 type Proof = { kind: "guard" | "qr"; digest: string } | { kind: "existing" };
 const completionPayload = z.object({
@@ -68,11 +66,10 @@ export function createOidcState(db: SessionDb) {
       );
     },
     async readCode(clientCode: string, code: string) {
-      const identity = parseOidcCode(code);
+      const identity = parseAuthorizationCode(code);
       if (!identity) return null;
-      const expected = codeDigest(clientCode, identity);
       const row = await run(
-        readAuthorizationCode(db, { protocol: "oidc", clientCode, codeDigest: Buffer.from(expected, "hex") }),
+        readAuthorizationCode(db, { protocol: "oidc", clientCode, codeDigest: identity.codeDigest }),
       );
       if (!row) return null;
       const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
@@ -80,7 +77,7 @@ export function createOidcState(db: SessionDb) {
         !parsed.success ||
         parsed.data.clientId !== clientCode ||
         parsed.data.issuer !== row.issuer ||
-        !matchesCodeBinding(identity, parsed.data, row)
+        !matchesCodeBinding(parsed.data, row)
       )
         throw new OidcStateUnavailableError("corrupt");
       return parsed.data;

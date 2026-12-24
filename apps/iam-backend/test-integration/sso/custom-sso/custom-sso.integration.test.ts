@@ -41,18 +41,27 @@ function expectClientAuthFailure(response: Response) {
   expectExchangeNotAttempted(response);
 }
 
-test("Custom SSO exchanges a legacy code once and revokes its bearer on replay", async () => {
+test("Custom SSO rejects legacy and malformed codes and revokes the issued token on replay", async () => {
   const f = await businessFixture(redisHarness());
   try {
     const code = await f.authorize();
     const record = await f.codes.inspectCode("app", code);
-    const legacy = await f.codes.asLegacyCode("app", code);
-    expect(await f.codes.inspectCode("app", legacy)).toEqual(record);
-    const response = await f.exchange(legacy);
+    if (!record) throw new Error("Expected issued authorization code");
+    const legacy = `${record.codeId}.${record.userSessionId}.${record.clientSessionId}`;
+    for (const invalid of [legacy, code.slice(0, -1)]) {
+      expect(await f.codes.inspectCode("app", invalid)).toBeNull();
+      const rejected = await f.exchange(invalid);
+      expect(rejected.status).toBe(400);
+      expect(rejected.headers.getSetCookie()).toEqual([]);
+      expectExchangeNotAttempted(rejected);
+      expect(await rejected.json()).toMatchObject({ data: null });
+      expect(await f.codes.tokenInventory()).toEqual([]);
+    }
+    const response = await f.exchange(code);
     expect(response.status).toBe(200);
     const { data } = await response.json();
     expect((await f.use(data.sid)).status).toBe(200);
-    expect((await f.exchange(legacy)).status).toBe(400);
+    expect((await f.exchange(code)).status).toBe(400);
     expect((await f.use(data.sid)).status).toBe(401);
   } finally {
     await f.close();
@@ -1159,14 +1168,12 @@ test("business authentication and location rejection leave Code and exact relati
     const target = await f.target(code);
     const original = await f.codes.inspectCode("app", code);
     if (!original) throw new Error("Expected authorization code");
-    const { codeId: id, userSessionId, clientSessionId } = original;
     for (const { submitted, secret, client, status, consumption = "not_attempted" } of [
       { submitted: code, secret: "wrong", status: 401 },
       { submitted: code, secret: "unknown", status: 503 },
       { submitted: code, client: "other", status: 400, consumption: "missing" },
       { submitted: "malformed", status: 400 },
-      { submitted: `${id}.${randomUUID()}.${clientSessionId}`, status: 400, consumption: "missing" },
-      { submitted: `${id}.${userSessionId}.${randomUUID()}`, status: 400, consumption: "missing" },
+      { submitted: `ac_${"x".repeat(43)}`, status: 400, consumption: "missing" },
     ]) {
       const response = await f.exchange(submitted, secret, "", "https://app.example/callback", client);
       expect(response.status).toBe(status);

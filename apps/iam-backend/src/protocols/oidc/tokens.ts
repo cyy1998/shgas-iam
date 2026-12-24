@@ -38,14 +38,14 @@ import {
   SUBJECT_CLAIM_CATALOG,
 } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
-import { matchesCodeBinding } from "../authorization-code";
+import { matchesCodeBinding, parseAuthorizationCode } from "../authorization-code";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import { effectiveRefreshScopes, executeOidcRefreshToken } from "./refresh";
 import type { OidcSigningPort } from "./signing";
 
 import type { OidcIntrospectionResponse, OidcTokenResponse } from "./wire";
-import { codeDigest, codeRecordSchema, parseOidcCode, randomHandle } from "./wire";
+import { codeRecordSchema, randomHandle } from "./wire";
 
 export interface OidcTokenCoreOptions {
   kernel: SessionKernel<SubjectAccessOperation>;
@@ -227,7 +227,7 @@ export function createOidcTokensCore(
         if (!input.redirectUri) throw new OidcProtocolError("invalid_request", "redirect_uri is required");
         if (!z.url().safeParse(input.redirectUri).success)
           throw new OidcProtocolError("invalid_request", "redirect_uri is invalid");
-        const identity = parseOidcCode(input.code);
+        const identity = parseAuthorizationCode(input.code);
         if (!identity) throw invalidGrant();
         try {
           const taken = await exchange(
@@ -235,18 +235,14 @@ export function createOidcTokensCore(
               protocol: "oidc",
               clientCode: input.clientId,
               expectedIssuer: issuer,
-              codeDigest: Buffer.from(codeDigest(input.clientId, identity), "hex"),
+              codeDigest: identity.codeDigest,
             },
             async (tx, row) => {
               const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
               if (!parsed.success)
                 throw new OidcExchangeFailure(new OidcStateUnavailableError("corrupt"), "corrupt", { kind: "none" });
               const code = parsed.data;
-              if (
-                code.clientId !== input.clientId ||
-                code.issuer !== issuer ||
-                !matchesCodeBinding(identity, code, row)
-              ) {
+              if (code.clientId !== input.clientId || code.issuer !== issuer || !matchesCodeBinding(code, row)) {
                 throw invalidGrant();
               }
               if (code.codeChallenge !== undefined) {

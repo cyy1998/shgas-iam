@@ -18,7 +18,7 @@ import type { PermittedClientSubjectProjectionService } from "@iam/contracts-cor
 import { parseSubjectClaimSelection, SUBJECT_CLAIM_CATALOG } from "@iam/contracts-core/subject-projection";
 import type { AuditLogInput, AuditRequestContext } from "@iam/contracts-directory/audit";
 import { z } from "zod";
-import { matchesCodeBinding } from "../../authorization-code";
+import { matchesCodeBinding, parseAuthorizationCode } from "../../authorization-code";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
   CustomSsoClientAuthError,
@@ -27,7 +27,7 @@ import {
 } from "../client-auth";
 import { buildIndependentLoginSuccessAudit, withRequestContext } from "../internal/audit";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
-import { codeDigest, codeRecordSchema, parseAuthorizationCode, randomHandle } from "./continuation";
+import { codeRecordSchema, randomHandle } from "./continuation";
 import type { CustomSsoProtocolStores } from "./ports";
 import {
   type CustomSsoRefreshEffect,
@@ -196,7 +196,7 @@ export function createCustomSsoOperationsCore(
               {
                 protocol: "custom_sso",
                 clientCode: input.clientCode,
-                codeDigest: Buffer.from(codeDigest(input.clientCode, identity), "hex"),
+                codeDigest: identity.codeDigest,
               },
               async (tx, row) => {
                 const parsed = codeRecordSchema.safeParse({ ...row.payload, codeId: identity.codeId });
@@ -205,7 +205,7 @@ export function createCustomSsoOperationsCore(
                     kind: "none",
                   });
                 const code = parsed.data;
-                if (code.clientCode !== input.clientCode || !matchesCodeBinding(identity, code, row)) {
+                if (code.clientCode !== input.clientCode || !matchesCodeBinding(code, row)) {
                   throw new BadRequestError("Code 原实例已失效");
                 }
                 if (
