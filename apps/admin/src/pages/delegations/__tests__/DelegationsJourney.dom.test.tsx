@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fillField, selectAntdOption, submitModal } from "~admin/test/mocks/factories";
 import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
@@ -37,7 +37,7 @@ const row: DelegationVo = {
 const paused = { ...row, status: 2, allowedActions: { edit: allowed, pause: denied, resume: allowed, end: allowed } };
 const done = { changed: true, result: null };
 
-async function mountDelegations(overrides: RpcResolvers) {
+function renderDelegations(overrides: RpcResolvers) {
   const rpc = mockAdminRpc({
     "admin.delegation.search": () => [row],
     "admin.delegation.selectUsers": () => [row.delegatorUser, row.delegateeUser],
@@ -50,13 +50,47 @@ async function mountDelegations(overrides: RpcResolvers) {
   });
   server.use(rpc.handler);
   const view = render(<DelegationsPage />);
-  await screen.findByText(row.description ?? "");
   return {
     ...view,
     inputs: (action: string) =>
       rpc.requests.filter(({ procedure }) => procedure === `admin.delegation.${action}`).map(({ input }) => input),
   };
 }
+
+async function mountDelegations(overrides: RpcResolvers) {
+  const view = renderDelegations(overrides);
+  await screen.findByText(row.description ?? "");
+  return view;
+}
+
+it("updates the active filter and label at both inclusive boundaries without reloading", async () => {
+  vi.useFakeTimers({ now: new Date("2025-12-31T23:59:59.000Z") });
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  try {
+    const { inputs } = renderDelegations({
+      "admin.delegation.search": () => [{ ...row, endTime: "2026-01-01T00:00:01.000Z" }],
+    });
+    await advance(0);
+    expect(screen.getByText("未开始")).toBeVisible();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "委托状态" }));
+    fireEvent.click(screen.getByText("生效中", { selector: ".ant-select-item-option-content" }));
+    await advance(0);
+    expect(screen.queryByText("出差代办")).not.toBeInTheDocument();
+    await advance(1000);
+    expect(screen.getByRole("table")).toHaveTextContent("生效中");
+    await advance(1000);
+    expect(screen.getByText("出差代办")).toBeVisible();
+    await advance(1);
+    expect(screen.queryByText("出差代办")).not.toBeInTheDocument();
+    await advance(0);
+    expect(inputs("search")).toEqual([{}, { statuses: [1] }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("retains combined filters, offers historical apps only for filtering and creates from selected identities", async () => {
   const { user, inputs } = await mountDelegations({

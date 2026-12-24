@@ -1,14 +1,76 @@
 import { ClientDelegationStatus } from "@iam/contracts-core/delegation";
 import DelegationSettings from "@sso/pages/user-info/components/DelegationSettings";
 import { HttpResponse, http } from "msw";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { ok } from "~sso/test/mocks/auth";
 import { delegationRecord } from "~sso/test/mocks/delegation";
 import { server } from "~sso/test/mocks/server";
-import { fireEvent, render, screen, waitFor, within } from "~sso/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~sso/test/render";
 import { registerMswLifecycle } from "~sso/test/setup-msw";
 
 registerMswLifecycle();
+
+function selectStatus(label: string) {
+  fireEvent.mouseDown(screen.getByLabelText("委托状态筛选"));
+  fireEvent.click(screen.getByText(label, { selector: ".ant-select-item-option-content" }));
+}
+
+test("keeps future and expired paused delegations in both matching filters", async () => {
+  const paused = { ...delegationRecord, status: ClientDelegationStatus.Pause };
+  server.use(
+    http.post("*/api/iam/delegations/search", () =>
+      ok([
+        { ...paused, startTime: "2050-01-01T00:00:00Z", endTime: "2050-02-01T00:00:00Z" },
+        { ...paused, id: 43, startTime: "2000-01-01T00:00:00Z", endTime: "2000-02-01T00:00:00Z" },
+      ]),
+    ),
+  );
+  render(<DelegationSettings />);
+  await screen.findByText("暂停（未开始）");
+  selectStatus("未开始");
+  expect(screen.getByRole("table")).toHaveTextContent("暂停（未开始）");
+  expect(screen.queryByText("暂停（已到期）")).not.toBeInTheDocument();
+  selectStatus("已到期");
+  expect(screen.getByText("暂停（已到期）")).toBeVisible();
+  expect(screen.getByRole("button", { name: "恢复" })).toBeEnabled();
+  selectStatus("暂停");
+  expect(screen.getByText("暂停（未开始）")).toBeVisible();
+  expect(screen.getByText("暂停（已到期）")).toBeVisible();
+  selectStatus("生效中");
+  expect(screen.queryByText(/暂停（/)).not.toBeInTheDocument();
+});
+
+test("updates the active filter and label at both inclusive boundaries without reloading", async () => {
+  let searches = 0;
+  server.use(
+    http.post("*/api/iam/delegations/search", () => {
+      searches++;
+      return ok([{ ...delegationRecord, endTime: "2026-10-20T00:00:01.000Z" }]);
+    }),
+  );
+  vi.useFakeTimers({ now: new Date("2026-10-19T23:59:59.000Z") });
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  try {
+    render(<DelegationSettings />);
+    await advance(0);
+    expect(screen.getByText("未开始")).toBeVisible();
+    selectStatus("生效中");
+    expect(screen.queryByText("出差")).not.toBeInTheDocument();
+    await advance(1000);
+    expect(screen.getByRole("table")).toHaveTextContent("生效中");
+    await advance(1000);
+    expect(screen.getByText("出差")).toBeVisible();
+    await advance(1);
+    expect(screen.queryByText("出差")).not.toBeInTheDocument();
+    expect(searches).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("creates a delegation with selected safe identities and refreshes the managed list", async () => {
   let submitted: Record<string, unknown> | undefined;
   const searches: unknown[] = [];
