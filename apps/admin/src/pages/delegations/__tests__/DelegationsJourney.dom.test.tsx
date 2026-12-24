@@ -63,6 +63,22 @@ async function mountDelegations(overrides: RpcResolvers) {
   return view;
 }
 
+it("updates the label when the browser rounds the clock at expiry", async () => {
+  vi.useFakeTimers({ now: new Date(row.endTime) });
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => Math.floor(new Date().getTime() / 10) * 10);
+  try {
+    const { inputs } = renderDelegations({});
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("生效中")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByText("已到期")).toBeVisible();
+    expect(inputs("search")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it("updates the active filter and label at both inclusive boundaries without reloading", async () => {
   vi.useFakeTimers({ now: new Date("2025-12-31T23:59:59.000Z") });
   const advance = (ms: number) =>

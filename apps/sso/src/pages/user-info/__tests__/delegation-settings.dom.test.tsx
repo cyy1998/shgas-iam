@@ -40,6 +40,22 @@ test("keeps future and expired paused delegations in both matching filters", asy
   expect(screen.queryByText(/暂停（/)).not.toBeInTheDocument();
 });
 
+test("updates the label when the browser rounds the clock at expiry", async () => {
+  server.use(http.post("*/api/iam/delegations/search", () => ok([delegationRecord])));
+  vi.useFakeTimers({ now: new Date(delegationRecord.endTime) });
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => Math.floor(new Date().getTime() / 10) * 10);
+  try {
+    render(<DelegationSettings />);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("生效中")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByText("已到期")).toBeVisible();
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 test("updates the active filter and label at both inclusive boundaries without reloading", async () => {
   let searches = 0;
   server.use(
