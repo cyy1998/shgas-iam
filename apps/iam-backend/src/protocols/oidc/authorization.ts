@@ -1,7 +1,6 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
 import type { AuthenticatedRoot, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
-import { isAuthenticationTooOld } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import {
@@ -13,6 +12,7 @@ import {
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
 import { z } from "zod";
+import { initialAuthentication, isAuthenticationTooOld } from "../authentication-continuation";
 import { opaqueAuthorizationCode } from "../authorization-code";
 import { authenticationDecision, createOidcAuthorizationContext, type OidcBrowserInput } from "./continuation";
 import { OidcProtocolError } from "./errors";
@@ -254,7 +254,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           protocol: "oidc",
         });
         if (opened.status === "missing") return loginRequired(accepted);
-        if (accepted.maxAge && isAuthenticationTooOld(accepted.maxAge, opened.value)) return loginRequired(accepted);
+        if (isAuthenticationTooOld(accepted.maxAge, opened.value)) return loginRequired(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
         await consume(resume);
@@ -290,10 +290,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
             const pending: Omit<OidcContinuation, "version"> = {
               authorization: accepted,
               hintedSubject,
-              authentication:
-                accepted.prompt.split(" ").includes("login") || accepted.maxAge === 0
-                  ? { kind: "required" }
-                  : { kind: "reusable" },
+              authentication: initialAuthentication(accepted),
             };
             if (parent && authenticationDecision(pending, parent) === "continue") {
               return await completeAuthorization(sessions, accepted, parent, observedClient);

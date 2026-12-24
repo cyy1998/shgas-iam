@@ -118,7 +118,6 @@ const namedInterfacesByOwner = {
     "runtime/password-hasher.ts",
     "runtime/process/owned-process-tree.ts",
     "runtime/pkce.ts",
-    "runtime/reauth.ts",
     "runtime/redis/client-auth-rate-limit.ts",
     "runtime/redis/config.ts",
     "runtime/redis/connection.ts",

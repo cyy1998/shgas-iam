@@ -12,6 +12,13 @@ import {
 } from "@iam/contracts-auth";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 
+const loginHandles = z
+  .object({
+    oidcReturn: ContinuationHandleSchema.optional(),
+    ssoReturn: ContinuationHandleSchema.optional(),
+  })
+  .refine(({ oidcReturn, ssoReturn }) => !oidcReturn || !ssoReturn, "登录请求无效");
+
 const routePrefix = "";
 const tags = ["Auth"];
 
@@ -22,12 +29,11 @@ export const loginPassword = createRoute({
   tags,
   request: {
     body: jsonContentRequired(
-      z.object({
+      loginHandles.safeExtend({
         credential: z.string().openapi({
           example: "iam-login-v1.eyJ2IjoxLCJhbGciOiJT...",
         }),
         capToken: z.string().optional(),
-        oidcReturn: ContinuationHandleSchema.optional(),
       }),
       "用户名密码登录参数",
     ),
@@ -45,11 +51,10 @@ export const loginMobile = createRoute({
   tags,
   request: {
     body: jsonContentRequired(
-      z.object({
+      loginHandles.safeExtend({
         phoneNumber: z.string().openapi({ example: "17721462865" }),
         code: z.string().regex(SMS_CODE_REGEX, "请输入 6 位数字验证码").openapi({ example: "001234" }),
         capToken: z.string().optional(),
-        oidcReturn: ContinuationHandleSchema.optional(),
       }),
       "手机登录参数",
     ),

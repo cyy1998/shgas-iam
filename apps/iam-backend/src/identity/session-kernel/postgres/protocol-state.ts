@@ -124,7 +124,10 @@ function boundState(input: StateKey) {
     eq(states.handleDigest, input.handleDigest),
     eq(states.browserDigest, input.browserDigest),
     input.kind === "oidc_logout" ? eq(states.csrfDigest, input.csrfDigest) : undefined,
-    gt(states.expiresAt, input.kind === "oidc_cont" ? sql`clock_timestamp()` : sql`now()`),
+    gt(
+      states.expiresAt,
+      input.kind === "oidc_cont" || input.kind === "custom_sso_cont" ? sql`clock_timestamp()` : sql`now()`,
+    ),
   );
 }
 
@@ -135,15 +138,15 @@ export async function readTransientState(db: SessionDb, input: StateKey) {
 
 export async function consumeTransientState(
   db: SessionDb,
-  input: StateKey & { kind: Exclude<StateKey["kind"], "oidc_cont"> },
+  input: StateKey & { kind: "oidc_logout" | "sso_trusted_resume" },
 ) {
   const [row] = await db.delete(states).where(boundState(input)).returning();
   return row ?? null;
 }
 
-export function commitOidcContinuation(
+export function commitLoginContinuation(
   db: SessionDb,
-  key: StateKey & { kind: "oidc_cont" },
+  key: StateKey & { kind: "oidc_cont" | "custom_sso_cont" },
   expected: StoredPayload["payload"],
   change: { kind: "consume" } | { kind: "bind"; payload: StoredPayload["payload"] },
 ) {

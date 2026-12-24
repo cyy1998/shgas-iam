@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import type { SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
 import {
@@ -7,9 +7,9 @@ import {
 } from "@backend/identity/subject-access/core";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
-import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
+import { authenticationDecision, authenticationSchema } from "../../authentication-continuation";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 
 const acceptedSchema = z
@@ -38,17 +38,14 @@ export const codeRecordSchema = acceptedSchema.safeExtend({
   expiresAt: z.number().int().positive(),
 });
 export type CustomSsoCodeRecord = z.infer<typeof codeRecordSchema>;
-export const pendingAuthorizationSchema = acceptedSchema.safeExtend({
-  reauthFrom: z.object({ userSessionId: z.uuid(), authTime: z.number().int().nonnegative() }).strict().optional(),
+export const continuationSchema = z.strictObject({
+  version: z.literal(2),
+  authorization: acceptedSchema,
+  authentication: authenticationSchema,
 });
-export type PendingAuthorization = z.infer<typeof pendingAuthorizationSchema>;
-export const continuationSchema = pendingAuthorizationSchema.safeExtend({
-  browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-  expiresAt: z.number().int().positive(),
-});
+export type CustomSsoContinuation = z.infer<typeof continuationSchema>;
 
 export const randomHandle = () => randomBytes(32).toString("base64url");
-export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 interface CustomSsoContinuationOptions {
   kernel: SessionKernel;
@@ -62,7 +59,10 @@ export interface LoginContinuationInput {
 }
 
 export interface CustomSsoContinuationReader {
-  readContinuation(handle: string, binding: string): Promise<(PendingAuthorization & { expiresAt: number }) | null>;
+  readContinuation(
+    handle: string,
+    binding: string,
+  ): Promise<{ saved: CustomSsoContinuation; expiresAt: number } | null>;
 }
 
 export function createCustomSsoAuthorizationContext(
@@ -73,16 +73,16 @@ export function createCustomSsoAuthorizationContext(
     return acquireCustomSsoClient(options.clients, clientCode);
   }
   async function continuation(handle: string, browserBinding?: string) {
-    const saved = await state.readContinuation(handle, browserBinding ?? "");
-    if (!saved) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
-    const { expiresAt, reauthFrom, ...accepted } = saved;
+    const record = await state.readContinuation(handle, browserBinding ?? "");
+    if (!record) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
+    const accepted = record.saved.authorization;
     const snapshot = await client(accepted.clientCode);
     if (
       !snapshot.ssoConfig.callbackEndpoints.some((endpoint) => new URL(endpoint).href === accepted.callbackEndpoint)
     ) {
       throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
     }
-    return { accepted, client: snapshot, expiresAt, reauthFrom };
+    return { ...record, client: snapshot };
   }
   async function root(sessions: SessionScope, token?: string | Buffer, failOnIdentityMismatch = false) {
     const outcome = await resolveOptionalPermittedRootSession(sessions, token);
@@ -105,20 +105,17 @@ export function createCustomSsoAuthorizationContext(
     continuation,
     root,
     async inspectLoginContinuation(input: LoginContinuationInput) {
-      const {
-        accepted,
-        client: snapshot,
-        expiresAt,
-        reauthFrom,
-      } = await continuation(input.continuation, input.browserBinding);
+      const { saved, client: snapshot, expiresAt } = await continuation(input.continuation, input.browserBinding);
       const parent = await options.kernel.run((sessions) => root(sessions, input.globalSessionToken, true));
-      const reauth = parent !== null && needsContinuationReauthentication(accepted.maxAge, reauthFrom, parent);
+      const decision = authenticationDecision(saved, parent);
       return {
-        clientCode: accepted.clientCode,
+        clientCode: saved.authorization.clientCode,
         clientName: snapshot.clientName,
         expiresAt,
-        hasRoot: parent !== null && !reauth,
-        ...(reauth ? { existingSessionToken: input.globalSessionToken } : {}),
+        saved,
+        decision,
+        clearGlobalSessionCookie: !parent && Boolean(input.globalSessionToken),
+        ...(parent && decision === "login" ? { existingSessionToken: input.globalSessionToken } : {}),
       };
     },
   };

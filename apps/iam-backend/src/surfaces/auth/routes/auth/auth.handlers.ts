@@ -13,8 +13,10 @@ import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";
 import type { AuthRouteHandler } from "./auth.type";
 
+type LoginHandles = { oidcReturn?: string; ssoReturn?: string };
+
 export interface CreateAuthHandlersDeps {
-  prepareLogin(c: Context, handle?: string): Promise<CreatePrincipalSession>;
+  prepareLogin(c: Context, handles: LoginHandles): Promise<CreatePrincipalSession>;
   authentication: {
     loginWithMobile: Pick<LoginWithMobileUseCase, "execute">;
     loginWithPassword: Pick<LoginWithPasswordUseCase, "execute">;
@@ -24,16 +26,16 @@ export interface CreateAuthHandlersDeps {
 }
 
 export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
-  async function loginOptions(c: Context, oidcReturn?: string) {
+  async function loginOptions(c: Context, handles: LoginHandles) {
     return {
       requestContext: getAuditRequestContext(c, "auth-api"),
-      createPrincipalSession: await deps.prepareLogin(c, oidcReturn),
+      createPrincipalSession: await deps.prepareLogin(c, handles),
     };
   }
 
   const loginPassword: AuthRouteHandler<"loginPassword"> = async (c) => {
-    const { credential, capToken, oidcReturn } = c.req.valid("json");
-    const options = await loginOptions(c, oidcReturn);
+    const { credential, capToken, ...handles } = c.req.valid("json");
+    const options = await loginOptions(c, handles);
     const { username, password } = await deps.loginCredentialParser.parseLoginPasswordCredential(credential);
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     const data = await deps.authentication.loginWithPassword
@@ -47,8 +49,8 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
   };
 
   const loginMobile: AuthRouteHandler<"loginMobile"> = async (c) => {
-    const { oidcReturn, ...input } = c.req.valid("json");
-    const options = await loginOptions(c, oidcReturn);
+    const { oidcReturn, ssoReturn, ...input } = c.req.valid("json");
+    const options = await loginOptions(c, { oidcReturn, ssoReturn });
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     const data = await deps.authentication.loginWithMobile
       .execute({ ...input, ...(imageCaptchaProof && { imageCaptchaProof }) }, options)

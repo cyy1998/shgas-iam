@@ -45,13 +45,16 @@ function fixture() {
 }
 test("continuation preserves original parameters, binds the browser, and is consumed once", async () => {
   const { writer, reader } = await fixture();
-  const handle = await writer.saveContinuation(authorization, "original-browser", 60);
+  const pending = { authorization, authentication: { kind: "reusable" as const } };
+  const handle = await writer.saveContinuation(pending, "original-browser", 60);
+  const record = await reader.readContinuation(handle, "original-browser");
+  if (!record) throw new Error("Missing continuation");
+  expect(record.saved).toMatchObject(pending);
   expect(await reader.readContinuation(handle, "other-browser")).toBeNull();
-  expect(await reader.consumeContinuation(handle, "other-browser")).toBe(false);
-  expect(await reader.readContinuation(handle, "original-browser")).toMatchObject(authorization);
+  expect(await reader.consumeContinuation(handle, "other-browser", record.saved)).toBe(false);
   const resumed = await releaseTogether([
-    () => writer.consumeContinuation(handle, "original-browser"),
-    () => reader.consumeContinuation(handle, "original-browser"),
+    () => writer.consumeContinuation(handle, "original-browser", record.saved),
+    () => reader.consumeContinuation(handle, "original-browser", record.saved),
   ]);
   expect(resumed.sort()).toEqual([false, true]);
   expect(await reader.readContinuation(handle, "original-browser")).toBeNull();

@@ -10,7 +10,7 @@ export { cleanupExpiredSessionStorage, clearAllSessionsAndTokens, inventorySessi
 export {
   type CodeKey,
   type CodeRow,
-  commitOidcContinuation,
+  commitLoginContinuation,
   consumeTransientState,
   exchangeAuthorizationCode,
   readAuthorizationCode,

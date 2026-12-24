@@ -3,6 +3,7 @@ import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
+import { authenticationSchema } from "../authentication-continuation";
 
 export const OidcResponseModeSchema = z.enum(["query", "fragment", "form_post"]);
 export type OidcResponseMode = z.infer<typeof OidcResponseModeSchema>;
@@ -96,11 +97,7 @@ export const continuationSchema = z.strictObject({
   authorization: acceptedAuthorizationSchema,
   uiLocales: z.string().optional(),
   hintedSubject: z.string().min(1).optional(),
-  authentication: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("reusable") }),
-    z.strictObject({ kind: z.literal("required") }),
-    z.strictObject({ kind: z.literal("authenticated"), userSessionId: z.uuid() }),
-  ]),
+  authentication: authenticationSchema,
 });
 export type OidcContinuation = z.infer<typeof continuationSchema>;
 

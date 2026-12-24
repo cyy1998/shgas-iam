@@ -298,7 +298,7 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
       browserBinding,
       globalSessionToken: f.root,
     });
-    expect(inspected).toMatchObject({ hasRoot: false, existingSessionToken: f.root });
+    expect(inspected).toMatchObject({ decision: "login", existingSessionToken: f.root });
 
     const resume = () => f.request(`/sso/resume${login.search}`, { headers });
     const refused = await resume();
@@ -312,6 +312,11 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
     });
     expect(refreshed.status).toBe("reauthenticated");
     const refreshedGuard = await f.request(`/sso/login-guard${login.search}`, { headers });
+    if (parameters.max_age !== "1") {
+      expect((await refreshedGuard.json()).data).toMatchObject({ decision: "login", reauth: true });
+      expect((await resume()).status).toBe(400);
+      return;
+    }
     expect((await refreshedGuard.json()).data).toEqual({ decision: "continue", clientCode: "app", clientName: "IAM" });
     const resumed = await resume();
     expect(resumed.status).toBe(302);

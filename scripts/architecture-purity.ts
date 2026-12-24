@@ -60,6 +60,7 @@ const backendCoreModules = new Set([
   "identity/authentication/internal/wechat-qr/wechat-qr-completion.use-case",
   "identity/subject-access/login",
   "identity/subject-access/projection",
+  "protocols/authentication-continuation",
   "protocols/custom-sso/protocol/authorization",
   "protocols/custom-sso/protocol/continuation",
   "protocols/custom-sso/protocol/operations",

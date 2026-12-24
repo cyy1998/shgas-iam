@@ -4,14 +4,16 @@ import {
   type SessionKernel,
   type SessionScope,
   SessionStorageError,
-  type UserSessionObservation,
 } from "@backend/identity/session-kernel/core";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
-import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
-import { LoginPageGuardDecision } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import { z } from "zod";
+import {
+  authenticationDecision,
+  initialAuthentication,
+  isAuthenticationTooOld,
+} from "../../authentication-continuation";
 import { opaqueAuthorizationCode } from "../../authorization-code";
 import {
   CustomSsoAdmissionUnavailableError,
@@ -21,6 +23,7 @@ import {
 import type { createSsoRedirectUrlValidator } from "../redirect-url.validator";
 import {
   type AcceptedAuthorization,
+  type CustomSsoContinuation,
   createCustomSsoAuthorizationContext,
   type LoginContinuationInput,
   randomHandle,
@@ -78,8 +81,10 @@ function selectCallbackEndpoint(
   throw new InvalidRedirectUriError("无法唯一确定回调地址");
 }
 
-function needsReauthentication({ prompt, maxAge }: AcceptedAuthorization, observation: UserSessionObservation) {
-  return prompt === "login" || maxAge === 0 || (maxAge !== undefined && isAuthenticationTooOld(maxAge, observation));
+type Resume = LoginContinuationInput & { saved: CustomSsoContinuation };
+
+function restart(): never {
+  throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
 }
 
 function silentLoginRequired(accepted: AcceptedAuthorization, clearGlobalSessionCookie = false) {
@@ -142,9 +147,9 @@ export function createCustomSsoAuthorizationCore(
     };
     return { accepted, client: snapshot };
   }
-  async function consume(input?: LoginContinuationInput) {
-    if (input && !(await state.consumeContinuation(input.continuation, input.browserBinding ?? ""))) {
-      throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
+  async function consume(input?: Resume) {
+    if (input && !(await state.consumeContinuation(input.continuation, input.browserBinding ?? "", input.saved))) {
+      restart();
     }
   }
   async function completeAuthorization(
@@ -152,7 +157,7 @@ export function createCustomSsoAuthorizationCore(
     accepted: AcceptedAuthorization,
     observation: AuthenticatedRoot,
     policy: Pick<ClientSnapshotValue, "admissionEnabled" | "admissionFilter">,
-    resume?: LoginContinuationInput,
+    resume?: Resume,
   ) {
     if (policy.admissionEnabled) {
       const result = await options.admission.evaluate({
@@ -178,7 +183,7 @@ export function createCustomSsoAuthorizationCore(
       .openClientSession(observation, { clientId: accepted.clientCode, protocol: "custom_sso" })
       .catch(mapSessionStorageError);
     if (opened.status !== "created" && opened.status !== "reused") return sessionLost(accepted);
-    if (accepted.maxAge && isAuthenticationTooOld(accepted.maxAge, opened.value)) return null;
+    if (isAuthenticationTooOld(accepted.maxAge, opened.value)) return null;
     const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl).catch(mapSessionStorageError);
     if (lifetime.remainingSeconds <= 0) return sessionLost(accepted);
     const { userSession, clientSession } = opened.value;
@@ -203,16 +208,15 @@ export function createCustomSsoAuthorizationCore(
   return {
     inspectLoginContinuation,
     async checkLoginContinuation(input: LoginContinuationInput) {
-      const { accepted, client: snapshot, reauthFrom } = await continuation(input.continuation, input.browserBinding);
-      const observation = await options.kernel.run((sessions) => root(sessions, input.globalSessionToken));
-      const reauth =
-        observation !== null && needsContinuationReauthentication(accepted.maxAge, reauthFrom, observation);
+      const { decision, clientCode, clientName, existingSessionToken, clearGlobalSessionCookie } =
+        await inspectLoginContinuation(input);
+      if (decision === "restart") restart();
       return {
-        decision: observation && !reauth ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login,
-        ...(reauth ? { reauth: true } : {}),
-        clientCode: accepted.clientCode,
-        clientName: snapshot.clientName,
-        clearGlobalSessionCookie: Boolean(input.globalSessionToken && !observation),
+        decision,
+        clientCode,
+        clientName,
+        clearGlobalSessionCookie,
+        ...(existingSessionToken ? { reauth: true } : {}),
       };
     },
     async authorize(input: AuthorizationInput) {
@@ -228,7 +232,8 @@ export function createCustomSsoAuthorizationCore(
             });
       return options.kernel.run(async (sessions) => {
         const observation = await root(sessions, trustedDigest ?? input.globalSessionToken);
-        if (observation && !needsReauthentication(accepted, observation)) {
+        const pending = { authorization: accepted, authentication: initialAuthentication(accepted) };
+        if (observation && authenticationDecision(pending, observation) === "continue") {
           const result = await completeAuthorization(sessions, accepted, observation, client);
           if (result) return result;
         }
@@ -236,16 +241,8 @@ export function createCustomSsoAuthorizationCore(
         if (accepted.prompt === "none") {
           return silentLoginRequired(accepted, clearGlobalSessionCookie);
         }
-        const reauthFrom = observation && {
-          userSessionId: observation.userSession.userSessionId,
-          authTime: observation.userSession.authTime,
-        };
         const browserBinding = input.browserBinding || randomHandle();
-        const handle = await state.saveContinuation(
-          { ...accepted, ...(reauthFrom ? { reauthFrom } : {}) },
-          browserBinding,
-          continuationTtl,
-        );
+        const handle = await state.saveContinuation(pending, browserBinding, continuationTtl);
         return {
           kind: "login" as const,
           continuation: handle,
@@ -256,24 +253,22 @@ export function createCustomSsoAuthorizationCore(
       });
     },
     async resume(input: LoginContinuationInput) {
-      const { accepted, client: snapshot, reauthFrom } = await continuation(input.continuation, input.browserBinding);
+      const { saved, client: snapshot } = await continuation(input.continuation, input.browserBinding);
       return options.kernel.run(async (sessions) => {
         const observation = await root(sessions, input.globalSessionToken);
-        if (!observation) {
-          return {
-            kind: "login_required" as const,
-            clearGlobalSessionCookie: input.globalSessionToken !== undefined,
-          };
+        const decision = authenticationDecision(saved, observation);
+        if (decision === "restart") restart();
+        if (observation && decision === "continue") {
+          const result = await completeAuthorization(sessions, saved.authorization, observation, snapshot, {
+            ...input,
+            saved,
+          });
+          if (result) return result;
         }
-        if (needsContinuationReauthentication(accepted.maxAge, reauthFrom, observation)) {
-          return { kind: "login_required" as const, clearGlobalSessionCookie: false };
-        }
-        return (
-          (await completeAuthorization(sessions, accepted, observation, snapshot, input)) ?? {
-            kind: "login_required" as const,
-            clearGlobalSessionCookie: false,
-          }
-        );
+        return {
+          kind: "login_required" as const,
+          clearGlobalSessionCookie: !observation && input.globalSessionToken !== undefined,
+        };
       });
     },
   };

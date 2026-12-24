@@ -1,8 +1,8 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import type { AuthenticatedRoot, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
 import { resolveOptionalPermittedRootSession } from "@backend/identity/subject-access/core";
-import { isAuthenticationTooOld } from "@backend/platform/runtime/reauth";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
+import { authenticationDecision as decide } from "../authentication-continuation";
 import { OidcProtocolError } from "./errors";
 import type { OidcContinuation } from "./wire";
 
@@ -16,18 +16,11 @@ export interface OidcContinuationStore {
 }
 
 export function authenticationDecision(
-  { authentication, authorization: { maxAge }, hintedSubject }: Omit<OidcContinuation, "version">,
+  pending: Omit<OidcContinuation, "version">,
   parent: AuthenticatedRoot | null,
 ): "continue" | "login" | "restart" {
-  const subjectMatches = parent && (hintedSubject === undefined || hintedSubject === parent.subject.subjectIdentifier);
-  if (
-    authentication.kind === "authenticated" &&
-    (!subjectMatches || authentication.userSessionId !== parent.userSession.userSessionId)
-  )
-    return "restart";
-  if (!subjectMatches || authentication.kind === "required") return "login";
-  if (maxAge !== undefined && maxAge > 0 && isAuthenticationTooOld(maxAge, parent)) return "login";
-  return "continue";
+  const matches = pending.hintedSubject === undefined || pending.hintedSubject === parent?.subject.subjectIdentifier;
+  return decide(pending, matches ? parent : null);
 }
 
 export interface OidcBrowserInput {
@@ -79,18 +72,14 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions,
         const observedClient = await client(record.saved.authorization.clientId);
         return { ...record, observedClient };
       }
-      async function inspectSession(saved: OidcContinuation, token?: string) {
-        const parent = await options.kernel.run((sessions) => root(sessions, token, true));
-        return { parent, decision: authenticationDecision(saved, parent) };
-      }
       return {
         client,
         root,
         continuation,
-        inspectSession,
         async inspectLoginContinuation(handle: string, browser: OidcBrowserInput) {
           const { saved, observedClient, expiresAt } = await continuation(handle, browser);
-          const { parent, decision } = await inspectSession(saved, browser.globalSessionToken);
+          const parent = await options.kernel.run((sessions) => root(sessions, browser.globalSessionToken, true));
+          const decision = authenticationDecision(saved, parent);
           return {
             clientCode: saved.authorization.clientId,
             clientName: observedClient.clientName,

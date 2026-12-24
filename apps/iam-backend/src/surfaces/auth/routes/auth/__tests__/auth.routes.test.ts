@@ -105,16 +105,20 @@ describe("auth routes", () => {
     ).toBe(true);
   });
 
-  test("password and mobile login accept only well-formed optional OIDC handles", () => {
+  test("password and mobile login accept at most one well-formed continuation handle", () => {
     const mobile = loginMobile.request.body.content["application/json"].schema;
     for (const [schema, body] of [
       [loginPasswordSchema, { credential: "iam-login-v1.payload" }],
       [mobile, { phoneNumber: "17721462865", code: "001234" }],
     ] as const) {
       expect(schema.safeParse(body).success).toBe(true);
-      expect(schema.safeParse({ ...body, oidcReturn: "a".repeat(43) }).success).toBe(true);
-      for (const oidcReturn of ["", "invalid", null]) {
-        expect(schema.safeParse({ ...body, oidcReturn }).success).toBe(false);
+      const handle = "a".repeat(43);
+      expect(schema.safeParse({ ...body, oidcReturn: handle, ssoReturn: handle }).success).toBe(false);
+      for (const key of ["oidcReturn", "ssoReturn"]) {
+        expect(schema.safeParse({ ...body, [key]: handle }).success).toBe(true);
+        for (const value of ["", "invalid", null]) {
+          expect(schema.safeParse({ ...body, [key]: value }).success).toBe(false);
+        }
       }
     }
   });

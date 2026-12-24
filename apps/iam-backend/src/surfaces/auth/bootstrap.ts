@@ -58,8 +58,8 @@ import { createPasswordHasher } from "@backend/platform/runtime/password-hasher"
 import { createOwnedRedisClient } from "@backend/platform/runtime/redis/connection";
 import { createRuntimeClock } from "@backend/platform/runtime/runtime-primitives";
 import {
+  createCustomSsoLoginContinuation,
   createCustomSsoPublicTokenAuthenticator,
-  createCustomSsoWechatQrContinuation,
   createTrustedSsoResumeStore,
   InvalidSsoClientError,
   shouldPreserveCustomSsoSessionCookie,
@@ -319,7 +319,7 @@ function composeAuthHttp(options: {
     clients,
   };
   const httpContinuation = createLoginContinuationHttp({
-    customSso: createCustomSsoWechatQrContinuation(continuation),
+    customSso: createCustomSsoLoginContinuation(continuation),
     oidc: createOidcLoginContinuation(continuation),
     loginSessions,
     oidcIssuer: `${env.sso.origin}/oidc`,
