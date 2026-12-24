@@ -1,14 +1,14 @@
 import { LoginResultSchema, MobileLoginResultSchema } from "@iam/contracts-auth";
+import type { LoginHandles } from "@sso/domain/login-continuation";
 import { createPasswordLoginCredential } from "@sso/lib/login-credential";
 import { request } from "@sso/lib/request";
 import { imageCaptchaProofOptions } from "./image-captcha";
 
 export async function login(
-  body: {
+  body: LoginHandles & {
     username: string;
     password: string;
     capToken?: string;
-    oidcReturn?: string;
   },
   options: { imageCaptchaProof?: string } = {},
 ) {
@@ -23,17 +23,17 @@ export async function login(
       credential,
       capToken: body.capToken,
       oidcReturn: body.oidcReturn,
+      ssoReturn: body.ssoReturn,
     }),
   });
   return LoginResultSchema.parse(result);
 }
 
 export async function mobileLogin(
-  body: {
+  body: LoginHandles & {
     phoneNumber: string;
     code: string;
     capToken?: string;
-    oidcReturn?: string;
   },
   options: { imageCaptchaProof?: string } = {},
 ) {

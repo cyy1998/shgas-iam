@@ -26,6 +26,12 @@ export function parseLoginContinuation(search: string): LoginEntry {
   return { kind: "ready", continuation: { protocol, handle } };
 }
 
+export type LoginHandles = { oidcReturn?: string; ssoReturn?: never } | { ssoReturn?: string; oidcReturn?: never };
+
+export function loginHandles({ protocol, handle }: LoginContinuation): LoginHandles {
+  return protocol === "oidc" ? { oidcReturn: handle } : { ssoReturn: handle };
+}
+
 export function loginContinuationQuery({ protocol, handle }: LoginContinuation): string {
   return `${routes[protocol].parameter}=${encodeURIComponent(handle)}`;
 }
