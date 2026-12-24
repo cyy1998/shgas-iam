@@ -5,7 +5,7 @@ import { buildMobileLoginFailureAudit, buildMobileLoginSuccessAudit } from "../a
 import { HumanVerificationAction } from "../human-verification/human-verification-action";
 import { InvalidVerificationCodeError } from "../sms-challenge/mobile.error";
 import type { SmsChallengeService } from "../sms-challenge/sms-challenge.service";
-import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
+import type { LoginPrincipalSessions, LoginResult } from "./login-principal-sessions.type";
 import { runLoginProtectionOperation } from "./login-protection.helper";
 import type { AuthenticationLoginRestriction } from "./login-restriction.type";
 import type { LoginWithMobileInput, LoginWithMobileOptions, MobileLoginUser } from "./login-with-mobile.type";
@@ -24,7 +24,7 @@ export interface LoginWithMobileDeps {
 }
 
 export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
-  async function execute(input: LoginWithMobileInput, options: LoginWithMobileOptions = {}) {
+  async function execute(input: LoginWithMobileInput, options: LoginWithMobileOptions = {}): Promise<LoginResult> {
     const { requestContext, ...sessionOptions } = options;
     const phone = input.phoneNumber.trim();
     const humanAttempt = await deps.humanVerification.beginLoginAttempt(
@@ -89,23 +89,16 @@ export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
       throw new InvalidVerificationCodeError();
     }
     await runLoginProtection(activeUser, () => deps.loginRestriction.clearLoginState(activeUser.id));
-    const { token, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
-      activeUser.subjectIdentifier,
-      {
-        ...sessionOptions,
-        amr: ["sms"],
-        origin: toSessionOrigin(requestContext),
-      },
-    );
+    const session = await deps.principalSessions.createPrincipalSession(activeUser.subjectIdentifier, {
+      ...sessionOptions,
+      amr: ["sms"],
+      origin: toSessionOrigin(requestContext),
+    });
     await deps.auditLogWriter.recordAuditLog({
       ...requestContext,
       ...buildMobileLoginSuccessAudit({ ...loginProfile, id: activeUser.id }),
     });
-    return {
-      token,
-      ...(remainingSeconds === undefined ? {} : { remainingSeconds }),
-      isMobileSet: loginProfile.mobile !== null,
-    };
+    return { ...session, isMobileSet: loginProfile.mobile !== null };
   }
 
   return { execute };

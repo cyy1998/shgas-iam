@@ -12,11 +12,6 @@ export interface LoginWithMobileOptions extends LoginSessionOptions {
   requestContext?: AuditRequestContext;
 }
 
-export interface LoginWithMobileResult {
-  token: string;
-  isMobileSet: boolean;
-}
-
 export interface MobileLoginUser {
   id: number;
   subjectIdentifier: string;

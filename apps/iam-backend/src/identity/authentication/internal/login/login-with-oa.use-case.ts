@@ -79,21 +79,17 @@ export function createLoginWithOaUseCase(deps: LoginWithOaDeps) {
       if (current !== null) await deps.currentSessions.logout(input.currentSessionToken);
     }
     const loginProfile = await deps.users.getLoginProfileById(liveUser.id);
-    const { token: sessionId, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
-      liveUser.subjectIdentifier,
-      {
-        amr: ["oa"],
-        origin: toSessionOrigin(options.requestContext),
-      },
-    );
+    const session = await deps.principalSessions.createPrincipalSession(liveUser.subjectIdentifier, {
+      amr: ["oa"],
+      origin: toSessionOrigin(options.requestContext),
+    });
     await deps.auditLogWriter.recordAuditLog({
       ...options.requestContext,
       ...buildOaLoginSuccessAudit({ ...loginProfile, id: liveUser.id }, input.clientCode),
     });
     return {
       kind: "authenticated",
-      token: sessionId,
-      ...(remainingSeconds === undefined ? {} : { remainingSeconds }),
+      ...session,
       isMobileSet: loginProfile.mobile !== null,
     };
   }

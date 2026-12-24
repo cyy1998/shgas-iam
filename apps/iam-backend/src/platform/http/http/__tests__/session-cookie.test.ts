@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
-import { setCookie } from "hono/cookie";
-import { buildGlobalSessionCookieOptions, expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "../session-cookie";
+import { expireSessionCookies, setGlobalSessionCookie } from "../session-cookie";
 
 test.each([undefined, false, true])("sets the global session cookie with secure=%s", async (secure) => {
   const app = new Hono();
   app.get("/", (c) => {
-    setCookie(c, GLOBAL_SESSION_COOKIE_NAME, "root", buildGlobalSessionCookieOptions(90, secure));
+    setGlobalSessionCookie(c, { token: "root", remainingSeconds: 90 }, secure);
     return c.text("ready");
   });
 

@@ -5,13 +5,13 @@ import type {
 } from "@backend/identity/authentication/login";
 import type { UserSessionBinding } from "@backend/identity/session-kernel/core";
 import { getAuditRequestContext } from "@backend/platform/http/audit-request-context";
-import { buildGlobalSessionCookieOptions, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
+import { GLOBAL_SESSION_COOKIE_NAME, setGlobalSessionCookie } from "@backend/platform/http/http";
 import { exposeImageCaptchaTicket } from "@backend/surfaces/auth/middlewares/image-captcha-response";
 import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
+import { getCookie } from "hono/cookie";
 import type { AuthRouteHandler } from "./auth.type";
 
 export interface CreateAuthHandlersDeps {
@@ -21,10 +21,7 @@ export interface CreateAuthHandlersDeps {
     loginWithPassword: Pick<LoginWithPasswordUseCase, "execute">;
   };
   loginCredentialParser: Pick<LoginCredentialParser, "parseLoginPasswordCredential">;
-  config: {
-    readSessionTtls: () => Promise<{ userSessionTtlSeconds: number }>;
-    cookieSecure: boolean;
-  };
+  cookieSecure: boolean;
 }
 
 export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
@@ -44,15 +41,7 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
     const data = await deps.authentication.loginWithPassword
       .execute({ capToken, password, username, ...(imageCaptchaProof && { imageCaptchaProof }) }, options)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    setCookie(
-      c,
-      GLOBAL_SESSION_COOKIE_NAME,
-      data.token,
-      buildGlobalSessionCookieOptions(
-        data.remainingSeconds ?? (await deps.config.readSessionTtls()).userSessionTtlSeconds,
-        deps.config.cookieSecure,
-      ),
-    );
+    setGlobalSessionCookie(c, data, deps.cookieSecure);
     return c.json(
       resp.ok({ nextStep: data.isMobileSet ? "continue" : "suggest_mobile_binding" } as const),
       HttpStatusCodes.OK,
@@ -68,15 +57,7 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
         await loginOptions(c, oidcReturn),
       )
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
-    setCookie(
-      c,
-      GLOBAL_SESSION_COOKIE_NAME,
-      data.token,
-      buildGlobalSessionCookieOptions(
-        data.remainingSeconds ?? (await deps.config.readSessionTtls()).userSessionTtlSeconds,
-        deps.config.cookieSecure,
-      ),
-    );
+    setGlobalSessionCookie(c, data, deps.cookieSecure);
     return c.json(resp.ok({ nextStep: "continue" } as const), HttpStatusCodes.OK);
   };
 

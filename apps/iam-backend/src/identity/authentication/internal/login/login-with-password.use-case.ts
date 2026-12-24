@@ -6,7 +6,7 @@ import { buildPasswordLoginFailureAudit, buildPasswordLoginSuccessAudit } from "
 import { isHumanVerificationRequiredError } from "../human-verification/human-verification.error";
 import { HumanVerificationAction } from "../human-verification/human-verification-action";
 import { LoginFailedError } from "./login.error";
-import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
+import type { LoginPrincipalSessions, LoginResult } from "./login-principal-sessions.type";
 import { runLoginProtectionOperation } from "./login-protection.helper";
 import type {
   AuthenticationLoginFailureStatus,
@@ -31,7 +31,7 @@ export interface LoginWithPasswordDeps {
 }
 
 export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
-  async function execute(input: LoginWithPasswordInput, options: LoginWithPasswordOptions = {}) {
+  async function execute(input: LoginWithPasswordInput, options: LoginWithPasswordOptions = {}): Promise<LoginResult> {
     const { requestContext, ...sessionOptions } = options;
     const humanAttempt = await deps.humanVerification.beginLoginAttempt(
       HumanVerificationAction.PasswordLogin,
@@ -98,23 +98,16 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
 
     const loginProfile = await deps.users.getLoginProfileById(activeUser.id);
     await runLoginProtection(() => deps.loginRestriction.clearLoginState(activeUser.id));
-    const { token, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
-      activeUser.subjectIdentifier,
-      {
-        ...sessionOptions,
-        amr: ["pwd"],
-        origin: toSessionOrigin(requestContext),
-      },
-    );
+    const session = await deps.principalSessions.createPrincipalSession(activeUser.subjectIdentifier, {
+      ...sessionOptions,
+      amr: ["pwd"],
+      origin: toSessionOrigin(requestContext),
+    });
     await deps.auditLogWriter.recordAuditLog({
       ...requestContext,
       ...buildPasswordLoginSuccessAudit({ ...loginProfile, id: activeUser.id }),
     });
-    return {
-      token,
-      ...(remainingSeconds === undefined ? {} : { remainingSeconds }),
-      isMobileSet: loginProfile.mobile !== null,
-    };
+    return { ...session, isMobileSet: loginProfile.mobile !== null };
   }
 
   return { execute };

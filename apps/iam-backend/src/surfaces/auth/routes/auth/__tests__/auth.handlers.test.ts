@@ -10,10 +10,12 @@ const parseLoginPasswordCredential = mock(async () => ({
 }));
 const loginPasswordService = mock(async () => ({
   token: "session-id",
+  remainingSeconds: 87,
   isMobileSet: true,
 }));
 const loginMobileService = mock(async () => ({
   token: "mobile-session-id",
+  remainingSeconds: 87,
   isMobileSet: true,
 }));
 function createHandlers() {
@@ -26,7 +28,7 @@ function createHandlers() {
       loginWithPassword: { execute: loginPasswordService },
     },
     loginCredentialParser: { parseLoginPasswordCredential },
-    config: { readSessionTtls: async () => ({ userSessionTtlSeconds: 3600 }), cookieSecure: true },
+    cookieSecure: true,
   });
 }
 
@@ -113,12 +115,13 @@ describe("authentication HTTP handlers", () => {
     );
     expect(context.responseHeaders[0]?.[0]).toBe("Set-Cookie");
     expect(context.responseHeaders[0]?.[1]).toContain("global_session=session-id");
+    expect(context.responseHeaders[0]?.[1]).toContain("Max-Age=87");
     expect(context.responseHeaders[0]?.[1]).toContain("; Secure");
   });
 
   test("only password login suggests binding when the account has no mobile", async () => {
     const handlers = createHandlers();
-    const account = { token: "session-id", isMobileSet: false };
+    const account = { token: "session-id", remainingSeconds: 87, isMobileSet: false };
     loginPasswordService.mockResolvedValueOnce(account);
     loginMobileService.mockResolvedValueOnce(account);
 
@@ -167,6 +170,7 @@ describe("authentication HTTP handlers", () => {
     );
     expect(context.responseHeaders[0]?.[0]).toBe("Set-Cookie");
     expect(context.responseHeaders[0]?.[1]).toContain("global_session=mobile-session-id");
+    expect(context.responseHeaders[0]?.[1]).toContain("Max-Age=87");
     expect(context.responseHeaders[0]?.[1]).toContain("; Secure");
   });
 });

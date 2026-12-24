@@ -49,7 +49,7 @@ function createFixture(
     restriction: temporaryRestriction("password"),
   }));
   const clearLoginState = mock(async () => undefined);
-  const createPrincipalSession = mock(async () => ({ token: "session-token" }));
+  const createPrincipalSession = mock(async () => ({ token: "session-token", remainingSeconds: 120 }));
   const recordAuditLog = mock<LoginWithPasswordDeps["auditLogWriter"]["recordAuditLog"]>(async (input) => {
     auditLogs.push(input);
   });

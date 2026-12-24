@@ -12,11 +12,6 @@ export interface LoginWithPasswordOptions extends LoginSessionOptions {
   requestContext?: AuditRequestContext;
 }
 
-export interface LoginWithPasswordResult {
-  token: string;
-  isMobileSet: boolean;
-}
-
 export interface PasswordLoginUser {
   id: number;
   subjectIdentifier: string;

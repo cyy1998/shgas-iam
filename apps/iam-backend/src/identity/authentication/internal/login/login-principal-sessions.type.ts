@@ -5,9 +5,18 @@ export interface LoginSessionOptions {
   bindSession?: UserSessionBinding;
 }
 
+export interface LoginSession {
+  token: string;
+  remainingSeconds: number;
+}
+
+export interface LoginResult extends LoginSession {
+  isMobileSet: boolean;
+}
+
 export interface LoginPrincipalSessions {
   createPrincipalSession(
     subjectIdentifier: string,
     options: LoginSessionOptions & { amr: readonly ["sms" | "pwd" | "oa" | "wechat"]; origin?: SessionOrigin },
-  ): Promise<{ token: string; remainingSeconds?: number }>;
+  ): Promise<LoginSession>;
 }

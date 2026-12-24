@@ -45,7 +45,7 @@ function createFixture(
     restriction: temporaryRestriction("mobile"),
   }));
   const clearLoginState = mock(async () => undefined);
-  const createPrincipalSession = mock(async () => ({ token: "session-token" }));
+  const createPrincipalSession = mock(async () => ({ token: "session-token", remainingSeconds: 120 }));
   const recordAuditLog = mock<LoginWithMobileDeps["auditLogWriter"]["recordAuditLog"]>(async (input) => {
     auditLogs.push(input);
   });

@@ -38,7 +38,7 @@ function fixture({
   }));
   const createPrincipalSession = mock(async () => {
     events.push("session");
-    return { token: "oa-session" };
+    return { token: "oa-session", remainingSeconds: 240 };
   });
   const recordAuditLog = mock(async () => {
     events.push("audit");
@@ -122,6 +122,7 @@ test("accepts a five-minute-old signed timestamp in development and audits the n
   expect(result).toEqual({
     kind: "authenticated",
     token: "oa-session",
+    remainingSeconds: 240,
     isMobileSet: true,
   });
 

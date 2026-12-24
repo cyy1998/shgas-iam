@@ -256,10 +256,6 @@ function composeAuthHttp(options: {
     clients,
   });
   const principalSessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
-  const config = {
-    readSessionTtls,
-    cookieSecure: env.sso.cookieSecure,
-  };
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
     resolve: iamRoots.resolveOptionalPermittedRoot,
     logout: iamRoots.logout,
@@ -330,13 +326,13 @@ function composeAuthHttp(options: {
   });
   const login = createRootAuthHandlers({
     authentication,
-    config,
+    cookieSecure: env.sso.cookieSecure,
     loginCredentialParser,
     prepareOidcLogin: httpContinuation.prepareOidcLogin,
   });
   const callbacks = createRootSsoHandlers({
     authentication,
-    config,
+    cookieSecure: env.sso.cookieSecure,
     retryAfterSeconds,
     trustedResume: createTrustedSsoResumeStore(db),
   });

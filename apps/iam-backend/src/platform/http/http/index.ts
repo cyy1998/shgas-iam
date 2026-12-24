@@ -16,4 +16,4 @@ export {
   mapRetryableUnavailableError,
 } from "./retryable-unavailable";
 export { sensitiveNoStore } from "./sensitive-no-store";
-export { buildGlobalSessionCookieOptions, expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "./session-cookie";
+export { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME, setGlobalSessionCookie } from "./session-cookie";
