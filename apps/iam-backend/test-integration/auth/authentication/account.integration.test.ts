@@ -842,6 +842,8 @@ test("password and SMS credentials refresh an existing root, and switching accou
   const root = await loginToken(await f.passwordLogin(password, f.accountHeaders(otherRoot)));
   expect(root).not.toBe(otherRoot);
   expect(await f.resolveRoot(otherRoot)).toEqual({ status: "terminated" });
+  expect((await f.sendBindingCode("17721462866", f.accountHeaders(otherRoot))).status).toBe(401);
+  expect(f.sms).toEqual([]);
   const before = await f.resolveRoot(root);
   if (before.status !== "resolved") throw new Error("Expected the new root to be active");
   expect(before.value.userSession.subjectIdentifier).toBe(f.subjectIdentifier);

@@ -129,10 +129,28 @@ test.each(["disabled", "stale"])("session issuance rechecks a %s login after the
     claim,
     beforeDelivery,
   );
-  expect(await captureRejection(result)).toBeInstanceOf(Error);
+  expect(await captureRejection(result)).toBeInstanceOf(SubjectAccessDisabledError);
   expect(claim).toHaveBeenCalledTimes(1);
   expect(beforeDelivery).not.toHaveBeenCalled();
   expect(await db.select({ id: userSessions.id }).from(userSessions)).toEqual([
     { id: root.observation.userSession.userSessionId },
   ]);
+});
+
+test("a failed callback closes the subject even when a reader escaped", async () => {
+  const { kernel, root, input, read } = await fixture();
+  const failure = new Error("delivery failed");
+  let retry: (() => Promise<unknown>) | undefined;
+  const result = kernel.run(async (sessions) => {
+    const current = await sessions.authenticateRoot(root.bearer);
+    if (current.status !== "resolved") throw new Error("Missing root");
+    const projection = createSubjectProjection(sessions, { read });
+    retry = () => projection.resolve(input, current.value.subject);
+    await retry();
+    throw failure;
+  });
+  expect(await captureRejection(result)).toBe(failure);
+  if (!retry) throw new Error("Missing retry");
+  expect(await captureRejection(retry())).toBeInstanceOf(SessionObservationRequiredError);
+  expect(read).toHaveBeenCalledTimes(1);
 });

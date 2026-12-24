@@ -166,7 +166,7 @@ function createScope(db: pg.SessionDb, readSessionTtls: SessionKernelOptions["re
       const result = await read(() =>
         pg.createUserSession(db, { ...authentication, ttlSeconds: userSessionTtlSeconds }),
       );
-      if (!result) throw new SessionStorageError("failed");
+      if (!result) throw new SubjectAccessDisabledError();
       return {
         bearer: result.bearer,
         observation: observe(result.record.createdAt.getTime(), userRecord(result.record)),
