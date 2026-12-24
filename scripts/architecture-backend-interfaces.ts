@@ -48,6 +48,7 @@ const namedInterfacesByOwner = {
     "credentials/index.ts",
     "login-restriction/login-restriction.ts",
     "login-restriction/postgres-login-restriction-store.ts",
+    "refresh-token-family/delivery.ts",
     "refresh-token-family/index.ts",
     "refresh-token-family/online-session.ts",
     "refresh-token-family/postgres-store.ts",

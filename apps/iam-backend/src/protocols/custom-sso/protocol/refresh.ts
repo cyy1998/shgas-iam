@@ -1,13 +1,14 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
+import { revokeRefreshOnReplay, rotateAndDeliver } from "@backend/identity/refresh-token-family/delivery";
 import {
   type OnlineRefreshSessionPort,
-  resolveOnlineRefreshLifetimes,
+  resolveRotationLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
-import type { SessionScope } from "@backend/identity/session-kernel/core";
-import { SessionStorageError } from "@backend/identity/session-kernel/core";
+import { type SessionScope, SessionStorageError } from "@backend/identity/session-kernel/core";
 import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import { isClientSsoRefreshTokenEnabled } from "@iam/contracts-core";
+import type { RefreshDefaults } from "../../code-exchange-policy";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
 import {
   CustomSsoClientAuthError,
@@ -28,12 +29,9 @@ type RefreshFamilyRevocation = Awaited<ReturnType<RefreshTokenState["revokeFamil
 
 export type CustomSsoRefreshEffect =
   | { kind: "none" }
-  | { kind: "family_compensated"; status: RefreshFamilyRevocation }
+  | { kind: "family_compensated"; status: RefreshFamilyRevocation | "unknown" }
   | { kind: "refresh_delivery_retriable" }
-  | {
-      kind: "replay_family_revoked";
-      status: Awaited<ReturnType<RefreshTokenState["revokeOnReplay"]>>["kind"] | "unknown";
-    };
+  | { kind: "replay_family_revoked"; status: Awaited<ReturnType<typeof revokeRefreshOnReplay>> };
 
 export function classifyCustomSsoFailure(failure: unknown): string {
   if (
@@ -73,10 +71,10 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
   clients: ClientSnapshotReader;
   sessions: OnlineRefreshSessionPort & Pick<SessionScope, "authenticateClient">;
   refreshTokens: RefreshTokenState;
-  defaults: { accessTtlSeconds: number; refreshTtlSeconds: number; graceWindowMs: number };
-  bounded: <V, const F = V>(effect: () => Promise<V>, fallback: F) => Promise<V | F>;
+  defaults: RefreshDefaults;
 }): Promise<T | CustomSsoRefreshResult> {
-  const { input, deliver, clientAuth, clients, sessions, refreshTokens, defaults, bounded } = deps;
+  const { input, deliver, clientAuth, clients, sessions, refreshTokens, defaults } = deps;
+  const { graceWindowMs, failureEffectTimeoutMs } = defaults;
   const { clientCode, clientSecret, clientIp, refreshToken } = input;
   async function deliverAndClear(payload: CustomSsoRefreshResult) {
     const delivered = deliver ? await deliver(payload) : payload;
@@ -103,8 +101,8 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
         throw new AuthzUnauthorizedError();
       case "replayed": {
         outcome = "consumed";
-        const replay = await bounded(() => refreshTokens.revokeOnReplay(refreshToken, clientCode), "unknown");
-        effect = { kind: "replay_family_revoked", status: replay === "unknown" ? replay : replay.kind };
+        const status = await revokeRefreshOnReplay(refreshTokens, refreshToken, clientCode, failureEffectTimeoutMs);
+        effect = { kind: "replay_family_revoked", status };
         throw new AuthzUnauthorizedError();
       }
     }
@@ -115,16 +113,10 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
       clientSessionId: family.clientSessionId,
       clientId: clientCode,
     });
-    const clientTtlSeconds = await sessions.getClientTtlSeconds();
-    const lifetimes = await resolveOnlineRefreshLifetimes(
-      sessions,
-      activeObservation,
-      {
-        accessTtlSeconds: config.refreshToken?.accessTokenTtlSeconds ?? defaults.accessTtlSeconds,
-        refreshTtlSeconds: config.refreshToken?.ttlSeconds ?? defaults.refreshTtlSeconds,
-      },
-      clientTtlSeconds,
-    );
+    const lifetimes = await resolveRotationLifetimes(sessions, activeObservation, {
+      ...defaults,
+      overrides: config.refreshToken,
+    });
     if (!lifetimes) throw new AuthzUnauthorizedError();
 
     const result: CustomSsoRefreshResult = {
@@ -134,49 +126,46 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
       refreshTtl: lifetimes.refresh.remainingSeconds,
     };
 
-    let rotated: Awaited<ReturnType<typeof refreshTokens.rotateOrClaimGrace>>;
-    try {
-      rotated = await refreshTokens.rotateOrClaimGrace({
+    const rotated = await rotateAndDeliver(
+      refreshTokens,
+      {
         familyId: family.familyId,
         clientCode,
-        clientTtlSeconds,
+        clientTtlSeconds: lifetimes.clientTtlSeconds,
         refreshTtlSeconds: result.refreshTtl,
-        graceWindowMs: defaults.graceWindowMs,
+        graceWindowMs,
         oldRefreshToken: refreshToken,
         newRefreshToken: result.refreshToken,
         access: { protocol: "custom_sso", bearer: result.sid, ttlSeconds: result.ttl },
         graceFingerprint: "custom_sso",
         gracePayload: result,
         nextMetadata: {},
-      });
-    } catch (failure) {
-      outcome = failure instanceof CustomSsoStateUnavailableError ? failure.outcome : "unknown";
-      throw failure;
-    }
+      },
+      failureEffectTimeoutMs,
+      deliverAndClear,
+    );
     switch (rotated.kind) {
+      case "delivered":
+        return rotated.value;
+      case "store_failed":
+        outcome = rotated.error instanceof CustomSsoStateUnavailableError ? rotated.error.outcome : "unknown";
+        throw rotated.error;
       case "replayed":
         outcome = "consumed";
-        effect = { kind: "replay_family_revoked", status: "revoked" };
+        effect = { kind: "replay_family_revoked", status: rotated.status };
         throw new AuthzUnauthorizedError();
-      case "grace_hit":
-      case "rotated":
+      case "delivery_retriable":
         outcome = "consumed";
-        break;
-      default:
+        effect = { kind: "refresh_delivery_retriable" };
+        throw rotated.error;
+      case "delivery_compensated":
+        outcome = "consumed";
+        effect = { kind: "family_compensated", status: rotated.status };
+        throw rotated.error;
+      case "invalid":
+      case "grace_conflict":
         outcome = "missing";
         throw new AuthzUnauthorizedError();
-    }
-
-    try {
-      return await deliverAndClear(rotated.kind === "grace_hit" ? rotated.payload : result);
-    } catch (failure) {
-      if (defaults.graceWindowMs > 0) {
-        effect = { kind: "refresh_delivery_retriable" };
-      } else {
-        const compensated = await bounded(() => refreshTokens.revokeFamily(family.familyId), "unknown");
-        if (compensated !== "unknown") effect = { kind: "family_compensated", status: compensated.kind };
-      }
-      throw failure;
     }
   } catch (failure) {
     if (failure instanceof CustomSsoClientAuthError || failure instanceof CustomSsoClientAuthRateLimitedError) {
