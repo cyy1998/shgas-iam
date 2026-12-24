@@ -3,6 +3,7 @@ import {
   createOrganizationResponsibilityResolver,
   type OrganizationResponsibilityResolver,
 } from "@backend/directory/assignment-resolution/organization-responsibility";
+import { expandUserDocumentSource } from "@backend/documents/core/user/worker";
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { employments, organizationResponsibilityAssignments, organizations } from "@backend/platform/db/schema/public";
@@ -61,6 +62,33 @@ afterAll(async () => {
 });
 
 describe("OrganizationResponsibilityResolver", () => {
+  testResponsibilityResolution(
+    "reads target responsibilities once for holder and user document expansion",
+    async (db) => {
+      await db.insert(organizationResponsibilityAssignments).values(assignment());
+      const resolver = createOrganizationResponsibilityResolver(db);
+      const target = { targetOrganizationIds: [20], at };
+
+      const direct = await harness.measureQueries(() =>
+        resolver.resolveHolderEmploymentIds({ ...target, includeDescendants: false }),
+      );
+      const subtree = await harness.measureQueries(() => resolver.resolveHolderEmploymentIds(target));
+      const organization = await harness.measureQueries(() =>
+        expandUserDocumentSource(db, { kind: "organization", organizationId: 20 }, at),
+      );
+      const attributes = await harness.measureQueries(() =>
+        expandUserDocumentSource(db, { kind: "organization-custom-attributes", organizationId: 20 }, at),
+      );
+
+      expect({ direct, subtree, organization, attributes }).toEqual({
+        direct: { queryCount: 1, result: [100] },
+        subtree: { queryCount: 2, result: [100] },
+        organization: { queryCount: 4, result: [900] },
+        attributes: { queryCount: 3, result: [900] },
+      });
+    },
+  );
+
   testResponsibilityResolution(
     "resolves effective responsibilities and cross-tree reverse holders after the Employment cutoff",
     async (db) => {
