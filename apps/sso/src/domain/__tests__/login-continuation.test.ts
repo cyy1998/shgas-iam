@@ -20,6 +20,8 @@ describe("parseLoginContinuation", () => {
     "?oidcReturn=",
     "?ssoReturn=",
     `?oidcReturn=${handle}&ssoReturn=${handle}`,
+    `?oidcReturn=${handle}&oidcReturn=${handle}`,
+    `?ssoReturn=${handle}&ssoReturn=`,
     `?oidcReturn=&ssoReturn=${handle}`,
     `?oidcReturn=${handle}&ssoReturn=`,
   ])("rejects an unsafe entry %s", (search) => {

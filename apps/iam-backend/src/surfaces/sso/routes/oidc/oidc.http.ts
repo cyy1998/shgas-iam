@@ -68,6 +68,13 @@ async function browserParameters(c: Context, action: "Authorization" | "Logout")
   return parameters;
 }
 
+function continuationHandle(c: Context) {
+  const { oidcReturn, ssoReturn } = c.req.queries();
+  if (ssoReturn || !oidcReturn?.[0] || oidcReturn.length !== 1)
+    throw new OidcProtocolError("invalid_request", "Invalid login request");
+  return oidcReturn[0];
+}
+
 function prefersHtmlError(acceptHeader: string | undefined) {
   if (!acceptHeader) return false;
   let htmlQ = 0;
@@ -529,7 +536,7 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
   router.get("/login-guard", async (c) => {
     const value = await options.authorization
       .forIssuer(issuer)
-      .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c));
+      .checkLoginContinuation(continuationHandle(c), browser(c));
     if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
     return c.json(
       OidcLoginGuardSchema.parse({
@@ -541,11 +548,9 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     );
   });
   router.get("/resume", async (c) => {
-    const value = await options.authorization
-      .forIssuer(issuer)
-      .resume(c.req.query("oidcReturn") ?? "", browser(c), (value) => {
-        requestLocales.set(c.req.raw, value);
-      });
+    const value = await options.authorization.forIssuer(issuer).resume(continuationHandle(c), browser(c), (value) => {
+      requestLocales.set(c.req.raw, value);
+    });
     return result(c, value);
   });
   return router;

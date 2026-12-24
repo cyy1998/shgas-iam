@@ -90,3 +90,31 @@ test("expired browser continuations and Custom SSO Codes cannot deliver credenti
   const ordinary = await oidc.authorize();
   expect(new URL(ordinary.headers.get("Location") ?? "").searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
 });
+
+test("both protocols reject mixed and repeated handles without consuming either login", async () => {
+  const custom = await businessFixture(redisHarness());
+  const oidc = await oidcFixture(redisHarness());
+  const query = new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback" });
+  const first = await custom.request(`/sso/authorize?${query}`);
+  const second = await oidc.authorize();
+  const customQuery = new URL(first.headers.get("location") ?? "", oidc.issuer).searchParams.toString();
+  const oidcQuery = new URL(second.headers.get("location") ?? "", oidc.issuer).searchParams.toString();
+  const binding = first.headers.getSetCookie()[0]?.split(";")[0];
+  const headers = { Cookie: `global_session=${custom.root}; ${binding}` };
+  await oidc.login();
+  for (const [prefix, own, other, request, success] of [
+    ["/sso", customQuery, oidcQuery, (path: string) => custom.request(path, { headers }), 302],
+    ["/oidc", oidcQuery, customQuery, oidc.request, 303],
+  ] as const) {
+    for (const action of ["login-guard", "resume"]) {
+      for (const extra of [other, own]) {
+        const rejected = await request(`${prefix}/${action}?${own}&${extra}`);
+        expect(rejected.status).toBe(prefix === "/sso" ? 422 : 400);
+        expect(rejected.headers.has("location")).toBe(false);
+      }
+    }
+    const granted = await request(`${prefix}/resume?${own}`);
+    expect(granted.status).toBe(success);
+    expect(new URL(granted.headers.get("location") ?? "").searchParams.get("code")).toMatch(/^ac_[\w-]{43}$/u);
+  }
+});
