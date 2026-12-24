@@ -149,7 +149,6 @@ function tokenRoute(
     }),
     forIssuer: () => ({
       exchange,
-      resolveAccessToken: unexpected,
       resolveUserInfo: unexpected,
       revoke: unexpected,
       introspect: unexpected,

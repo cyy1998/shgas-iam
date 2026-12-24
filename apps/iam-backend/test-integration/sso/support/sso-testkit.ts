@@ -7,6 +7,7 @@ import {
   createClientSecretAuthenticator,
   createClientSnapshots,
 } from "@backend/identity/client-snapshot";
+import type { SessionKernel } from "@backend/identity/session-kernel";
 import { createSessionPostgresTestScope } from "@backend/identity/session-kernel/testing";
 import { createSubjectAccessSessionStack, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import type { Database } from "@backend/platform/db";
@@ -92,6 +93,15 @@ export async function createTestUserSession(
   return bearer;
 }
 
+export function inspectOidcToken(kernel: SessionKernel, issuer: string, bearer: string) {
+  return kernel.run(async (sessions) => {
+    const verified = await sessions.verifyAccessToken({ bearer, protocol: "oidc", expectedIssuer: issuer });
+    if (!verified) throw new Error("Expected an active OIDC access token");
+    const { userSession, clientSession } = verified.observation;
+    return { userSession, clientSession, token: verified.token };
+  });
+}
+
 function createFixtureSessions(
   db: Database,
   resources: ReturnType<typeof createTestResourceCleanupStack>,
@@ -108,7 +118,7 @@ function createFixtureSessions(
   const previous = options.debug;
   options.debug = (connection, query, parameters, types) => {
     if (typeof previous === "function") previous(connection, query, parameters, types);
-    if (/from "user" where "user"\."subject_identifier"/iu.test(query)) onAccountRead();
+    if (/\bfrom\s+"user"(?:\s|$)/iu.test(query) && !/\bfor\s+share\b/iu.test(query)) onAccountRead();
   };
   resources.registerCleanup(() => {
     options.debug = previous;

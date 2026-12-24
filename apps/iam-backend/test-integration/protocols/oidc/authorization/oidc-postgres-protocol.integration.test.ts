@@ -77,7 +77,7 @@ function tokenFixture() {
         },
         (result) => result,
       ),
-    resolve: (bearer: string) => tokens.forIssuer(issuer).resolveAccessToken(bearer),
+    userInfo: (bearer: string) => tokens.forIssuer(issuer).resolveUserInfo(bearer),
   };
 }
 
@@ -456,14 +456,16 @@ test("a browser-bound continuation resumes once and returns its original state",
   expect(await f.state.readContinuation(login.handle, login.browserBinding)).toBeNull();
 });
 
-test("Token expiry is clipped to its ClientSession and enforced by Redis", async () => {
+test("Token expiry is clipped to its ClientSession and enforced by UserInfo", async () => {
   const code = issuedCode(await f.authorize(clientId));
   const tokens = tokenFixture();
   const received = await tokens.exchange(code);
-  const { observation } = await tokens.resolve(received.access_token);
+  expect(await tokens.userInfo(received.access_token)).toHaveProperty("subjectIdentifier");
   const token = await f.state.readToken(received.access_token);
   if (!token) throw new Error("missing access token");
-  expect(token.expiresAt).toBe(observation.clientSession.expiresAt);
+  const client = await f.db.query.clientSessions.findFirst({ where: { id: token.clientSessionId } });
+  if (!client) throw new Error("missing client session");
+  expect(token.expiresAt).toBe(client.expiresAt.getTime());
   expect(received.expires_in).toBe(Math.floor((token.expiresAt - token.issuedAt) / 1000));
   expect(received.expires_in).toBeGreaterThan(0);
 
@@ -471,9 +473,9 @@ test("Token expiry is clipped to its ClientSession and enforced by Redis", async
     .update(accessTokens)
     .set({ issuedAt: new Date(Date.now() - 5000), expiresAt: new Date(Date.now() - 1000) })
     .where(eq(accessTokens.tokenId, token.id));
-  const rejection = await captureRejection(tokens.resolve(received.access_token));
+  const rejection = await captureRejection(tokens.userInfo(received.access_token));
   expect(rejection).toBeInstanceOf(OidcProtocolError);
-  expect(rejection).toMatchObject({ errorCode: "invalid_grant" });
+  expect(rejection).toMatchObject({ errorCode: "invalid_token", status: 401 });
 });
 
 test("logout during Client Maintenance consumes confirmation and terminates the current root", async () => {

@@ -12,6 +12,7 @@ import { createTestResourceCleanupStack } from "@iam/test-support/external-test-
 import {
   expireRedisKey,
   oidcFixture as fixture,
+  inspectOidcToken,
   OidcCodeTokenResponseSchema,
   type OidcFixtureOptions,
   useSsoRedis,
@@ -78,7 +79,7 @@ async function setup({
       });
     }
     async function resolve(bearer: string) {
-      return await f.oidcTokens!.forIssuer(f.issuer).resolveAccessToken(bearer);
+      return inspectOidcToken(f.kernel, f.issuer, bearer);
     }
     async function issueAccessToken(code: string) {
       const response = await exchange(code);
@@ -172,7 +173,7 @@ for (const confidential of [false, true]) {
         aud: f.clientId,
         iat: Math.floor(record.issuedAt / 1000),
         exp: Math.floor(record.expiresAt / 1000),
-        auth_time: Math.floor(resolved.observation.userSession.authTime / 1000),
+        auth_time: Math.floor(resolved.userSession.authTime / 1000),
         amr: ["pwd"],
         nonce: "bound-nonce",
         preferred_username: "test",
@@ -443,7 +444,7 @@ test.each([
     expect(response.headers.get("Pragma")).toBe("no-cache");
     const value = OidcCodeTokenResponseSchema.parse(await response.json());
     const resolved = await f.resolve(value.access_token);
-    expect(resolved.observation.clientSession.clientSessionId).toBe(issued.record.clientSessionId);
+    expect(resolved.clientSession.clientSessionId).toBe(issued.record.clientSessionId);
     expect(f.reports).toEqual([]);
   } finally {
     await f.close();

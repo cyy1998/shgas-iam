@@ -8,7 +8,7 @@ import {
   resolveOnlineRefreshLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
 import type { AuthenticatedClient, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
-import { createSubjectProjection, SubjectAccessDisabledError } from "@backend/identity/subject-access/core";
+import { createSubjectProjection } from "@backend/identity/subject-access/core";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import {
   ClientCodeSchema,
@@ -428,8 +428,6 @@ export function createOidcTokensCore(
           token: {
             clientId,
             scope: verified.token.scope,
-            issuedAt: verified.token.issuedAt.getTime(),
-            expiresAt: verified.token.expiresAt.getTime(),
           },
           observation,
           config,
@@ -449,53 +447,48 @@ export function createOidcTokensCore(
         },
         async introspect(input: OidcTokenIntrospectionInput): Promise<OidcIntrospectionResponse> {
           const { bearer, config } = await authenticateTokenRequest(input, "introspection");
-          return options.kernel
-            .run(async (sessions): Promise<OidcIntrospectionResponse> => {
-              const { clientId } = input;
-              const claims = { active: true, client_id: clientId, aud: clientId, iss: issuer } as const;
-              if (accessBearer.test(bearer)) {
-                const verified = await sessions.verifyOidcAccessTokenForClient({
-                  bearer,
-                  clientCode: clientId,
-                  issuer,
-                });
-                if (!verified?.token.scope) return { active: false };
-                return {
-                  ...claims,
-                  sub: verified.observation.subject.subjectIdentifier,
-                  scope: verified.token.scope,
-                  exp: Math.floor(verified.token.expiresAt.getTime() / 1000),
-                  iat: Math.floor(verified.token.issuedAt.getTime() / 1000),
-                  token_type: "Bearer",
-                  jti: verified.token.tokenId,
-                };
-              }
-              if (!refreshBearer.test(bearer) || !isClientSsoRefreshTokenEnabled(config)) return { active: false };
-              const inspected = await refreshTokens.inspect(bearer, clientId);
-              if (inspected.kind !== "active" || inspected.family.metadata.issuer !== issuer) return { active: false };
-              const { family } = inspected;
-              const effectiveScopes = effectiveRefreshScopes(family.metadata.scope, config.allowedScopes);
-              if (effectiveScopes.length === 0) return { active: false };
-              const resolved = await sessions.authenticateClient({
-                userSessionId: family.userSessionId,
-                clientSessionId: family.clientSessionId,
-                clientId,
+          return options.kernel.run(async (sessions): Promise<OidcIntrospectionResponse> => {
+            const { clientId } = input;
+            const claims = { active: true, client_id: clientId, aud: clientId, iss: issuer } as const;
+            if (accessBearer.test(bearer)) {
+              const verified = await sessions.verifyOidcAccessTokenForClient({
+                bearer,
+                clientCode: clientId,
+                issuer,
               });
-              if (resolved.status !== "resolved") return { active: false };
+              if (!verified?.token.scope) return { active: false };
               return {
                 ...claims,
-                sub: resolved.value.subject.subjectIdentifier,
-                scope: effectiveScopes.join(" "),
-                exp: Math.floor(family.expiresAt.getTime() / 1000),
-                iat: Math.floor(family.createdAt.getTime() / 1000),
-                token_type: "refresh_token",
-                jti: family.familyId,
+                sub: verified.observation.subject.subjectIdentifier,
+                scope: verified.token.scope,
+                exp: Math.floor(verified.token.expiresAt.getTime() / 1000),
+                iat: Math.floor(verified.token.issuedAt.getTime() / 1000),
+                token_type: "Bearer",
+                jti: verified.token.tokenId,
               };
-            })
-            .catch((error: unknown) => {
-              if (error instanceof SubjectAccessDisabledError) return { active: false } as const;
-              throw error;
+            }
+            if (!refreshBearer.test(bearer) || !isClientSsoRefreshTokenEnabled(config)) return { active: false };
+            const inspected = await refreshTokens.inspect(bearer, clientId);
+            if (inspected.kind !== "active" || inspected.family.metadata.issuer !== issuer) return { active: false };
+            const { family } = inspected;
+            const effectiveScopes = effectiveRefreshScopes(family.metadata.scope, config.allowedScopes);
+            if (effectiveScopes.length === 0) return { active: false };
+            const resolved = await sessions.authenticateClient({
+              userSessionId: family.userSessionId,
+              clientSessionId: family.clientSessionId,
+              clientId,
             });
+            if (resolved.status !== "resolved") return { active: false };
+            return {
+              ...claims,
+              sub: resolved.value.subject.subjectIdentifier,
+              scope: effectiveScopes.join(" "),
+              exp: Math.floor(family.expiresAt.getTime() / 1000),
+              iat: Math.floor(family.createdAt.getTime() / 1000),
+              token_type: "refresh_token",
+              jti: family.familyId,
+            };
+          });
         },
         async exchange<T>(input: OidcTokenInput, deliver: Deliver<T>): Promise<T> {
           const client = await authenticateClient(input);
@@ -527,9 +520,6 @@ export function createOidcTokensCore(
               }),
             );
           throw new OidcProtocolError("unsupported_grant_type", "Grant type is not supported");
-        },
-        resolveAccessToken(bearer: string) {
-          return options.kernel.run((sessions) => resolveAccessToken(sessions, bearer));
         },
         resolveUserInfo(bearer: string, origin?: string, allowOrigin?: () => void) {
           return options.kernel.run(async (sessions) => {
