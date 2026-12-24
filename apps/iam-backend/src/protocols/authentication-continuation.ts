@@ -1,3 +1,5 @@
+import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
+import type { SessionKernel } from "@backend/identity/session-kernel/core";
 import { z } from "zod";
 
 export const authenticationSchema = z.discriminatedUnion("kind", [
@@ -6,9 +8,11 @@ export const authenticationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("authenticated"), userSessionId: z.uuid() }),
 ]);
 
+export type ContinuationOptions = { kernel: SessionKernel; clients: ClientSnapshotReader };
+export type LoginBrowser = { browserBinding?: string; globalSessionToken?: string };
 export type Authentication = z.infer<typeof authenticationSchema>;
 export type LoginResume<Saved> = { handle: string; browserBinding: string; saved: Saved; authenticatedUntil?: number };
-export type CodeIssueResult = "committed" | "invalid" | "login_required";
+type CodeIssueResult = "committed" | "invalid" | "login_required";
 
 export interface ContinuationReader<Saved> {
   readContinuation(handle: string, binding: string): Promise<{ saved: Saved; expiresAt: number } | null>;
@@ -47,4 +51,33 @@ export function authenticationDecision(
   if (!parent || authentication.kind === "required" || isAuthenticationTooOld(authorization.maxAge, parent))
     return "login";
   return "continue";
+}
+
+export function loginInspection<Saved>(
+  record: { saved: Saved; expiresAt: number; client: { clientCode: string; clientName: string } },
+  decision: ReturnType<typeof authenticationDecision>,
+  parent: Observation | null,
+  token?: string,
+) {
+  const {
+    saved,
+    expiresAt,
+    client: { clientCode, clientName },
+  } = record;
+  const existingSessionToken = parent && decision === "login" ? token : undefined;
+  return {
+    saved,
+    decision,
+    login: { clientCode, clientName, expiresAt, existingSessionToken },
+    guard:
+      decision === "restart"
+        ? null
+        : {
+            decision,
+            clientCode,
+            clientName,
+            clearGlobalSessionCookie: !parent && Boolean(token),
+            ...(existingSessionToken ? { reauth: true } : {}),
+          },
+  };
 }

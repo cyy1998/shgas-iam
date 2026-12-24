@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
+import type { SessionScope } from "@backend/identity/session-kernel/core";
 import {
   resolveOptionalPermittedRootSession,
   SubjectAccessUnavailableError,
@@ -11,7 +10,10 @@ import { z } from "zod";
 import {
   authenticationDecision,
   authenticationSchema,
+  type ContinuationOptions,
   type ContinuationReader,
+  type LoginBrowser,
+  loginInspection,
 } from "../../authentication-continuation";
 import { codeFields } from "../../authorization-code";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
@@ -46,25 +48,16 @@ export type CustomSsoContinuation = z.infer<typeof continuationSchema>;
 
 export const randomHandle = () => randomBytes(32).toString("base64url");
 
-interface CustomSsoContinuationOptions {
-  kernel: SessionKernel;
-  clients: ClientSnapshotReader;
-}
-
-export interface LoginContinuationInput {
-  continuation: string;
-  globalSessionToken?: string;
-  browserBinding?: string;
-}
+export type LoginContinuationInput = LoginBrowser & { continuation: string };
 
 export function createCustomSsoAuthorizationContext(
-  options: CustomSsoContinuationOptions,
+  options: ContinuationOptions,
   state: ContinuationReader<CustomSsoContinuation>,
 ) {
   function client(clientCode: string) {
     return acquireCustomSsoClient(options.clients, clientCode);
   }
-  async function continuation(handle: string, browserBinding?: string) {
+  async function continuation(handle: string, { browserBinding }: LoginBrowser) {
     const record = await state.readContinuation(handle, browserBinding ?? "");
     if (!record) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
     const accepted = record.saved.authorization;
@@ -96,19 +89,10 @@ export function createCustomSsoAuthorizationContext(
     client,
     continuation,
     root,
-    async inspectLoginContinuation(input: LoginContinuationInput) {
-      const { saved, client: snapshot, expiresAt } = await continuation(input.continuation, input.browserBinding);
-      const parent = await options.kernel.run((sessions) => root(sessions, input.globalSessionToken, true));
-      const decision = authenticationDecision(saved, parent);
-      return {
-        clientCode: saved.authorization.clientCode,
-        clientName: snapshot.clientName,
-        expiresAt,
-        saved,
-        decision,
-        clearGlobalSessionCookie: !parent && Boolean(input.globalSessionToken),
-        ...(parent && decision === "login" ? { existingSessionToken: input.globalSessionToken } : {}),
-      };
+    async inspectLoginContinuation(handle: string, browser: LoginBrowser) {
+      const record = await continuation(handle, browser);
+      const parent = await options.kernel.run((sessions) => root(sessions, browser.globalSessionToken, true));
+      return loginInspection(record, authenticationDecision(record.saved, parent), parent, browser.globalSessionToken);
     },
   };
 }

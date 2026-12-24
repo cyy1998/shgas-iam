@@ -1,10 +1,5 @@
-import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import {
-  type AuthenticatedRoot,
-  type SessionKernel,
-  type SessionScope,
-  SessionStorageError,
-} from "@backend/identity/session-kernel/core";
+import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
+import { type AuthenticatedRoot, type SessionScope, SessionStorageError } from "@backend/identity/session-kernel/core";
 import { AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
@@ -12,6 +7,7 @@ import { z } from "zod";
 import {
   authenticationDeadline,
   authenticationDecision,
+  type ContinuationOptions,
   initialAuthentication,
   isAuthenticationTooOld,
   type LoginResume,
@@ -46,9 +42,7 @@ interface AuthorizationInput {
   browserBinding?: string;
 }
 
-export interface CustomSsoAuthorizationCoreOptions {
-  kernel: SessionKernel;
-  clients: ClientSnapshotReader;
+export interface CustomSsoAuthorizationCoreOptions extends ContinuationOptions {
   codeTtlSeconds: number;
   continuationTtlSeconds: number;
   redirectUrls: ReturnType<typeof createSsoRedirectUrlValidator>;
@@ -82,8 +76,6 @@ function selectCallbackEndpoint(
   if (match !== undefined && matches.length === 1) return match;
   throw new InvalidRedirectUriError("无法唯一确定回调地址");
 }
-
-type Resume = LoginResume<CustomSsoContinuation>;
 
 function restart(): never {
   throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
@@ -149,17 +141,12 @@ export function createCustomSsoAuthorizationCore(
     };
     return { accepted, client: snapshot };
   }
-  async function consume(input?: Resume) {
-    if (input && !(await state.consumeContinuation(input.handle, input.browserBinding, input.saved))) {
-      restart();
-    }
-  }
   async function completeAuthorization(
     sessions: SessionScope,
     accepted: AcceptedAuthorization,
     observation: AuthenticatedRoot,
     policy: Pick<ClientSnapshotValue, "admissionEnabled" | "admissionFilter">,
-    resume?: Resume,
+    resume?: LoginResume<CustomSsoContinuation>,
   ) {
     if (policy.admissionEnabled) {
       const result = await options.admission.evaluate({
@@ -176,7 +163,7 @@ export function createCustomSsoAuthorizationCore(
             ...(accepted.state === undefined ? {} : { state: accepted.state }),
           };
         }
-        await consume(resume);
+        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding, resume.saved))) restart();
         return { kind: "denied" as const, clientCode: accepted.clientCode };
       }
       if (result !== "match") throw new CustomSsoAdmissionUnavailableError();
@@ -213,16 +200,9 @@ export function createCustomSsoAuthorizationCore(
   }
   return {
     async checkLoginContinuation(input: LoginContinuationInput) {
-      const { decision, clientCode, clientName, existingSessionToken, clearGlobalSessionCookie } =
-        await inspectLoginContinuation(input);
-      if (decision === "restart") restart();
-      return {
-        decision,
-        clientCode,
-        clientName,
-        clearGlobalSessionCookie,
-        ...(existingSessionToken ? { reauth: true } : {}),
-      };
+      const { guard } = await inspectLoginContinuation(input.continuation, input);
+      if (!guard) restart();
+      return guard;
     },
     async authorize(input: AuthorizationInput) {
       const { accepted, client } = await accept(input);
@@ -258,7 +238,7 @@ export function createCustomSsoAuthorizationCore(
       });
     },
     async resume(input: LoginContinuationInput) {
-      const { saved, client: snapshot } = await continuation(input.continuation, input.browserBinding);
+      const { saved, client: snapshot } = await continuation(input.continuation, input);
       return options.kernel.run(async (sessions) => {
         const observation = await root(sessions, input.globalSessionToken);
         const decision = authenticationDecision(saved, observation);

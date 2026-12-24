@@ -1,20 +1,12 @@
 import type { SessionDb } from "@backend/identity/session-kernel/postgres";
-import type { Authentication } from "./authentication-continuation";
+import type { Authentication, ContinuationOptions, loginInspection } from "./authentication-continuation";
+
+export type LoginOptions = ContinuationOptions & { db: SessionDb };
 
 type Browser = { browserBinding: string; globalSessionToken?: string };
 
 export function createLoginContinuation<Saved extends { authentication: Authentication }>(
-  inspect: (
-    handle: string,
-    browser: Browser,
-  ) => Promise<{
-    saved: Saved;
-    decision: "continue" | "login" | "restart";
-    clientCode: string;
-    clientName: string;
-    expiresAt: number;
-    existingSessionToken?: string;
-  }>,
+  inspect: (handle: string, browser: Browser) => Promise<ReturnType<typeof loginInspection<Saved>>>,
   bind: (handle: string, binding: string, saved: Saved, userSessionId: string, tx?: SessionDb) => Promise<boolean>,
   invalid: () => Error,
 ) {
@@ -30,19 +22,9 @@ export function createLoginContinuation<Saved extends { authentication: Authenti
       return completion(handle, browserBinding, saved);
     },
     async inspectLoginContinuation(handle: string, browser: Browser) {
-      const { decision, saved, clientCode, clientName, expiresAt, existingSessionToken } = await inspect(
-        handle,
-        browser,
-      );
+      const { decision, saved, login } = await inspect(handle, browser);
       if (decision !== "login") return { decision } as const;
-      return {
-        decision,
-        clientCode,
-        clientName,
-        expiresAt,
-        existingSessionToken,
-        complete: completion(handle, browser.browserBinding, saved),
-      } as const;
+      return { decision, ...login, complete: completion(handle, browser.browserBinding, saved) } as const;
     },
   };
 }
