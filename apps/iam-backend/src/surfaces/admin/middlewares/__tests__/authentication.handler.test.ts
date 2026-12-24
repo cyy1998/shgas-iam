@@ -3,12 +3,7 @@ import { createAdminAuthorizationPolicy } from "@backend/directory/authorization
 import { UserNotFoundError } from "@backend/directory/domain/user";
 import type { UserSession } from "@backend/identity/session-kernel";
 import type { AdminPermittedActor } from "@backend/identity/session-management/admin";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import {
-  createSubjectAccessOperations,
-  SubjectAccessDisabledError,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import type { AdminBindings } from "@backend/surfaces/admin/middlewares/admin-bindings";
 import { createAdminRootAuthenticationHandlers } from "@backend/surfaces/admin/middlewares/authentication.handler";
 import { createAdminAuthorizationAdapter } from "@backend/surfaces/admin/routes/admin/authorization/authorization.adapter";
@@ -38,28 +33,14 @@ function createProtectedApp(options: {
   readBarrier?: () => Promise<number>;
 }) {
   const handlers = createAdminRootAuthenticationHandlers({
-    resolveRoot: async (token, op) => {
+    resolveRoot: async (token) => {
       const result = await options.resolvePrincipalSession(token);
       if (result.status !== "resolved" || !result.value) return null;
-      if ((await op.acquireForLogin(result.value.subjectIdentifier)).accessVersion !== 1)
-        throw new SubjectAccessDisabledError();
-      return result.value;
-    },
-    subjectAccess: createSubjectAccessOperations({
-      store: {
-        async read() {
-          return {
-            kind: "present" as const,
-            userId: 1,
-            enabled: true,
-            accessVersion: await (options.readBarrier?.() ?? 1),
-          };
-        },
-      },
-    }),
-    userService: {
-      getUserDetailForPermittedAdmin: async (_operation, subjectIdentifier) =>
-        await options.getUserDetailBySubjectIdentifierForAdmin(subjectIdentifier),
+      if (((await options.readBarrier?.()) ?? 1) !== 1) throw new SubjectAccessDisabledError();
+      return {
+        userSessionId: result.value.userSessionId,
+        user: await options.getUserDetailBySubjectIdentifierForAdmin(result.value.subjectIdentifier),
+      };
     },
     config: {
       allowedClientCodes: options.allowedClientCodes ?? ["iam"],
@@ -259,30 +240,16 @@ function adminUser(overrides: Partial<AdminPermittedActor> = {}): AdminPermitted
 }
 
 function createPermittedApp(
-  options: {
-    readBarrier?: () => Promise<number>;
-    loadUser?: (operation: SubjectAccessOperation) => Promise<AdminPermittedActor>;
-  } = {},
+  options: { readBarrier?: () => Promise<number>; loadUser?: () => Promise<AdminPermittedActor> } = {},
 ) {
-  const subjectIdentifier = "00000000-0000-4000-8000-000000000001";
   const accessVersion = 1;
   const readBarrier = mock(options.readBarrier ?? (async () => accessVersion));
-  const operations = createSubjectAccessOperations({
-    store: {
-      async read() {
-        return { kind: "present" as const, userId: 1, enabled: true, accessVersion: await readBarrier() };
-      },
-    },
-  });
   const loadUser = mock(options.loadUser ?? (async () => adminUser()));
   const handlers = createAdminRootAuthenticationHandlers({
-    subjectAccess: operations,
-    resolveRoot: async (_, op) => {
-      if ((await op.acquireForLogin(subjectIdentifier)).accessVersion !== accessVersion)
-        throw new SubjectAccessDisabledError();
-      return principalSession();
+    resolveRoot: async () => {
+      if ((await readBarrier()) !== accessVersion) throw new SubjectAccessDisabledError();
+      return { userSessionId: principalSession().userSessionId, user: await loadUser() };
     },
-    userService: { getUserDetailForPermittedAdmin: loadUser },
     config: { allowedClientCodes: ["iam"] },
   });
   const app = new Hono<AdminBindings>();
@@ -310,16 +277,13 @@ function createPermittedApp(
 describe("Admin tRPC operation permission", () => {
   test("keeps the in-flight permission through a disabled/deleted profile, then denies the next call", async () => {
     let disabled = false;
-    let capturedOperation: SubjectAccessOperation | undefined;
     const app = createPermittedApp({
       readBarrier: async () => {
         if (disabled) throw new SubjectAccessDisabledError();
         return 1;
       },
-      loadUser: async (operation) => {
-        capturedOperation = operation;
+      loadUser: async () => {
         disabled = true;
-        operation.requirePermission("00000000-0000-4000-8000-000000000001");
         return adminUser();
       },
     });
@@ -328,7 +292,6 @@ describe("Admin tRPC operation permission", () => {
     expect(allowed.status).toBe(200);
     expect(JSON.stringify(payload)).toContain("visibleModules");
     expect(app.readBarrier).toHaveBeenCalledTimes(1);
-    expect(() => capturedOperation!.requirePermission("00000000-0000-4000-8000-000000000001")).toThrow();
     const denied = await app.request();
     const message = await denied.text();
     expect(denied.status).toBe(401);

@@ -47,20 +47,17 @@ import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/us
 import { createClientCacheInvalidationRuntime, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createLoginRestriction, type LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
-import type { SessionKernel } from "@backend/identity/session-kernel";
+import { createSessionKernel, type SessionKernel } from "@backend/identity/session-kernel";
 import {
-  createAdminAccountQueries,
   createAdminRootResolver,
   createAdminSessionCommands,
   createAdminSessionInventory,
   createAdminSessionQueries,
 } from "@backend/identity/session-management/admin";
 import {
-  createSubjectAccessSessionStack,
   revokeAllUserSessions,
   revokeClientSessionsByClientCode,
   revokeUserSessionsExcept,
-  type SubjectAccessOperation,
 } from "@backend/identity/subject-access";
 import { createDatabasePool, type Database, type DbClient, type SourceUnitOfWork } from "@backend/platform/db";
 import { createAuditRepository as createAuditWriterRepository } from "@backend/platform/db/audit";
@@ -267,21 +264,18 @@ function createAdminApiSession(options: CreateAdminApiSessionOptions) {
     readConfig: () => options.runtime.systemConfig.readSection("login_restriction"),
     store: createPostgresLoginRestrictionStore(options.db),
   });
-  return {
-    ...createSubjectAccessSessionStack({
-      db: options.db,
-      readSessionTtls: () => options.runtime.systemConfig.readSection("session"),
-    }),
-    loginRestriction,
-  };
+  const kernel = createSessionKernel({
+    db: options.db,
+    readSessionTtls: () => options.runtime.systemConfig.readSection("session"),
+  });
+  return { kernel, loginRestriction };
 }
 
 type AdminApiSession = ReturnType<typeof createAdminApiSession>;
 
 export interface RootSecurityCompositionOptions {
-  kernel: SessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel;
   db: DbClient;
-  operations: AdminApiSession["operations"];
   user: Omit<AdminUserCommandDeps, "revokeOtherSessions" | "revokeAllUserSessions"> &
     AdminUserQueryDeps & {
       userRepository: UserFacts;
@@ -295,7 +289,6 @@ export interface RootSecurityCompositionOptions {
 
 /** Authentication and management use the same root session generation. */
 export function createRootSecurityComposition(options: RootSecurityCompositionOptions) {
-  const { operations } = options;
   const { loginRestrictions, users } = options.sessions;
   const sessionCommands = createAdminSessionCommands({ uow: options.user.uow });
   const sessionManagement = {
@@ -317,19 +310,18 @@ export function createRootSecurityComposition(options: RootSecurityCompositionOp
     },
   });
   const userQueries = createAdminUserQueries(options.user);
-  const accountQueries = createAdminAccountQueries({
+  const resolveRoot = createAdminRootResolver({
+    kernel: options.kernel,
     getPermittedAdminActorIdentityBySubjectIdentifier:
       options.user.userRepository.getPermittedAdminActorIdentityBySubjectIdentifier,
     resolveEffectiveRoleDetails: options.user.roleAssignmentResolver.resolveEffectiveRoleDetails,
   });
   const user = { ...userQueries, ...userCommands };
   const authentication = createAdminRootAuthenticationHandlers({
-    subjectAccess: operations,
-    userService: accountQueries,
     config: options.config,
-    resolveRoot: createAdminRootResolver(options.kernel),
+    resolveRoot,
   });
-  return { authentication, operations, sessionManagement, user };
+  return { authentication, sessionManagement, user };
 }
 
 export function createAdminApiRepositories(client: DbClient) {
@@ -396,7 +388,6 @@ function createAdminApiServices(options: CreateAdminApiServicesOptions) {
   const rootSecurity = createRootSecurityComposition({
     kernel: session.kernel,
     db: options.db,
-    operations: session.operations,
     config: { allowedClientCodes: runtime.config.auth.adminClientCodes },
     sessions: {
       loginRestrictions: session.loginRestriction,

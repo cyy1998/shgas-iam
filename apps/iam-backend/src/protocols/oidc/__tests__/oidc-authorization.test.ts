@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { captureRejection } from "@iam/test-support/assertions";
 import { unusedKernel } from "../../__tests__/memory";
 import { createOidcAuthorizationCore } from "../authorization";
@@ -12,22 +11,21 @@ function unexpected(): never {
 }
 
 function fixture({ terminatedRoot = false } = {}) {
-  const operations = createSubjectAccessOperations({
-    store: { read: unexpected },
-  });
   const kernel = unusedKernel();
   const writes: unknown[] = [];
   const authorization = createOidcAuthorizationCore(
     {
       kernel: terminatedRoot
         ? {
-            forOperation(operation) {
-              return {
-                ...kernel.forOperation(operation),
-                async resolveUserSession() {
-                  return { status: "terminated" };
-                },
-              };
+            run(work) {
+              return kernel.run((sessions) =>
+                work({
+                  ...sessions,
+                  async authenticateRoot() {
+                    return { status: "terminated" };
+                  },
+                }),
+              );
             },
           }
         : kernel,
@@ -50,7 +48,7 @@ function fixture({ terminatedRoot = false } = {}) {
   return {
     writes,
     authorize: (parameters: URLSearchParams, browser: OidcBrowserInput = {}) =>
-      operations.run((operation) => authorization.forOperation(operation, issuer).authorize(parameters, browser)),
+      authorization.forIssuer(issuer).authorize(parameters, browser),
   };
 }
 

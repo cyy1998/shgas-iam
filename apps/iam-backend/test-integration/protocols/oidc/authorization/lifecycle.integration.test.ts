@@ -39,7 +39,7 @@ const clients: ClientSnapshotReader = {
 };
 
 test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs out with a refreshed ID Token", async () => {
-  const { db, kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
+  const { db, kernel, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
   const stores: OidcProtocolStores = {
     codes: createOidcState(db),
     exchange: createCodeExchange(db, () => new Error("Exchange unavailable")),
@@ -70,7 +70,7 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs o
     },
     stores,
   );
-  const userInfo = createOidcUserInfo({ tokens, subjectFacts });
+  const userInfo = createOidcUserInfo(tokens);
   const logout = createOidcLogoutCore(
     { kernel, clients, confirmationTtlSeconds: 60, verification: signing },
     stores.logout,
@@ -79,9 +79,7 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs o
   async function authorize() {
     const parameters = authorizationParameters("rp");
     parameters.set("scope", "openid profile");
-    const result = await run((op) =>
-      authorization.forOperation(op, issuer).authorize(parameters, { globalSessionToken }),
-    );
+    const result = await authorization.forIssuer(issuer).authorize(parameters, { globalSessionToken });
     if (result.kind !== "response" || !("code" in result.response.parameters)) throw new Error("Expected code");
     expect(result.response.parameters.state).toBe("original-state");
     const code = result.response.parameters.code;
@@ -94,15 +92,13 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs o
   }
   const client = { clientId: "rp", authentication: "none" as const };
   const exchange = (code: string, verifier: string) =>
-    run((op) =>
-      tokens
-        .forOperation(op, issuer)
-        .exchange(
-          { ...client, grantType: "authorization_code", code, codeVerifier: verifier, redirectUri },
-          (result) => result,
-        ),
-    );
-  const read = (bearer: string) => run((op) => userInfo.forOperation(op, issuer).read(bearer));
+    tokens
+      .forIssuer(issuer)
+      .exchange(
+        { ...client, grantType: "authorization_code", code, codeVerifier: verifier, redirectUri },
+        (result) => result,
+      );
+  const read = (bearer: string) => userInfo.forIssuer(issuer).read(bearer);
   expect(await captureRejection(exchange(await authorize(), "wrong-verifier".repeat(4)))).toMatchObject({
     failureCode: "invalid_grant",
     consumption: "consumed",
@@ -110,11 +106,9 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs o
   const issued = await exchange(await authorize(), codeVerifier);
   expect(issued).toMatchObject({ token_type: "Bearer", scope: "openid profile" });
   expect(issued.refresh_token).toBeString();
-  const rotated = await run((op) =>
-    tokens
-      .forOperation(op, issuer)
-      .exchange({ ...client, grantType: "refresh_token", refreshToken: issued.refresh_token }, (result) => result),
-  );
+  const rotated = await tokens
+    .forIssuer(issuer)
+    .exchange({ ...client, grantType: "refresh_token", refreshToken: issued.refresh_token }, (result) => result);
   expect(rotated.access_token).not.toBe(issued.access_token);
   expect(rotated.refresh_token).toEqual(expect.any(String));
   expect(rotated.refresh_token).not.toBe(issued.refresh_token);
@@ -126,11 +120,9 @@ test("OIDC validates PKCE, rotates refresh tokens, projects userinfo and signs o
 
   const hint = rotated.id_token;
   if (!hint) throw new Error("Expected ID Token for openid");
-  const result = await run((op) =>
-    logout
-      .forOperation(op, issuer)
-      .begin(new URLSearchParams({ id_token_hint: hint, client_id: "rp" }), { globalSessionToken }),
-  );
+  const result = await logout
+    .forIssuer(issuer)
+    .begin(new URLSearchParams({ id_token_hint: hint, client_id: "rp" }), { globalSessionToken });
   expect(result).toMatchObject({
     kind: "redirect",
     redirectUri: "/oidc/session/end/success",

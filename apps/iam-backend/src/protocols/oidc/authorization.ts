@@ -1,6 +1,10 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel/core";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
+import type {
+  AuthenticatedRoot,
+  SessionKernel,
+  SessionScope,
+  UserSessionObservation,
+} from "@backend/identity/session-kernel/core";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
@@ -15,7 +19,7 @@ import {
 } from "@iam/contracts-core";
 import { z } from "zod";
 import { opaqueAuthorizationCode } from "../authorization-code";
-import { createOidcAuthorizationContext, type OidcBrowserInput, qrRootDigest } from "./continuation";
+import { createOidcAuthorizationContext, type OidcBrowserInput } from "./continuation";
 import { OidcProtocolError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import type { OidcHintVerificationPort } from "./signing";
@@ -31,7 +35,7 @@ import {
 export type { OidcBrowserInput } from "./continuation";
 
 export interface OidcAuthorizationCoreOptions {
-  kernel: SessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel;
   clients: ClientSnapshotReader;
   codeTtlSeconds: number;
   continuationTtlSeconds: number;
@@ -67,7 +71,7 @@ function hasFirstLoginProof(
 ) {
   const { root: exactRoot, guard } = parseCompletionDigest(completionDigest);
   if (!exactRoot) return Boolean(completion && guard === digest(completion));
-  if (exactRoot === qrRootDigest(root)) return true;
+  if (exactRoot === digest(root.userSession.userSessionId)) return true;
   const amr = root.userSession.amr;
   return Boolean(
     completion && guard === digest(completion) && amr.length === 1 && (amr[0] === "pwd" || amr[0] === "sms"),
@@ -77,14 +81,11 @@ function hasFirstLoginProof(
 export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOptions, state: OidcProtocolStores["codes"]) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
   const continuationTtl = z.number().int().positive().parse(options.continuationTtlSeconds);
-  const { forOperation } = createOidcAuthorizationContext(options, state);
+  const context = createOidcAuthorizationContext(options, state);
   return {
-    forOperation(operation: SubjectAccessOperation, issuer: string) {
-      const { client, root, continuation, inspectLoginContinuation, prepareWechatQrCompletion } = forOperation(
-        operation,
-        issuer,
-      );
-      const sessions = options.kernel.forOperation(operation);
+    forIssuer(issuer: string) {
+      const { client, root, continuation, inspectLoginContinuation, prepareWechatQrCompletion } =
+        context.forIssuer(issuer);
       async function accept(parameters: URLSearchParams) {
         // Only known parameters participate. Disabled claims/resource and arbitrary extensions stay ignored.
         const known = [
@@ -223,13 +224,13 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
       }
       async function checkAdmission(
         accepted: AcceptedAuthorization,
-        parent: UserSessionObservation,
+        parent: AuthenticatedRoot,
         policy: AdmissionPolicy,
       ): Promise<OidcAuthorizationResult | undefined> {
         if (!policy.admissionEnabled) return;
         const outcome = await options.admission.evaluate({
           clientCode: accepted.clientId,
-          subjectIdentifier: parent.userSession.subjectIdentifier,
+          subjectIdentifier: parent.subject.subjectIdentifier,
           filter: policy.admissionFilter,
         });
         if (outcome === "match") return;
@@ -267,8 +268,9 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           invalid("Login request has already been used");
       }
       async function completeAuthorization(
+        sessions: SessionScope,
         accepted: AcceptedAuthorization,
-        parent: UserSessionObservation,
+        parent: AuthenticatedRoot,
         policy: AdmissionPolicy,
         resume?: { handle: string; browserBinding: string },
       ): Promise<OidcAuthorizationResult> {
@@ -313,46 +315,48 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
       return {
         async authorize(parameters: URLSearchParams, browser: OidcBrowserInput): Promise<OidcAuthorizationResult> {
           const { accepted, observedClient, hintedSubject } = await accept(parameters);
-          const parent = await root(browser.globalSessionToken);
-          if (
-            parent &&
-            !needsReauthentication(accepted, parent) &&
-            (hintedSubject === undefined || hintedSubject === parent.userSession.subjectIdentifier)
-          ) {
-            return await completeAuthorization(accepted, parent, observedClient);
-          }
-          const clearGlobalSessionCookie = !parent && Boolean(browser.globalSessionToken);
-          if (accepted.prompt === "none") return loginRequired(accepted, clearGlobalSessionCookie);
-          const reauthFrom = parent && {
-            userSessionId: parent.userSession.userSessionId,
-            authTime: parent.userSession.authTime,
-          };
-          const browserBinding = browser.browserBinding || randomHandle();
-          const uiLocales = parameters.get("ui_locales");
-          const handle = await state.saveContinuation(
-            {
-              authorization: accepted,
-              completionDigest: null,
-              ...(uiLocales ? { uiLocales } : {}),
-              ...(reauthFrom ? { reauthFrom } : {}),
-            },
-            browserBinding,
-            continuationTtl,
-          );
-          return {
-            kind: "login",
-            handle,
-            browserBinding,
-            ttl: continuationTtl,
-            clearGlobalSessionCookie,
-          };
+          return options.kernel.run(async (sessions): Promise<OidcAuthorizationResult> => {
+            const parent = await root(sessions, browser.globalSessionToken);
+            if (
+              parent &&
+              !needsReauthentication(accepted, parent) &&
+              (hintedSubject === undefined || hintedSubject === parent.subject.subjectIdentifier)
+            ) {
+              return await completeAuthorization(sessions, accepted, parent, observedClient);
+            }
+            const clearGlobalSessionCookie = !parent && Boolean(browser.globalSessionToken);
+            if (accepted.prompt === "none") return loginRequired(accepted, clearGlobalSessionCookie);
+            const reauthFrom = parent && {
+              userSessionId: parent.userSession.userSessionId,
+              authTime: parent.userSession.authTime,
+            };
+            const browserBinding = browser.browserBinding || randomHandle();
+            const uiLocales = parameters.get("ui_locales");
+            const handle = await state.saveContinuation(
+              {
+                authorization: accepted,
+                completionDigest: null,
+                ...(uiLocales ? { uiLocales } : {}),
+                ...(reauthFrom ? { reauthFrom } : {}),
+              },
+              browserBinding,
+              continuationTtl,
+            );
+            return {
+              kind: "login",
+              handle,
+              browserBinding,
+              ttl: continuationTtl,
+              clearGlobalSessionCookie,
+            };
+          });
         },
         inspectLoginContinuation,
         async checkLoginContinuation(handle: string, browser: OidcBrowserInput) {
           const { saved, observedClient } = await continuation(handle, browser);
           const { clientId: clientCode } = saved.authorization;
           const { clientName } = observedClient;
-          const parent = await root(browser.globalSessionToken);
+          const parent = await options.kernel.run((sessions) => root(sessions, browser.globalSessionToken));
           const reauth =
             parent !== null && needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent);
           if (parent && !reauth) {
@@ -384,28 +388,30 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
         ): Promise<OidcAuthorizationResult> {
           const { saved, observedClient } = await continuation(handle, browser);
           if (saved.uiLocales) restoreUiLocales?.(saved.uiLocales);
-          const parent = await root(browser.globalSessionToken);
-          if (!parent) {
-            throw new OidcProtocolError(
-              "login_required",
-              "No valid session",
-              400,
-              undefined,
-              Boolean(browser.globalSessionToken),
-            );
-          }
-          const requiresProof = saved.reauthFrom
-            ? saved.completionDigest !== null
-            : needsReauthentication(saved.authorization, parent);
-          if (
-            needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent) ||
-            (requiresProof && !hasFirstLoginProof(saved.completionDigest, browser.completion, parent))
-          ) {
-            return loginRequired(saved.authorization);
-          }
-          return await completeAuthorization(saved.authorization, parent, observedClient, {
-            handle,
-            browserBinding: browser.browserBinding ?? "",
+          return options.kernel.run(async (sessions): Promise<OidcAuthorizationResult> => {
+            const parent = await root(sessions, browser.globalSessionToken);
+            if (!parent) {
+              throw new OidcProtocolError(
+                "login_required",
+                "No valid session",
+                400,
+                undefined,
+                Boolean(browser.globalSessionToken),
+              );
+            }
+            const requiresProof = saved.reauthFrom
+              ? saved.completionDigest !== null
+              : needsReauthentication(saved.authorization, parent);
+            if (
+              needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent) ||
+              (requiresProof && !hasFirstLoginProof(saved.completionDigest, browser.completion, parent))
+            ) {
+              return loginRequired(saved.authorization);
+            }
+            return await completeAuthorization(sessions, saved.authorization, parent, observedClient, {
+              handle,
+              browserBinding: browser.browserBinding ?? "",
+            });
           });
         },
         async clientMetadata(clientId: string) {

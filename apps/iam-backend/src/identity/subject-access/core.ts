@@ -1,11 +1,10 @@
-export { IamRootClientUnauthorizedError, SubjectAccessDisabledError, SubjectAccessUnavailableError } from "./errors";
-export type { SubjectAccessOperation, SubjectAccessReadPort, SubjectAccessRecord } from "./operation";
 export {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-  SubjectAccessPermissionRequiredError,
-} from "./operation";
+  IamRootClientUnauthorizedError,
+  SubjectAccessDisabledError,
+  SubjectAccessUnavailableError,
+} from "./errors";
+export type { LoginIdentity } from "./login";
+export { createSubjectProjection } from "./projection";
 export {
   createIamRootSessionService,
   type OptionalRootSessionOutcome,

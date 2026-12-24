@@ -7,14 +7,8 @@ import { createUserSessionAuthenticationAdapter } from "@backend/identity/authen
 import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
-import { createSessionKernel } from "@backend/identity/session-kernel";
 import { listSessions, verifyAccessToken } from "@backend/identity/session-kernel/postgres";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { auditLogs, userDocuments, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser, testSsoPeppers } from "@backend/platform/db/testing/seed";
@@ -37,7 +31,6 @@ import {
 } from "@iam/contracts-auth";
 import { createLoginCredential } from "@iam/contracts-auth/login-credential";
 import { ClientSsoProtocol, SubjectClaim, UserStatus } from "@iam/contracts-core";
-import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { DirectoryErrorCode, SYSTEM_CONFIG_DEFAULTS, type SystemConfigValueMap } from "@iam/contracts-directory";
 import { waitForCondition } from "@iam/test-support/external-test-resources";
 import { eq, isNotNull, sql } from "drizzle-orm";
@@ -125,21 +118,15 @@ async function fixture(
     }),
     seedSsoClient("iam"),
   ]);
-  const kernel = createSessionKernel<SubjectAccessOperation>({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db: pg.db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
-    assertOperationActive: requireSubjectAccessOperation,
   });
-  const store = createSubjectAccessReader(pg.db);
-  const operations: ReturnType<typeof createSubjectAccessOperations> = createSubjectAccessOperations({
-    store,
-  });
-  const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
+  const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
   const issueRoot = async (subject = subjectIdentifier) =>
     (await sessions.createPrincipalSession(subject, { amr: ["pwd"] })).token;
   const resolveRoot = (token: string | Buffer) =>
-    operations.run((operation) => {
-      const sessions = kernel.forOperation(operation);
+    kernel.run((sessions) => {
       return typeof token === "string"
         ? sessions.resolveUserSession(token)
         : sessions.resolveUserSessionByDigest(token);
@@ -192,33 +179,25 @@ async function fixture(
       redirectUrls: createSsoRedirectUrlValidator({ logger }),
       admission: { evaluate: async () => "match" as const },
     });
-    const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
-      subjectFacts: createSubjectFactsReader({ db: pg.db, cache: createSubjectFactsRedisCache(redis) }),
-      assertPermission: (operation, subject) => operation.requirePermission(subject),
-    });
     const custom = createCustomSsoOperations({
       ...shared,
-      projection,
+      subjectFacts: createSubjectFactsReader({ db: pg.db, cache: createSubjectFactsRedisCache(redis) }),
       tokenTtlSeconds: 60,
       credentials: createClientSecretAuthenticator(snapshots.credentials, testSsoPeppers),
     });
-    const granted = await operations.run((operation) =>
-      authorization.forOperation(operation).authorize({
-        clientCode: "app",
-        redirectUrl: redirect,
-        globalSessionToken: root,
-      }),
-    );
+    const granted = await authorization.authorize({
+      clientCode: "app",
+      redirectUrl: redirect,
+      globalSessionToken: root,
+    });
     if (granted.kind !== "granted") throw new Error("Expected Custom SSO authorization");
-    return await operations.run((operation) =>
-      custom.forOperation(operation).exchange({
-        clientCode: "app",
-        code: granted.code,
-        clientSecret: internalSecret,
-        clientIp: "127.0.0.1",
-        redirectUri: redirect,
-      }),
-    );
+    return await custom.exchange({
+      clientCode: "app",
+      code: granted.code,
+      clientSecret: internalSecret,
+      clientIp: "127.0.0.1",
+      redirectUri: redirect,
+    });
   }
 
   return {

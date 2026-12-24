@@ -1,4 +1,3 @@
-import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { getRequestId, getTraceId } from "@backend/platform/http/core/request-context";
 import {
   expireSessionCookies,
@@ -198,7 +197,6 @@ interface OidcHttpOptions extends OidcDiscoveryOptions {
   reportLogoutEffect?: (effect: OidcLogoutEffect | OidcLogoutFailure, request: OidcRequestContext) => void;
   reportExchangeFailure?: (failure: OidcExchangeFailure, request: OidcRequestContext) => void;
   reportAdmissionDenied?: (clientCode: string, request: OidcRequestContext) => void;
-  operations: ReturnType<typeof createSubjectAccessOperations>;
   loginEndpoint: string;
   secureCookies: boolean;
   rootSessionCookieSecure?: boolean;
@@ -353,9 +351,7 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     };
     router.on(["GET", "POST"], "/session/end", async (c) => {
       const parameters = await browserParameters(c, "Logout");
-      const value = await options.operations.run((operation) =>
-        logout.forOperation(operation, issuer).begin(parameters, logoutBrowser(c)),
-      );
+      const value = await logout.forIssuer(issuer).begin(parameters, logoutBrowser(c));
       if (value.kind === "redirect") {
         options.reportLogoutEffect?.(value.effect, requestContext(c));
         if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
@@ -371,11 +367,9 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     });
     router.post("/session/end/confirm", async (c) => {
       const parameters = await browserParameters(c, "Logout");
-      const value = await options.operations.run((operation) =>
-        logout.forOperation(operation, issuer).confirm(parameters, logoutBrowser(c), (locales) => {
-          requestLocales.set(c.req.raw, locales);
-        }),
-      );
+      const value = await logout.forIssuer(issuer).confirm(parameters, logoutBrowser(c), (locales) => {
+        requestLocales.set(c.req.raw, locales);
+      });
       options.reportLogoutEffect?.(value.effect, requestContext(c));
       if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
       deleteCookie(c, "oidc_logout_binding", logoutCookies);
@@ -424,12 +418,8 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
         return c.body(null, HttpStatusCodes.UNAUTHORIZED);
       }
       const origin = c.req.header("Origin");
-      return await options.operations.run(async (operation) =>
-        c.json(
-          await userInfo
-            .forOperation(operation, issuer)
-            .read(bearer, origin, () => c.header("Access-Control-Allow-Origin", origin)),
-        ),
+      return c.json(
+        await userInfo.forIssuer(issuer).read(bearer, origin, () => c.header("Access-Control-Allow-Origin", origin)),
       );
     });
   }
@@ -508,50 +498,39 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     router.options("/revoke", (c) => endpointPreflight(c, "POST"));
     router.post("/revoke", async (c) => {
       const input = await tokenTarget(c, "revoke");
-      await options.operations.run((operation) => tokens.forOperation(operation, issuer).revoke(input));
+      await tokens.forIssuer(issuer).revoke(input);
       return c.body(null, HttpStatusCodes.OK);
     });
     router.post("/introspect", async (c) => {
       const input = await tokenTarget(c, "introspect");
-      const response = await options.operations.run((operation) =>
-        tokens.forOperation(operation, issuer).introspect(input),
-      );
+      const response = await tokens.forIssuer(issuer).introspect(input);
       return c.json(OidcIntrospectionResponseSchema.parse(response));
     });
     router.options("/token", (c) => endpointPreflight(c, "POST"));
     router.post("/token", async (c) => {
       const { parameters, client } = await parseClientForm(c, "token");
-      return await options.operations.run((operation) =>
-        tokens.forOperation(operation, issuer).exchange(
-          {
-            ...client,
-            code: parameters.get("code") ?? undefined,
-            grantType: parameters.get("grant_type") ?? "",
-            refreshToken: parameters.get("refresh_token") ?? undefined,
-            scope: parameters.get("scope") ?? undefined,
-            redirectUri: parameters.get("redirect_uri") ?? undefined,
-            codeVerifier: parameters.get("code_verifier") ?? undefined,
-          },
-          (value) => c.json(OidcTokenResponseSchema.parse(value)),
-        ),
+      return await tokens.forIssuer(issuer).exchange(
+        {
+          ...client,
+          code: parameters.get("code") ?? undefined,
+          grantType: parameters.get("grant_type") ?? "",
+          refreshToken: parameters.get("refresh_token") ?? undefined,
+          scope: parameters.get("scope") ?? undefined,
+          redirectUri: parameters.get("redirect_uri") ?? undefined,
+          codeVerifier: parameters.get("code_verifier") ?? undefined,
+        },
+        (value) => c.json(OidcTokenResponseSchema.parse(value)),
       );
     });
   }
   router.on(["GET", "POST"], "/auth", async (c) => {
     const parameters = await browserParameters(c, "Authorization");
-    return result(
-      c,
-      await options.operations.run((operation) =>
-        options.authorization.forOperation(operation, issuer).authorize(parameters, browser(c)),
-      ),
-    );
+    return result(c, await options.authorization.forIssuer(issuer).authorize(parameters, browser(c)));
   });
   router.get("/login-guard", async (c) => {
-    const value = await options.operations.run((operation) =>
-      options.authorization
-        .forOperation(operation, issuer)
-        .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c)),
-    );
+    const value = await options.authorization
+      .forIssuer(issuer)
+      .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c));
     if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
     if (value.decision === "login")
       setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
@@ -565,13 +544,11 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     );
   });
   router.get("/resume", async (c) => {
-    const value = await options.operations.run((operation) =>
-      options.authorization
-        .forOperation(operation, issuer)
-        .resume(c.req.query("oidcReturn") ?? "", browser(c), (value) => {
-          requestLocales.set(c.req.raw, value);
-        }),
-    );
+    const value = await options.authorization
+      .forIssuer(issuer)
+      .resume(c.req.query("oidcReturn") ?? "", browser(c), (value) => {
+        requestLocales.set(c.req.raw, value);
+      });
     if (value.kind === "denied" || (value.kind === "response" && "code" in value.response.parameters))
       deleteCookie(c, "oidc_login_completion", cookieOptions);
     return result(c, value);

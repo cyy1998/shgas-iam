@@ -1,7 +1,8 @@
 import { type User, UserNotFoundError } from "@backend/directory/domain/user";
 import type { LoginRestriction } from "@backend/identity/login-restriction/login-restriction";
+import type { SessionKernel } from "@backend/identity/session-kernel";
 import { listSessions } from "@backend/identity/session-kernel/postgres";
-import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access/operation";
+import { resolvePermittedRootSession } from "@backend/identity/subject-access";
 import type { DbClient } from "@backend/platform/db";
 import { createPageResult } from "@backend/platform/runtime/pagination";
 import { UserStatus } from "@iam/contracts-core";
@@ -43,52 +44,56 @@ interface AdminAccount extends AdminActorIdentity {
   activeEmployments: readonly { id: number; organizationId: number; hasValidCarrier: boolean }[];
 }
 
-interface AdminAccountQueryDeps {
+interface AdminRootResolverDeps {
+  kernel: SessionKernel;
   getPermittedAdminActorIdentityBySubjectIdentifier: (subjectIdentifier: string) => Promise<AdminAccount | null>;
   resolveEffectiveRoleDetails: (input: {
     employmentIds: readonly number[];
   }) => Promise<ReadonlyMap<number, readonly AdminRole[]>>;
 }
 
-export function createAdminAccountQueries(deps: AdminAccountQueryDeps) {
-  async function getUserDetailForPermittedAdmin(
-    operation: SubjectAccessOperation,
-    subjectIdentifier: string,
-  ): Promise<AdminPermittedActor> {
-    requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier);
-    const account = await deps.getPermittedAdminActorIdentityBySubjectIdentifier(subjectIdentifier);
-    if (account === null) throw new UserNotFoundError("用户不存在");
-    const { id, username, name, activeEmployments } = account;
-    const rolesByEmployment =
-      activeEmployments.length === 0
-        ? undefined
-        : await deps.resolveEffectiveRoleDetails({
-            employmentIds: activeEmployments.map((employment) => employment.id),
-          });
-    const activeEmploymentRoles = activeEmployments.map((employment) => ({
-      organizationId: employment.organizationId,
-      roles: (rolesByEmployment?.get(employment.id) ?? []).map(({ roleCode, clientCode }) => ({
-        roleCode,
-        clientCode,
-      })),
-    }));
-    const roles = [
-      ...new Set(
-        activeEmployments.flatMap((employment, index) =>
-          employment.hasValidCarrier === false
-            ? []
-            : (activeEmploymentRoles[index]?.roles.map((role) => role.roleCode) ?? []),
-        ),
-      ),
-    ];
-    requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier);
-    return { id, username, name, roles, activeEmploymentRoles };
-  }
-
-  return { getUserDetailForPermittedAdmin };
+export function createAdminRootResolver(deps: AdminRootResolverDeps) {
+  return (token: string) =>
+    deps.kernel.run(async (sessions) => {
+      const root = await resolvePermittedRootSession(sessions, token);
+      if (!root) return null;
+      const subjectIdentifier = sessions.subjectIdentifier(root.subject);
+      const account = await deps.getPermittedAdminActorIdentityBySubjectIdentifier(subjectIdentifier);
+      const user = await resolveAdminActor(account, deps.resolveEffectiveRoleDetails);
+      return { user, userSessionId: root.userSession.userSessionId };
+    });
 }
 
-export type AdminAccountQueries = ReturnType<typeof createAdminAccountQueries>;
+export async function resolveAdminActor(
+  account: AdminAccount | null,
+  resolveEffectiveRoleDetails: AdminRootResolverDeps["resolveEffectiveRoleDetails"],
+): Promise<AdminPermittedActor> {
+  if (account === null) throw new UserNotFoundError("用户不存在");
+  const { id, username, name, activeEmployments } = account;
+  const rolesByEmployment =
+    activeEmployments.length === 0
+      ? undefined
+      : await resolveEffectiveRoleDetails({
+          employmentIds: activeEmployments.map((employment) => employment.id),
+        });
+  const activeEmploymentRoles = activeEmployments.map((employment) => ({
+    organizationId: employment.organizationId,
+    roles: (rolesByEmployment?.get(employment.id) ?? []).map(({ roleCode, clientCode }) => ({
+      roleCode,
+      clientCode,
+    })),
+  }));
+  const roles = [
+    ...new Set(
+      activeEmployments.flatMap((employment, index) =>
+        employment.hasValidCarrier === false
+          ? []
+          : (activeEmploymentRoles[index]?.roles.map((role) => role.roleCode) ?? []),
+      ),
+    ),
+  ];
+  return { id, username, name, roles, activeEmploymentRoles };
+}
 
 type SessionInventoryInput = Parameters<typeof listSessions>[1];
 type AdminSessionUserSummary = Pick<User, "id" | "username" | "name" | "subjectIdentifier" | "status" | "isDelete">;

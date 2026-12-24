@@ -5,13 +5,7 @@ import {
   createAdminAuthorizationPolicy,
   createHrAdministrationScopeResolver,
 } from "@backend/directory/authorization/admin";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import type { Database, DbClient, DbTransaction } from "@backend/platform/db";
 import { createSourceUnitOfWork } from "@backend/platform/db";
 import { employments } from "@backend/platform/db/schema/public";
@@ -174,24 +168,14 @@ export function useFullStackAdminHarness() {
     const { app, close } = await createAdminApiComposition({ env });
     redisHarness.registerStopExecutor(close);
 
-    const store = createSubjectAccessReader(pg.db);
-    const kernel = createSessionKernel<SubjectAccessOperation>({
+    const { kernel, checkLogin } = createSubjectAccessSessionStack({
       db: pg.db,
       readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
-      assertOperationActive: requireSubjectAccessOperation,
-    });
-    const operations = createSubjectAccessOperations({
-      store,
     });
     async function signIn(user: Awaited<ReturnType<typeof seedUser>>) {
-      const subjectIdentifier = user.subjectIdentifier;
-      const { bearer } = await operations.run(async (operation) => {
-        const account = await operation.acquireForLogin(subjectIdentifier);
-        return await kernel.forOperation(operation).createUserSession({
-          ...account,
-          amr: ["pwd"],
-        });
-      });
+      const { bearer } = await kernel.run(async (sessions) =>
+        sessions.createUserSession({ ...(await checkLogin(user.subjectIdentifier)), amr: ["pwd"] }),
+      );
       return { Client: "iam-admin", Cookie: `global_session=${bearer}` };
     }
 

@@ -17,8 +17,9 @@ import {
   bindAdminUserParticipants,
 } from "@backend/directory/user/internal/admin-user-participants";
 import { revokeAllUserSessions } from "@backend/identity/session-kernel/postgres";
-import { createAdminAccountQueries } from "@backend/identity/session-management/admin";
-import { createSubjectAccessOperations } from "@backend/identity/subject-access";
+import { createSessionPostgresTestScope } from "@backend/identity/session-kernel/testing";
+import { createAdminRootResolver } from "@backend/identity/session-management/admin";
+import { SubjectAccessDisabledError } from "@backend/identity/subject-access";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { clientDelegations, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
@@ -128,11 +129,6 @@ function createCommand({
     },
     service: {
       ...queries,
-      ...createAdminAccountQueries({
-        getPermittedAdminActorIdentityBySubjectIdentifier:
-          repositories.user.getPermittedAdminActorIdentityBySubjectIdentifier,
-        resolveEffectiveRoleDetails: createRoleAssignmentResolver(getPg().db).resolveEffectiveRoleDetails,
-      }),
       ...createAdminUserCommands(
         {
           ...source,
@@ -1500,22 +1496,41 @@ for (const profileState of [
   { status: UserStatus.Disable, isDelete: true },
 ]) {
   test(`permitted Admin reads retained PostgreSQL profile ${JSON.stringify(profileState)}`, async () => {
-    const user = await seedUser(profileState.status, profileState.isDelete);
-    const command = createCommand();
-    const read = mock(async () => ({ kind: "present" as const, userId: user.id, enabled: true, accessVersion: 1 }));
-    const operations = createSubjectAccessOperations({ store: { read } });
-    const detail = await operations.run(async (operation) => {
-      await operation.acquireForLogin(user.subjectIdentifier);
-      return await command.service.getUserDetailForPermittedAdmin(operation, user.subjectIdentifier);
+    const { db } = getPg();
+    const user = await seedUser();
+    const scope = createSessionPostgresTestScope(db);
+    const kernel = scope.createKernel();
+    const { bearer, observation } = await kernel.run((sessions) =>
+      sessions.createUserSession({
+        userId: user.id,
+        accessVersion: user.accessVersion,
+        amr: ["pwd"],
+      }),
+    );
+    const repository = createAdminApiRepositories(db).user;
+    const read = mock(repository.getPermittedAdminActorIdentityBySubjectIdentifier);
+    const resolveRoot = createAdminRootResolver({
+      kernel,
+      getPermittedAdminActorIdentityBySubjectIdentifier: read,
+      resolveEffectiveRoleDetails: createRoleAssignmentResolver(db).resolveEffectiveRoleDetails,
     });
+    scope.afterNext("resolveUser", async () => {
+      await db.update(users).set(profileState).where(eq(users.id, user.id));
+    });
+    const detail = await resolveRoot(bearer);
     expect(detail).toEqual({
-      id: user.id,
-      username: user.username,
-      name: user.name,
-      roles: [],
-      activeEmploymentRoles: [],
+      userSessionId: observation.userSession.userSessionId,
+      user: {
+        id: user.id,
+        username: user.username,
+        name: user.name,
+        roles: [],
+        activeEmploymentRoles: [],
+      },
     });
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(command.revokeUserSessions).toHaveBeenCalledTimes(0);
+    expect(await captureRejection(resolveRoot(bearer))).toBeInstanceOf(SubjectAccessDisabledError);
+    expect(read.mock.calls).toEqual([[user.subjectIdentifier]]);
+    const { record } = await scope.inspect({ kind: "userSession", id: observation.userSession.userSessionId });
+    expect(record?.state).toBe("active");
   });
 }

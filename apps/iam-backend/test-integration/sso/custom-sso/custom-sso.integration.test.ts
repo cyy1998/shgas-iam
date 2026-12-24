@@ -293,22 +293,19 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
     expect((await guard.json()).data).toMatchObject({ decision: "login", reauth: true });
     expect(guard.headers.getSetCookie()).toEqual([]);
 
-    const inspected = await f.operations.run((operation) =>
-      f.customSso.forOperation(operation).inspectLoginContinuation({
-        continuation,
-        browserBinding,
-        globalSessionToken: f.root,
-      }),
-    );
-    expect(inspected).toMatchObject({ root: null, existingSessionToken: f.root });
+    const inspected = await f.customSso.inspectLoginContinuation({
+      continuation,
+      browserBinding,
+      globalSessionToken: f.root,
+    });
+    expect(inspected).toMatchObject({ hasRoot: false, existingSessionToken: f.root });
 
     const resume = () => f.request(`/sso/resume${login.search}`, { headers });
     const refused = await resume();
     expect(refused.status).toBe(400);
     expect(refused.headers.getSetCookie()).toEqual([]);
 
-    const refreshed = await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
+    const refreshed = await f.kernel.run(async (sessions) => {
       const root = await sessions.resolveUserSession(f.root);
       if (root.status !== "resolved") throw new Error("Test session unavailable");
       return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
@@ -444,8 +441,8 @@ test("Custom candidate accepts browser-bound continuation, preserves original ca
     });
     const replay = await f.app.request(resume, { headers });
     expect(replay.status).toBe(400);
-    await f.operations.run(async (operation) => {
-      const relation = await f.kernel.forOperation(operation).resolveClientSessionForUse({
+    await f.kernel.run(async (sessions) => {
+      const relation = await sessions.resolveClientSessionForUse({
         clientId: "iam",
         userSessionId: record!.userSessionId,
         clientSessionId: record!.clientSessionId,
@@ -557,6 +554,7 @@ test("candidate root UserInfo keeps Client delivery, published facts and one per
   try {
     const token = await f.login();
     const headers = { Client: "iam", Cookie: `global_session=${token}` };
+    expect(f.state.permissionReads).toBe(1);
     f.state.permissionReads = 0;
     f.duringFacts(async () => {
       await f.scope.setPermission(f.subjectIdentifier, "disabled");
@@ -673,12 +671,10 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
     } finally {
       await closeLegacy();
     }
-    const child = await f.operations.run(async (operation) => {
-      const root = await f.kernel.forOperation(operation).resolveUserSession(token);
+    const child = await f.kernel.run(async (sessions) => {
+      const root = await sessions.authenticateRoot(token);
       if (root.status !== "resolved") throw new Error("Missing root");
-      const child = await f.kernel
-        .forOperation(operation)
-        .openClientSession(root.value, { clientId: "application", protocol: "oidc" });
+      const child = await sessions.openClientSession(root.value, { clientId: "application", protocol: "oidc" });
       if (child.status !== "created" && child.status !== "reused") throw new Error("Missing child");
       return child.value.clientSession;
     });
@@ -687,13 +683,12 @@ test("candidate sub-only delivery avoids Facts, never falls back from a cookie, 
       headers: { Cookie: `global_session=${token}` },
     });
     expect(logout.status).toBe(302);
-    const access = await f.operations.run(
-      async (operation) =>
-        await f.kernel.forOperation(operation).resolveClientSessionForUse({
-          userSessionId: child.userSessionId,
-          clientSessionId: child.clientSessionId,
-          clientId: child.clientId,
-        }),
+    const access = await f.kernel.run((sessions) =>
+      sessions.resolveClientSessionForUse({
+        userSessionId: child.userSessionId,
+        clientSessionId: child.clientSessionId,
+        clientId: child.clientId,
+      }),
     );
     expect(access.status).toBe("terminated");
   } finally {
@@ -841,7 +836,7 @@ test("Gateway authorization dynamically trims published facts and preserves temp
       data: { sid: freshToken },
     } = await freshDelivery.json();
 
-    await f.operations.run((operation) => f.roots.forOperation(operation).logout(freshRoot));
+    await f.roots.logout(freshRoot);
     const afterRoot = await f.use(freshToken, "app", true);
     expect(afterRoot.status).toBe(401);
     const old = await f.use(token, "app", true);
@@ -1322,8 +1317,7 @@ test("root termination denies the token and preserves unrelated sessions", async
     const otherCode = await f.authorize("app", otherRoot);
     const other = await (await f.exchange(otherCode)).json();
 
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
+    await f.kernel.run(async (sessions) => {
       const root = await sessions.resolveUserSession(f.root);
       if (root.status !== "resolved") throw new Error("root missing");
       const result = await sessions.revokeObservedUserSession(root.value);
@@ -1374,8 +1368,7 @@ test("terminating the original root revokes the child and prevents exchange", as
     const target = await f.target(next);
 
     const before = await f.scope.inspect(target);
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
+    await f.kernel.run(async (sessions) => {
       const root = await sessions.resolveUserSession(f.root);
       if (root.status !== "resolved") throw new Error("root missing");
       await sessions.revokeObservedUserSession(root.value);
@@ -1396,9 +1389,8 @@ test("new protocol marker does not invalidate old Token, but protocol selection 
   try {
     const code = await f.authorize();
     const { data } = await (await f.exchange(code)).json();
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.resolveUserSession(f.root);
+    await f.kernel.run(async (sessions) => {
+      const root = await sessions.authenticateRoot(f.root);
       if (root.status !== "resolved") throw new Error("root missing");
       const opened = await sessions.openClientSession(root.value, { clientId: "app", protocol: "oidc" });
       expect(opened.status).toBe("reused");
@@ -1444,9 +1436,7 @@ test("root Cookie takes precedence over query application Token during logout", 
     expect(response.status).toBe(302);
     const original = await f.use(body.data.sid);
     expect(original.status).toBe(200);
-    const current = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveUserSession(currentRoot),
-    );
+    const current = await f.kernel.run((sessions) => sessions.resolveUserSession(currentRoot));
     expect(current.status).toBe("terminated");
   } finally {
     await f.close();
@@ -1484,9 +1474,9 @@ test("application Token logout remains available during Client Maintenance and p
     const logout = await f.request(`/sso/logout?${new URLSearchParams({ token })}`);
     expect(logout.status).toBe(302);
     expect(f.state.permissionReads).toBe(permissionReads);
-    const original = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
+    const original = await f.kernel.run((sessions) => sessions.resolveUserSession(f.root));
     await f.scope.setPermission(f.subjectIdentifier, "enabled");
-    const unrelated = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(other));
+    const unrelated = await f.kernel.run((sessions) => sessions.resolveUserSession(other));
     expect(original.status).toBe("terminated");
     expect(unrelated.status).toBe("resolved");
   } finally {
@@ -1506,7 +1496,7 @@ for (const gate of ["disabled", "sso-disabled"] as const) {
       });
       const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
       expect(logout.status).toBe(401);
-      const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
+      const root = await f.kernel.run((sessions) => sessions.resolveUserSession(f.root));
       expect(root.status).toBe("resolved");
     } finally {
       await f.close();
@@ -1519,16 +1509,15 @@ test("application Token logout uses immutable owner and identity despite a later
   try {
     const response = await f.exchange(await f.authorize());
     const body = await response.json();
-    const opened = await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.resolveUserSession(f.root);
+    const opened = await f.kernel.run(async (sessions) => {
+      const root = await sessions.authenticateRoot(f.root);
       if (root.status !== "resolved") throw new Error("Expected root");
       return await sessions.openClientSession(root.value, { clientId: "app", protocol: "oidc" });
     });
     expect(opened.status).toBe("reused");
     const logout = await f.request(`/sso/logout?${new URLSearchParams({ token: body.data.sid })}`);
     expect(logout.status).toBe(302);
-    const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
+    const root = await f.kernel.run((sessions) => sessions.resolveUserSession(f.root));
     expect(root.status).toBe("terminated");
   } finally {
     await f.close();

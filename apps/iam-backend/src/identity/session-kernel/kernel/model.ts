@@ -1,3 +1,4 @@
+import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
 import type { resolveClientSessionForUse } from "../postgres/sessions";
 import type { SessionOrigin } from "../state/model";
 
@@ -60,5 +61,14 @@ export class SessionObservationRequiredError extends Error {
   constructor() {
     super("A matching observation from this factory and active operation is required");
     this.name = "SessionObservationRequiredError";
+  }
+}
+
+export class SubjectAccessDisabledError extends Error {
+  readonly code = SUBJECT_ACCESS_DISABLED;
+
+  constructor(readonly reason: "user_disabled" | "session_generation_stale" | "identity_mismatch" = "user_disabled") {
+    super("Subject access is disabled");
+    this.name = "SubjectAccessDisabledError";
   }
 }

@@ -29,7 +29,6 @@ export {
 export {
   createUserSession,
   findRootForLogout,
-  hasClientBinding,
   listSessions,
   openClientSession,
   reauthenticateUserSession,

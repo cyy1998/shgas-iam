@@ -1,5 +1,4 @@
 import { expect, mock, test } from "bun:test";
-import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
@@ -35,20 +34,17 @@ function fixture({
   );
   registerTokenRefreshRoute(app, {
     custom: {
-      forOperation: () => ({
-        async refresh<T = CustomSsoRefreshResult>(
-          input: Parameters<typeof issue>[0] & { invalidParameters?: boolean },
-          deliver?: (value: CustomSsoRefreshResult) => T | Promise<T>,
-        ) {
-          if (input.invalidParameters || !input.refreshToken) {
-            throw new CustomSsoRefreshFailure(new BadRequestError(), "not_attempted", { kind: "none" });
-          }
-          const value = await issue(input);
-          return deliver ? await deliver(value) : value;
-        },
-      }),
+      async refresh<T = CustomSsoRefreshResult>(
+        input: Parameters<typeof issue>[0] & { invalidParameters?: boolean },
+        deliver?: (value: CustomSsoRefreshResult) => T | Promise<T>,
+      ) {
+        if (input.invalidParameters || !input.refreshToken) {
+          throw new CustomSsoRefreshFailure(new BadRequestError(), "not_attempted", { kind: "none" });
+        }
+        const value = await issue(input);
+        return deliver ? await deliver(value) : value;
+      },
     },
-    operations: createSubjectAccessOperations({ store: { read: async () => ({ kind: "absent" }) } }),
     retryAfterSeconds: 7,
     trustProxy,
     reportRefreshFailure,

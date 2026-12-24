@@ -1,10 +1,9 @@
-import type { RefreshIssuanceHook } from "@backend/identity/refresh-token-family";
 import {
   type OnlineRefreshIssuanceLifetime,
   type OnlineRefreshSessionPort,
   resolveOnlineRefreshLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
-import type { ClientSessionObservation } from "@backend/identity/session-kernel/core";
+import type { AuthenticatedClient, SessionScope } from "@backend/identity/session-kernel/core";
 import { type ClientSsoConfig, type ClientSsoProtocol, isClientSsoRefreshTokenEnabled } from "@iam/contracts-core";
 import type { OidcExchangeEffect } from "./errors";
 import { OidcExchangeFailure, OidcProtocolError } from "./errors";
@@ -50,26 +49,20 @@ export async function executeOidcRefreshToken<T>(deps: {
   issuer: string;
   input: OidcRefreshRequest;
   config: Extract<ClientSsoConfig, { protocol: ClientSsoProtocol.Oidc }>;
-  sessions: OnlineRefreshSessionPort;
+  sessions: OnlineRefreshSessionPort & Pick<SessionScope, "authenticateClient" | "recordOidcIssuer">;
   refreshTokens: OidcProtocolStores["refreshTokens"];
   defaults: { accessTtlSeconds: number; refreshTtlSeconds: number; graceWindowMs: number };
   bounded: <V>(effect: () => Promise<V>, fallback: V) => Promise<V>;
-  permitted: (target: {
-    userSessionId: string;
-    clientSessionId: string;
-    clientId: string;
-  }) => Promise<ClientSessionObservation>;
   prepareTokens: (
-    observed: ClientSessionObservation,
+    observed: AuthenticatedClient,
     scope: string,
     lifetime: OnlineRefreshIssuanceLifetime,
     nonce: undefined,
     authentication: { authTime: number; amr: readonly string[] },
   ) => Promise<OidcPreparedTokens>;
-  recordIssuer: RefreshIssuanceHook;
   deliver: (response: OidcTokenResponse) => Promise<T> | T;
 }): Promise<T> {
-  const { issuer, input, config, sessions, refreshTokens, defaults, bounded, permitted, prepareTokens, deliver } = deps;
+  const { issuer, input, config, sessions, refreshTokens, defaults, bounded, prepareTokens, deliver } = deps;
   if (!isClientSsoRefreshTokenEnabled(config)) {
     throw new OidcProtocolError("unauthorized_client", "Refresh token is not enabled for this client");
   }
@@ -95,7 +88,13 @@ export async function executeOidcRefreshToken<T>(deps: {
   }
 
   const scope = refreshScope(family.metadata.scope, config.allowedScopes, input.scope);
-  const observed = await permitted({ ...family, clientId });
+  const resolved = await sessions.authenticateClient({
+    userSessionId: family.userSessionId,
+    clientSessionId: family.clientSessionId,
+    clientId,
+  });
+  if (resolved.status !== "resolved") throw invalidGrant();
+  const observed = resolved.value;
   const clientTtlSeconds = await sessions.getClientTtlSeconds();
   const lifetimes = await resolveOnlineRefreshLifetimes(
     sessions,
@@ -129,7 +128,7 @@ export async function executeOidcRefreshToken<T>(deps: {
       access: { protocol: "oidc", issuer, scope, bearer: response.access_token, ttlSeconds: response.expires_in },
       graceFingerprint: `${issuer}|${canonicalScope}`,
       gracePayload: response,
-      onIssued: response.id_token ? deps.recordIssuer : undefined,
+      onIssued: response.id_token ? (tx, id) => sessions.recordOidcIssuer(id, issuer, tx) : undefined,
     });
   } catch (failure) {
     throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });

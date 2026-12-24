@@ -67,7 +67,7 @@ async function operationsFixture({ graceWindowMs }: { graceWindowMs?: number } =
   const { db } = pg();
   const { clients } = await redis.openScope("custom-sso-operations", ["reader"]);
   const codes = await createCustomSsoPostgresTestScope(db, redis.url, redis.registerStopExecutor);
-  const { kernel, operations } = createSubjectAccessSessionStack({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
   });
@@ -94,7 +94,7 @@ async function operationsFixture({ graceWindowMs }: { graceWindowMs?: number } =
   const custom = createCustomSsoOperations({
     ...shared,
     credentials: { authenticate },
-    projection: { resolve: async ({ subjectIdentifier }) => ({ subjectIdentifier }) },
+    subjectFacts: { read: async () => null },
     tokenTtlSeconds: 45,
     clientAuthRateLimit: { limit: 5, windowSeconds: 30 },
     refreshTokenGraceWindowMs: graceWindowMs,
@@ -114,21 +114,17 @@ async function operationsFixture({ graceWindowMs }: { graceWindowMs?: number } =
         },
       },
     });
-    return await operations.run(async (operation) => {
-      const { subjectIdentifier } = await seedUser(db);
-      const account = await operation.acquireForLogin(subjectIdentifier);
-      const { bearer } = await kernel.forOperation(operation).createUserSession({
-        ...account,
-        amr: ["pwd"],
-      });
-      const granted = await authorize.forOperation(operation).authorize({
-        clientCode,
-        redirectUrl: authorization.redirectUrl,
-        globalSessionToken: bearer,
-      });
-      if (granted.kind !== "granted") throw new Error("Expected authorization");
-      return granted.code;
+    const { subjectIdentifier } = await seedUser(db);
+    const { bearer } = await kernel.run(async (sessions) =>
+      sessions.createUserSession({ ...(await checkLogin(subjectIdentifier)), amr: ["pwd"] }),
+    );
+    const granted = await authorize.authorize({
+      clientCode,
+      redirectUrl: authorization.redirectUrl,
+      globalSessionToken: bearer,
     });
+    if (granted.kind !== "granted") throw new Error("Expected authorization");
+    return granted.code;
   }
 
   function exchange(
@@ -136,31 +132,27 @@ async function operationsFixture({ graceWindowMs }: { graceWindowMs?: number } =
     code = "",
     deliver?: (result: CustomSsoExchangeResult) => Promise<CustomSsoExchangeResult>,
   ) {
-    return operations.run((operation) =>
-      custom.forOperation(operation).exchange(
-        {
-          ...identity,
-          clientSecret: secret,
-          code,
-          redirectUri: authorization.redirectUrl,
-          invalidParameters: code === "",
-        },
-        deliver,
-      ),
+    return custom.exchange(
+      {
+        ...identity,
+        clientSecret: secret,
+        code,
+        redirectUri: authorization.redirectUrl,
+        invalidParameters: code === "",
+      },
+      deliver,
     );
   }
 
   function refresh(secret: string, bearer = "", deliver?: (result: CustomSsoRefreshResult) => CustomSsoRefreshResult) {
-    return operations.run((operation) =>
-      custom.forOperation(operation).refresh(
-        {
-          ...identity,
-          clientSecret: secret,
-          refreshToken: bearer,
-          invalidParameters: bearer === "",
-        },
-        deliver,
-      ),
+    return custom.refresh(
+      {
+        ...identity,
+        clientSecret: secret,
+        refreshToken: bearer,
+        invalidParameters: bearer === "",
+      },
+      deliver,
     );
   }
 

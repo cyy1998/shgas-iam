@@ -13,18 +13,14 @@ export async function createOidcProtocolFixture({
   registerStopExecutor(pg.close);
   const { db } = pg;
   const state = await createOidcPostgresTestScope(db, url, registerStopExecutor);
-  const { kernel, operations } = createSubjectAccessSessionStack({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds: 60 }),
   });
-  const root = await operations.run(async (operation) => {
-    const { subjectIdentifier } = await seedUser(db);
-    const account = await operation.acquireForLogin(subjectIdentifier);
-    return await kernel.forOperation(operation).createUserSession({
-      ...account,
-      amr: ["pwd"],
-    });
-  });
+  const { subjectIdentifier } = await seedUser(db);
+  const root = await kernel.run(async (sessions) =>
+    sessions.createUserSession({ ...(await checkLogin(subjectIdentifier)), amr: ["pwd"] }),
+  );
   const oidc = createOidcAuthorization({
     kernel,
     db,
@@ -38,17 +34,14 @@ export async function createOidcProtocolFixture({
     clients: oidcClients(),
   });
   async function authorize(clientId: string, loggedIn = true) {
-    return await operations.run((operation) =>
-      oidc
-        .forOperation(operation, issuer)
-        .authorize(authorizationParameters(clientId), loggedIn ? { globalSessionToken: root.bearer } : {}),
-    );
+    return await oidc
+      .forIssuer(issuer)
+      .authorize(authorizationParameters(clientId), loggedIn ? { globalSessionToken: root.bearer } : {});
   }
   return {
     state,
     kernel,
     db,
-    operations,
     root,
     authorize,
     oidc,

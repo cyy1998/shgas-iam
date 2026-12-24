@@ -9,15 +9,14 @@ const pg = useDrizzlePostgresTestHarness();
 test("revokes only the specified root and audits the idempotent retry", async () => {
   const { db } = pg();
   const user = await seedUser(db);
-  const { kernel, operations } = createSubjectAccessSessionStack({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 300, clientSessionTtlSeconds: 120 }),
   });
   const issue = () =>
-    operations.run(async (op) => {
-      const sessions = kernel.forOperation(op);
+    kernel.run(async (sessions) => {
       const root = await sessions.createUserSession({
-        ...(await op.acquireForLogin(user.subjectIdentifier)),
+        ...(await checkLogin(user.subjectIdentifier)),
         amr: ["pwd"],
       });
       return { id: root.observation.userSession.userSessionId, bearer: root.bearer };
@@ -34,8 +33,7 @@ test("revokes only the specified root and audits the idempotent retry", async ()
   });
   expect((await revoke()).changed).toBe(false);
   expect(await db.$count(auditLogs)).toBe(2);
-  await operations.run(async (op) => {
-    const sessions = kernel.forOperation(op);
+  await kernel.run(async (sessions) => {
     for (const session of [actor, later])
       expect((await sessions.resolveUserSession(session.bearer)).status).toBe("resolved");
     expect((await sessions.resolveUserSession(target.bearer)).status).toBe("terminated");

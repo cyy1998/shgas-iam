@@ -76,9 +76,7 @@ async function use(f: Fixture, entry: Entry, bearer: string) {
   return await f.instances[entry].request("/oidc/me", { headers: { Authorization: `Bearer ${bearer}` } });
 }
 async function root(f: Fixture) {
-  return await f.operations.run((operation) =>
-    f.kernel.forOperation(operation).resolveUserSession(f.cookies.get("global_session")!),
-  );
+  return await f.kernel.run((sessions) => sessions.resolveUserSession(f.cookies.get("global_session")!));
 }
 async function beginLogout(f: Fixture, entry: Entry, hint?: string) {
   const parameters = new URLSearchParams(hint ? { id_token_hint: hint } : {});

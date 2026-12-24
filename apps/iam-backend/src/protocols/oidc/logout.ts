@@ -1,7 +1,5 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import type { RevocationResult, SessionKernel } from "@backend/identity/session-kernel/core";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
-import { requireSubjectAccessOperation } from "@backend/identity/subject-access/core";
 import { ClientCodeSchema, ClientSsoProtocol } from "@iam/contracts-core";
 import { z } from "zod";
 import { OidcProtocolError } from "./errors";
@@ -10,7 +8,7 @@ import type { OidcHintVerificationPort } from "./signing";
 import { digest, randomHandle } from "./wire";
 
 export interface OidcLogoutCoreOptions {
-  kernel: SessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel;
   clients: ClientSnapshotReader;
   verification: OidcHintVerificationPort;
   confirmationTtlSeconds: number;
@@ -61,9 +59,7 @@ function logoutRedirect(redirectUri: string | null, state: string | null) {
 export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: OidcProtocolStores["logout"]) {
   const ttl = z.number().int().positive().parse(options.confirmationTtlSeconds);
   return {
-    forOperation(operation: SubjectAccessOperation, issuer: string) {
-      requireSubjectAccessOperation(operation);
-      const sessions = options.kernel.forOperation(operation);
+    forIssuer(issuer: string) {
       async function client(clientId: string) {
         if (!ClientCodeSchema.safeParse(clientId).success) invalid("Invalid client_id");
         const result = await options.clients.acquire(clientId);
@@ -73,10 +69,6 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
         if (result.value.ssoConfig?.protocol !== ClientSsoProtocol.Oidc)
           throw new OidcProtocolError("invalid_client", "Client is not configured for OIDC");
         return { ssoConfig: result.value.ssoConfig, clientName: result.value.clientName };
-      }
-      async function root(token?: string) {
-        if (!token) return null;
-        return sessions.findLogoutTarget(token, "root");
       }
       return {
         async begin(parameters: URLSearchParams, browser: OidcLogoutBrowser): Promise<OidcLogoutBeginResult> {
@@ -111,44 +103,51 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
           const loadedClient = clientId !== null ? await client(clientId) : null;
           if (redirectUri !== null && !loadedClient?.ssoConfig.postLogoutRedirectUris.includes(redirectUri))
             invalid("post_logout_redirect_uri must exactly match a registered URI");
-          const observed = await root(browser.globalSessionToken);
-          if (observed && hint && hint.subjectIdentifier !== observed.subjectIdentifier)
-            invalid("id_token_hint does not match the current session");
+          return options.kernel.run(async (sessions): Promise<OidcLogoutBeginResult> => {
+            const observed = browser.globalSessionToken
+              ? await sessions.findLogoutTarget(browser.globalSessionToken, "root")
+              : null;
+            if (observed && hint && hint.subjectIdentifier !== observed.subjectIdentifier)
+              invalid("id_token_hint does not match the current session");
 
-          if (!observed || (hint?.sid !== undefined && observed.matchesExternalSid(issuer, hint.clientId, hint.sid))) {
-            const revocation = observed ? await observed.revoke("oidc_logout") : null;
-            if (revocation?.status === "unknown") throw new OidcLogoutFailure(revocation);
+            if (
+              !observed ||
+              (hint?.sid !== undefined && observed.matchesExternalSid(issuer, hint.clientId, hint.sid))
+            ) {
+              const revocation = observed ? await observed.revoke("oidc_logout") : null;
+              if (revocation?.status === "unknown") throw new OidcLogoutFailure(revocation);
+              return {
+                kind: "redirect",
+                redirectUri: logoutRedirect(redirectUri, state),
+                clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
+                effect: { choice: "confirm", revocation },
+                ...(uiLocales ? { uiLocales } : {}),
+              };
+            }
+
+            const binding = randomHandle();
+            const saved = await store.save(
+              {
+                issuer,
+                clientId,
+                hint: hint && token ? { digest: digest(token), subjectIdentifier: hint.subjectIdentifier } : null,
+                redirectUri,
+                state,
+                ...(uiLocales ? { uiLocales } : {}),
+              },
+              binding,
+              ttl,
+            );
             return {
-              kind: "redirect",
-              redirectUri: logoutRedirect(redirectUri, state),
-              clearGlobalSessionCookie: Boolean(browser.globalSessionToken),
-              effect: { choice: "confirm", revocation },
-              ...(uiLocales ? { uiLocales } : {}),
-            };
-          }
-
-          const binding = randomHandle();
-          const saved = await store.save(
-            {
-              issuer,
-              clientId,
-              hint: hint && token ? { digest: digest(token), subjectIdentifier: hint.subjectIdentifier } : null,
+              kind: "confirm",
+              ...saved,
+              binding,
+              ttl,
               redirectUri,
-              state,
-              ...(uiLocales ? { uiLocales } : {}),
-            },
-            binding,
-            ttl,
-          );
-          return {
-            kind: "confirm",
-            ...saved,
-            binding,
-            ttl,
-            redirectUri,
-            clientName: loadedClient?.clientName ?? null,
-            clearGlobalSessionCookie: false,
-          };
+              clientName: loadedClient?.clientName ?? null,
+              clearGlobalSessionCookie: false,
+            };
+          });
         },
         async confirm(
           parameters: URLSearchParams,
@@ -163,34 +162,39 @@ export function createOidcLogoutCore(options: OidcLogoutCoreOptions, store: Oidc
           if (!saved || saved.value.issuer !== issuer) invalid("Logout request is invalid or expired");
           if (saved.value.uiLocales) restoreUiLocales?.(saved.value.uiLocales);
           const confirmed = parameters.get("logout") === "yes";
-          const observed = confirmed ? await root(browser.globalSessionToken) : null;
-          const subjectMismatch =
-            saved.value.hint !== null &&
-            observed !== null &&
-            saved.value.hint.subjectIdentifier !== observed.subjectIdentifier;
-          if (confirmed && !subjectMismatch && saved.value.clientId) await client(saved.value.clientId);
-          if (!(await store.consume(handle, binding, parameters.get("xsrf") ?? "")))
-            invalid("Logout request has already been used");
-          if (subjectMismatch) invalid("id_token_hint does not match the current session");
-          const uiLocales = saved.value.uiLocales ? { uiLocales: saved.value.uiLocales } : {};
-          if (!confirmed) {
+          return options.kernel.run(async (sessions) => {
+            const observed =
+              confirmed && browser.globalSessionToken
+                ? await sessions.findLogoutTarget(browser.globalSessionToken, "root")
+                : null;
+            const subjectMismatch =
+              saved.value.hint !== null &&
+              observed !== null &&
+              saved.value.hint.subjectIdentifier !== observed.subjectIdentifier;
+            if (confirmed && !subjectMismatch && saved.value.clientId) await client(saved.value.clientId);
+            if (!(await store.consume(handle, binding, parameters.get("xsrf") ?? "")))
+              invalid("Logout request has already been used");
+            if (subjectMismatch) invalid("id_token_hint does not match the current session");
+            const uiLocales = saved.value.uiLocales ? { uiLocales: saved.value.uiLocales } : {};
+            if (!confirmed) {
+              return {
+                redirectUri: "/oidc/session/end/cancelled",
+                clearGlobalSessionCookie: false,
+                effect: { choice: "cancel", revocation: null } satisfies OidcLogoutEffect,
+                ...uiLocales,
+              };
+            }
+            const revocation = observed ? await observed.revoke("oidc_logout") : null;
+            if (revocation?.status === "unknown") {
+              throw new OidcLogoutFailure(revocation);
+            }
             return {
-              redirectUri: "/oidc/session/end/cancelled",
-              clearGlobalSessionCookie: false,
-              effect: { choice: "cancel", revocation: null } satisfies OidcLogoutEffect,
+              redirectUri: logoutRedirect(saved.value.redirectUri, saved.value.state),
+              clearGlobalSessionCookie: true,
+              effect: { choice: "confirm", revocation } satisfies OidcLogoutEffect,
               ...uiLocales,
             };
-          }
-          const revocation = observed ? await observed.revoke("oidc_logout") : null;
-          if (revocation?.status === "unknown") {
-            throw new OidcLogoutFailure(revocation);
-          }
-          return {
-            redirectUri: logoutRedirect(saved.value.redirectUri, saved.value.state),
-            clearGlobalSessionCookie: true,
-            effect: { choice: "confirm", revocation } satisfies OidcLogoutEffect,
-            ...uiLocales,
-          };
+          });
         },
       };
     },

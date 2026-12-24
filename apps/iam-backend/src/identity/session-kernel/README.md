@@ -4,7 +4,9 @@
 
 PostgreSQL 维护固定期限的 `UserSession` 及其 `ClientSession`。查询按数据库时间检查到期和撤销状态，并关联账号状态与访问版本。访问令牌还须匹配所属应用会话，绑定刷新令牌族时须验证该族仍然有效。见 [ADR-0066](../../../../../docs/adr/0066-store-sessions-tokens-and-login-restrictions-in-postgres.md)。
 
-持有记录 UUID 不能证明调用方有权使用会话。Kernel 返回的观察只属于创建它的活跃操作。新操作必须重新解析凭据。
+`kernel.run` 在回调完成或抛错后关闭操作。每次操作独立保存可信观察和已验证主体。只有本次操作产生的原对象能用于会话变更或主体读取。复制、序列化、跨操作或跨内核传递的对象都会被拒绝。新操作必须重新解析凭据。
+
+`resolveUserSession` 只查看根会话。认证根会话、应用会话或访问令牌时，内核才为本次操作绑定唯一主体。授权码兑换沿用兑换事务读取应用会话。详见 [Subject Access](../subject-access/README.md)。
 
 ## 列表与撤销
 

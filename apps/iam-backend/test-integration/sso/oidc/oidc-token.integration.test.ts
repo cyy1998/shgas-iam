@@ -78,9 +78,7 @@ async function setup({
       });
     }
     async function resolve(bearer: string) {
-      return await f.operations.run((operation) =>
-        f.oidcTokens!.forOperation(operation, f.issuer).resolveAccessToken(bearer),
-      );
+      return await f.oidcTokens!.forIssuer(f.issuer).resolveAccessToken(bearer);
     }
     async function issueAccessToken(code: string) {
       const response = await exchange(code);
@@ -573,9 +571,7 @@ test.each([
           ssoConfig: { ...value.ssoConfig, clientType: OidcClientType.Confidential, ...settings },
         };
       });
-      const metadata = await f.operations.run((operation) =>
-        f.oidc.forOperation(operation, f.issuer).clientMetadata(f.clientId),
-      );
+      const metadata = await f.oidc.forIssuer(f.issuer).clientMetadata(f.clientId);
       const allowed = [
         ...(basicStatus === 200 ? [ClientSecretBasic] : []),
         ...(postStatus === 200 ? [ClientSecretPost] : []),
@@ -1007,7 +1003,7 @@ test("Confidential HTTP clear failure compensates the prepared Access Token", as
     expect(await denied.json()).toMatchObject({ error: "invalid_token" });
     expect((await f.userInfo(firstToken.access_token)).status).toBe(200);
     expect((await f.userInfo(otherToken.access_token)).status).toBe(200);
-    const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(otherRoot));
+    const root = await f.kernel.run((sessions) => sessions.resolveUserSession(otherRoot));
     expect(root.status).toBe("resolved");
     expect(f.reports).toContainEqual(
       expect.objectContaining({

@@ -1,4 +1,3 @@
-import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { getRequestId, getTraceId } from "@backend/platform/http/core/request-context";
 import {
   expireSessionCookies,
@@ -16,15 +15,14 @@ import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { SsoRouteHandler } from "./sso.type";
 
-type Authorization = ReturnType<CustomSsoAuthorization["forOperation"]>;
-type AuthorizationActions = Pick<Authorization, "authorize" | "checkLoginContinuation" | "resume">;
-type CompletedAuthorization = Exclude<Awaited<ReturnType<Authorization["resume"]>>, { kind: "login_required" }>;
+type AuthorizationActions = Pick<CustomSsoAuthorization, "authorize" | "checkLoginContinuation" | "resume">;
+type CompletedAuthorization = Exclude<
+  Awaited<ReturnType<CustomSsoAuthorization["resume"]>>,
+  { kind: "login_required" }
+>;
 
 export function createAuthorizationHandlers(deps: {
-  authorization: {
-    forOperation: (operation: Parameters<CustomSsoAuthorization["forOperation"]>[0]) => AuthorizationActions;
-  };
-  operations: ReturnType<typeof createSubjectAccessOperations>;
+  authorization: AuthorizationActions;
   logger: { warn: (fields: Record<string, unknown>, message: string) => void };
   loginEndpoint: string;
   cookieSecure: boolean;
@@ -64,11 +62,7 @@ export function createAuthorizationHandlers(deps: {
     if (data.state !== undefined) callback.searchParams.set("state", data.state);
     return c.redirect(callback.href);
   }
-  async function run<T>(
-    c: Context,
-    cookie: string | undefined,
-    action: (authorization: AuthorizationActions) => Promise<T>,
-  ) {
+  async function run<T>(c: Context, cookie: string | undefined, action: () => Promise<T>) {
     try {
       return await boundary.run(
         c,
@@ -77,7 +71,7 @@ export function createAuthorizationHandlers(deps: {
           cookieSecure: deps.cookieSecure,
           retryAfterSeconds: deps.retryAfterSeconds,
         },
-        () => deps.operations.run((operation) => action(deps.authorization.forOperation(operation))),
+        action,
       );
     } catch (error) {
       throw mapRetryableUnavailableError(error, { retryAfterSeconds: deps.retryAfterSeconds });
@@ -96,8 +90,8 @@ export function createAuthorizationHandlers(deps: {
       max_age,
     } = c.req.valid("query");
     const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
-    const data = await run(c, cookie, (authorization) =>
-      authorization.authorize({
+    const data = await run(c, cookie, () =>
+      deps.authorization.authorize({
         clientCode: client,
         redirectUrl,
         callbackUrl,
@@ -129,8 +123,8 @@ export function createAuthorizationHandlers(deps: {
   const loginGuard: SsoRouteHandler<"loginGuard"> = async (c) => {
     const { ssoReturn } = c.req.valid("query");
     const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
-    const data = await run(c, cookie, (authorization) =>
-      authorization.checkLoginContinuation({
+    const data = await run(c, cookie, () =>
+      deps.authorization.checkLoginContinuation({
         continuation: ssoReturn,
         browserBinding: getCookie(c, "custom_sso_continuation"),
         globalSessionToken: cookie,
@@ -147,8 +141,8 @@ export function createAuthorizationHandlers(deps: {
   const resume: SsoRouteHandler<"resume"> = async (c) => {
     const { ssoReturn } = c.req.valid("query");
     const cookie = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
-    const data = await run(c, cookie, (authorization) =>
-      authorization.resume({
+    const data = await run(c, cookie, () =>
+      deps.authorization.resume({
         continuation: ssoReturn,
         browserBinding: getCookie(c, "custom_sso_continuation"),
         globalSessionToken: cookie,

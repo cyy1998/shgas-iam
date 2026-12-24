@@ -1,5 +1,6 @@
 export {
-  assertSessionObservation,
+  type AuthenticatedClient,
+  type AuthenticatedRoot,
   type ClientSession,
   type ClientSessionObservation,
   type ClientSessionTarget,
@@ -10,9 +11,11 @@ export {
   SessionObservationRequiredError,
   type SessionOrigin,
   type SessionResolution,
+  type SessionScope,
   SessionStorageError,
   type UserSession,
   type UserSessionAuthentication,
   type UserSessionObservation,
+  type VerifiedSubject,
 } from "./core";
 export { createSessionKernel } from "./kernel/factory";

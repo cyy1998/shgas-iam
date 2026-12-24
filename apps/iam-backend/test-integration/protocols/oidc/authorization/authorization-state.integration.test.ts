@@ -47,8 +47,7 @@ test("OIDC record keeps original instance and fixed deadline when authorization 
     if (renewed.kind !== "response" || !("code" in renewed.response.parameters)) throw new Error("Code required");
     const second = await f.state.readCode("target", renewed.response.parameters.code);
     expect(second!.clientSessionId).toBe(original!.clientSessionId);
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
+    await f.kernel.run(async (sessions) => {
       const target = await sessions.resolveClientSessionForUse({
         clientId: "target",
         userSessionId: original!.userSessionId,

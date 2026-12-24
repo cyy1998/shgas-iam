@@ -1,10 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel } from "@backend/identity/session-kernel/core";
+import type { SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
 import {
-  requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
-  type SubjectAccessOperation,
   SubjectAccessUnavailableError,
 } from "@backend/identity/subject-access/core";
 import { BadRequestError } from "@backend/platform/runtime/errors";
@@ -53,7 +51,7 @@ export const randomHandle = () => randomBytes(32).toString("base64url");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 interface CustomSsoContinuationOptions {
-  kernel: SessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel;
   clients: ClientSnapshotReader;
 }
 
@@ -71,62 +69,56 @@ export function createCustomSsoAuthorizationContext(
   options: CustomSsoContinuationOptions,
   state: CustomSsoContinuationReader,
 ) {
+  function client(clientCode: string) {
+    return acquireCustomSsoClient(options.clients, clientCode);
+  }
+  async function continuation(handle: string, browserBinding?: string) {
+    const saved = await state.readContinuation(handle, browserBinding ?? "");
+    if (!saved) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
+    const { expiresAt, reauthFrom, ...accepted } = saved;
+    const snapshot = await client(accepted.clientCode);
+    if (
+      !snapshot.ssoConfig.callbackEndpoints.some((endpoint) => new URL(endpoint).href === accepted.callbackEndpoint)
+    ) {
+      throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
+    }
+    return { accepted, client: snapshot, expiresAt, reauthFrom };
+  }
+  async function root(sessions: SessionScope, token?: string | Buffer, failOnIdentityMismatch = false) {
+    const outcome = await resolveOptionalPermittedRootSession(sessions, token);
+    switch (outcome.status) {
+      case "resolved":
+        return outcome.observation;
+      case "absent":
+        return null;
+      case "storage_error":
+        throw new SubjectAccessUnavailableError();
+      case "denied":
+        if (failOnIdentityMismatch && outcome.error.reason === "identity_mismatch") {
+          throw new SubjectAccessUnavailableError(outcome.error);
+        }
+        return null;
+    }
+  }
   return {
-    forOperation(operation: SubjectAccessOperation) {
-      requireSubjectAccessOperation(operation);
-      const sessions = options.kernel.forOperation(operation);
-      function client(clientCode: string) {
-        return acquireCustomSsoClient(options.clients, clientCode);
-      }
-      async function continuation(handle: string, browserBinding?: string) {
-        const saved = await state.readContinuation(handle, browserBinding ?? "");
-        if (!saved) throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
-        const { expiresAt, reauthFrom, ...accepted } = saved;
-        const snapshot = await client(accepted.clientCode);
-        if (
-          !snapshot.ssoConfig.callbackEndpoints.some((endpoint) => new URL(endpoint).href === accepted.callbackEndpoint)
-        ) {
-          throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
-        }
-        return { accepted, client: snapshot, expiresAt, reauthFrom };
-      }
-      async function root(token?: string | Buffer, failOnIdentityMismatch = false) {
-        const outcome = await resolveOptionalPermittedRootSession(sessions, operation, token);
-        switch (outcome.status) {
-          case "resolved":
-            return outcome.observation;
-          case "absent":
-            return null;
-          case "storage_error":
-            throw new SubjectAccessUnavailableError();
-          case "denied":
-            if (failOnIdentityMismatch && outcome.error.reason === "identity_mismatch") {
-              throw new SubjectAccessUnavailableError(outcome.error);
-            }
-            return null;
-        }
-      }
+    client,
+    continuation,
+    root,
+    async inspectLoginContinuation(input: LoginContinuationInput) {
+      const {
+        accepted,
+        client: snapshot,
+        expiresAt,
+        reauthFrom,
+      } = await continuation(input.continuation, input.browserBinding);
+      const parent = await options.kernel.run((sessions) => root(sessions, input.globalSessionToken, true));
+      const reauth = parent !== null && needsContinuationReauthentication(accepted.maxAge, reauthFrom, parent);
       return {
-        client,
-        continuation,
-        root,
-        async inspectLoginContinuation(input: LoginContinuationInput) {
-          const {
-            accepted,
-            client: snapshot,
-            expiresAt,
-            reauthFrom,
-          } = await continuation(input.continuation, input.browserBinding);
-          const parent = await root(input.globalSessionToken, true);
-          const reauth = parent !== null && needsContinuationReauthentication(accepted.maxAge, reauthFrom, parent);
-          return {
-            clientCode: accepted.clientCode,
-            clientName: snapshot.clientName,
-            expiresAt,
-            root: reauth ? null : parent,
-            ...(reauth ? { existingSessionToken: input.globalSessionToken } : {}),
-          };
-        },
+        clientCode: accepted.clientCode,
+        clientName: snapshot.clientName,
+        expiresAt,
+        hasRoot: parent !== null && !reauth,
+        ...(reauth ? { existingSessionToken: input.globalSessionToken } : {}),
       };
     },
   };

@@ -157,7 +157,7 @@ test(
                       db,
                     });
                     try {
-                      const result=await injected.session.operations.run(operation=>injected.session.kernel.forOperation(operation).resolveUserSession("missing"));
+                      const result=await injected.session.kernel.run(sessions=>sessions.resolveUserSession("missing"));
                       assert.equal(result.status,"missing");
                       const user = await injected.repositories.user.getAnyUserByUsername("missing");
                       assert.equal(user, null);

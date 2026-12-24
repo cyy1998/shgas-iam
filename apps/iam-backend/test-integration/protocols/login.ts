@@ -11,12 +11,12 @@ export const clientAuthRateLimiter = {
 };
 export async function login(db: Database) {
   const { subjectIdentifier } = await seedUser(db);
-  const { kernel, operations } = createSubjectAccessSessionStack({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
   });
-  const { bearer } = await operations.run(async (op) =>
-    kernel.forOperation(op).createUserSession({ ...(await op.acquireForLogin(subjectIdentifier)), amr: ["pwd"] }),
+  const { bearer } = await kernel.run(async (sessions) =>
+    sessions.createUserSession({ ...(await checkLogin(subjectIdentifier)), amr: ["pwd"] }),
   );
   const subjectFacts = {
     read: async (id: string) =>
@@ -29,5 +29,5 @@ export async function login(db: Database) {
           }
         : null,
   };
-  return { db, kernel, run: operations.run, globalSessionToken: bearer, subjectIdentifier, subjectFacts };
+  return { db, kernel, globalSessionToken: bearer, subjectIdentifier, subjectFacts };
 }

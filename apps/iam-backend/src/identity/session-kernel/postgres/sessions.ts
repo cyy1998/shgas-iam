@@ -136,11 +136,6 @@ export async function findRootForLogout(db: SessionDb, bearer: string) {
     .where(and(liveRoot, eq(us.tokenDigest, digest(bearer))));
   return row ? { ...row, clientCode: undefined } : null;
 }
-export async function hasClientBinding(db: SessionDb, input: ClientBinding) {
-  const [row] = await db.select({ id: cs.id }).from(cs).where(clientMatch(input));
-  return Boolean(row);
-}
-
 export function resolveUserSessionById(db: SessionDb, userSessionId: string) {
   return resolveUserSession(db, eq(us.id, userSessionId));
 }

@@ -1,6 +1,5 @@
 import { expect, mock, test } from "bun:test";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { AuthzMaintenanceError, AuthzUnauthorizedError, BadRequestError } from "@backend/platform/runtime/errors";
 import { AuthErrorCode } from "@iam/contracts-auth";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
@@ -72,25 +71,22 @@ function fixture({
       },
     },
     clients: { acquire },
-    projection: {
-      async resolve() {
+    subjectFacts: {
+      async read() {
         throw new Error("Unexpected subject projection");
       },
     },
     tokenTtlSeconds: 30,
   });
-  const operations = createSubjectAccessOperations({ store: { read: async () => ({ kind: "absent" }) } });
   async function rejectRefresh(refreshToken = bearer, invalidParameters = false) {
     try {
-      await operations.run((operation) =>
-        custom.forOperation(operation).refresh({
-          clientCode: "app",
-          clientSecret: "secret",
-          clientIp: "192.0.2.10",
-          refreshToken,
-          invalidParameters,
-        }),
-      );
+      await custom.refresh({
+        clientCode: "app",
+        clientSecret: "secret",
+        clientIp: "192.0.2.10",
+        refreshToken,
+        invalidParameters,
+      });
     } catch (error) {
       return error;
     }

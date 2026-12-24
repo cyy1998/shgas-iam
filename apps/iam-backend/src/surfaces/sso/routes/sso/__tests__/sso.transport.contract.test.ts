@@ -1,10 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  createSubjectAccessOperations,
-  SubjectAccessDisabledError,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { createRouter } from "@backend/platform/http/core/create-router";
 import { encodeCustomSsoClientCode, sensitiveNoStore } from "@backend/platform/http/http";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
@@ -40,52 +36,44 @@ function fixture({ trustProxy = true, cookieSecure = true }: { trustProxy?: bool
       },
     }),
   );
-  const operations = createSubjectAccessOperations({
-    store: { read: async () => ({ kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 }) },
-  });
   const custom = {
-    forOperation: () => ({
-      async exchange<T = CustomSsoExchangeResult>(
-        input: {
-          clientCode: string;
-          clientSecret: string;
-          clientIp: string;
-          code: string;
-          invalidParameters?: boolean;
-        },
-        deliver?: (value: CustomSsoExchangeResult) => T | Promise<T>,
-      ) {
-        calls.push(input);
-        if (input.invalidParameters)
-          throw new CustomSsoExchangeFailure(new BadRequestError(), "not_attempted", { kind: "none" });
-        const value = await exchange();
-        return deliver ? await deliver(value) : value;
+    async exchange<T = CustomSsoExchangeResult>(
+      input: {
+        clientCode: string;
+        clientSecret: string;
+        clientIp: string;
+        code: string;
+        invalidParameters?: boolean;
       },
-    }),
+      deliver?: (value: CustomSsoExchangeResult) => T | Promise<T>,
+    ) {
+      calls.push(input);
+      if (input.invalidParameters)
+        throw new CustomSsoExchangeFailure(new BadRequestError(), "not_attempted", { kind: "none" });
+      const value = await exchange();
+      return deliver ? await deliver(value) : value;
+    },
   };
   const authorization = createAuthorizationHandlers({
     authorization: {
-      forOperation: () => ({
-        authorize: async () => ({
-          kind: "login",
-          browserBinding: "binding",
-          continuation,
-          continuationTtlSeconds: 60,
-          clearGlobalSessionCookie: true,
-        }),
-        checkLoginContinuation: async () => ({
-          decision: LoginPageGuardDecision.Login,
-          clientCode: "client",
-          clientName: "Client name",
-          clearGlobalSessionCookie: true,
-        }),
-        resume: async ({ globalSessionToken }) => ({
-          kind: "login_required",
-          clearGlobalSessionCookie: globalSessionToken !== undefined,
-        }),
+      authorize: async () => ({
+        kind: "login",
+        browserBinding: "binding",
+        continuation,
+        continuationTtlSeconds: 60,
+        clearGlobalSessionCookie: true,
+      }),
+      checkLoginContinuation: async () => ({
+        decision: LoginPageGuardDecision.Login,
+        clientCode: "client",
+        clientName: "Client name",
+        clearGlobalSessionCookie: true,
+      }),
+      resume: async ({ globalSessionToken }) => ({
+        kind: "login_required",
+        clearGlobalSessionCookie: globalSessionToken !== undefined,
       }),
     },
-    operations,
     logger: { warn() {} },
     loginEndpoint: "/login",
     cookieSecure,
@@ -106,7 +94,6 @@ function fixture({ trustProxy = true, cookieSecure = true }: { trustProxy?: bool
     sensitiveNoStore,
     createTokenHandler({
       custom,
-      operations,
       retryAfterSeconds: 7,
       trustProxy,
       reportExchangeFailure,

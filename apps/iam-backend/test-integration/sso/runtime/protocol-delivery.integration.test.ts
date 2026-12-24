@@ -2,13 +2,7 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { publishUserDocument } from "@backend/documents/core/testing";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { auditLogs, users } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
@@ -68,14 +62,12 @@ async function startCustomSso() {
       subjectClaims: [SubjectClaim.SubjectIdentifier],
     },
   });
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    db: db,
+  const sessions = createSubjectAccessSessionStack({
+    db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
-    assertOperationActive: requireSubjectAccessOperation,
   });
-  const operations = createSubjectAccessOperations({ store: createSubjectAccessReader(db) });
   async function exchange() {
-    const root = await createTestUserSession(kernel, operations, subjectIdentifier);
+    const root = await createTestUserSession(sessions, subjectIdentifier);
     const authorize = await app.request(`/sso/authorize?${new URLSearchParams({ client: clientCode, redirectUrl })}`, {
       headers: { Cookie: `global_session=${root}` },
     });

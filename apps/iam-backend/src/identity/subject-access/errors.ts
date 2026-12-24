@@ -1,15 +1,7 @@
 import { AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
 import { CommonErrorCode, RETRYABLE_SERVICE_UNAVAILABLE } from "@iam/contracts-core";
-import { SUBJECT_ACCESS_DISABLED } from "@iam/contracts-core/subject-access";
 
-export class SubjectAccessDisabledError extends Error {
-  readonly code = SUBJECT_ACCESS_DISABLED;
-
-  constructor() {
-    super("Subject access is disabled");
-    this.name = "SubjectAccessDisabledError";
-  }
-}
+export { SubjectAccessDisabledError } from "../session-kernel/core";
 
 export class SubjectAccessUnavailableError extends Error {
   readonly code = CommonErrorCode.SubjectAccessUnavailable;

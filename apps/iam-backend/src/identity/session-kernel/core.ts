@@ -2,6 +2,7 @@ export type {
   ClientSessionTarget,
   SessionKernel,
   SessionKernelOptions,
+  SessionScope,
 } from "./kernel/factory";
 export type {
   ClientSession,
@@ -13,11 +14,14 @@ export type {
 export {
   SessionObservationRequiredError,
   SessionStorageError,
+  SubjectAccessDisabledError,
 } from "./kernel/model";
-export {
-  assertSessionObservation,
-  type ClientSessionObservation,
-  type UserSessionObservation,
+export type {
+  AuthenticatedClient,
+  AuthenticatedRoot,
+  ClientSessionObservation,
+  UserSessionObservation,
+  VerifiedSubject,
 } from "./kernel/observations";
 export type { SessionOrigin } from "./state/model";
 export { normalizeSessionOrigin } from "./state/model";

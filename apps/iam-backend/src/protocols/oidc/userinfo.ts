@@ -1,32 +1,6 @@
-import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
-import { requireSubjectAccessOperation } from "@backend/identity/subject-access/core";
-import {
-  matchesRegisteredOidcOrigin,
-  OIDC_SUPPORTED_SCOPES,
-  OidcScope,
-  OrganizationReferenceSchema,
-  SubjectClaim,
-} from "@iam/contracts-core";
-import type {
-  EmploymentProfileBase,
-  OptionalSubjectClaim,
-  SubjectFactsSnapshot,
-} from "@iam/contracts-core/subject-projection";
-import {
-  createPermittedClientSubjectProjectionService,
-  SUBJECT_CLAIM_CATALOG,
-} from "@iam/contracts-core/subject-projection";
-import { OidcProtocolError } from "./errors";
+import { OrganizationReferenceSchema } from "@iam/contracts-core";
+import type { EmploymentProfileBase } from "@iam/contracts-core/subject-projection";
 import type { OidcTokens } from "./tokens";
-
-const userInfoClaimsByScope: Record<OidcScope, readonly OptionalSubjectClaim[]> = {
-  [OidcScope.OpenId]: [],
-  [OidcScope.Profile]: [SubjectClaim.ProfileUsername, SubjectClaim.ProfileName],
-  [OidcScope.Phone]: [SubjectClaim.ProfilePhone],
-  [OidcScope.IamCustomAttributes]: [SubjectClaim.ProfileCustomAttributes],
-  [OidcScope.IamEmployments]: [SubjectClaim.ProfileEmployments],
-  [OidcScope.IamAuthorization]: [SubjectClaim.IamAuthorization],
-};
 
 function employmentBase(employment: EmploymentProfileBase) {
   return {
@@ -36,44 +10,12 @@ function employmentBase(employment: EmploymentProfileBase) {
   };
 }
 
-/** Current disclosure consumes the Token owner's single online observation. */
-export function createOidcUserInfo(options: {
-  tokens: OidcTokens;
-  subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
-}) {
-  const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
-    subjectFacts: options.subjectFacts,
-    assertPermission: (operation, subject) => requireSubjectAccessOperation(operation).requirePermission(subject),
-  });
+export function createOidcUserInfo(tokens: OidcTokens) {
   return {
-    forOperation(operation: SubjectAccessOperation, issuer: string) {
-      requireSubjectAccessOperation(operation);
+    forIssuer(issuer: string) {
       return {
         async read(bearer: string, origin?: string, allowOrigin?: () => void) {
-          let resolved: Awaited<ReturnType<ReturnType<typeof options.tokens.forOperation>["resolveAccessToken"]>>;
-          try {
-            resolved = await options.tokens.forOperation(operation, issuer).resolveAccessToken(bearer);
-          } catch (error) {
-            if (error instanceof OidcProtocolError && error.status !== 503)
-              throw new OidcProtocolError("invalid_token", "Access Token is invalid", 401);
-            throw error;
-          }
-          const { config, token, observation } = resolved;
-          if (matchesRegisteredOidcOrigin(config.redirectUris, origin)) {
-            allowOrigin?.();
-          }
-          const scopes = new Set(token.scope.split(" "));
-          const claims = OIDC_SUPPORTED_SCOPES.flatMap((scope) =>
-            scopes.has(scope) ? userInfoClaimsByScope[scope] : [],
-          );
-          const subject = await projection.resolve(
-            {
-              subjectIdentifier: observation.userSession.subjectIdentifier,
-              clientCode: token.clientId,
-              selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: claims },
-            },
-            operation,
-          );
+          const subject = await tokens.forIssuer(issuer).resolveUserInfo(bearer, origin, allowOrigin);
           return {
             sub: subject.subjectIdentifier,
             ...(subject.username === undefined ? {} : { preferred_username: subject.username }),

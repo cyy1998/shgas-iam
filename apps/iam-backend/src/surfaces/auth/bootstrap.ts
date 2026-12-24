@@ -191,7 +191,7 @@ function composeAuthHttp(options: {
 
   const recordUserDocumentChanges = createUserDocumentRecorder({ boss, clock });
 
-  const { kernel, operations } = createSubjectAccessSessionStack({ db, readSessionTtls });
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({ db, readSessionTtls });
   const clientService = createGenericClientRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
   const clientSnapshots = createClientSnapshotRuntime({ db, redis, ttlSeconds: env.clientCacheTtlSeconds });
 
@@ -255,22 +255,14 @@ function composeAuthHttp(options: {
     kernel,
     clients,
   });
-  const principalSessions = createUserSessionAuthenticationAdapter(kernel, operations);
+  const principalSessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
   const config = {
     readSessionTtls,
     cookieSecure: env.sso.cookieSecure,
   };
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
-    resolve: (token) =>
-      operations.run(async (operation) => {
-        const observation = await iamRoots.forOperation(operation).resolveOptionalPermittedRoot(token);
-        if (!observation) return null;
-        return {
-          subjectIdentifier: observation.userSession.subjectIdentifier,
-          remainingSeconds: observation.remainingSeconds,
-        };
-      }),
-    logout: (token) => operations.run((operation) => iamRoots.forOperation(operation).logout(token)),
+    resolve: iamRoots.resolveOptionalPermittedRoot,
+    logout: iamRoots.logout,
   };
   const protectedLogin = {
     auditLogWriter,
@@ -390,17 +382,16 @@ function composeAuthHttp(options: {
     "*",
     createPublicAuthenticationHandler({
       shouldPreserveSessionCookie: shouldPreserveCustomSsoSessionCookie,
-      authenticate: (token, clientCode) =>
-        operations.run(async (operation) => {
-          if (clientCode !== "iam") {
-            return await customSsoTokens.forOperation(operation).authenticatePublicToken(token, clientCode);
-          }
-          const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token);
-          return {
-            subjectIdentifier: observation.userSession.subjectIdentifier,
-            authenticatedClientCode: clientCode,
-          };
-        }),
+      async authenticate(token, clientCode) {
+        if (clientCode !== "iam") {
+          return await customSsoTokens.authenticatePublicToken(token, clientCode);
+        }
+        const { subjectIdentifier } = await iamRoots.authenticateRoot(token);
+        return {
+          subjectIdentifier,
+          authenticatedClientCode: clientCode,
+        };
+      },
       cookieSecure: env.sso.cookieSecure,
       retryAfterSeconds,
     }),
@@ -462,10 +453,9 @@ function composeAuthHttp(options: {
       humanVerification,
       loginRestriction,
       auditLogWriter,
-      requireAccess: (subjectIdentifier) =>
-        operations.run(async (operation) => {
-          await operation.acquireForLogin(subjectIdentifier);
-        }),
+      async requireAccess(subjectIdentifier) {
+        await checkLogin(subjectIdentifier);
+      },
       uow,
       bindParticipants: (tx) => ({
         userRepository: createAuthUserFacts(tx.db),
@@ -493,7 +483,6 @@ function composeAuthHttp(options: {
     const httpContinuation = createWechatQrContinuationHttp({
       customSso: createCustomSsoWechatQrContinuation(continuation),
       oidc: createOidcWechatQrContinuation(continuation),
-      operations,
       oidcIssuer: `${env.sso.origin}/oidc`,
       retryAfterSeconds: env.sso.projectionRetryAfterSeconds,
     });

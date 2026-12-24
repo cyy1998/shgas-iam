@@ -1,7 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import type { DocumentFactsCacheRecord } from "@backend/documents/core/user/subject-facts";
 import { createSubjectFactsReader } from "@backend/documents/core/user/subject-facts";
-import { createSubjectAccessOperations, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import { userDocuments } from "@backend/platform/db/schema/public";
 import type { ResolveClientSubjectInput } from "@iam/contracts-core/subject-projection";
 import {
@@ -17,26 +16,13 @@ const SUBJECT_IDENTIFIER = "46739d0b-cdda-48f5-af1f-1f90e2d81169";
 function createPermittedProjectionFixture(
   options: Omit<Parameters<typeof createPermittedClientSubjectProjectionService>[0], "assertPermission">,
 ) {
-  const operations = createSubjectAccessOperations({
-    store: {
-      async read(subjectIdentifier) {
-        if (subjectIdentifier !== SUBJECT_IDENTIFIER) throw new Error("unexpected subject in projection fixture");
-        return { kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 };
-      },
-    },
-  });
-  const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
+  const projection = createPermittedClientSubjectProjectionService({
     ...options,
-    assertPermission: (operation, subjectIdentifier) => operation.requirePermission(subjectIdentifier),
-  });
-  return {
-    resolve(input: ResolveClientSubjectInput) {
-      return operations.run(async (operation) => {
-        await operation.acquireForLogin(input.subjectIdentifier);
-        return projection.resolve(input, operation);
-      });
+    assertPermission(_value, subjectIdentifier) {
+      if (subjectIdentifier !== SUBJECT_IDENTIFIER) throw new Error("unexpected subject in projection fixture");
     },
-  };
+  });
+  return { resolve: (input: ResolveClientSubjectInput) => projection.resolve(input, undefined) };
 }
 
 const projectionInput: ResolveClientSubjectInput = {

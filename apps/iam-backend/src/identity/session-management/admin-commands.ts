@@ -1,12 +1,10 @@
 import { toRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { clearLoginStateInTx } from "@backend/identity/login-restriction/postgres-login-restriction-store";
-import type { SessionKernel } from "@backend/identity/session-kernel";
 import {
   revokeClientSession,
   revokeUserSession,
   revokeUserSessionsExcept,
 } from "@backend/identity/session-kernel/postgres";
-import { resolvePermittedRootSession, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import type { SourceUnitOfWork, SqlSession } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { type AdminAuditContext, createAdminAuditWriter } from "@backend/platform/runtime/audit";
@@ -25,13 +23,6 @@ import {
   AdminLoginStateUnavailableError,
   AdminSessionCurrentProtectedError,
 } from "./internal/errors";
-
-export function createAdminRootResolver(kernel: SessionKernel<SubjectAccessOperation>) {
-  return async (token: string, operation: SubjectAccessOperation) => {
-    const root = await resolvePermittedRootSession(kernel.forOperation(operation), operation, token);
-    return root?.userSession ?? null;
-  };
-}
 
 async function revokeTarget(db: SqlSession, target: AdminSessionRevokeInput["target"], exceptSessionId?: string) {
   switch (target.type) {

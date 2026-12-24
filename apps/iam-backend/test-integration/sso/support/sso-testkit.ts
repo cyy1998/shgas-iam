@@ -7,15 +7,8 @@ import {
   createClientSecretAuthenticator,
   createClientSnapshots,
 } from "@backend/identity/client-snapshot";
-import type { SessionKernel } from "@backend/identity/session-kernel";
 import { createSessionPostgresTestScope } from "@backend/identity/session-kernel/testing";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import type { Database } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { users } from "@backend/platform/db/schema/public";
@@ -90,19 +83,37 @@ export async function expireRedisKey(redis: Redis, key: string, windowMs: number
   });
 }
 
-export function createTestUserSession(
-  kernel: SessionKernel<SubjectAccessOperation>,
-  operations: ReturnType<typeof createSubjectAccessOperations>,
+export async function createTestUserSession(
+  { kernel, checkLogin }: ReturnType<typeof createSubjectAccessSessionStack>,
   subjectIdentifier: string,
 ) {
-  return operations.run(async (operation) => {
-    const account = await operation.acquireForLogin(subjectIdentifier);
-    const { bearer } = await kernel.forOperation(operation).createUserSession({
-      ...account,
-      amr: ["pwd"],
-    });
-    return bearer;
+  const account = await checkLogin(subjectIdentifier);
+  const { bearer } = await kernel.run((sessions) => sessions.createUserSession({ ...account, amr: ["pwd"] }));
+  return bearer;
+}
+
+function createFixtureSessions(
+  db: Database,
+  resources: ReturnType<typeof createTestResourceCleanupStack>,
+  onAccountRead: () => void,
+) {
+  const ttl = { user: 120, client: 60 };
+  const scope = createSessionPostgresTestScope(db, ttl);
+  const kernel = scope.createKernel();
+  const { checkLogin } = createSubjectAccessSessionStack({
+    db,
+    readSessionTtls: async () => ({ userSessionTtlSeconds: ttl.user, clientSessionTtlSeconds: ttl.client }),
   });
+  const options = db.$client.options;
+  const previous = options.debug;
+  options.debug = (connection, query, parameters, types) => {
+    if (typeof previous === "function") previous(connection, query, parameters, types);
+    if (/from "user" where "user"\."subject_identifier"/iu.test(query)) onAccountRead();
+  };
+  resources.registerCleanup(() => {
+    options.debug = previous;
+  });
+  return { scope, kernel, checkLogin };
 }
 
 export async function createWarmSubjectFixture(
@@ -198,15 +209,10 @@ export async function customSsoFixture(
   const url = apiRedis.url;
   const { resources, close, trackRedis, assertOpen } = protocolFixtureResources(apiRedis);
   try {
-    const [scope, codes] = await Promise.all([
-      createSessionPostgresTestScope(db, { user: 120, client: 60 }),
-      createCustomSsoPostgresTestScope(db, url, trackRedis),
-    ]);
+    const codes = await createCustomSsoPostgresTestScope(db, url, trackRedis);
 
-    const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const state = {
       generation: 1,
-      permission: "enabled",
       permissionReads: 0,
       factsReads: 0,
       clientReads: 0,
@@ -240,19 +246,13 @@ export async function customSsoFixture(
     };
     const loggerOptions = { logger, loginEndpoint: "/portal/login", retryAfterSeconds: 3 };
     await ensureSubject(db, subjectIdentifier);
-    const reader = createSubjectAccessReader(db);
-    const operations = createSubjectAccessOperations({
-      store: {
-        read(subject) {
-          state.permissionReads++;
-          return reader.read(subject);
-        },
-      },
+    const sessions = createFixtureSessions(db, resources, () => {
+      state.permissionReads++;
     });
+    const { scope, kernel } = sessions;
     const composition = createCustomSsoComposition({
       ...loggerOptions,
       trustProxy,
-      operations,
       endpoints: {
         ssoOrigin: "https://iam.example",
         authorizationEndpoint: "/sso/authorize",
@@ -328,8 +328,7 @@ export async function customSsoFixture(
       audits,
       warnings,
       subjectIdentifier,
-      operations,
-      login: () => createTestUserSession(kernel, operations, subjectIdentifier),
+      login: () => createTestUserSession(sessions, subjectIdentifier),
       setClient(value: ClientSnapshotValue) {
         client = value;
       },
@@ -394,16 +393,13 @@ export async function oidcFixture(
   const url = apiRedis.url;
   const { resources, close, trackRedis, assertOpen } = protocolFixtureResources(apiRedis);
   try {
-    const [scope, oidcState, customState] = await Promise.all([
-      createSessionPostgresTestScope(db, { user: 120, client: 60 }),
+    const [oidcState, customState] = await Promise.all([
       createOidcPostgresTestScope(db, url, trackRedis),
       joint ? createCustomSsoPostgresTestScope(db, url, trackRedis) : undefined,
     ]);
-    const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
     const credentialId = randomUUID();
     const state = {
       generation: 1,
-      permission: "enabled",
       reads: 0,
       acquisitions: 0,
       sourceReads: 0,
@@ -476,15 +472,10 @@ export async function oidcFixture(
       },
     };
     await ensureSubject(db, subjectIdentifier);
-    const reader = createSubjectAccessReader(db);
-    const operations = createSubjectAccessOperations({
-      store: {
-        read(subject) {
-          state.reads++;
-          return reader.read(subject);
-        },
-      },
+    const sessions = createFixtureSessions(db, resources, () => {
+      state.reads++;
     });
+    const { scope, kernel } = sessions;
     const clients = {
       async acquire(code: string) {
         state.acquisitions++;
@@ -524,14 +515,12 @@ export async function oidcFixture(
         },
         access: { credentials, tokenTtlSeconds },
         subjectFacts: facts,
-        operations,
         logger,
         loginEndpoint: "/portal/login",
         retryAfterSeconds: 3,
         listEnabledSsoRedirectTargets: async () => [],
       });
     const oidcOptions: Omit<OidcCompositionOptions, "issuer"> = {
-      operations,
       subjectFacts: facts,
       logger,
       loginEndpoint: "/portal/login",
@@ -592,8 +581,8 @@ export async function oidcFixture(
         if (match) cookies.set(match[1]!, match[2]!);
       }
     }
-    async function login() {
-      const token = await createTestUserSession(kernel, operations, subjectIdentifier);
+    async function login(subject = subjectIdentifier) {
+      const token = await createTestUserSession(sessions, subject);
       cookies.set("global_session", token);
       return token;
     }
@@ -602,9 +591,9 @@ export async function oidcFixture(
       const composition = createOidcComposition({ ...oidcOptions, issuer });
       // Observe the public delivery value before HTTP finalization; keep real owner persistence and failure handling.
       if (composition.oidcTokens) {
-        const forOperation = composition.oidcTokens.forOperation.bind(composition.oidcTokens);
-        composition.oidcTokens.forOperation = (operation, issuer) => {
-          const scope = forOperation(operation, issuer);
+        const forIssuer = composition.oidcTokens.forIssuer.bind(composition.oidcTokens);
+        composition.oidcTokens.forIssuer = (issuer) => {
+          const scope = forIssuer(issuer);
           return {
             ...scope,
             async exchange(input, deliver) {
@@ -655,7 +644,6 @@ export async function oidcFixture(
     return {
       ...startIssuer(issuer),
       ...custom,
-      operations,
       startIssuer,
       preparedAccessTokens,
       reports,
@@ -794,8 +782,8 @@ export async function businessFixture(
         headers: { Authorization: sid, Client: client, "X-Forwarded-Uri": "/home" },
       });
     async function target(code: string, client = f.businessClientCode) {
-      return await f.operations.run(async (operation) => {
-        const result = await f.kernel.forOperation(operation).resolveClientSessionForUse({
+      return await f.kernel.run(async (sessions) => {
+        const result = await sessions.resolveClientSessionForUse({
           ...(await f.codes.codeBinding(client, code)),
           clientId: client,
         });
