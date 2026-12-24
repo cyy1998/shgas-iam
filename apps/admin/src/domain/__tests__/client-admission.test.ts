@@ -41,6 +41,17 @@ it.each([
   expect(result.issue?.message).toContain(String(limit));
 });
 
+it.each([
+  [50, members(51)],
+  [128, { ...account, value: "a".repeat(129) }],
+] as const)("shows the %i limit even when an earlier condition is incomplete", (limit, excessive) => {
+  const node = readDraft(excessive, 1);
+  const { filter, issue } = validateDraft({ id: 0, kind: "or", children: [fieldDraft(userScope), node] }, userScope);
+  expect(filter).toBeUndefined();
+  expect(issue?.message).toContain(String(limit));
+  expect(issue?.node).toBe(node);
+});
+
 it("locates an over-budget nested group even when the last condition is still empty", () => {
   const draft = readDraft({ not: group(16) });
   if (draft.kind !== "not") throw new Error("Expected a negation");
