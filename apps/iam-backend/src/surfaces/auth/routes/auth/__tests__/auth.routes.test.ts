@@ -114,6 +114,8 @@ describe("auth routes", () => {
       expect(schema.safeParse(body).success).toBe(true);
       const handle = "a".repeat(43);
       expect(schema.safeParse({ ...body, oidcReturn: handle, ssoReturn: handle }).success).toBe(false);
+      expect(schema.safeParse({ ...body, protocol: "custom_sso", oidcReturn: handle }).success).toBe(false);
+      expect(schema.safeParse({ ...body, protocol: "oidc", ssoReturn: handle }).success).toBe(false);
       for (const key of ["oidcReturn", "ssoReturn"]) {
         expect(schema.safeParse({ ...body, [key]: handle }).success).toBe(true);
         for (const value of ["", "invalid", null]) {

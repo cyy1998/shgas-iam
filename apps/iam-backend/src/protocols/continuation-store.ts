@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import {
+  type AuthorizationCodeInput,
   commitLoginContinuation,
   digest,
+  type LoginContinuationKind,
   readTransientState,
   type SessionDb,
   saveAuthorizationCode,
@@ -13,7 +15,7 @@ import type { Authentication, LoginResume } from "./authentication-continuation"
 
 export function createContinuationStore<Saved extends { version: 2; authentication: Authentication }>(
   db: SessionDb,
-  kind: "oidc_cont" | "custom_sso_cont",
+  kind: LoginContinuationKind,
   schema: z.ZodType<Saved>,
   StateError: new (outcome: "unknown" | "corrupt", options?: ErrorOptions) => Error,
 ) {
@@ -40,22 +42,26 @@ export function createContinuationStore<Saved extends { version: 2; authenticati
       if (!parsed.success) throw new StateError("corrupt");
       return { saved: parsed.data, expiresAt: row.expiresAt.getTime() };
     },
-    async issueCode(code: Parameters<typeof saveAuthorizationCode>[1], resume?: LoginResume<Saved>) {
+    async issueCode(code: AuthorizationCodeInput, resume?: LoginResume<Saved>) {
       if (!resume) {
         await run(saveAuthorizationCode(db, code));
-        return true;
+        return "committed" as const;
       }
-      const { handle, browserBinding, saved } = resume;
-      return run(commitLoginContinuation(db, key(handle, browserBinding), saved, { kind: "consume", code }));
+      const { handle, browserBinding, saved, authenticatedUntil } = resume;
+      return run(
+        commitLoginContinuation(db, key(handle, browserBinding), saved, { kind: "issue", code, authenticatedUntil }),
+      );
     },
     async consumeContinuation(handle: string, binding: string, saved: Saved) {
-      return run(commitLoginContinuation(db, key(handle, binding), saved, { kind: "consume" }));
+      const result = await run(commitLoginContinuation(db, key(handle, binding), saved, { kind: "consume" }));
+      return result === "committed";
     },
     async bindSession(handle: string, binding: string, saved: Saved, userSessionId: string, source: SessionDb = db) {
       if (saved.authentication.kind === "authenticated" && saved.authentication.userSessionId !== userSessionId)
         return false;
       const payload = schema.parse({ ...saved, authentication: { kind: "authenticated", userSessionId } });
-      return run(commitLoginContinuation(source, key(handle, binding), saved, { kind: "bind", payload }));
+      const result = await run(commitLoginContinuation(source, key(handle, binding), saved, { kind: "bind", payload }));
+      return result === "committed";
     },
   };
 }

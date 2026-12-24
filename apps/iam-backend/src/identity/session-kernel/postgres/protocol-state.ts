@@ -10,16 +10,15 @@ export type CodeKey = { protocol: Protocol; clientCode: string; codeDigest: Buff
 export type CodeRow = typeof codes.$inferSelect;
 type StoredPayload = { payload: Record<string, unknown>; ttlSeconds: number };
 
-export async function saveAuthorizationCode(
-  db: SessionDb,
-  input: ClientBinding &
-    GrantLifetime & {
-      payload: Record<string, unknown>;
-      codeDigest: Buffer;
-      protocol: Protocol;
-      issuer?: string;
-    },
-) {
+export type AuthorizationCodeInput = ClientBinding &
+  GrantLifetime & {
+    payload: Record<string, unknown>;
+    codeDigest: Buffer;
+    protocol: Protocol;
+    issuer?: string;
+  };
+
+export async function saveAuthorizationCode(db: SessionDb, input: AuthorizationCodeInput) {
   const { ttlSeconds, lifetime, ...code } = input;
   await db.insert(codes).values({ ...code, ...grantTimes(input) });
 }
@@ -108,9 +107,11 @@ export function revokeCodeCredentials(
   });
 }
 
+export type LoginContinuationKind = "oidc_cont" | "custom_sso_cont";
+
 type StateKey = { handleDigest: Buffer; browserDigest: Buffer } & (
   | { kind: "oidc_logout"; csrfDigest: Buffer }
-  | { kind: "oidc_cont" | "custom_sso_cont" | "sso_trusted_resume"; csrfDigest?: never }
+  | { kind: LoginContinuationKind | "sso_trusted_resume"; csrfDigest?: never }
 );
 
 export async function saveTransientState(db: SessionDb, input: StateKey & StoredPayload) {
@@ -146,20 +147,29 @@ export async function consumeTransientState(
 
 export function commitLoginContinuation(
   db: SessionDb,
-  key: StateKey & { kind: "oidc_cont" | "custom_sso_cont" },
+  key: StateKey & { kind: LoginContinuationKind },
   expected: StoredPayload["payload"],
   change:
-    | { kind: "consume"; code?: Parameters<typeof saveAuthorizationCode>[1] }
+    | { kind: "consume" }
+    | { kind: "issue"; code: AuthorizationCodeInput; authenticatedUntil?: number }
     | { kind: "bind"; payload: StoredPayload["payload"] },
 ) {
   return inTransaction(db, async (tx) => {
     const where = and(boundState(key), eq(states.payload, expected));
     const [locked] = await tx.select({ kind: states.kind }).from(states).where(where).for("update");
-    if (!locked) return false;
-    const mutation = change.kind === "consume" ? tx.delete(states) : tx.update(states).set({ payload: change.payload });
-    const result = await mutation.where(boundState(key));
-    if (result.count !== 1) return false;
-    if (change.kind === "consume" && change.code) await saveAuthorizationCode(tx, change.code);
-    return true;
+    if (!locked) return "invalid" as const;
+    const mutation = change.kind === "bind" ? tx.update(states).set({ payload: change.payload }) : tx.delete(states);
+    const authenticatedUntil = change.kind === "issue" ? change.authenticatedUntil : undefined;
+    const fresh =
+      authenticatedUntil === undefined
+        ? undefined
+        : sql`floor(extract(epoch from clock_timestamp()) * 1000) <= ${authenticatedUntil}`;
+    const result = await mutation.where(and(boundState(key), fresh));
+    if (result.count !== 1) {
+      if (fresh && (await readTransientState(tx, key))) return "login_required" as const;
+      return "invalid" as const;
+    }
+    if (change.kind === "issue") await saveAuthorizationCode(tx, change.code);
+    return "committed" as const;
   });
 }

@@ -10,6 +10,7 @@ import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import { z } from "zod";
 import {
+  authenticationDeadline,
   authenticationDecision,
   initialAuthentication,
   isAuthenticationTooOld,
@@ -189,7 +190,7 @@ export function createCustomSsoAuthorizationCore(
     if (lifetime.remainingSeconds <= 0) return sessionLost(accepted);
     const { userSession, clientSession } = opened.value;
     const codeId = randomHandle();
-    const issued = await state.saveCode(
+    const issue = await state.saveCode(
       {
         ...accepted,
         version: 1,
@@ -202,7 +203,8 @@ export function createCustomSsoAuthorizationCore(
       },
       resume,
     );
-    if (!issued) restart();
+    if (issue === "login_required") return null;
+    if (issue === "invalid") restart();
     return {
       kind: "granted" as const,
       ...accepted,
@@ -210,7 +212,6 @@ export function createCustomSsoAuthorizationCore(
     };
   }
   return {
-    inspectLoginContinuation,
     async checkLoginContinuation(input: LoginContinuationInput) {
       const { decision, clientCode, clientName, existingSessionToken, clearGlobalSessionCookie } =
         await inspectLoginContinuation(input);
@@ -266,6 +267,7 @@ export function createCustomSsoAuthorizationCore(
           const result = await completeAuthorization(sessions, saved.authorization, observation, snapshot, {
             handle: input.continuation,
             browserBinding: input.browserBinding ?? "",
+            authenticatedUntil: authenticationDeadline(saved.authorization.maxAge, observation),
             saved,
           });
           if (result) return result;

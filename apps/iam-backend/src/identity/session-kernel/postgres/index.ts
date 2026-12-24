@@ -8,11 +8,13 @@ export {
 } from "./access-tokens";
 export { cleanupExpiredSessionStorage, clearAllSessionsAndTokens, inventorySessionsAndTokens } from "./expiry-cleanup";
 export {
+  type AuthorizationCodeInput,
   type CodeKey,
   type CodeRow,
   commitLoginContinuation,
   consumeTransientState,
   exchangeAuthorizationCode,
+  type LoginContinuationKind,
   readAuthorizationCode,
   readTransientState,
   revokeCodeCredentials,

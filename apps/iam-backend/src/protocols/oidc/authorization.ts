@@ -12,7 +12,12 @@ import {
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
 import { z } from "zod";
-import { initialAuthentication, isAuthenticationTooOld, type LoginResume } from "../authentication-continuation";
+import {
+  authenticationDeadline,
+  initialAuthentication,
+  isAuthenticationTooOld,
+  type LoginResume,
+} from "../authentication-continuation";
 import { opaqueAuthorizationCode } from "../authorization-code";
 import { authenticationDecision, createOidcAuthorizationContext, type OidcBrowserInput } from "./continuation";
 import { OidcProtocolError } from "./errors";
@@ -259,7 +264,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
         const { userSession, clientSession } = opened.value;
         const codeId = randomHandle();
-        const issued = await state.saveCode(
+        const issue = await state.saveCode(
           {
             ...accepted,
             version: 1,
@@ -272,7 +277,8 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           },
           resume,
         );
-        if (!issued) invalid("Login request has already been used");
+        if (issue === "login_required") return loginRequired(accepted);
+        if (issue === "invalid") invalid("Login request has already been used");
         return {
           kind: "response",
           response: {
@@ -354,6 +360,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
               handle,
               saved,
               browserBinding: browser.browserBinding ?? "",
+              authenticatedUntil: authenticationDeadline(saved.authorization.maxAge, parent),
             });
           });
         },

@@ -15,6 +15,7 @@ import { CommonErrorCode } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
+import type { LoginHandles } from "../auth/auth.routes";
 
 const forbiddenHandle = z.never().openapi({ type: "string", not: {} }).optional();
 export const WechatQrContinuationQuery = z.discriminatedUnion("protocol", [
@@ -61,8 +62,7 @@ export function createLoginContinuationHttp(deps: {
   }
 
   const oidc = deps.oidc.forIssuer(deps.oidcIssuer);
-  function resolve(c: Context, input: { oidcReturn?: string; ssoReturn?: string }) {
-    if (input.oidcReturn && input.ssoReturn) throw new BadRequestError("登录请求无效");
+  function resolve(c: Context, input: LoginHandles) {
     if (input.oidcReturn)
       return {
         login: oidc,
@@ -84,7 +84,7 @@ export function createLoginContinuationHttp(deps: {
       if (error instanceof OidcProtocolError || error instanceof OidcStateUnavailableError) unavailable(c);
       throw mapRetryableUnavailableError(error, deps);
     },
-    async prepareLogin(c: Context, input: { oidcReturn?: string; ssoReturn?: string }) {
+    async prepareLogin(c: Context, input: LoginHandles) {
       const token = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
       if (!input.oidcReturn && !input.ssoReturn) return deps.loginSessions(token).createPrincipalSession;
       const { login, continuation, browserBinding } = resolve(c, input);

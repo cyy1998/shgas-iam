@@ -11,9 +11,8 @@ import { IMAGE_CAPTCHA_PROOF_HEADER } from "@iam/contracts-auth";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import type { Context } from "hono";
+import type { LoginHandles } from "./auth.routes";
 import type { AuthRouteHandler } from "./auth.type";
-
-type LoginHandles = { oidcReturn?: string; ssoReturn?: string };
 
 export interface CreateAuthHandlersDeps {
   prepareLogin(c: Context, handles: LoginHandles): Promise<CreatePrincipalSession>;
@@ -34,8 +33,8 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
   }
 
   const loginPassword: AuthRouteHandler<"loginPassword"> = async (c) => {
-    const { credential, capToken, ...handles } = c.req.valid("json");
-    const options = await loginOptions(c, handles);
+    const { credential, capToken, oidcReturn, ssoReturn } = c.req.valid("json");
+    const options = await loginOptions(c, { oidcReturn, ssoReturn });
     const { username, password } = await deps.loginCredentialParser.parseLoginPasswordCredential(credential);
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     const data = await deps.authentication.loginWithPassword
@@ -49,11 +48,11 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
   };
 
   const loginMobile: AuthRouteHandler<"loginMobile"> = async (c) => {
-    const { oidcReturn, ssoReturn, ...input } = c.req.valid("json");
+    const { oidcReturn, ssoReturn, phoneNumber, code, capToken } = c.req.valid("json");
     const options = await loginOptions(c, { oidcReturn, ssoReturn });
     const imageCaptchaProof = c.req.header(IMAGE_CAPTCHA_PROOF_HEADER);
     const data = await deps.authentication.loginWithMobile
-      .execute({ ...input, ...(imageCaptchaProof && { imageCaptchaProof }) }, options)
+      .execute({ phoneNumber, code, capToken, ...(imageCaptchaProof && { imageCaptchaProof }) }, options)
       .catch((error: unknown) => exposeImageCaptchaTicket(c, error));
     setGlobalSessionCookie(c, data, deps.cookieSecure);
     return c.json(resp.ok({ nextStep: "continue" } as const), HttpStatusCodes.OK);

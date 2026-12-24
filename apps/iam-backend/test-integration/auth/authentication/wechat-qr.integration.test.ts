@@ -829,6 +829,38 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
     },
   );
 
+  test(`${protocol} QR inspection leaves a reusable request unbound until active login`, async () => {
+    const f = await setup(protocol, false, { maxAge: 60 });
+    const first = sessionToken(await passwordLogin(f.auth));
+    const reused = await desktop(f, "", {
+      method: "POST",
+      headers: { Cookie: `${f.browserCookie}; global_session=${first}` },
+    });
+    expect(await reused.json()).toMatchObject({ data: { decision: "continue" } });
+    expect(reused.headers.getSetCookie()).toEqual([]);
+    const second = sessionToken(await passwordLogin(f.auth));
+    expect(second).not.toBe(first);
+    expect(await f.resume(second)).toMatchObject(granted);
+  });
+
+  test(`expired ${protocol} handles cannot refresh a root or be used for QR login`, async () => {
+    const f = await setup(protocol, false, { reauthAccount: "same" });
+    if (!f.existingSessionToken) throw new Error("Expected session");
+    const { db } = getDatabase();
+    const before = await f.resolveRoot(f.existingSessionToken);
+    if (before.status !== "resolved") throw new Error("Missing original root");
+    await db
+      .update(protocolTransientStates)
+      .set({ createdAt: sql`now() - interval '2 minutes'`, expiresAt: sql`now() - interval '1 minute'` });
+    expectRejectedWithoutCookie(await continuationPasswordLogin(f));
+    expectRejectedWithoutCookie(await desktop(f, "", { method: "POST" }));
+    const result = await f.resume(f.existingSessionToken).catch((error: unknown) => error);
+    expect(result).toBeInstanceOf(protocol === "oidc" ? OidcProtocolError : BadRequestError);
+    const after = await f.resolveRoot(f.existingSessionToken);
+    if (after.status !== "resolved") throw new Error("Lost original root");
+    expect(after.value.userSession.authTime).toBe(before.value.userSession.authTime);
+  });
+
   test(`a revoked root forces a restart for a bound ${protocol} request`, async () => {
     const f = await setup(protocol, false);
     const token = sessionToken(await continuationPasswordLogin(f));

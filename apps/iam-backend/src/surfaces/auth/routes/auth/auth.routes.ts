@@ -14,10 +14,18 @@ import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const loginHandles = z
   .object({
+    protocol: z.enum(["oidc", "custom_sso"]).optional(),
     oidcReturn: ContinuationHandleSchema.optional(),
     ssoReturn: ContinuationHandleSchema.optional(),
   })
-  .refine(({ oidcReturn, ssoReturn }) => !oidcReturn || !ssoReturn, "登录请求无效");
+  .refine(({ protocol, oidcReturn, ssoReturn }) => {
+    if (oidcReturn && ssoReturn) return false;
+    if (protocol === "oidc") return Boolean(oidcReturn);
+    if (protocol === "custom_sso") return Boolean(ssoReturn);
+    return true;
+  }, "登录请求无效");
+
+export type LoginHandles = Pick<z.infer<typeof loginHandles>, "oidcReturn" | "ssoReturn">;
 
 const routePrefix = "";
 const tags = ["Auth"];

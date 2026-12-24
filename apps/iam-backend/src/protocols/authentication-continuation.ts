@@ -7,21 +7,29 @@ export const authenticationSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type Authentication = z.infer<typeof authenticationSchema>;
-export type LoginResume<Saved> = { handle: string; browserBinding: string; saved: Saved };
+export type LoginResume<Saved> = { handle: string; browserBinding: string; saved: Saved; authenticatedUntil?: number };
+export type CodeIssueResult = "committed" | "invalid" | "login_required";
 
-type Request = { prompt?: string; maxAge?: number };
+type AuthenticationRequest = { prompt?: string; maxAge?: number };
 type Observation = { observedAt: number; userSession: { userSessionId: string; authTime: number } };
 
-export function initialAuthentication({ prompt, maxAge }: Request): Authentication {
-  return prompt?.split(" ").includes("login") || maxAge === 0 ? { kind: "required" } : { kind: "reusable" };
+export function initialAuthentication({ prompt, maxAge }: AuthenticationRequest) {
+  return prompt?.split(" ").includes("login") || maxAge === 0
+    ? { kind: "required" as const }
+    : { kind: "reusable" as const };
 }
 
-export function isAuthenticationTooOld(maxAge: number | undefined, { observedAt, userSession }: Observation) {
-  return maxAge !== undefined && maxAge > 0 && observedAt - userSession.authTime > maxAge * 1000;
+export function authenticationDeadline(maxAge: number | undefined, { userSession }: Observation) {
+  return maxAge !== undefined && maxAge > 0 ? userSession.authTime + maxAge * 1000 : undefined;
+}
+
+export function isAuthenticationTooOld(maxAge: number | undefined, observation: Observation) {
+  const deadline = authenticationDeadline(maxAge, observation);
+  return deadline !== undefined && observation.observedAt > deadline;
 }
 
 export function authenticationDecision(
-  { authentication, authorization }: { authentication: Authentication; authorization: Request },
+  { authentication, authorization }: { authentication: Authentication; authorization: AuthenticationRequest },
   parent: Observation | null,
 ): "continue" | "login" | "restart" {
   if (authentication.kind === "authenticated" && authentication.userSessionId !== parent?.userSession.userSessionId)

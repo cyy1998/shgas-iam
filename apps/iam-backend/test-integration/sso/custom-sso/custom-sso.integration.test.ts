@@ -293,8 +293,7 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
     expect((await guard.json()).data).toMatchObject({ decision: "login", reauth: true });
     expect(guard.headers.getSetCookie()).toEqual([]);
 
-    const inspected = await f.customSso.inspectLoginContinuation({
-      continuation,
+    const inspected = await f.customLogin.inspectLoginContinuation(continuation, {
       browserBinding,
       globalSessionToken: f.root,
     });
@@ -311,12 +310,15 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
       return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
     });
     expect(refreshed.status).toBe("reauthenticated");
-    const refreshedGuard = await f.request(`/sso/login-guard${login.search}`, { headers });
+    if (refreshed.status !== "reauthenticated") throw new Error("Expected reauthenticated root");
     if (parameters.max_age !== "1") {
-      expect((await refreshedGuard.json()).data).toMatchObject({ decision: "login", reauth: true });
+      const otherTab = await f.request(`/sso/login-guard${login.search}`, { headers });
+      expect((await otherTab.json()).data).toMatchObject({ decision: "login", reauth: true });
       expect((await resume()).status).toBe(400);
-      return;
+      const complete = await f.customLogin.prepareLogin(continuation, browserBinding, f.root);
+      await complete(refreshed.value.userSession.userSessionId);
     }
+    const refreshedGuard = await f.request(`/sso/login-guard${login.search}`, { headers });
     expect((await refreshedGuard.json()).data).toEqual({ decision: "continue", clientCode: "app", clientName: "IAM" });
     const resumed = await resume();
     expect(resumed.status).toBe(302);
