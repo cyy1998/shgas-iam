@@ -8,7 +8,7 @@ import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/ident
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import { listSessions } from "@backend/identity/session-kernel/postgres";
+import { listSessions, verifyAccessToken } from "@backend/identity/session-kernel/postgres";
 import {
   createSubjectAccessOperations,
   createSubjectAccessReader,
@@ -865,6 +865,8 @@ test("password and SMS credentials refresh an existing root, and switching accou
   expect(await f.resolveRoot(otherRoot)).toEqual({ status: "terminated" });
   const before = await f.resolveRoot(root);
   if (before.status !== "resolved") throw new Error("Expected the new root to be active");
+  expect(before.value.userSession.subjectIdentifier).toBe(f.subjectIdentifier);
+  const local = await f.issueLocalSession(root);
 
   expect(await loginToken(await f.passwordLogin(password, f.accountHeaders(root)))).toBe(root);
   const afterPassword = await f.resolveRoot(root);
@@ -884,6 +886,10 @@ test("password and SMS credentials refresh an existing root, and switching accou
     ...before.value.userSession,
     authTime: afterSms.value.userSession.authTime,
     amr: ["sms"],
+  });
+  expect(await verifyAccessToken(f.pg.db, { bearer: local.sid, protocol: "custom_sso" })).toMatchObject({
+    userSession: { userSessionId: before.value.userSession.userSessionId },
+    clientSession: { clientCode: "app" },
   });
 });
 
