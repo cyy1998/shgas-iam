@@ -16,6 +16,7 @@ import { users } from "@backend/platform/db/schema/public";
 import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { testSsoPeppers, testSsoSlot } from "@backend/platform/db/testing/seed";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
+import { createCustomSsoLoginContinuation } from "@backend/protocols/custom-sso/auth";
 import type { CustomSsoAuthorizationOptions } from "@backend/protocols/custom-sso/sso";
 import { createCustomSsoPostgresTestScope } from "@backend/protocols/custom-sso/testing";
 import { createOidcLoginContinuation } from "@backend/protocols/oidc/auth";
@@ -261,6 +262,13 @@ export async function customSsoFixture(
       state.permissionReads++;
     });
     const { scope, kernel } = sessions;
+    const continuationClients: CustomSsoAuthorizationOptions["clients"] = clients ?? {
+      async acquire(code) {
+        state.clientReads++;
+        if (state.clientUnavailable) throw new ClientSnapshotUnavailableError();
+        return { kind: "present", value: { ...client, clientCode: code } };
+      },
+    };
     const composition = createCustomSsoComposition({
       ...loggerOptions,
       trustProxy,
@@ -274,13 +282,7 @@ export async function customSsoFixture(
       authorization: {
         kernel,
         db: codes.db,
-        clients: clients ?? {
-          async acquire(code) {
-            state.clientReads++;
-            if (state.clientUnavailable) throw new ClientSnapshotUnavailableError();
-            return { kind: "present", value: { ...client, clientCode: code } };
-          },
-        },
+        clients: continuationClients,
         redis: codes.redis,
         namespace: codes.namespace,
         codeTtlSeconds,
@@ -329,6 +331,7 @@ export async function customSsoFixture(
     assertOpen();
     return {
       ...composition,
+      customLogin: createCustomSsoLoginContinuation({ kernel, clients: continuationClients, db: codes.db }),
       app,
       scope,
       close,

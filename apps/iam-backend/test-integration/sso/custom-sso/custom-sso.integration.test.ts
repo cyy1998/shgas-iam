@@ -328,6 +328,39 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
   }
 });
 
+test("a stale Custom SSO resume cannot issue a code after a concurrent login binds another root", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    const initial = await f.customSso.authorize({
+      clientCode: "iam",
+      redirectUrl: "https://app.example/callback",
+      state: "original",
+    });
+    if (initial.kind !== "login") throw new Error("Missing login");
+    const { continuation, browserBinding } = initial;
+    const resume = (token: string) =>
+      f.app.request(`/sso/resume?ssoReturn=${continuation}`, {
+        headers: { Cookie: `custom_sso_continuation=${browserBinding}; global_session=${token}` },
+      });
+    const staleRoot = await f.login();
+    const current = await f.login();
+    const root = await f.kernel.run((sessions) => sessions.resolveUserSession(current));
+    if (root.status !== "resolved") throw new Error("Missing root");
+    const complete = await f.customLogin.prepareLogin(continuation, browserBinding);
+    f.scope.afterNext("open", async () => complete(root.value.userSession.userSessionId));
+    const stale = await resume(staleRoot);
+    expect(stale.status).toBe(400);
+    expect(stale.headers.has("Location")).toBe(false);
+    const result = await resume(current);
+    const callback = new URL(result.headers.get("location") ?? "");
+    expect(callback.searchParams.get("state")).toBe("original");
+    const record = await f.codes.inspectCode("iam", callback.searchParams.get("code") ?? "");
+    expect(record?.userSessionId).toBe(root.value.userSession.userSessionId);
+  } finally {
+    await f.close();
+  }
+});
+
 test.each(["https://internal.example", "https://public.example"])(
   "Custom login stays on entry %s and returns to its registered callback",
   async (origin) => {
