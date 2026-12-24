@@ -2,13 +2,7 @@ import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
 import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { clients, customAttributeDefinitions } from "@backend/platform/db/schema/public";
 import { createDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient } from "@backend/platform/db/testing/seed";
@@ -56,16 +50,14 @@ export async function createOidcRpFixture(
     const namespace = `oidc-rp:${randomUUID()}`;
     const oidcNamespace = `${namespace}:oidc`;
     const secret = "rp-synthetic-secret-for-local-testing";
-    const kernel = createSessionKernel<SubjectAccessOperation>({
+    const { kernel, checkLogin } = createSubjectAccessSessionStack({
       db: pg.db,
       readSessionTtls: async () => ({
         userSessionTtlSeconds: sessionTtlSeconds,
         clientSessionTtlSeconds: sessionTtlSeconds,
       }),
-      assertOperationActive: requireSubjectAccessOperation,
     });
-    const operations = createSubjectAccessOperations({ store: createSubjectAccessReader(pg.db) });
-    const sessions = createUserSessionAuthenticationAdapter(kernel, operations);
+    const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
     await pg.db.insert(customAttributeDefinitions).values({
       entityType: "user",
       code: "remote",
@@ -188,7 +180,6 @@ export async function createOidcRpFixture(
       redis,
       oidcNamespace,
       kernel,
-      operations,
       async createIdentity(options: IdentityOptions = {}) {
         const { publicClientAdmissionFilter } = options;
         const identity = await seedIdentity(options);

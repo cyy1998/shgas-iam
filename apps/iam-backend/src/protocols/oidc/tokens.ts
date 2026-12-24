@@ -7,16 +7,8 @@ import {
   type OnlineRefreshIssuanceLifetime,
   resolveOnlineRefreshLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
-import type {
-  ClientSessionObservation,
-  ClientSessionTarget,
-  SessionKernel,
-} from "@backend/identity/session-kernel/core";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access/core";
-import {
-  requireSubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-} from "@backend/identity/subject-access/core";
+import type { AuthenticatedClient, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
+import { createSubjectProjection } from "@backend/identity/subject-access/core";
 import { verifyPkceS256 } from "@backend/platform/runtime/pkce";
 import {
   ClientCodeSchema,
@@ -27,28 +19,25 @@ import {
   isClientSsoPkceRequired,
   isClientSsoRefreshTokenEnabled,
   matchesRegisteredOidcOrigin,
+  OIDC_SUPPORTED_SCOPES,
   OidcClientType,
   OidcScope,
   OidcTokenEndpointAuthMethod,
   SubjectClaim,
 } from "@iam/contracts-core";
 import type { OptionalSubjectClaim, SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
-import {
-  createPermittedClientSubjectProjectionService,
-  SUBJECT_CLAIM_CATALOG,
-} from "@iam/contracts-core/subject-projection";
+import { SUBJECT_CLAIM_CATALOG } from "@iam/contracts-core/subject-projection";
 import { z } from "zod";
 import { matchesCodeBinding, parseAuthorizationCode } from "../authorization-code";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import { effectiveRefreshScopes, executeOidcRefreshToken } from "./refresh";
 import type { OidcSigningPort } from "./signing";
-
 import type { OidcIntrospectionResponse, OidcTokenResponse } from "./wire";
 import { codeRecordSchema, randomHandle } from "./wire";
 
 export interface OidcTokenCoreOptions {
-  kernel: SessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel;
   clients: ClientSnapshotReader;
   credentials: ReturnType<typeof createClientSecretAuthenticator>;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
@@ -96,6 +85,15 @@ type TokenTargetInput = ClientAuthenticationInput & {
 };
 export type OidcTokenRevocationInput = TokenTargetInput;
 export type OidcTokenIntrospectionInput = TokenTargetInput;
+
+const userInfoClaimsByScope: Record<OidcScope, readonly OptionalSubjectClaim[]> = {
+  [OidcScope.OpenId]: [],
+  [OidcScope.Profile]: [SubjectClaim.ProfileUsername, SubjectClaim.ProfileName],
+  [OidcScope.Phone]: [SubjectClaim.ProfilePhone],
+  [OidcScope.IamCustomAttributes]: [SubjectClaim.ProfileCustomAttributes],
+  [OidcScope.IamEmployments]: [SubjectClaim.ProfileEmployments],
+  [OidcScope.IamAuthorization]: [SubjectClaim.IamAuthorization],
+};
 
 const accessBearer = /^oa_[\w-]{43}$/u;
 const refreshBearer = /^or_[\w-]{43}$/u;
@@ -149,10 +147,6 @@ export function createOidcTokensCore(
     }
   }
   const { exchange, refreshTokens, clientAuthRateLimiter } = stores;
-  const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
-    subjectFacts: options.subjectFacts,
-    assertPermission: (operation, subject) => requireSubjectAccessOperation(operation).requirePermission(subject),
-  });
   return {
     jwks: options.signing.jwks,
     discovery: (issuer: string) => ({
@@ -165,17 +159,10 @@ export function createOidcTokensCore(
       introspection_endpoint_auth_methods_supported: [...DEFAULT_CONFIDENTIAL_OIDC_AUTH_METHODS],
       id_token_signing_alg_values_supported: ["RS256"],
     }),
-    forOperation(operation: SubjectAccessOperation, issuer: string) {
-      requireSubjectAccessOperation(operation);
-      const sessions = options.kernel.forOperation(operation);
-      async function permitted({ userSessionId, clientSessionId, clientId }: ClientSessionTarget, scope = sessions) {
-        const resolved = await scope.resolveClientSessionForUse({ userSessionId, clientSessionId, clientId });
-        if (resolved.status !== "resolved") throw invalidGrant();
-        await operation.acquireForSession(resolved.value);
-        return resolved.value;
-      }
+    forIssuer(issuer: string) {
       async function prepareTokens(
-        observed: ClientSessionObservation,
+        sessions: SessionScope,
+        observed: AuthenticatedClient,
         scope: string,
         lifetime: OnlineRefreshIssuanceLifetime,
         nonce?: string,
@@ -196,13 +183,13 @@ export function createOidcTokensCore(
         const claims: OptionalSubjectClaim[] = [];
         if (scopes.has(OidcScope.Profile)) claims.push(SubjectClaim.ProfileUsername, SubjectClaim.ProfileName);
         if (scopes.has(OidcScope.Phone)) claims.push(SubjectClaim.ProfilePhone);
-        const subject = await projection.resolve(
+        const subject = await createSubjectProjection(sessions, options.subjectFacts).resolve(
           {
-            subjectIdentifier: observed.userSession.subjectIdentifier,
+            subjectIdentifier: observed.subject.subjectIdentifier,
             clientCode: observed.clientSession.clientId,
             selection: { catalogVersion: SUBJECT_CLAIM_CATALOG.version, optionalClaims: claims },
           },
-          operation,
+          observed.subject,
         );
         const sid = sessions.deriveExternalSid(observed, issuer);
         response.id_token = await options.signing.sign({
@@ -222,7 +209,12 @@ export function createOidcTokensCore(
         return { response };
       }
 
-      async function exchangeCode<T>(input: OidcTokenInput, config: OidcConfig, deliver: Deliver<T>) {
+      async function exchangeCode<T>(
+        sessions: SessionScope,
+        input: OidcTokenInput,
+        config: OidcConfig,
+        deliver: Deliver<T>,
+      ) {
         if (!input.code) throw new OidcProtocolError("invalid_request", "code is required");
         if (!input.redirectUri) throw new OidcProtocolError("invalid_request", "redirect_uri is required");
         if (!z.url().safeParse(input.redirectUri).success)
@@ -257,8 +249,9 @@ export function createOidcTokensCore(
                 clientSessionId: row.clientSessionId,
                 clientId: input.clientId,
               };
-              const txSessions = options.kernel.forOperation(operation, tx);
-              const observed = await permitted(target, txSessions);
+              const resolved = await sessions.authenticateClient(target, tx);
+              if (resolved.status !== "resolved") throw invalidGrant();
+              const observed = resolved.value;
               if (
                 code.expiresAt > observed.userSession.expiresAt ||
                 code.expiresAt > observed.clientSession.expiresAt
@@ -281,7 +274,7 @@ export function createOidcTokensCore(
                 if (lifetime.remainingSeconds <= 0) throw invalidGrant();
               }
 
-              const { response } = await prepareTokens(observed, code.scope, lifetime, code.nonce);
+              const { response } = await prepareTokens(sessions, observed, code.scope, lifetime, code.nonce);
               const refresh = refreshLifetime
                 ? {
                     refreshToken: refreshTokens.generateBearer(),
@@ -305,7 +298,7 @@ export function createOidcTokensCore(
                 },
                 refresh,
                 deliver: async () => {
-                  if (response.id_token) await txSessions.recordOidcIssuer(row.clientSessionId, issuer);
+                  if (response.id_token) await sessions.recordOidcIssuer(row.clientSessionId, issuer, tx);
                   return deliver(response);
                 },
               };
@@ -353,22 +346,6 @@ export function createOidcTokensCore(
           if (failure instanceof OidcExchangeFailure) throw failure;
           throw new OidcExchangeFailure(failure, "unknown", { kind: "none" });
         }
-      }
-
-      async function exchangeRefreshToken<T>(input: OidcTokenInput, config: OidcConfig, deliver: Deliver<T>) {
-        return await executeOidcRefreshToken({
-          issuer,
-          input,
-          config,
-          sessions,
-          refreshTokens,
-          defaults: { accessTtlSeconds: refreshAccessTtl, refreshTtlSeconds: refreshTtl, graceWindowMs },
-          bounded,
-          permitted,
-          prepareTokens,
-          recordIssuer: (tx, id) => options.kernel.forOperation(operation, tx).recordOidcIssuer(id, issuer),
-          deliver,
-        });
       }
 
       async function authenticateClient(input: ClientAuthenticationInput) {
@@ -439,14 +416,22 @@ export function createOidcTokensCore(
         return { bearer: input.token, config };
       }
 
-      async function canIntrospect(observation: ClientSessionObservation) {
-        try {
-          await operation.acquireForSession(observation);
-          return true;
-        } catch (error) {
-          if (error instanceof SubjectAccessOperationDeniedError) return false;
-          throw error;
-        }
+      async function resolveAccessToken(sessions: SessionScope, bearer: string) {
+        const verified = await sessions.verifyAccessToken({ bearer, protocol: "oidc", expectedIssuer: issuer });
+        if (!verified?.token.scope) throw invalidGrant();
+        const { observation } = verified;
+        const { clientId } = observation.clientSession;
+        const snapshot = await options.clients.acquire(clientId);
+        if (snapshot.kind !== "present" || snapshot.value.clientCode !== clientId) throw invalidGrant();
+        const config = accept(snapshot.value);
+        return {
+          token: {
+            clientId,
+            scope: verified.token.scope,
+          },
+          observation,
+          config,
+        };
       }
 
       return {
@@ -455,54 +440,63 @@ export function createOidcTokensCore(
           if (refreshBearer.test(bearer)) {
             await refreshTokens.revokeByBearer(bearer, input.clientId, issuer);
           } else if (accessBearer.test(bearer)) {
-            await sessions.revokeOidcAccessToken({ bearer, clientCode: input.clientId, issuer });
+            await options.kernel.run((sessions) =>
+              sessions.revokeOidcAccessToken({ bearer, clientCode: input.clientId, issuer }),
+            );
           }
         },
         async introspect(input: OidcTokenIntrospectionInput): Promise<OidcIntrospectionResponse> {
           const { bearer, config } = await authenticateTokenRequest(input, "introspection");
-          const { clientId } = input;
-          const claims = { active: true, client_id: clientId, aud: clientId, iss: issuer } as const;
-          if (accessBearer.test(bearer)) {
-            const verified = await sessions.verifyOidcAccessTokenForClient({ bearer, clientCode: clientId, issuer });
-            if (!verified?.token.scope || !(await canIntrospect(verified.observation))) return { active: false };
+          return options.kernel.run(async (sessions): Promise<OidcIntrospectionResponse> => {
+            const { clientId } = input;
+            const claims = { active: true, client_id: clientId, aud: clientId, iss: issuer } as const;
+            if (accessBearer.test(bearer)) {
+              const verified = await sessions.verifyOidcAccessTokenForClient({
+                bearer,
+                clientCode: clientId,
+                issuer,
+              });
+              if (!verified?.token.scope) return { active: false };
+              return {
+                ...claims,
+                sub: verified.observation.subject.subjectIdentifier,
+                scope: verified.token.scope,
+                exp: Math.floor(verified.token.expiresAt.getTime() / 1000),
+                iat: Math.floor(verified.token.issuedAt.getTime() / 1000),
+                token_type: "Bearer",
+                jti: verified.token.tokenId,
+              };
+            }
+            if (!refreshBearer.test(bearer) || !isClientSsoRefreshTokenEnabled(config)) return { active: false };
+            const inspected = await refreshTokens.inspect(bearer, clientId);
+            if (inspected.kind !== "active" || inspected.family.metadata.issuer !== issuer) return { active: false };
+            const { family } = inspected;
+            const effectiveScopes = effectiveRefreshScopes(family.metadata.scope, config.allowedScopes);
+            if (effectiveScopes.length === 0) return { active: false };
+            const resolved = await sessions.authenticateClient({
+              userSessionId: family.userSessionId,
+              clientSessionId: family.clientSessionId,
+              clientId,
+            });
+            if (resolved.status !== "resolved") return { active: false };
             return {
               ...claims,
-              sub: verified.observation.userSession.subjectIdentifier,
-              scope: verified.token.scope,
-              exp: Math.floor(verified.token.expiresAt.getTime() / 1000),
-              iat: Math.floor(verified.token.issuedAt.getTime() / 1000),
-              token_type: "Bearer",
-              jti: verified.token.tokenId,
+              sub: resolved.value.subject.subjectIdentifier,
+              scope: effectiveScopes.join(" "),
+              exp: Math.floor(family.expiresAt.getTime() / 1000),
+              iat: Math.floor(family.createdAt.getTime() / 1000),
+              token_type: "refresh_token",
+              jti: family.familyId,
             };
-          }
-          if (!refreshBearer.test(bearer) || !isClientSsoRefreshTokenEnabled(config)) return { active: false };
-          const inspected = await refreshTokens.inspect(bearer, clientId);
-          if (inspected.kind !== "active" || inspected.family.metadata.issuer !== issuer) return { active: false };
-          const { family } = inspected;
-          const effectiveScopes = effectiveRefreshScopes(family.metadata.scope, config.allowedScopes);
-          if (effectiveScopes.length === 0) return { active: false };
-          const resolved = await sessions.resolveClientSessionForUse({
-            userSessionId: family.userSessionId,
-            clientSessionId: family.clientSessionId,
-            clientId,
           });
-          if (resolved.status !== "resolved" || !(await canIntrospect(resolved.value))) return { active: false };
-          return {
-            ...claims,
-            sub: resolved.value.userSession.subjectIdentifier,
-            scope: effectiveScopes.join(" "),
-            exp: Math.floor(family.expiresAt.getTime() / 1000),
-            iat: Math.floor(family.createdAt.getTime() / 1000),
-            token_type: "refresh_token",
-            jti: family.familyId,
-          };
         },
         async exchange<T>(input: OidcTokenInput, deliver: Deliver<T>): Promise<T> {
           const client = await authenticateClient(input);
           const config = accept(client);
           if (input.invalidParameters) throw new OidcProtocolError("invalid_request", "Invalid token parameters");
           if (!input.grantType) throw new OidcProtocolError("invalid_request", "grant_type is required");
-          if (input.grantType === "authorization_code") return await exchangeCode(input, config, deliver);
+          if (input.grantType === "authorization_code")
+            return options.kernel.run((sessions) => exchangeCode(sessions, input, config, deliver));
           const deliverAndClear: Deliver<T> =
             input.authentication === OidcTokenEndpointAuthMethod.None
               ? deliver
@@ -511,28 +505,48 @@ export function createOidcTokensCore(
                   await clientAuthRateLimiter.clear(input.clientId, input.clientIp);
                   return delivered;
                 };
-          if (input.grantType === "refresh_token") return await exchangeRefreshToken(input, config, deliverAndClear);
+          if (input.grantType === "refresh_token")
+            return options.kernel.run((sessions) =>
+              executeOidcRefreshToken({
+                issuer,
+                input,
+                config,
+                sessions,
+                refreshTokens,
+                defaults: { accessTtlSeconds: refreshAccessTtl, refreshTtlSeconds: refreshTtl, graceWindowMs },
+                bounded,
+                prepareTokens: (...args) => prepareTokens(sessions, ...args),
+                deliver: deliverAndClear,
+              }),
+            );
           throw new OidcProtocolError("unsupported_grant_type", "Grant type is not supported");
         },
-        async resolveAccessToken(bearer: string) {
-          const verified = await sessions.verifyAccessToken({ bearer, protocol: "oidc", expectedIssuer: issuer });
-          if (!verified?.token.scope) throw invalidGrant();
-          const { observation } = verified;
-          const { clientId } = observation.clientSession;
-          const snapshot = await options.clients.acquire(clientId);
-          if (snapshot.kind !== "present" || snapshot.value.clientCode !== clientId) throw invalidGrant();
-          const config = accept(snapshot.value);
-          await operation.acquireForSession(observation);
-          return {
-            token: {
-              clientId,
-              scope: verified.token.scope,
-              issuedAt: verified.token.issuedAt.getTime(),
-              expiresAt: verified.token.expiresAt.getTime(),
-            },
-            observation,
-            config,
-          };
+        resolveUserInfo(bearer: string, origin?: string, allowOrigin?: () => void) {
+          return options.kernel.run(async (sessions) => {
+            const { config, token, observation } = await resolveAccessToken(sessions, bearer).catch(
+              (error: unknown) => {
+                if (error instanceof OidcProtocolError && error.status !== 503)
+                  throw new OidcProtocolError("invalid_token", "Access Token is invalid", 401);
+                throw error;
+              },
+            );
+            if (matchesRegisteredOidcOrigin(config.redirectUris, origin)) allowOrigin?.();
+            const scopes = new Set(token.scope.split(" "));
+            const claims = OIDC_SUPPORTED_SCOPES.flatMap((scope) =>
+              scopes.has(scope) ? userInfoClaimsByScope[scope] : [],
+            );
+            return createSubjectProjection(sessions, options.subjectFacts).resolve(
+              {
+                subjectIdentifier: observation.subject.subjectIdentifier,
+                clientCode: token.clientId,
+                selection: {
+                  catalogVersion: SUBJECT_CLAIM_CATALOG.version,
+                  optionalClaims: claims,
+                },
+              },
+              observation.subject,
+            );
+          });
         },
       };
     },

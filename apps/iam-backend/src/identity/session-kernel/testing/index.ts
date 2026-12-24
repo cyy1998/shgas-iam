@@ -28,60 +28,61 @@ export function createSessionPostgresTestScope(db: Database, ttl: { user?: numbe
       },
     },
   });
-  function createFactoryForOperations<Operation extends object>(assertOperationActive: (operation: Operation) => void) {
+  function createKernel() {
     const kernel = createSessionKernel({
       db: observedDb,
-      assertOperationActive,
       readSessionTtls: async () => ({
         userSessionTtlSeconds: ttl.user ?? 3600,
         clientSessionTtlSeconds: ttl.client ?? 1800,
       }),
     });
-    const bind = kernel.forOperation;
-    kernel.forOperation = (...args) => {
-      const session = bind(...args);
-      function wrap<Args extends unknown[], Result>(action: string, work: (...args: Args) => Promise<Result>) {
-        return async (...args: Args) => {
-          const current = fault?.action === action ? fault : undefined;
-          if (current) fault = undefined;
-          if (current && !current.after) throw new SessionStorageError("failed");
-          const result = await work(...args);
-          if (interception?.action === action) {
-            const cb = interception.callback;
-            interception = undefined;
-            await cb();
-          }
-          if (current) throw new SessionStorageError("unknown");
-          return result;
-        };
-      }
-      return {
-        ...session,
-        async findLogoutTarget(bearer, kind) {
-          const target = await wrap("resolveUser", session.findLogoutTarget)(bearer, kind);
-          if (!target) return null;
-          return {
-            ...target,
-            async revoke(reason) {
-              if (fault?.action !== "revoke") return target.revoke(reason);
-              const { after } = fault;
-              fault = undefined;
-              if (after) await target.revoke(reason);
-              return { status: "unknown" as const };
-            },
+    const { run } = kernel;
+    kernel.run = (work, tx) =>
+      run((session) => {
+        function wrap<Args extends unknown[], Result>(action: string, work: (...args: Args) => Promise<Result>) {
+          return async (...args: Args) => {
+            const current = fault?.action === action ? fault : undefined;
+            if (current) fault = undefined;
+            if (current && !current.after) throw new SessionStorageError("failed");
+            const result = await work(...args);
+            if (interception?.action === action) {
+              const cb = interception.callback;
+              interception = undefined;
+              await cb();
+            }
+            if (current) throw new SessionStorageError("unknown");
+            return result;
           };
-        },
-        openClientSession: wrap("open", session.openClientSession),
-        resolveUserSession: wrap("resolveUser", session.resolveUserSession),
-        verifyAccessToken: wrap("resolveClient", session.verifyAccessToken),
-        revokeObservedUserSession: wrap("revoke", session.revokeObservedUserSession),
-      };
-    };
+        }
+        return work({
+          ...session,
+          authenticateRoot: wrap("resolveUser", session.authenticateRoot),
+          authenticateClient: wrap("resolveClient", session.authenticateClient),
+          async findLogoutTarget(bearer, kind) {
+            const target = await wrap("resolveUser", session.findLogoutTarget)(bearer, kind);
+            if (!target) return null;
+            return {
+              ...target,
+              async revoke(reason) {
+                if (fault?.action !== "revoke") return target.revoke(reason);
+                const { after } = fault;
+                fault = undefined;
+                if (after) await target.revoke(reason);
+                return { status: "unknown" as const };
+              },
+            };
+          },
+          openClientSession: wrap("open", session.openClientSession),
+          resolveUserSession: wrap("resolveUser", session.resolveUserSession),
+          verifyAccessToken: wrap("resolveClient", session.verifyAccessToken),
+          revokeObservedUserSession: wrap("revoke", session.revokeObservedUserSession),
+        });
+      }, tx);
     return kernel;
   }
   return {
     db,
-    createFactoryForOperations,
+    createKernel,
     failNext(action: string, after = false) {
       fault = { action, after };
     },

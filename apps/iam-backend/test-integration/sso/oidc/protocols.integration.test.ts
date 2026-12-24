@@ -131,8 +131,7 @@ test("joint HTTP original relationship rejects both protocols after a late Token
     expect(otherRoot.record.userSessionId).not.toBe(initial.record.userSessionId);
     f.cookies.set("global_session", root);
 
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
+    await f.kernel.run(async (sessions) => {
       const observed = await sessions.resolveUserSession(root);
       if (observed.status !== "resolved") throw new Error("Expected original root");
       const result = await sessions.revokeObservedUserSession(observed.value);

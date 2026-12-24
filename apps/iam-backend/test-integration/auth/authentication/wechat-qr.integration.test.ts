@@ -3,12 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
 import { auditLogs, userDocuments, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
@@ -199,14 +193,9 @@ async function setup(
             subjectClaims: [SubjectClaim.SubjectIdentifier],
           },
   });
-  const store = createSubjectAccessReader(pg.db);
-  const kernel = createSessionKernel<SubjectAccessOperation>({
+  const kernel = createSessionKernel({
     db: pg.db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
-    assertOperationActive: requireSubjectAccessOperation,
-  });
-  const operations = createSubjectAccessOperations({
-    store,
   });
   const clients = createClientSnapshotRuntime({ db: pg.db, redis }).client;
   const protocolOptions = {
@@ -239,17 +228,13 @@ async function setup(
       expect(login.status).toBe(200);
       existingSessionToken = cookie(login, "global_session").slice("global_session=".length);
     }
-    const initial = await operations.run((operation) =>
-      oidc.forOperation(operation, issuer).authorize(parameters, { globalSessionToken: existingSessionToken }),
-    );
+    const initial = await oidc.forIssuer(issuer).authorize(parameters, { globalSessionToken: existingSessionToken });
     if (initial.kind !== "login") throw new Error("Expected an OIDC continuation");
     if (existingSessionToken) {
-      const guard = await operations.run((operation) =>
-        oidc.forOperation(operation, issuer).checkLoginContinuation(initial.handle, {
-          browserBinding: initial.browserBinding,
-          globalSessionToken: existingSessionToken,
-        }),
-      );
+      const guard = await oidc.forIssuer(issuer).checkLoginContinuation(initial.handle, {
+        browserBinding: initial.browserBinding,
+        globalSessionToken: existingSessionToken,
+      });
       expect(guard).toMatchObject({ decision: "login", reauth: true });
     }
     return {
@@ -263,16 +248,13 @@ async function setup(
         `oidc_interaction_binding=${initial.browserBinding}` +
         (existingSessionToken ? `; global_session=${existingSessionToken}` : ""),
       existingSessionToken,
-      resolveRoot: (token: string) =>
-        operations.run((operation) => kernel.forOperation(operation).resolveUserSession(token)),
+      resolveRoot: (token: string) => kernel.run((sessions) => sessions.resolveUserSession(token)),
       query: new URLSearchParams({ protocol, oidcReturn: initial.handle }),
       resume: (token: string) =>
-        operations.run((operation) =>
-          oidc.forOperation(operation, issuer).resume(initial.handle, {
-            browserBinding: initial.browserBinding,
-            globalSessionToken: token,
-          }),
-        ),
+        oidc.forIssuer(issuer).resume(initial.handle, {
+          browserBinding: initial.browserBinding,
+          globalSessionToken: token,
+        }),
     };
   }
   const custom = createCustomSsoAuthorization({
@@ -280,21 +262,17 @@ async function setup(
     redirectUrls: createSsoRedirectUrlValidator({ logger }),
   });
   async function newCustomBrowser() {
-    const initial = await operations.run((operation) =>
-      custom.forOperation(operation).authorize({ clientCode, redirectUrl: redirectUri, state }),
-    );
+    const initial = await custom.authorize({ clientCode, redirectUrl: redirectUri, state });
     if (initial.kind !== "login") throw new Error("Expected a Custom SSO continuation");
     return {
       browserCookie: `custom_sso_continuation=${initial.browserBinding}`,
       query: new URLSearchParams({ protocol, ssoReturn: initial.continuation }),
       resume: (token: string) =>
-        operations.run((operation) =>
-          custom.forOperation(operation).resume({
-            continuation: initial.continuation,
-            browserBinding: initial.browserBinding,
-            globalSessionToken: token,
-          }),
-        ),
+        custom.resume({
+          continuation: initial.continuation,
+          browserBinding: initial.browserBinding,
+          globalSessionToken: token,
+        }),
     };
   }
   return {

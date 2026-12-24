@@ -22,7 +22,6 @@ export {
   type CustomSsoExchangeEffect,
   CustomSsoExchangeFailure,
   type CustomSsoExchangeResult,
-  type CustomSsoOperations,
   type CustomSsoRefreshEffect,
   CustomSsoRefreshFailure,
   type CustomSsoRefreshOutcome,

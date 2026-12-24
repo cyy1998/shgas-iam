@@ -33,7 +33,7 @@ test("personal delegation accepts the root cookie and token while enforcing Clie
     await seedUser(pg.db, { username: "root-owner", name: "Root Owner", subjectIdentifier });
     const sessions = createSessionFixture(pg.db);
     const root = await sessions.issueRoot(subjectIdentifier);
-    const local = await sessions.openCustomSsoSession(root.observation);
+    const local = await sessions.openCustomSsoSession(root.bearer);
     async function search(headers: Record<string, string>) {
       return await api.app.request("/delegations/search", {
         method: "POST",

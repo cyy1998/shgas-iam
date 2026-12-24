@@ -1,4 +1,4 @@
-import type { ClientSessionObservation, SessionKernel } from "../session-kernel";
+import type { ClientSessionObservation, SessionScope } from "../session-kernel";
 
 export type OnlineRefreshIssuanceLifetime = {
   issuedAt: number;
@@ -6,10 +6,7 @@ export type OnlineRefreshIssuanceLifetime = {
   remainingSeconds: number;
 };
 
-export type OnlineRefreshSessionPort = Pick<
-  ReturnType<SessionKernel<never>["forOperation"]>,
-  "getIssuanceLifetime" | "getClientTtlSeconds"
->;
+export type OnlineRefreshSessionPort = Pick<SessionScope, "getIssuanceLifetime" | "getClientTtlSeconds">;
 
 /**
  * Clamps effective Access Token TTL at the effective Refresh Token TTL before computing

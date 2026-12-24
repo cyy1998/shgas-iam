@@ -6,13 +6,7 @@ import {
   type BackchannelLogoutDispatcherConfig,
   createBackchannelLogoutDispatcher,
 } from "@backend/identity/backchannel-logout";
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { createDrizzle } from "@backend/platform/db";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import { createOidcSigningKeys } from "@backend/platform/runtime/oidc-signing";
@@ -65,15 +59,11 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
   await migrate(db, { migrationsFolder: resolve(import.meta.dir, "../../src/platform/db/migrations") });
   const user = await seedUser(db, { username: "interop", name: "Interop User", mobile: "+8613800000000" });
   await publishUserDocument(db, user.id);
-  const kernel = createSessionKernel<SubjectAccessOperation>({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
-    assertOperationActive: requireSubjectAccessOperation,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
   });
-  const sessions = createUserSessionAuthenticationAdapter(
-    kernel,
-    createSubjectAccessOperations({ store: createSubjectAccessReader(db) }),
-  );
+  const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
   const login = () => sessions.createPrincipalSession(user.subjectIdentifier, { amr: ["pwd"] });
   const password = randomUUID();
   async function loginPage(request: Request, url: URL) {

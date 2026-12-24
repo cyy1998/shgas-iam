@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  createSubjectAccessOperations,
-  SubjectAccessDisabledError,
-  SubjectAccessUnavailableError,
-} from "@backend/identity/subject-access";
+import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access";
 import { createErrorHandler } from "@backend/platform/http/middlewares/error-handler";
 import { createPublicAuthenticationHandler } from "@backend/platform/http/middlewares/public-authentication";
 import type { PublicBindings } from "@backend/platform/http/types/lib";
@@ -16,27 +12,18 @@ const subjectIdentifier = "00000000-0000-4000-8000-000000001001";
 
 function fixture(accessError?: Error) {
   const mismatch = new AuthzUnauthorizedError("Client or purpose mismatch");
-  const operations = createSubjectAccessOperations({
-    store: {
-      async read() {
-        if (accessError) throw accessError;
-        return { kind: "present" as const, userId: 1, enabled: true, accessVersion: 1 };
-      },
-    },
-  });
   const app = new Hono<PublicBindings>();
   app.onError(createErrorHandler(pino({ level: "silent" })));
   app.use(
     createPublicAuthenticationHandler({
-      authenticate: (token, clientCode) =>
-        operations.run(async (operation) => {
-          if (token === "wrong-purpose") throw mismatch;
-          if (token !== (clientCode === "iam" ? "root" : "local") && token !== "raw header token") {
-            throw new AuthzUnauthorizedError("未登录");
-          }
-          await operation.acquireForLogin(subjectIdentifier);
-          return { subjectIdentifier, authenticatedClientCode: clientCode };
-        }),
+      async authenticate(token, clientCode) {
+        if (token === "wrong-purpose") throw mismatch;
+        if (token !== (clientCode === "iam" ? "root" : "local") && token !== "raw header token") {
+          throw new AuthzUnauthorizedError("未登录");
+        }
+        if (accessError) throw accessError;
+        return { subjectIdentifier, authenticatedClientCode: clientCode };
+      },
       shouldPreserveSessionCookie: (error) => error === mismatch,
       retryAfterSeconds: 7,
     }),

@@ -1,4 +1,4 @@
-import { type ClientSession, SessionObservationRequiredError, type UserSession } from "./model";
+import type { ClientSession, UserSession } from "./model";
 
 declare const observationBrand: unique symbol;
 export interface UserSessionObservation {
@@ -13,34 +13,13 @@ export interface ClientSessionObservation extends Omit<UserSessionObservation, t
 }
 export type Observation = UserSessionObservation | ClientSessionObservation;
 
-interface ObservationMetadata {
-  operation: object;
-  factory: symbol;
-  sidSeed: Buffer | null;
+declare const verified: unique symbol;
+export interface VerifiedSubject {
+  readonly [verified]: true;
+  readonly subjectIdentifier: string;
+  readonly userId: number;
+  readonly accessVersion: number;
 }
 
-const observations = new WeakMap<Observation, ObservationMetadata>();
-
-function metadataFor(operation: object, observation: Observation) {
-  const metadata = observations.get(observation);
-  if (!metadata || metadata.operation !== operation) throw new SessionObservationRequiredError();
-  return metadata;
-}
-
-export function assertSessionObservation(operation: object, observation: Observation): void {
-  metadataFor(operation, observation);
-}
-
-export function createObservationRegistry() {
-  const factory = Symbol();
-  return {
-    register(operation: object, observation: Observation, sidSeed: Buffer | null) {
-      observations.set(observation, { operation, factory, sidSeed });
-    },
-    require(operation: object, observation: Observation) {
-      const metadata = metadataFor(operation, observation);
-      if (metadata.factory !== factory) throw new SessionObservationRequiredError();
-      return metadata;
-    },
-  };
-}
+export type AuthenticatedRoot = UserSessionObservation & { readonly subject: VerifiedSubject };
+export type AuthenticatedClient = ClientSessionObservation & { readonly subject: VerifiedSubject };

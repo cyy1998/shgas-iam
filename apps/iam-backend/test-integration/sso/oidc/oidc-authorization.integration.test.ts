@@ -49,6 +49,7 @@ test.each([
   const f = await fixture(redisHarness(), { issuer });
   try {
     await f.login();
+    expect(f.state.reads).toBe(1);
     const before = { reads: f.state.reads, acquisitions: f.state.acquisitions };
     const response = await f.authorize(
       {
@@ -307,8 +308,7 @@ test.each(reauthenticationParameters)(
       if (!proof) throw new Error("Expected a login guard proof");
       const resume = () => f.request(`/oidc/resume${login.search}`);
       expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
-      const refreshed = await f.operations.run(async (operation) => {
-        const sessions = f.kernel.forOperation(operation);
+      const refreshed = await f.kernel.run(async (sessions) => {
         const root = await sessions.resolveUserSession(token);
         if (root.status !== "resolved") throw new Error("Test session unavailable");
         return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
@@ -342,8 +342,7 @@ test.each(["a refreshed root", "a root from another tab"])(
       if (!handle || !browserBinding) throw new Error("Continuation required");
       const token = f.cookies.get("global_session") ?? (await f.login());
       const refresh = () =>
-        f.operations.run(async (operation) => {
-          const sessions = f.kernel.forOperation(operation);
+        f.kernel.run(async (sessions) => {
           const root = await sessions.resolveUserSession(token);
           if (root.status !== "resolved") throw new Error("Test session unavailable");
           return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
@@ -356,12 +355,10 @@ test.each(["a refreshed root", "a root from another tab"])(
       const stale = await guard();
       expect(await stale.json()).toMatchObject({ decision: "login", reauth: true });
       expect(f.cookies.get("global_session")).toBe(token);
-      const inspected = await f.operations.run((operation) =>
-        f.oidc
-          .forOperation(operation, f.issuer)
-          .inspectLoginContinuation(handle, { browserBinding, globalSessionToken: token }),
-      );
-      expect(inspected).toMatchObject({ root: null, existingSessionToken: token });
+      const inspected = await f.oidc
+        .forIssuer(f.issuer)
+        .inspectLoginContinuation(handle, { browserBinding, globalSessionToken: token });
+      expect(inspected).toMatchObject({ hasRoot: false, existingSessionToken: token });
       const resume = () => f.request(`/oidc/resume${login.search}`);
       expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
       expect((await refresh()).status).toBe("reauthenticated");
@@ -572,9 +569,7 @@ test("OIDC unknown/disabled parameter compatibility, optional nonce and exact Di
           allowedScopes: [OidcScope.OpenId],
         },
       }));
-      const metadata = await f.operations.run((operation) =>
-        f.oidc!.forOperation(operation, f.issuer).clientMetadata(f.clientId),
-      );
+      const metadata = await f.oidc!.forIssuer(f.issuer).clientMetadata(f.clientId);
       const methods =
         clientType === OidcClientType.Public
           ? [OidcTokenEndpointAuthMethod.None]
@@ -630,8 +625,7 @@ test("OIDC observed authorization finishes in flight; later requests reject term
   try {
     const bearer = await f.login();
     f.scope.afterNext("open", async () => {
-      await f.operations.run(async (operation) => {
-        const sessions = f.kernel.forOperation(operation);
+      await f.kernel.run(async (sessions) => {
         const root = await sessions.resolveUserSession(bearer);
         if (root.status !== "resolved") throw new Error("Root required");
         const revoked = await sessions.revokeObservedUserSession(root.value);
@@ -674,19 +668,17 @@ test("OIDC authorization reuses a valid relationship last authorized by Custom S
   const f = await fixture(redisHarness());
   try {
     const bearer = await f.login();
-    const custom = await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
-      const root = await sessions.resolveUserSession(bearer);
+    const custom = await f.kernel.run(async (sessions) => {
+      const root = await sessions.authenticateRoot(bearer);
       if (root.status !== "resolved") throw new Error("Root required");
-      await operation.acquireForSession(root.value);
       return await sessions.openClientSession(root.value, { clientId: f.clientId, protocol: "custom_sso" });
     });
     if (custom.status !== "created" && custom.status !== "reused") throw new Error("ClientSession required");
     const response = await f.authorize();
     const code = await f.oidcState.readCode(f.clientId, responseCode(response)!);
     expect(code!.clientSessionId).toBe(custom.value.clientSession.clientSessionId);
-    const current = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveClientSessionForUse({
+    const current = await f.kernel.run((sessions) =>
+      sessions.resolveClientSessionForUse({
         clientId: f.clientId,
         clientSessionId: code!.clientSessionId,
         userSessionId: code!.userSessionId,

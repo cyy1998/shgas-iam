@@ -7,12 +7,7 @@ import {
   createSubjectFactsRedisCache,
 } from "@backend/documents/core/user/subject-facts";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
-import {
-  type createSubjectAccessOperations,
-  createSubjectAccessSessionStack,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSessionKernel } from "@backend/identity/session-kernel";
 import { createDatabasePool, verifyDatabaseConnection } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import createApp from "@backend/platform/http/core/create-app";
@@ -56,10 +51,7 @@ import { CUSTOM_SSO_BASIC_SECURITY_SCHEME } from "@backend/surfaces/sso/routes/s
 import { createTokenHandler } from "@backend/surfaces/sso/routes/sso/token.handler";
 import { registerTokenRefreshRoute } from "@backend/surfaces/sso/routes/sso/token-refresh.handler";
 import { OK, SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
-import {
-  createPermittedClientSubjectProjectionService,
-  type SubjectFactsSnapshot,
-} from "@iam/contracts-core/subject-projection";
+import type { SubjectFactsSnapshot } from "@iam/contracts-core/subject-projection";
 import type { Context } from "hono";
 import { createSsoAppConfig } from "./app.config";
 import { type Env, parseSsoApiEnv } from "./env";
@@ -100,7 +92,7 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
 
   function createApplication() {
     const systemConfig = createSystemConfigReader({ db, redis, logger });
-    const { kernel, operations } = createSubjectAccessSessionStack({
+    const kernel = createSessionKernel({
       db,
       readSessionTtls: () => systemConfig.readSection("session"),
     });
@@ -116,7 +108,6 @@ export async function createSsoApiApp(options: { env?: Env; logger?: ReturnType<
 
     const shared = { kernel, clients: snapshots.client, admission, redis, db };
     const transport = {
-      operations,
       subjectFacts,
       logger,
       loginEndpoint: env.sso.loginEndpoint,
@@ -218,7 +209,6 @@ export interface OidcCompositionOptions {
   >;
   logout: { verification: OidcHintVerificationPort; confirmationTtlSeconds: number };
   subjectFacts: OidcTokenOptions["subjectFacts"];
-  operations: ReturnType<typeof createSubjectAccessOperations>;
   trustProxy: boolean;
   issuer: string;
   secureCookies: boolean;
@@ -244,7 +234,7 @@ export function createOidcComposition(options: OidcCompositionOptions) {
     authorization: oidc,
     tokens: oidcTokens,
     logout: oidcLogout,
-    userInfo: oidcTokens && createOidcUserInfo({ tokens: oidcTokens, subjectFacts }),
+    userInfo: oidcTokens && createOidcUserInfo(oidcTokens),
   };
   const wellKnownRouter = createOidcWellKnownRouter(discovery);
   const router = createRouter();
@@ -252,7 +242,6 @@ export function createOidcComposition(options: OidcCompositionOptions) {
     "/",
     createOidcHttpRouter({
       ...discovery,
-      operations: options.operations,
       trustProxy: options.trustProxy,
       secureCookies: options.secureCookies,
       rootSessionCookieSecure: options.rootSessionCookieSecure,
@@ -310,7 +299,6 @@ export interface CustomSsoCompositionOptions {
     | "business"
   >;
   subjectFacts: { read: (subjectIdentifier: string) => Promise<SubjectFactsSnapshot | null> };
-  operations: ReturnType<typeof createSubjectAccessOperations>;
   logger: { warn: (fields: Record<string, unknown>, message: string) => void };
   loginEndpoint: string;
   retryAfterSeconds: number;
@@ -322,12 +310,7 @@ export interface CustomSsoCompositionOptions {
 
 export function createCustomSsoComposition(options: CustomSsoCompositionOptions) {
   const { kernel, clients, redis, namespace } = options.authorization;
-  const { operations, retryAfterSeconds, cookieSecure = false } = options;
-  const projection = createPermittedClientSubjectProjectionService<SubjectAccessOperation>({
-    subjectFacts: options.subjectFacts,
-    assertPermission: (operation, subjectIdentifier) =>
-      requireSubjectAccessOperation(operation).requirePermission(subjectIdentifier),
-  });
+  const { subjectFacts, retryAfterSeconds, cookieSecure = false } = options;
   const redirectUrls = createSsoRedirectUrlValidator({ logger: options.logger });
   const customSso = createCustomSsoAuthorization({ ...options.authorization, redirectUrls });
   const customAccess = createCustomSsoOperations({
@@ -337,13 +320,13 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
     namespace,
     kernel,
     clients,
-    projection,
+    subjectFacts,
   });
   const roots = createRootSessionService({
-    logoutApplicationToken: (token, operation) => customAccess.forOperation(operation).logout(token),
+    logoutApplicationToken: customAccess.logout,
     kernel,
     clients,
-    projection,
+    subjectFacts,
   });
   const router = createRouter();
   router.openAPIRegistry.registerComponent(
@@ -361,7 +344,6 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   }
   const handlers = createAuthorizationHandlers({
     authorization: customSso,
-    operations,
     logger: options.logger,
     loginEndpoint: options.loginEndpoint,
     cookieSecure,
@@ -382,15 +364,13 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
       clients,
       redirectUrls,
       listEnabledSsoRedirectTargets: options.listEnabledSsoRedirectTargets,
-      logout: (token, allowApplicationToken) =>
-        operations.run((operation) => roots.forOperation(operation).logout(token, allowApplicationToken)),
+      logout: roots.logout,
     }),
   );
   // Protocol authentication and location precede form validation.
   router.openAPIRegistry.registerPath(routes.token);
   const tokenRoutes = {
     custom: customAccess,
-    operations,
     retryAfterSeconds,
     trustProxy: options.trustProxy,
   };
@@ -429,13 +409,9 @@ export function createCustomSsoComposition(options: CustomSsoCompositionOptions)
   const delivery = createDeliveryHandlers({
     cookieSecure,
     retryAfterSeconds,
-    authorizeLocalSession: (token, clientCode) =>
-      operations.run((operation) => customAccess.forOperation(operation).authorizeLocalSession(token, clientCode)),
+    authorizeLocalSession: customAccess.authorizeLocalSession,
     resolveUserInfo: (token, clientCode) =>
-      operations.run((operation) => {
-        const session = clientCode === "iam" ? roots : customAccess;
-        return session.forOperation(operation).resolveUserInfo(token, clientCode);
-      }),
+      (clientCode === "iam" ? roots : customAccess).resolveUserInfo(token, clientCode),
   });
   router.openapi(routes.authz, delivery.authz);
   router.openapi(routes.userInfo, delivery.userInfo);

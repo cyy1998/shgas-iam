@@ -9,15 +9,8 @@ import {
 import { createLoginRestriction } from "@backend/identity/login-restriction/login-restriction";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
 import type { ClientSession, UserSession } from "@backend/identity/session-kernel";
-import { createSessionPostgresTestScope } from "@backend/identity/session-kernel/testing";
 import { AdminSessionRevokeResultSchema } from "@backend/identity/session-management/admin";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-  revokeClientSessionsByClientCode,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack, revokeClientSessionsByClientCode } from "@backend/identity/subject-access";
 import { createSourceUnitOfWork, type Database } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { clientDelegations, users } from "@backend/platform/db/schema/public";
@@ -76,11 +69,24 @@ const getRedis = useExclusiveRedisTestHarness();
 
 async function fixture() {
   const { db } = getPg();
-  const scope = createSessionPostgresTestScope(db);
+  let unavailable = false;
+  let sessionQueryCount = 0;
   const barrierScope = await getRedis().openScope("admin-api", ["redis", "observer"]);
   const close = barrierScope.close;
   try {
-    const kernel = scope.createFactoryForOperations<SubjectAccessOperation>(requireSubjectAccessOperation);
+    const { kernel, checkLogin } = createSubjectAccessSessionStack({
+      db: drizzle({
+        client: db.$client,
+        relations,
+        logger: {
+          logQuery() {
+            sessionQueryCount++;
+            if (unavailable) throw new Error("Session PostgreSQL unavailable");
+          },
+        },
+      }),
+      readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
+    });
     const account = await seedUser(getPg().db, {
       username: `root-${randomUUID()}`,
       name: "Root Security",
@@ -99,7 +105,6 @@ async function fixture() {
       bindings: () => ({ sourceApp: "root-security-test" }),
     };
     const clock = { nowDate: () => new Date() };
-    const store = createSubjectAccessReader(db);
     const loginRestriction = createLoginRestriction({
       store: createPostgresLoginRestrictionStore(db),
     });
@@ -111,7 +116,6 @@ async function fixture() {
     const candidate = createRootSecurityComposition({
       kernel,
       db,
-      operations: createSubjectAccessOperations({ store }),
       config: { allowedClientCodes: ["iam-admin"] },
       user: {
         userRepository: repositories.user,
@@ -129,25 +133,19 @@ async function fixture() {
       },
     });
     async function create(subjectIdentifier = account.subjectIdentifier, clientId = "client") {
-      return await candidate.operations.run(async (operation) => {
-        const root = await kernel
-          .forOperation(operation)
-          .createUserSession({ ...(await operation.acquireForLogin(subjectIdentifier)), amr: ["pwd"] });
-        const child = await kernel
-          .forOperation(operation)
-          .openClientSession(root.observation, { clientId, protocol: "oidc" });
+      return await kernel.run(async (sessions) => {
+        const root = await sessions.createUserSession({ ...(await checkLogin(subjectIdentifier)), amr: ["pwd"] });
+        const child = await sessions.openClientSession(root.observation, { clientId, protocol: "oidc" });
         if (child.status !== "created" && child.status !== "reused") throw new Error("Missing child");
         return { root: root.observation.userSession, child: child.value.clientSession, bearer: root.bearer };
       });
     }
     async function status(token: string) {
-      return await candidate.operations.run(
-        async (operation) => (await kernel.forOperation(operation).resolveUserSession(token)).status,
-      );
+      return await kernel.run(async (sessions) => (await sessions.resolveUserSession(token)).status);
     }
     function resolveChild({ clientSessionId, userSessionId, clientId }: ClientSession) {
-      return candidate.operations.run((operation) =>
-        kernel.forOperation(operation).resolveClientSessionForUse({ userSessionId, clientSessionId, clientId }),
+      return kernel.run((sessions) =>
+        sessions.resolveClientSessionForUse({ userSessionId, clientSessionId, clientId }),
       );
     }
     const useCases = createAdminApiCommands({
@@ -164,14 +162,11 @@ async function fixture() {
         random: { password: async () => "New-Password-183" },
       }),
       useCases,
-      store,
+      checkLogin,
       redis: barrierScope.clients.redis,
       redisObserver: barrierScope.clients.observer,
       clientCode: barrierScope.clientCode,
-      scope: {
-        ...scope,
-        close,
-      },
+      close,
       kernel,
       errorLogs,
       loginRestriction,
@@ -179,8 +174,11 @@ async function fixture() {
       create,
       status,
       resolveChild,
+      get sessionQueryCount() {
+        return sessionQueryCount;
+      },
       setUnavailable() {
-        scope.setUnavailable(true);
+        unavailable = true;
       },
       logger,
     };
@@ -195,7 +193,7 @@ async function fixture() {
 async function withFixture(run: (session: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
   return await runWithOwnedTestResources(async (lifecycle) => {
     const session = await fixture();
-    lifecycle.registerCleanup(session.scope.close);
+    lifecycle.registerCleanup(session.close);
     await run(session);
   });
 }
@@ -409,8 +407,10 @@ test("formal Admin authentication accepts candidate roots and preserves Cookie o
     app.use("/protected", f.authentication.adminAuthenticationHandler);
     app.get("/protected", (c) => c.json({ allowed: true }));
     const headers = adminHeaders(root.bearer);
+    const before = f.sessionQueryCount;
     const ok = await app.request("/protected", { headers });
     expect(ok.status).toBe(200);
+    expect(f.sessionQueryCount - before).toBe(1);
     f.setUnavailable();
     const unknown = await app.request("/protected", { headers });
     expect(unknown.status).toBe(503);
@@ -577,10 +577,10 @@ test("delegation-blocked User deletion preserves real access and preserves both 
         endTime: new Date("2100-01-01"),
       })
       .returning();
-    const barrierBefore = await f.store.read(f.account.subjectIdentifier);
+    const barrierBefore = await f.checkLogin(f.account.subjectIdentifier);
     const failure = await captureRejection(f.user.deleteUser(f.account.username));
     expect(failure).toMatchObject({ code: "USER.HAS_OPEN_CLIENT_DELEGATION", httpStatus: 409 });
-    const barrierAfter = await f.store.read(f.account.subjectIdentifier);
+    const barrierAfter = await f.checkLogin(f.account.subjectIdentifier);
     const accountAfter = await getPg().db.query.users.findMany({ where: { id: f.account.id } });
     const delegationAfter = await getPg()
       .db.select()
@@ -594,13 +594,7 @@ test("delegation-blocked User deletion preserves real access and preserves both 
     expect(audits).toEqual([]);
     expect(dirty).toEqual([]);
     const rootStatus = await f.status(original.bearer);
-    const child = await f.operations.run(async (operation) => {
-      return await f.kernel.forOperation(operation).resolveClientSessionForUse({
-        userSessionId: original.root.userSessionId,
-        clientSessionId: original.child.clientSessionId,
-        clientId: "client",
-      });
-    });
+    const child = await f.resolveChild(original.child);
     expect(rootStatus).toBe("resolved");
     expect(child.status).toBe("resolved");
   });
@@ -725,11 +719,10 @@ test.each(["pause", "resume", "end", "setPrimary", "clearPrimary", "transfer"] a
       });
       const original = await f.create();
       async function observeSessions() {
-        return await f.operations.run(async (operation) => {
-          const kernel = f.kernel.forOperation(operation);
+        return await f.kernel.run(async (sessions) => {
           return {
-            root: await kernel.resolveUserSession(original.bearer),
-            child: await kernel.resolveClientSessionForUse({
+            root: await sessions.resolveUserSession(original.bearer),
+            child: await sessions.resolveClientSessionForUse({
               userSessionId: original.root.userSessionId,
               clientSessionId: original.child.clientSessionId,
               clientId: original.child.clientId,

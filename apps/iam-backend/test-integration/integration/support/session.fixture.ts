@@ -1,5 +1,4 @@
-import { createSessionKernel } from "@backend/identity/session-kernel";
-import { createSubjectAccessReader } from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import type { Database } from "@backend/platform/db";
 import { users } from "@backend/platform/db/schema/public";
 import { UserStatus } from "@iam/contracts-core";
@@ -7,12 +6,10 @@ import { SYSTEM_CONFIG_DEFAULTS } from "@iam/contracts-directory";
 import { eq, sql } from "drizzle-orm";
 
 export function createSessionFixture(db: Database) {
-  const store = createSubjectAccessReader(db);
-  const sessions = createSessionKernel<object>({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
-    assertOperationActive() {},
-  }).forOperation({});
+  });
   async function setAccess(subjectIdentifier: string, state: "enabled" | "disabled") {
     await db
       .update(users)
@@ -26,19 +23,17 @@ export function createSessionFixture(db: Database) {
   return {
     setAccess,
     async issueRoot(subjectIdentifier: string) {
-      const account = await store.read(subjectIdentifier);
-      if (account.kind !== "present") throw new Error("Expected a user");
-      return await sessions.createUserSession({
-        userId: account.userId,
-        accessVersion: account.accessVersion,
-        amr: ["pwd"],
-      });
+      const account = await checkLogin(subjectIdentifier);
+      return kernel.run((sessions) => sessions.createUserSession({ ...account, amr: ["pwd"] }));
     },
-    async openCustomSsoSession(root: Awaited<ReturnType<typeof sessions.createUserSession>>["observation"]) {
-      const result = await sessions.openClientSession(root, { clientId: "expenses", protocol: "custom_sso" });
-      if (result.status !== "created" && result.status !== "reused")
-        throw new Error(`Cannot open fixture session: ${result.status}`);
-      return result.value.clientSession.clientSessionId;
+    openCustomSsoSession(token: string) {
+      return kernel.run(async (sessions) => {
+        const root = await sessions.authenticateRoot(token);
+        if (root.status !== "resolved") throw new Error("Missing root");
+        const result = await sessions.openClientSession(root.value, { clientId: "expenses", protocol: "custom_sso" });
+        if (!result.value) throw new Error("Cannot open fixture session");
+        return result.value.clientSession.clientSessionId;
+      });
     },
   };
 }

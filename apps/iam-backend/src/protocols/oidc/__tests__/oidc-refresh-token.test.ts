@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { unusedDb, unusedKernel } from "../../__tests__/memory";
 import { OidcProtocolError, OidcStateUnavailableError } from "../errors";
@@ -32,7 +31,6 @@ function fixture({
   redis?: OidcTokenOptions["redis"];
   clientAuthentication?: OidcTokenClientAuthentication;
 } = {}) {
-  const operations = createSubjectAccessOperations({ store: { read: unexpected } });
   const kernel = unusedKernel();
   const clients: ClientSnapshotReader = {
     async acquire(clientId) {
@@ -60,14 +58,12 @@ function fixture({
     selectedIssuer = issuer,
   ) => {
     try {
-      await operations.run((operation) =>
-        tokens
-          .forOperation(operation, selectedIssuer)
-          .exchange(
-            { clientId: "rp", grantType: "refresh_token", refreshToken, ...input, ...clientAuthentication },
-            unexpected,
-          ),
-      );
+      await tokens
+        .forIssuer(selectedIssuer)
+        .exchange(
+          { clientId: "rp", grantType: "refresh_token", refreshToken, ...input, ...clientAuthentication },
+          unexpected,
+        );
     } catch (error) {
       return error;
     }

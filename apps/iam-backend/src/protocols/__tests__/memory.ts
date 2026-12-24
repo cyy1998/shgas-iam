@@ -1,5 +1,4 @@
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import type { Database } from "@backend/platform/db";
 
 export const unusedDb = new Proxy({} as Database, {
@@ -8,9 +7,8 @@ export const unusedDb = new Proxy({} as Database, {
   },
 });
 export function unusedKernel() {
-  return createSessionKernel<SubjectAccessOperation>({
+  return createSessionKernel({
     db: unusedDb,
-    assertOperationActive: requireSubjectAccessOperation,
     readSessionTtls: async () => {
       throw new Error("Unexpected session lookup");
     },

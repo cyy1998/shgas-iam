@@ -5,7 +5,6 @@ import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
 import { revokeClientSession as revokeClient, digest as tokenHash } from "@backend/identity/session-kernel/postgres";
-import { requireSubjectAccessOperation, type SubjectAccessOperation } from "@backend/identity/subject-access";
 import { clients, refreshTokenFamilies, users } from "@backend/platform/db/schema/public";
 import { seedClient, seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { testSsoPeppers } from "@backend/platform/db/testing/seed";
@@ -81,9 +80,8 @@ async function fixture({
     const kernel =
       clientSessionTtlSeconds === undefined
         ? f.kernel
-        : createSessionKernel<SubjectAccessOperation>({
+        : createSessionKernel({
             db,
-            assertOperationActive: requireSubjectAccessOperation,
             readSessionTtls: async () => ({ userSessionTtlSeconds: 120, clientSessionTtlSeconds }),
           });
     const custom =
@@ -94,8 +92,8 @@ async function fixture({
             db,
             clients: snapshots.client,
             credentials,
-            projection: {
-              async resolve() {
+            subjectFacts: {
+              async read() {
                 throw new Error("Refresh must not project subject facts");
               },
             },
@@ -110,7 +108,6 @@ async function fixture({
       const refreshRouter = createRouter();
       registerTokenRefreshRoute(refreshRouter, {
         custom,
-        operations: f.operations,
         retryAfterSeconds: 3,
         trustProxy: true,
       });
@@ -252,7 +249,7 @@ test("rotation preserves the callback contract, renews the ClientSession up to t
     expect(initial.refreshTtl).toBeLessThanOrEqual(60);
     const target = await f.target(initial.code);
     const before = await f.scope.inspect(target);
-    const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
+    const root = await f.kernel.run((sessions) => sessions.resolveUserSession(f.root));
     if (root.status !== "resolved") throw new Error("UserSession disappeared");
 
     const next = await rotated(await f.refresh(initial.refreshToken));
@@ -472,7 +469,7 @@ test("refresh credentials cannot deliver a subject, authorize a request, or log 
     expect((await f.use(initial.refreshToken, "authz")).status).toBe(401);
     const response = await f.app.request(`/sso/logout?${new URLSearchParams({ token: initial.refreshToken })}`);
     expect(response.status).toBe(302);
-    const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
+    const root = await f.kernel.run((sessions) => sessions.resolveUserSession(f.root));
     expect(root.status).toBe("resolved");
     expect((await f.refresh(initial.sid)).status).toBe(401);
     expect((await f.refresh(initial.refreshToken)).status).toBe(200);
@@ -518,13 +515,12 @@ test("exchange delivery failure compensates both issued credentials", async () =
     let issued: CustomSsoExchangeResult | undefined;
     let failure: unknown;
     try {
-      await f.operations.run((operation) =>
-        f.customAccess
-          .forOperation(operation)
-          .exchange({ clientCode: client, clientSecret: secret, clientIp: peer, code, redirectUri }, (result) => {
-            issued = result;
-            throw deliveryFailure;
-          }),
+      await f.customAccess.exchange(
+        { clientCode: client, clientSecret: secret, clientIp: peer, code, redirectUri },
+        (result) => {
+          issued = result;
+          throw deliveryFailure;
+        },
       );
     } catch (error) {
       failure = error;
@@ -554,16 +550,12 @@ test.each([
     let issued: CustomSsoRefreshResult | undefined;
     let failure: unknown;
     try {
-      await f.operations.run((operation) =>
-        f.custom
-          .forOperation(operation)
-          .refresh(
-            { clientCode: client, clientSecret: secret, clientIp: peer, refreshToken: initial.refreshToken },
-            (result) => {
-              issued = result;
-              throw deliveryFailure;
-            },
-          ),
+      await f.custom.refresh(
+        { clientCode: client, clientSecret: secret, clientIp: peer, refreshToken: initial.refreshToken },
+        (result) => {
+          issued = result;
+          throw deliveryFailure;
+        },
       );
     } catch (error) {
       failure = error;
@@ -578,7 +570,7 @@ test.each([
     } else {
       expect((await f.use(issued.sid)).status).toBe(401);
       expect((await f.refresh(issued.refreshToken)).status).toBe(401);
-      const root = await f.operations.run((operation) => f.kernel.forOperation(operation).resolveUserSession(f.root));
+      const root = await f.kernel.run((sessions) => sessions.resolveUserSession(f.root));
       expect(root.status).toBe("resolved");
     }
   } finally {

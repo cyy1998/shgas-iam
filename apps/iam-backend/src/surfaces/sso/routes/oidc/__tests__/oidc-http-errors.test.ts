@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { OidcExchangeFailure, OidcProtocolError, OidcStateUnavailableError } from "@backend/protocols/oidc/sso";
 import { createOidcHttpRouter } from "@backend/surfaces/sso/routes/oidc/oidc.http";
 import { Hono } from "hono";
@@ -9,17 +8,10 @@ const options = {
     discovery() {
       throw new Error("unexpected");
     },
-    forOperation() {
+    forIssuer() {
       throw new Error("redis://secret@internal/private");
     },
   },
-  operations: createSubjectAccessOperations({
-    store: {
-      read: async () => {
-        throw new Error("unexpected");
-      },
-    },
-  }),
   issuer: "https://iam.example/oidc",
   loginEndpoint: "/login",
   secureCookies: true,
@@ -42,7 +34,7 @@ test("OIDC HTTP uses the normalized configured issuer as the UserInfo realm", as
     ...options,
     issuer: "HTTPS://IAM.EXAMPLE:443/oidc",
     userInfo: {
-      forOperation() {
+      forIssuer() {
         throw new Error("unexpected");
       },
     },
@@ -121,7 +113,7 @@ test.each([
     retryAfterSeconds: 11,
     authorization: {
       ...options.authorization,
-      forOperation() {
+      forIssuer() {
         throw failure;
       },
     },
@@ -132,7 +124,7 @@ test.each([
 });
 
 type TokenPorts = NonNullable<Parameters<typeof createOidcHttpRouter>[0]["tokens"]>;
-type TokenOperations = ReturnType<TokenPorts["forOperation"]>;
+type TokenOperations = ReturnType<TokenPorts["forIssuer"]>;
 type TokenInput = Parameters<TokenOperations["exchange"]>[0];
 
 async function unexpected(): Promise<never> {
@@ -155,9 +147,9 @@ function tokenRoute(
       introspection_endpoint_auth_methods_supported: [],
       id_token_signing_alg_values_supported: ["RS256"],
     }),
-    forOperation: () => ({
+    forIssuer: () => ({
       exchange,
-      resolveAccessToken: unexpected,
+      resolveUserInfo: unexpected,
       revoke: unexpected,
       introspect: unexpected,
       ...actions,
@@ -391,7 +383,7 @@ test("OIDC UserInfo rejects a Bearer header combined with an empty form credenti
   const router = createOidcHttpRouter({
     ...options,
     userInfo: {
-      forOperation() {
+      forIssuer() {
         throw new Error("Ambiguous credentials should be rejected before resolving the token");
       },
     },
@@ -410,7 +402,7 @@ test("OIDC UserInfo does not challenge authentication when unavailable", async (
   const router = createOidcHttpRouter({
     ...options,
     userInfo: {
-      forOperation() {
+      forIssuer() {
         throw new OidcProtocolError("temporarily_unavailable", "Temporarily unavailable", 503);
       },
     },
@@ -435,14 +427,14 @@ test.each([
   }
   const router = createOidcHttpRouter({
     ...options,
-    authorization: { ...options.authorization, forOperation: fail },
+    authorization: { ...options.authorization, forIssuer: fail },
     logout: {
       discovery: () => ({
         end_session_endpoint: `${options.issuer}/session/end`,
         backchannel_logout_supported: true,
         backchannel_logout_session_supported: true,
       }),
-      forOperation: fail,
+      forIssuer: fail,
     },
   });
   const body = method === "POST" ? new URLSearchParams({ xsrf: "invalid" }) : undefined;
@@ -472,7 +464,7 @@ test.each(["/auth", "/session/end", "/session/end/confirm"])(
           backchannel_logout_supported: true,
           backchannel_logout_session_supported: true,
         }),
-        forOperation: options.authorization.forOperation,
+        forIssuer: options.authorization.forIssuer,
       },
     });
     const response = await router.request(`${path}?ui_locales=zh`, {

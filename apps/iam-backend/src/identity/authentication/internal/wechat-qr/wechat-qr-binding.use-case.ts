@@ -73,7 +73,7 @@ const invalidSmsMessage = "验证码错误，请核对短信；若已使用请�
 
 export function createWechatQrBindingUseCase<Tx extends SourcePorts>(deps: WechatQrBindingDeps<Tx>) {
   async function authorize(continuation: WechatQrDesktopContinuation, requestId: string) {
-    if (continuation.root) return { kind: "ready" } as const;
+    if (continuation.hasRoot) return { kind: "ready" } as const;
     const { browser } = continuation;
     const request = await deps.state.readDesktop(browser, requestId);
     if (request?.status === "confirmed") return { kind: "ready" } as const;

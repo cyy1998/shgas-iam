@@ -225,8 +225,7 @@ test("UserInfo rejects the original access token immediately after root revocati
     const issued = await f.issue();
     expect((await f.me(issued.access_token)).status).toBe(200);
 
-    await f.operations.run(async (operation) => {
-      const sessions = f.kernel.forOperation(operation);
+    await f.kernel.run(async (sessions) => {
       const bearer = f.cookies.get("global_session");
       if (!bearer) throw new Error("Missing root cookie");
       const root = await sessions.resolveUserSession(bearer);
@@ -287,9 +286,8 @@ test("UserInfo protocol/enablement/maintenance changes recover original Token un
       await f.setClient(() => original!);
       expect((await f.me(issued.access_token)).status).toBe(200);
     }
-    await f.operations.run(async (operation) => {
-      const session = f.kernel.forOperation(operation);
-      const root = await session.resolveUserSession(f.cookies.get("global_session")!);
+    await f.kernel.run(async (session) => {
+      const root = await session.authenticateRoot(f.cookies.get("global_session")!);
       if (root.status !== "resolved") throw new Error("Missing root");
       await session.openClientSession(root.value, { clientId: f.clientId, protocol: "custom_sso" });
     });

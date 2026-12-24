@@ -1,17 +1,13 @@
 import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
-import type { SessionKernel, UserSessionObservation } from "@backend/identity/session-kernel/core";
-import {
-  requireSubjectAccessOperation,
-  resolveOptionalPermittedRootSession,
-  type SubjectAccessOperation,
-} from "@backend/identity/subject-access/core";
+import type { SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
+import { resolveOptionalPermittedRootSession } from "@backend/identity/subject-access/core";
 import { needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
 import { OidcProtocolError } from "./errors";
 import { digest, type OidcContinuation } from "./wire";
 
 interface OidcContinuationOptions {
-  kernel: SessionKernel<SubjectAccessOperation>;
+  kernel: SessionKernel;
   clients: ClientSnapshotReader;
 }
 
@@ -34,15 +30,9 @@ function invalid(description: string): never {
   throw new OidcProtocolError("invalid_request", description);
 }
 
-export function qrRootDigest({ userSession }: UserSessionObservation) {
-  return digest(userSession.userSessionId);
-}
-
 export function createOidcAuthorizationContext(options: OidcContinuationOptions, state: OidcContinuationStore) {
   return {
-    forOperation(operation: SubjectAccessOperation, issuer: string) {
-      requireSubjectAccessOperation(operation);
-      const sessions = options.kernel.forOperation(operation);
+    forIssuer(issuer: string) {
       async function client(clientId: string) {
         const snapshot = await options.clients.acquire(clientId);
         if (snapshot.kind !== "present" || snapshot.value.clientCode !== clientId)
@@ -59,8 +49,8 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions,
         const { ssoConfig, clientName, admissionEnabled, admissionFilter } = snapshot.value;
         return { ssoConfig, clientName, admissionEnabled, admissionFilter };
       }
-      async function root(token?: string, failOnIdentityMismatch = false) {
-        const outcome = await resolveOptionalPermittedRootSession(sessions, operation, token);
+      async function root(sessions: SessionScope, token?: string, failOnIdentityMismatch = false) {
+        const outcome = await resolveOptionalPermittedRootSession(sessions, token);
         switch (outcome.status) {
           case "resolved":
             return outcome.observation;
@@ -87,25 +77,25 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions,
         continuation,
         async inspectLoginContinuation(handle: string, browser: OidcBrowserInput) {
           const { saved, observedClient } = await continuation(handle, browser);
-          const parent = await root(browser.globalSessionToken, true);
+          const parent = await options.kernel.run((sessions) => root(sessions, browser.globalSessionToken, true));
           const reauth =
             parent !== null && needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent);
           return {
             clientCode: saved.authorization.clientId,
             clientName: observedClient.clientName,
             expiresAt: saved.expiresAt,
-            root: reauth ? null : parent,
+            hasRoot: parent !== null && !reauth,
             ...(reauth ? { existingSessionToken: browser.globalSessionToken } : {}),
           };
         },
         async prepareWechatQrCompletion(
           handle: string,
           browserBinding: string,
-          root: { kind: "created" | "existing"; observation: UserSessionObservation },
+          root: { kind: "created"; userSessionId: string } | { kind: "existing" },
         ) {
           const proof =
             root.kind === "created"
-              ? { kind: "qr" as const, digest: qrRootDigest(root.observation) }
+              ? { kind: "qr" as const, digest: digest(root.userSessionId) }
               : { kind: "existing" as const };
           if (!(await state.updateCompletion(handle, browserBinding, issuer, proof)))
             invalid("Login request is invalid or expired");

@@ -19,12 +19,9 @@ import {
   createClientSnapshotRuntime,
   createGenericClientRuntime,
 } from "@backend/identity/client-snapshot";
+import { createSessionKernel, type SessionKernel } from "@backend/identity/session-kernel";
 import { createSmsTransport, type SmsTransportOptions } from "@backend/identity/sms";
-import {
-  createIamRootSessionService,
-  createSubjectAccessSessionStack,
-  IamRootClientUnauthorizedError,
-} from "@backend/identity/subject-access";
+import { createIamRootSessionService, IamRootClientUnauthorizedError } from "@backend/identity/subject-access";
 import { createDatabasePool, type DbTransaction } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import createApp from "@backend/platform/http/core/create-app";
@@ -91,7 +88,7 @@ export function createDatabaseResource(
 }
 
 function createIntegrationSubjectAccess(
-  { kernel, operations }: Pick<ReturnType<typeof createSubjectAccessSessionStack>, "kernel" | "operations">,
+  kernel: SessionKernel,
   clients: ClientSnapshotReader,
   retryAfterSeconds: number,
 ) {
@@ -101,15 +98,13 @@ function createIntegrationSubjectAccess(
     async authenticate(token, clientCode) {
       if (clientCode !== "iam") throw new AuthzUnauthorizedError("非法访问");
 
-      return await operations.run(async (operation) => {
-        const { observation } = await iamRoots.forOperation(operation).authenticateRoot(token, {
-          rejectedMessage: "非法访问",
-        });
-        return {
-          subjectIdentifier: observation.userSession.subjectIdentifier,
-          authenticatedClientCode: clientCode,
-        };
+      const { subjectIdentifier } = await iamRoots.authenticateRoot(token, {
+        rejectedMessage: "非法访问",
       });
+      return {
+        subjectIdentifier,
+        authenticatedClientCode: clientCode,
+      };
     },
     shouldPreserveSessionCookie: (error, clientCode) =>
       clientCode !== "iam" || error instanceof IamRootClientUnauthorizedError,
@@ -227,11 +222,11 @@ async function createIntegrationRuntime(options: CreateIntegrationApiOptions = {
     const client = createGenericClientRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
     router.route("/", createInternalAuthzRoute(client.getClientBySecret, logger));
     const snapshots = createClientSnapshotRuntime({ db: primary.db, redis, ttlSeconds: env.clientCacheTtlSeconds });
-    const sessionStack = createSubjectAccessSessionStack({
+    const kernel = createSessionKernel({
       db: primary.db,
       readSessionTtls: () => systemConfig.readSection("session"),
     });
-    const subjectAccess = createIntegrationSubjectAccess(sessionStack, snapshots.client, env.http.retryAfterSeconds);
+    const subjectAccess = createIntegrationSubjectAccess(kernel, snapshots.client, env.http.retryAfterSeconds);
     const delegation = createDelegationService({
       db: primary.db,
       recordAudit: async (tx, event) =>

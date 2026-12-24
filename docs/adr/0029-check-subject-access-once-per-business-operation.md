@@ -4,7 +4,7 @@ status: accepted
 
 # 每次业务操作只取得一次 Subject Access 许可
 
-每次独立业务操作在取得可信主体后获取一次 Subject Access Permission。该许可绑定主体与本次活跃操作，由操作内各分支和主体投影共享。实现见 [Subject Access README](../../apps/iam-backend/src/identity/subject-access/README.md)。
+认证与会话模块为每次独立业务操作取得一次主体访问许可。业务代码直接使用已验证主体。操作内各分支和主体投影共享该许可，操作结束后许可失效。实现见 [Subject Access README](../../apps/iam-backend/src/identity/subject-access/README.md)。
 
 ## 理由与代价
 

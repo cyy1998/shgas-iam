@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { seedUser } from "@backend/platform/db/testing";
 import { createOidcSigningKeys } from "@backend/protocols/oidc/sso";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
-import { createTestUserSession, oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
+import { oidcFixture as fixture, ssoSigningKeyJson, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
 const postLogoutRedirectUri = "https://rp.example/logout?kept=yes";
@@ -81,9 +81,7 @@ async function confirm(f: Fixture, xsrf: string, yes = true, extra: Record<strin
   });
 }
 async function rootStatus(f: Fixture, token = f.rootToken) {
-  return await f.operations.run(
-    async (operation) => (await f.kernel.forOperation(operation).resolveUserSession(token)).status,
-  );
+  return await f.kernel.run(async (sessions) => (await sessions.resolveUserSession(token)).status);
 }
 async function use(f: Fixture, accessToken = f.tokens.access_token) {
   return await f.request("/oidc/me", { headers: { Authorization: `Bearer ${accessToken}` } });
@@ -373,8 +371,7 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
       const start = phase === "confirm" ? await begin(f, await legacyParameters(f)) : null;
       if (start) expect(start.response.status).toBe(200);
       const { subjectIdentifier: otherSubject } = await seedUser(f.scope.db);
-      const otherRoot = await createTestUserSession(f.kernel, f.operations, otherSubject);
-      f.cookies.set("global_session", otherRoot);
+      const otherRoot = await f.login(otherSubject);
       const otherTokens = await issueTokens(f);
       const response = start
         ? await confirm(f, start.xsrf)
@@ -633,7 +630,7 @@ describe("OIDC logout HTTP and PostgreSQL", () => {
     const errorStart = await begin(f3, legacy);
     expect(errorStart.response.status).toBe(200);
     const { subjectIdentifier: otherSubject } = await seedUser(f3.scope.db);
-    f3.cookies.set("global_session", await createTestUserSession(f3.kernel, f3.operations, otherSubject));
+    await f3.login(otherSubject);
     const mismatch = await f3.request("/oidc/session/end/confirm", {
       method: "POST",
       headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { refreshTokenFamilies } from "@backend/platform/db/schema/public";
-import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
+import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { OidcIntrospectionResponseSchema, OidcTokenResponseSchema } from "@backend/protocols/oidc/sso";
 import { ClientSsoProtocol, ClientStatus, OidcClientType, OidcScope } from "@iam/contracts-core";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
@@ -272,22 +272,10 @@ test("another client or issuer cannot inspect or revoke either token", async () 
 test("subject access denial hides both token types without revoking them", async () => {
   const f = await setup();
   const pair = await f.issue();
-  const other = await seedUser(f.scope.db);
-  await f.operations.run(async (operation) => {
-    await operation.acquireForLogin(other.subjectIdentifier);
-    const tokens = f.oidcTokens?.forOperation(operation, f.issuer);
-    if (!tokens) throw new Error("Expected OIDC token service");
-    for (const token of [pair.access_token, pair.refresh_token]) {
-      const result = await tokens.introspect({
-        authentication: "client_secret_post",
-        clientId: f.clientId,
-        clientIp: "127.0.0.1",
-        clientSecret: secret,
-        token,
-      });
-      expect(result).toEqual({ active: false });
-    }
-  });
+  await f.scope.setPermission(f.subjectIdentifier, "disabled");
+  expect(await f.introspect(pair.access_token)).toEqual({ active: false });
+  expect(await f.introspect(pair.refresh_token)).toEqual({ active: false });
+  await f.scope.setPermission(f.subjectIdentifier, "enabled");
   expect(await f.introspect(pair.access_token)).toMatchObject({ active: true });
   expect(await f.introspect(pair.refresh_token)).toMatchObject({ active: true });
 });

@@ -5,18 +5,13 @@ export {
 } from "@backend/identity/session-kernel/postgres";
 export {
   createIamRootSessionService,
-  createSubjectAccessOperations,
+  createSubjectProjection,
   IamRootClientUnauthorizedError,
+  type LoginIdentity,
   type OptionalRootSessionOutcome,
-  requireSubjectAccessOperation,
   resolveOptionalPermittedRootSession,
   resolvePermittedRootSession,
   SubjectAccessDisabledError,
-  type SubjectAccessOperation,
-  SubjectAccessOperationDeniedError,
-  SubjectAccessPermissionRequiredError,
-  type SubjectAccessReadPort,
-  type SubjectAccessRecord,
   SubjectAccessUnavailableError,
 } from "./core";
 export { createSubjectAccessReader, createSubjectAccessSessionStack } from "./runtime";

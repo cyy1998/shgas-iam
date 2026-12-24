@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createSessionKernel, SessionObservationRequiredError } from "@backend/identity/session-kernel";
-import { createSubjectAccessSessionStack, requireSubjectAccessOperation } from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { captureRejection } from "@iam/test-support/assertions";
 
@@ -10,43 +10,52 @@ test("observations reject copies, serialization, cross-operation and cross-facto
   const { db } = pg();
   const user = await seedUser(db);
   const options = { db, readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }) };
-  const { kernel, operations } = createSubjectAccessSessionStack(options);
-  const op = operations.createOperation();
-  const sessions = kernel.forOperation(op);
-  const root = await sessions.createUserSession({ ...(await op.acquireForLogin(user.subjectIdentifier)), amr: [] });
-  expect(root.observation.userSession.amr).toEqual([]);
-  expect(root.bearer).not.toContain(root.observation.userSession.userSessionId);
-  const opened = await sessions.openClientSession(root.observation, { clientId: "app", protocol: "oidc" });
-  if (!opened.value) throw new Error("expected client");
-  for (const obs of [root.observation, opened.value]) {
-    expect(() => sessions.useObservation({ ...obs })).toThrow(SessionObservationRequiredError);
-    expect(() => sessions.useObservation(JSON.parse(JSON.stringify(obs)))).toThrow(SessionObservationRequiredError);
-    expect(Reflect.set(obs.userSession, "accessVersion", 2)).toBe(false);
-    expect(Object.isFrozen(obs.userSession.amr)).toBe(true);
-    const other = createSessionKernel<typeof op>({ ...options, assertOperationActive: requireSubjectAccessOperation });
-    expect(() => other.forOperation(op).useObservation(obs)).toThrow(SessionObservationRequiredError);
-    await operations.run(async (current) => {
-      expect(() => kernel.forOperation(current).useObservation(obs)).toThrow(SessionObservationRequiredError);
-      expect(await captureRejection(current.acquireForSession(obs))).toBeInstanceOf(SessionObservationRequiredError);
-    });
-  }
-  const pending = sessions.resolveUserSession(root.bearer);
-  op.close();
-  expect(await captureRejection(pending)).toBeInstanceOf(Error);
-  expect(() => sessions.useObservation(root.observation)).toThrow();
+  const { kernel, checkLogin } = createSubjectAccessSessionStack(options);
+  const { sessions, root, pending } = await kernel.run(async (sessions) => {
+    const root = await sessions.createUserSession({ ...(await checkLogin(user.subjectIdentifier)), amr: [] });
+    expect(root.observation.userSession.amr).toEqual([]);
+    expect(root.bearer).not.toContain(root.observation.userSession.userSessionId);
+    const opened = await sessions.openClientSession(root.observation, { clientId: "app", protocol: "oidc" });
+    const client = opened.value;
+    if (!client) throw new Error("expected client");
+    const use = async (scope: typeof sessions) => {
+      expect(
+        await captureRejection(scope.openClientSession(root.observation, { clientId: "app", protocol: "oidc" })),
+      ).toBeInstanceOf(SessionObservationRequiredError);
+      expect(() => scope.deriveExternalSid(client, "issuer")).toThrow(SessionObservationRequiredError);
+    };
+    for (const obs of [root.observation, client]) {
+      expect(Reflect.set(obs.userSession, "accessVersion", 2)).toBe(false);
+      expect(Object.isFrozen(obs.userSession.amr)).toBe(true);
+    }
+    for (const obs of [{ ...client }, JSON.parse(JSON.stringify(client))]) {
+      expect(() => sessions.deriveExternalSid(obs, "issuer")).toThrow(SessionObservationRequiredError);
+    }
+    for (const obs of [{ ...root.observation }, JSON.parse(JSON.stringify(root.observation))]) {
+      expect(await captureRejection(sessions.revokeObservedUserSession(obs))).toBeInstanceOf(
+        SessionObservationRequiredError,
+      );
+    }
+    await createSessionKernel(options).run(use);
+    await kernel.run(use);
+    return { sessions, root, pending: captureRejection(sessions.authenticateRoot(root.bearer)) };
+  });
+  expect(await pending).toBeInstanceOf(SessionObservationRequiredError);
+  expect(await captureRejection(sessions.revokeObservedUserSession(root.observation))).toBeInstanceOf(
+    SessionObservationRequiredError,
+  );
 });
 
 test("the root ceiling, original authentication, and issued deadlines survive client reuse", async () => {
   const { db } = pg();
   const user = await seedUser(db);
-  const { kernel, operations } = createSubjectAccessSessionStack({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 60, clientSessionTtlSeconds: 1800 }),
   });
-  await operations.run(async (op) => {
-    const sessions = kernel.forOperation(op);
+  await kernel.run(async (sessions) => {
     const { observation, bearer } = await sessions.createUserSession({
-      ...(await op.acquireForLogin(user.subjectIdentifier)),
+      ...(await checkLogin(user.subjectIdentifier)),
       amr: ["pwd"],
     });
     const initial = await sessions.openClientSession(observation, { clientId: "app", protocol: "oidc" });
@@ -63,6 +72,6 @@ test("the root ceiling, original authentication, and issued deadlines survive cl
     await sessions.revokeObservedUserSession(observation);
     expect(await sessions.resolveUserSession(bearer)).toEqual({ status: "terminated" });
     expect((await sessions.resolveClientSessionForUse(initial.value.clientSession)).status).toBe("terminated");
-    expect(sessions.useObservation(initial.value).userSession.amr).toEqual(["pwd"]);
+    expect(initial.value.userSession.amr).toEqual(["pwd"]);
   });
 });

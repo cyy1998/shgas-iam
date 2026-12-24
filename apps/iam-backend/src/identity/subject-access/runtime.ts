@@ -4,12 +4,7 @@ import { users } from "@backend/platform/db/schema/public";
 import { UserStatus } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
 import { SubjectAccessUnavailableError } from "./errors";
-import {
-  createSubjectAccessOperations,
-  requireSubjectAccessOperation,
-  type SubjectAccessOperation,
-  type SubjectAccessReadPort,
-} from "./operation";
+import { createLoginCheck, type SubjectAccessReadPort } from "./login";
 
 export function createSubjectAccessReader(db: Pick<DbClient, "select">): SubjectAccessReadPort {
   return {
@@ -38,13 +33,6 @@ export function createSubjectAccessReader(db: Pick<DbClient, "select">): Subject
   };
 }
 
-export function createSubjectAccessSessionStack(
-  options: Omit<SessionKernelOptions<SubjectAccessOperation>, "assertOperationActive">,
-) {
-  const kernel = createSessionKernel<SubjectAccessOperation>({
-    ...options,
-    assertOperationActive: requireSubjectAccessOperation,
-  });
-  const operations = createSubjectAccessOperations({ store: createSubjectAccessReader(options.db) });
-  return { kernel, operations };
+export function createSubjectAccessSessionStack(options: SessionKernelOptions) {
+  return { kernel: createSessionKernel(options), checkLogin: createLoginCheck(createSubjectAccessReader(options.db)) };
 }

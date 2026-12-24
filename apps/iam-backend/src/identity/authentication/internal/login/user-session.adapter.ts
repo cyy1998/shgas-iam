@@ -1,21 +1,19 @@
-import type { SessionKernel, SessionOrigin, UserSessionObservation } from "@backend/identity/session-kernel/core";
-import type { createSubjectAccessOperations, SubjectAccessOperation } from "@backend/identity/subject-access/core";
+import type { SessionKernel, SessionOrigin, SessionScope } from "@backend/identity/session-kernel/core";
+import type { LoginIdentity } from "@backend/identity/subject-access/core";
 
 type PrincipalSessionOptions = { amr?: readonly string[]; origin?: SessionOrigin; existingSessionToken?: string };
 
 /** The credential use cases remain the only callers that supply authenticated identity. */
 export function createUserSessionAuthenticationAdapter(
-  kernel: SessionKernel<SubjectAccessOperation>,
-  subjectAccess: Pick<ReturnType<typeof createSubjectAccessOperations>, "run">,
+  kernel: SessionKernel,
+  checkLogin: (subjectIdentifier: string) => Promise<LoginIdentity>,
 ) {
   async function issuePrincipalSession(
-    operation: SubjectAccessOperation,
-    login: Awaited<ReturnType<SubjectAccessOperation["acquireForLogin"]>>,
-    subjectIdentifier: string,
+    sessions: SessionScope,
+    login: LoginIdentity,
     options: PrincipalSessionOptions,
-    beforeDelivery?: (observation: UserSessionObservation) => Promise<void>,
+    beforeDelivery?: (userSessionId: string) => Promise<void>,
   ) {
-    const sessions = kernel.forOperation(operation);
     const { existingSessionToken, amr = [] } = options;
     const existing =
       existingSessionToken && existingSessionToken.length <= 4096
@@ -24,13 +22,14 @@ export function createUserSessionAuthenticationAdapter(
     const previous = existing?.status === "resolved" ? existing.value : undefined;
     if (
       existingSessionToken &&
-      previous?.userSession.subjectIdentifier === subjectIdentifier &&
+      previous?.userSession.subjectIdentifier === login.subjectIdentifier &&
+      previous.userSession.userId === login.userId &&
       previous.userSession.accessVersion === login.accessVersion
     ) {
       const refreshed = await sessions.reauthenticateObservedUserSession(previous, amr);
       if (refreshed.status === "reauthenticated") {
-        await beforeDelivery?.(refreshed.value);
-        return { token: existingSessionToken, observation: refreshed.value };
+        await beforeDelivery?.(refreshed.value.userSession.userSessionId);
+        return { token: existingSessionToken, remainingSeconds: refreshed.value.remainingSeconds };
       }
     }
 
@@ -41,7 +40,7 @@ export function createUserSessionAuthenticationAdapter(
     });
     if (beforeDelivery) {
       try {
-        await beforeDelivery(observation);
+        await beforeDelivery(observation.userSession.userSessionId);
       } catch (error) {
         // The claim stays consumed. A root whose bearer was never sent can be revoked exactly.
         try {
@@ -56,28 +55,23 @@ export function createUserSessionAuthenticationAdapter(
       }
     }
     if (previous) await sessions.revokeObservedUserSession(previous);
-    return { token: bearer, observation };
+    return { token: bearer, remainingSeconds: observation.remainingSeconds };
   }
 
   return {
     async createPrincipalSession(subjectIdentifier: string, options: PrincipalSessionOptions = {}) {
-      return await subjectAccess.run(async (operation) => {
-        const login = await operation.acquireForLogin(subjectIdentifier);
-        const result = await issuePrincipalSession(operation, login, subjectIdentifier, options);
-        return { token: result.token, remainingSeconds: result.observation.remainingSeconds };
-      });
+      const login = await checkLogin(subjectIdentifier);
+      return kernel.run((sessions) => issuePrincipalSession(sessions, login, options));
     },
     async createClaimedPrincipalSession(
       subjectIdentifier: string,
       options: PrincipalSessionOptions,
       claim: () => Promise<boolean>,
-      beforeDelivery: (observation: UserSessionObservation) => Promise<void>,
+      beforeDelivery: (userSessionId: string) => Promise<void>,
     ) {
-      return await subjectAccess.run(async (operation) => {
-        const login = await operation.acquireForLogin(subjectIdentifier);
-        if (!(await claim())) return null;
-        return await issuePrincipalSession(operation, login, subjectIdentifier, options, beforeDelivery);
-      });
+      const login = await checkLogin(subjectIdentifier);
+      if (!(await claim())) return null;
+      return kernel.run((sessions) => issuePrincipalSession(sessions, login, options, beforeDelivery));
     },
   };
 }

@@ -76,8 +76,8 @@ export function createWechatQrDesktopRouter(options: {
   });
   router.post("/", async (c) => {
     const continuation = await options.inspect(c);
-    if (continuation.root) {
-      await options.prepareContinuation?.(c, { kind: "existing", observation: continuation.root });
+    if (continuation.hasRoot) {
+      await options.prepareContinuation?.(c, { kind: "existing" });
       return c.json(resp.ok({ decision: "continue" }));
     }
     const request = await options.qr.startDesktop({

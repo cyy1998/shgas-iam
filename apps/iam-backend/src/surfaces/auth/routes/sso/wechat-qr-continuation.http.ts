@@ -1,7 +1,6 @@
 import type { PrepareWechatQrContinuation } from "@backend/identity/authentication/wechat-qr";
 import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapshot";
 import { SessionStorageError } from "@backend/identity/session-kernel";
-import type { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
 import type { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/auth";
@@ -42,7 +41,6 @@ function requireBinding(c: Context, name: string) {
 export function createWechatQrContinuationHttp(deps: {
   customSso: ReturnType<typeof createCustomSsoWechatQrContinuation>;
   oidc: ReturnType<typeof createOidcWechatQrContinuation>;
-  operations: ReturnType<typeof createSubjectAccessOperations>;
   oidcIssuer: string;
   retryAfterSeconds: number;
 }) {
@@ -71,25 +69,21 @@ export function createWechatQrContinuationHttp(deps: {
       try {
         if (query.protocol === "oidc") {
           const browserBinding = requireBinding(c, "oidc_interaction_binding");
-          const continuation = await deps.operations.run((operation) =>
-            deps.oidc.forOperation(operation, deps.oidcIssuer).inspectLoginContinuation(query.oidcReturn, {
-              browserBinding,
-              globalSessionToken,
-            }),
-          );
+          const continuation = await deps.oidc.forIssuer(deps.oidcIssuer).inspectLoginContinuation(query.oidcReturn, {
+            browserBinding,
+            globalSessionToken,
+          });
           return {
             ...continuation,
             browser: { protocol: query.protocol, continuation: query.oidcReturn, browserBinding },
           };
         }
         const browserBinding = requireBinding(c, "custom_sso_continuation");
-        const continuation = await deps.operations.run((operation) =>
-          deps.customSso.forOperation(operation).inspectLoginContinuation({
-            continuation: query.ssoReturn,
-            browserBinding,
-            globalSessionToken,
-          }),
-        );
+        const continuation = await deps.customSso.inspectLoginContinuation({
+          continuation: query.ssoReturn,
+          browserBinding,
+          globalSessionToken,
+        });
         return {
           ...continuation,
           browser: { protocol: query.protocol, continuation: query.ssoReturn, browserBinding },
@@ -103,11 +97,7 @@ export function createWechatQrContinuationHttp(deps: {
       if (query.protocol === "custom_sso") return;
       try {
         const browserBinding = requireBinding(c, "oidc_interaction_binding");
-        await deps.operations.run((operation) =>
-          deps.oidc
-            .forOperation(operation, deps.oidcIssuer)
-            .prepareWechatQrCompletion(query.oidcReturn, browserBinding, root),
-        );
+        await deps.oidc.forIssuer(deps.oidcIssuer).prepareWechatQrCompletion(query.oidcReturn, browserBinding, root);
       } catch (error) {
         throw mapError(c, error);
       }

@@ -22,20 +22,16 @@ const config = {
 async function fixture(options: { root?: "missing"; clientStatus?: ClientStatus } = {}) {
   const { db } = pg();
   const { subjectIdentifier } = await seedUser(db);
-  const { kernel, operations } = createSubjectAccessSessionStack({
+  const { kernel, checkLogin } = createSubjectAccessSessionStack({
     db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 60, clientSessionTtlSeconds: 60 }),
   });
   const token =
     options.root === "missing"
       ? "missing"
-      : await operations.run(
-          async (op) =>
-            (
-              await kernel
-                .forOperation(op)
-                .createUserSession({ ...(await op.acquireForLogin(subjectIdentifier)), amr: ["pwd"] })
-            ).bearer,
+      : await kernel.run(
+          async (sessions) =>
+            (await sessions.createUserSession({ ...(await checkLogin(subjectIdentifier)), amr: ["pwd"] })).bearer,
         );
   const clients: ClientSnapshotReader = {
     async acquire(clientCode) {
@@ -54,53 +50,47 @@ async function fixture(options: { root?: "missing"; clientStatus?: ClientStatus 
     },
   };
   const roots = createIamRootSessionService({ kernel, clients });
-  return { run: operations.run, roots, kernel, token, subjectIdentifier };
+  return { roots, token, subjectIdentifier };
 }
 
 test("authenticates an active root with the accepted IAM config", async () => {
-  const { run, roots, token, subjectIdentifier } = await fixture();
-  const result = await run((operation) => roots.forOperation(operation).authenticateRoot(token));
-  expect(result.observation.userSession.subjectIdentifier).toBe(subjectIdentifier);
+  const { roots, token, subjectIdentifier } = await fixture();
+  const result = await roots.authenticateRoot(token);
+  expect(result.subjectIdentifier).toBe(subjectIdentifier);
   expect(result.config).toEqual(config);
 });
 
 test("distinguishes a missing root from IAM client rejection", async () => {
   const missing = await fixture({ root: "missing", clientStatus: ClientStatus.Disable });
-  const missingError = await captureRejection(
-    missing.run((operation) => missing.roots.forOperation(operation).authenticateRoot(missing.token)),
-  );
+  const missingError = await captureRejection(missing.roots.authenticateRoot(missing.token));
   expect(missingError).toBeInstanceOf(AuthzUnauthorizedError);
   expect(missingError).not.toBeInstanceOf(IamRootClientUnauthorizedError);
 
   const disabled = await fixture({ clientStatus: ClientStatus.Disable });
   const rejected = await captureRejection(
-    disabled.run((operation) =>
-      disabled.roots.forOperation(operation).authenticateRoot(disabled.token, { rejectedMessage: "非法访问" }),
-    ),
+    disabled.roots.authenticateRoot(disabled.token, { rejectedMessage: "非法访问" }),
   );
   expect(rejected).toBeInstanceOf(IamRootClientUnauthorizedError);
   expect(rejected).toHaveProperty("message", "非法访问");
 });
 
 test("reports IAM client maintenance as retryable maintenance", async () => {
-  const { run, roots, token } = await fixture({ clientStatus: ClientStatus.Maintenance });
-  const error = await captureRejection(run((operation) => roots.forOperation(operation).authenticateRoot(token)));
+  const { roots, token } = await fixture({ clientStatus: ClientStatus.Maintenance });
+  const error = await captureRejection(roots.authenticateRoot(token));
   expect(error).toBeInstanceOf(AuthzMaintenanceError);
 });
 
 test("logout revokes the root without account permission and only falls back for a missing token", async () => {
-  const { run, roots, token } = await fixture();
+  const { roots, token } = await fixture();
   await pg().db.update(users).set({ status: UserStatus.Disable });
   const fallbacks: string[] = [];
   const onMissingRoot = async (missing: string) => {
     fallbacks.push(missing);
   };
-  await run(async (operation) => {
-    const sessions = roots.forOperation(operation);
-    expect(await sessions.logout(undefined, onMissingRoot)).toBe(true);
-    expect(await sessions.logout(token, onMissingRoot)).toBe(true);
-    expect(fallbacks).toEqual([]);
-    expect(await sessions.logout(token, onMissingRoot)).toBe(true);
-    expect(fallbacks).toEqual([token]);
-  });
+
+  expect(await roots.logout(undefined, onMissingRoot)).toBe(true);
+  expect(await roots.logout(token, onMissingRoot)).toBe(true);
+  expect(fallbacks).toEqual([]);
+  expect(await roots.logout(token, onMissingRoot)).toBe(true);
+  expect(fallbacks).toEqual([token]);
 });

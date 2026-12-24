@@ -11,12 +11,7 @@ import {
   createGenericClientRuntime,
 } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import type { SubjectAccessOperation } from "@backend/identity/subject-access";
-import {
-  createSubjectAccessOperations,
-  createSubjectAccessReader,
-  requireSubjectAccessOperation,
-} from "@backend/identity/subject-access";
+import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { createSourceUnitOfWork, type DbTransaction } from "@backend/platform/db";
 import { relations } from "@backend/platform/db/relations";
 import { clients } from "@backend/platform/db/schema/public";
@@ -183,18 +178,20 @@ test("rotation authentication reads both slots directly, retains accepted in-fli
   await withSnapshotRedis(async (scope) => {
     const code = scope.clientCode("secret");
     await seed(code);
-    const sessions = createSessionKernel({
+    const kernel = createSessionKernel({
       db: getPg().db,
       readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
-      assertOperationActive() {},
-    }).forOperation({});
-    const root = await sessions.createUserSession({
-      userId: (await seedUser(getPg().db)).id,
-      accessVersion: 1,
-      amr: ["pwd"],
     });
-    const child = await sessions.openClientSession(root.observation, { clientId: code, protocol: "oidc" });
-    if (!child.value) throw new Error("Expected ClientSession");
+    const { root, child } = await kernel.run(async (sessions) => {
+      const root = await sessions.createUserSession({
+        userId: (await seedUser(getPg().db)).id,
+        accessVersion: 1,
+        amr: ["pwd"],
+      });
+      const child = await sessions.openClientSession(root.observation, { clientId: code, protocol: "oidc" });
+      if (!child.value) throw new Error("Expected ClientSession");
+      return { root, child: child.value.clientSession };
+    });
     const candidate = snapshotManagement(scope);
     const { snapshots: observer, queries } = observeSnapshotQueries(scope.clients.observer);
     const authentication = createClientSecretAuthenticator(observer.credentials, testSsoPeppers);
@@ -255,16 +252,18 @@ test("rotation authentication reads both slots directly, retains accepted in-fli
       targetName: "Snapshot candidate",
       revokedCredentialIds: expect.arrayContaining([next.credentialId, last.credentialId]),
     });
-    const rootAfter = await sessions.resolveUserSession(root.bearer);
-    const childAfter = await sessions.resolveClientSessionForUse({
-      clientId: code,
-      userSessionId: root.observation.userSession.userSessionId,
-      clientSessionId: child.value.clientSession.clientSessionId,
-    });
+    const rootAfter = await kernel.run((sessions) => sessions.resolveUserSession(root.bearer));
+    const childAfter = await kernel.run((sessions) =>
+      sessions.resolveClientSessionForUse({
+        clientId: code,
+        userSessionId: root.observation.userSession.userSessionId,
+        clientSessionId: child.clientSessionId,
+      }),
+    );
     expect(rootAfter.status).toBe("resolved");
     expect(childAfter.status).toBe("resolved");
     if (rootAfter.status === "resolved") expect(rootAfter.value.userSession).toEqual(root.observation.userSession);
-    if (childAfter.status === "resolved") expect(childAfter.value.clientSession).toEqual(child.value.clientSession);
+    if (childAfter.status === "resolved") expect(childAfter.value.clientSession).toEqual(child);
   });
 });
 
@@ -472,21 +471,16 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
     });
     await publishUserDocument(getPg().db, user.id);
 
-    const operations = createSubjectAccessOperations({
-      store: createSubjectAccessReader(getPg().db),
-    });
-    const kernel = createSessionKernel<SubjectAccessOperation>({
+    const { kernel, checkLogin } = createSubjectAccessSessionStack({
       db: getPg().db,
       readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
-      assertOperationActive: requireSubjectAccessOperation,
     });
-    const root = await operations.run(async (operation) => {
-      const account = await operation.acquireForLogin(subjectIdentifier);
-      return kernel.forOperation(operation).createUserSession({
-        ...account,
+    const root = await kernel.run(async (sessions) =>
+      sessions.createUserSession({
+        ...(await checkLogin(subjectIdentifier)),
         amr: ["pwd"],
-      });
-    });
+      }),
+    );
 
     const observer = readSnapshots(scope.clients.observer);
     const reached = Promise.withResolvers<void>();
@@ -512,14 +506,12 @@ test("Custom SSO uses the observed admission policy through an in-flight policy 
       },
     });
     const authorize = (state: string) =>
-      operations.run((operation) =>
-        authorization.forOperation(operation).authorize({
-          clientCode: code,
-          redirectUrl: "https://app.example/work/admission",
-          globalSessionToken: root.bearer,
-          state,
-        }),
-      );
+      authorization.authorize({
+        clientCode: code,
+        redirectUrl: "https://app.example/work/admission",
+        globalSessionToken: root.bearer,
+        state,
+      });
     const { admission } = snapshotManagement(scope).clientAdmin;
     const admin = new Hono<AdminBindings>();
     addTestAdminAuthorizationMiddleware(admin);

@@ -1,14 +1,12 @@
 export {
   type AdminSessionCommandDeps,
   type AdminSessionCommands,
-  createAdminRootResolver,
   createAdminSessionCommands,
 } from "./admin-commands";
 export {
-  type AdminAccountQueries,
   type AdminPermittedActor,
   type AdminSessionQueries,
-  createAdminAccountQueries,
+  createAdminRootResolver,
   createAdminSessionInventory,
   createAdminSessionQueries,
 } from "./admin-queries";

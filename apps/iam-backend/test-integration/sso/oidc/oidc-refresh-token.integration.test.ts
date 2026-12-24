@@ -35,7 +35,7 @@ import {
 } from "@iam/contracts-core";
 import { createExclusiveRedisTestHarness } from "@iam/test-support/external-test-resources";
 import { eq, sql } from "drizzle-orm";
-import { expireRedisKey, ssoSigningKeyJson } from "../support/sso-testkit";
+import { expireRedisKey, inspectOidcToken, ssoSigningKeyJson } from "../support/sso-testkit";
 import { createBrowserRequest, createOidcRpFixture } from "./oidc-rp.fixture";
 
 const redisHarness = createExclusiveRedisTestHarness();
@@ -161,8 +161,7 @@ async function expectError(response: Response, status: number, error: string) {
 }
 
 function resolve(issuer: string, accessToken: string) {
-  const owner = createTokenOwner(5000);
-  return fixture.operations.run((operation) => owner.forOperation(operation, issuer).resolveAccessToken(accessToken));
+  return inspectOidcToken(fixture.kernel, issuer, accessToken);
 }
 
 test("disabled refresh preserves authorization-code lifetime and rejects refresh", async () => {
@@ -196,15 +195,11 @@ test.each(Object.values(OidcTokenEndpointAuthMethod))(
     expect(hints[1]).toEqual(hints[0]);
     expect(hints[2]).toEqual(hints[0]);
     expect(new Set([refreshBearer(first), refreshBearer(second), refreshBearer(third)]).size).toBe(3);
-    expect(renewed.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
-    expect(latest.observation.clientSession.clientSessionId).toBe(initial.observation.clientSession.clientSessionId);
-    expect(renewed.observation.clientSession.expiresAt).toBeGreaterThanOrEqual(
-      initial.observation.clientSession.expiresAt,
-    );
-    expect(latest.observation.clientSession.expiresAt).toBeGreaterThanOrEqual(
-      renewed.observation.clientSession.expiresAt,
-    );
-    expect(latest.observation.clientSession.expiresAt).toBeLessThanOrEqual(initial.observation.userSession.expiresAt);
+    expect(renewed.clientSession.clientSessionId).toBe(initial.clientSession.clientSessionId);
+    expect(latest.clientSession.clientSessionId).toBe(initial.clientSession.clientSessionId);
+    expect(renewed.clientSession.expiresAt).toBeGreaterThanOrEqual(initial.clientSession.expiresAt);
+    expect(latest.clientSession.expiresAt).toBeGreaterThanOrEqual(renewed.clientSession.expiresAt);
+    expect(latest.clientSession.expiresAt).toBeLessThanOrEqual(initial.userSession.expiresAt);
     expect((await f.userInfo(third.access_token)).status).toBe(200);
   },
 );
@@ -438,8 +433,8 @@ test("refreshed ID token is signed by the issuer and retains authentication clai
     sid: firstClaims.sid,
     auth_time: firstClaims.auth_time,
     amr: firstClaims.amr,
-    iat: Math.floor(token.issuedAt / 1000),
-    exp: Math.floor(token.expiresAt / 1000),
+    iat: Math.floor(token.issuedAt.getTime() / 1000),
+    exp: Math.floor(token.expiresAt.getTime() / 1000),
     preferred_username: f.username,
     name: "Conformance User",
   });
@@ -463,11 +458,8 @@ test.each(["logout", "client session revocation", "disabled user", "access versi
       });
       expect(logout.status).toBe(303);
     } else if (reason === "client session revocation") {
-      const owner = createTokenOwner(5000);
-      const result = await fixture.operations.run(async (operation) => {
-        const { observation } = await owner.forOperation(operation, f.issuer).resolveAccessToken(second.access_token);
-        return revokeClient(fixture.db, observation.clientSession.clientSessionId);
-      });
+      const observation = await resolve(f.issuer, second.access_token);
+      const result = await revokeClient(fixture.db, observation.clientSession.clientSessionId);
       expect(result.clientSessionsTerminated).toBe(1);
     } else {
       await fixture.db
@@ -504,14 +496,9 @@ test.each([0, 5000])(
     const initial = await resolve(f.issuer, first.access_token);
     const owner = createTokenOwner(graceWindowMs);
     const refresh = <T>(refreshToken: string, deliver: (value: OidcTokenResponse) => T) =>
-      fixture.operations.run((operation) =>
-        owner
-          .forOperation(operation, f.issuer)
-          .exchange(
-            { clientId: f.clientId, authentication: "none", grantType: "refresh_token", refreshToken },
-            deliver,
-          ),
-      );
+      owner
+        .forIssuer(f.issuer)
+        .exchange({ clientId: f.clientId, authentication: "none", grantType: "refresh_token", refreshToken }, deliver);
     let prepared: OidcTokenResponse | undefined;
     let failure: unknown;
     try {
@@ -528,9 +515,9 @@ test.each([0, 5000])(
       expect(failure).toMatchObject({ effect: { kind: "refresh_delivery_retriable" } });
       const recovered = await readTokens(await f.refresh(refreshBearer(first)));
       expect(recovered).toEqual(prepared);
-      const { observation } = await resolve(f.issuer, recovered.access_token);
+      const observation = await resolve(f.issuer, recovered.access_token);
       expect(observation.clientSession.expiresAt).toBe(observation.userSession.expiresAt);
-      expect(observation.clientSession.expiresAt).toBeGreaterThan(initial.observation.clientSession.expiresAt);
+      expect(observation.clientSession.expiresAt).toBeGreaterThan(initial.clientSession.expiresAt);
     } else {
       expect(failure).toMatchObject({ effect: { kind: "refresh_family_compensated", familyStatus: "revoked" } });
       await expectError(await f.refresh(refreshBearer(prepared)), 400, "invalid_grant");
@@ -545,14 +532,12 @@ test("duplicate refresh with zero grace revokes the current family", async () =>
   const first = await readTokens(await f.redeem(await f.authorize()));
   const owner = createTokenOwner(0);
   const refresh = (refreshToken: string) =>
-    fixture.operations.run((operation) =>
-      owner
-        .forOperation(operation, f.issuer)
-        .exchange(
-          { clientId: f.clientId, authentication: "none", grantType: "refresh_token", refreshToken },
-          (value) => value,
-        ),
-    );
+    owner
+      .forIssuer(f.issuer)
+      .exchange(
+        { clientId: f.clientId, authentication: "none", grantType: "refresh_token", refreshToken },
+        (value) => value,
+      );
   const second = await refresh(refreshBearer(first));
   let failure: unknown;
   try {
@@ -573,21 +558,19 @@ test("authorization code delivery failure compensates both issued tokens", async
   let prepared: OidcTokenResponse | undefined;
   let failure: unknown;
   try {
-    await fixture.operations.run((operation) =>
-      owner.forOperation(operation, f.issuer).exchange(
-        {
-          clientId: f.clientId,
-          authentication: "none",
-          grantType: "authorization_code",
-          code,
-          redirectUri,
-          codeVerifier: verifier,
-        },
-        (value) => {
-          prepared = value;
-          throw new Error("Delivery unavailable");
-        },
-      ),
+    await owner.forIssuer(f.issuer).exchange(
+      {
+        clientId: f.clientId,
+        authentication: "none",
+        grantType: "authorization_code",
+        code,
+        redirectUri,
+        codeVerifier: verifier,
+      },
+      (value) => {
+        prepared = value;
+        throw new Error("Delivery unavailable");
+      },
     );
   } catch (error) {
     failure = error;
@@ -612,8 +595,7 @@ test("refresh preserves original auth_time and amr after in-place root reauthent
   };
 
   await Bun.sleep(1_100);
-  await fixture.operations.run(async (operation) => {
-    const sessions = fixture.kernel.forOperation(operation);
+  await fixture.kernel.run(async (sessions) => {
     const bearer = f.browser.cookies.get("global_session");
     if (!bearer) throw new Error("Missing root cookie");
     const resolved = await sessions.resolveUserSession(bearer);

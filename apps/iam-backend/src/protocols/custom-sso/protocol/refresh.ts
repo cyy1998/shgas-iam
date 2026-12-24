@@ -3,7 +3,7 @@ import {
   type OnlineRefreshSessionPort,
   resolveOnlineRefreshLifetimes,
 } from "@backend/identity/refresh-token-family/online-session";
-import type { ClientSessionObservation, ClientSessionTarget } from "@backend/identity/session-kernel/core";
+import type { SessionScope } from "@backend/identity/session-kernel/core";
 import { SessionStorageError } from "@backend/identity/session-kernel/core";
 import { SubjectAccessDisabledError, SubjectAccessUnavailableError } from "@backend/identity/subject-access/core";
 import { AuthzUnauthorizedError, BadRequestError, CustomError } from "@backend/platform/runtime/errors";
@@ -17,6 +17,7 @@ import {
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 import { randomHandle } from "./continuation";
 import type { CustomSsoProtocolStores, CustomSsoRefreshResult } from "./ports";
+import { authenticateCustomSsoClientSession } from "./token-authentication";
 
 export type { CustomSsoRefreshResult } from "./ports";
 
@@ -70,13 +71,12 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
   deliver?: (result: CustomSsoRefreshResult) => Promise<T> | T;
   clientAuth: CustomSsoClientAuthGate;
   clients: ClientSnapshotReader;
-  sessions: OnlineRefreshSessionPort;
+  sessions: OnlineRefreshSessionPort & Pick<SessionScope, "authenticateClient">;
   refreshTokens: RefreshTokenState;
   defaults: { accessTtlSeconds: number; refreshTtlSeconds: number; graceWindowMs: number };
   bounded: <V, const F = V>(effect: () => Promise<V>, fallback: F) => Promise<V | F>;
-  permitted: (target: ClientSessionTarget) => Promise<{ observation: ClientSessionObservation }>;
 }): Promise<T | CustomSsoRefreshResult> {
-  const { input, deliver, clientAuth, clients, sessions, refreshTokens, defaults, bounded, permitted } = deps;
+  const { input, deliver, clientAuth, clients, sessions, refreshTokens, defaults, bounded } = deps;
   const { clientCode, clientSecret, clientIp, refreshToken } = input;
   async function deliverAndClear(payload: CustomSsoRefreshResult) {
     const delivered = deliver ? await deliver(payload) : payload;
@@ -110,12 +110,11 @@ export async function executeCustomSsoRefresh<T = CustomSsoRefreshResult>(deps: 
     }
 
     const { family } = inspected;
-    const access = await permitted({
+    const activeObservation = await authenticateCustomSsoClientSession(sessions, {
       userSessionId: family.userSessionId,
       clientSessionId: family.clientSessionId,
       clientId: clientCode,
     });
-    const activeObservation = access.observation;
     const clientTtlSeconds = await sessions.getClientTtlSeconds();
     const lifetimes = await resolveOnlineRefreshLifetimes(
       sessions,

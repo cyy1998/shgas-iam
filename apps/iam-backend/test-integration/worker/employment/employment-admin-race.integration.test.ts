@@ -230,13 +230,14 @@ async function seedAdmin(pg: DrizzlePostgresTestHarness) {
   const kernel = createSessionKernel({
     db: pg.db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
-    assertOperationActive() {},
   });
-  const root = await kernel.forOperation({}).createUserSession({
-    userId: actor.id,
-    accessVersion: 1,
-    amr: ["pwd"],
-  });
+  const root = await kernel.run((sessions) =>
+    sessions.createUserSession({
+      userId: actor.id,
+      accessVersion: 1,
+      amr: ["pwd"],
+    }),
+  );
   return root.bearer;
 }
 

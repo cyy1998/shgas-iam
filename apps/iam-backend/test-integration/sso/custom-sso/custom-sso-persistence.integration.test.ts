@@ -174,18 +174,14 @@ test("logout checks Custom SSO and OIDC registrations in Enable and Maintenance 
       expect(response.headers.get("Retry-After")).toBe("3");
       expect(response.headers.get("Set-Cookie")).toBeNull();
     }
-    const stillActive = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveUserSession(token),
-    );
+    const stillActive = await f.kernel.run((sessions) => sessions.resolveUserSession(token));
     expect(stillActive.status).toBe("resolved");
 
     const response = await logout({}, { headers });
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("/portal/login");
     expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
-    const terminated = await f.operations.run((operation) =>
-      f.kernel.forOperation(operation).resolveUserSession(token),
-    );
+    const terminated = await f.kernel.run((sessions) => sessions.resolveUserSession(token));
     expect(terminated.status).toBe("terminated");
   } finally {
     await f.close();

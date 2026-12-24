@@ -1,7 +1,5 @@
 import { UserNotFoundError } from "@backend/directory/domain/user";
-import type { UserSession } from "@backend/identity/session-kernel";
-import type { AdminAccountQueries } from "@backend/identity/session-management/admin";
-import type { createSubjectAccessOperations, SubjectAccessOperation } from "@backend/identity/subject-access";
+import type { createAdminRootResolver } from "@backend/identity/session-management/admin";
 import { expireSessionCookies, GLOBAL_SESSION_COOKIE_NAME } from "@backend/platform/http/http";
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { AuthzForbiddenError, AuthzUnauthorizedError } from "@backend/platform/runtime/errors";
@@ -14,13 +12,8 @@ const subjectAccessHttp = createSubjectAccessHttpAdapter();
 export type AdminAuthenticationHandlers = ReturnType<typeof createAdminRootAuthenticationHandlers>;
 
 export interface CreateAdminRootAuthenticationHandlersDeps {
-  subjectAccess: Pick<ReturnType<typeof createSubjectAccessOperations>, "run">;
-  userService: AdminAccountQueries;
   config: { allowedClientCodes: string[] };
-  resolveRoot: (
-    token: string,
-    operation: SubjectAccessOperation,
-  ) => Promise<Pick<UserSession, "userSessionId" | "subjectIdentifier"> | null>;
+  resolveRoot: ReturnType<typeof createAdminRootResolver>;
 }
 
 export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthenticationHandlersDeps) {
@@ -41,34 +34,27 @@ export function createAdminRootAuthenticationHandlers(deps: CreateAdminRootAuthe
       {
         clearCookiesOnInvalidSession: sessionCookie === undefined ? [] : [GLOBAL_SESSION_COOKIE_NAME],
       },
-      async () =>
-        await deps.subjectAccess.run(async (operation) => {
-          const principal = await deps.resolveRoot(token, operation);
-          if (principal === null) {
-            if (sessionCookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
-            throw new AuthzUnauthorizedError("未登录");
-          }
-
-          const user = await deps.userService
-            .getUserDetailForPermittedAdmin(operation, principal.subjectIdentifier)
-            .catch((error: unknown) => {
-              if (error instanceof UserNotFoundError) {
-                if (sessionCookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
-                throw new AuthzUnauthorizedError("未登录");
-              }
-              throw error;
-            });
-          c.set("adminActor", {
-            userId: user.id,
-            username: user.username,
-            name: typeof user.name === "string" && user.name.trim() ? user.name.trim() : null,
-            roles: user.roles,
-            ...(user.activeEmploymentRoles === undefined ? {} : { activeEmploymentRoles: user.activeEmploymentRoles }),
-            principalSessionId: principal.userSessionId,
-          });
-          await next();
-          if (c.error !== undefined) throw c.error;
-        }),
+      async () => {
+        const principal = await deps.resolveRoot(token).catch((error: unknown) => {
+          if (error instanceof UserNotFoundError) return null;
+          throw error;
+        });
+        if (principal === null) {
+          if (sessionCookie !== undefined) expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME]);
+          throw new AuthzUnauthorizedError("未登录");
+        }
+        const { user } = principal;
+        c.set("adminActor", {
+          userId: user.id,
+          username: user.username,
+          name: typeof user.name === "string" && user.name.trim() ? user.name.trim() : null,
+          roles: user.roles,
+          activeEmploymentRoles: user.activeEmploymentRoles,
+          principalSessionId: principal.userSessionId,
+        });
+        await next();
+        if (c.error !== undefined) throw c.error;
+      },
     );
   }
   return { adminAuthenticationHandler };

@@ -66,21 +66,18 @@ function tokenFixture() {
   const tokens = tokenOwner();
   return {
     exchange: (code: string, verifier = codeVerifier) =>
-      f.operations.run((operation) =>
-        tokens.forOperation(operation, issuer).exchange(
-          {
-            clientId,
-            authentication: "none",
-            code,
-            grantType: "authorization_code",
-            redirectUri,
-            codeVerifier: verifier,
-          },
-          (result) => result,
-        ),
+      tokens.forIssuer(issuer).exchange(
+        {
+          clientId,
+          authentication: "none",
+          code,
+          grantType: "authorization_code",
+          redirectUri,
+          codeVerifier: verifier,
+        },
+        (result) => result,
       ),
-    resolve: (bearer: string) =>
-      f.operations.run((operation) => tokens.forOperation(operation, issuer).resolveAccessToken(bearer)),
+    userInfo: (bearer: string) => tokens.forIssuer(issuer).resolveUserInfo(bearer),
   };
 }
 
@@ -155,19 +152,17 @@ function confidentialTokens(
       },
       deliver: (value: OidcTokenResponse) => OidcTokenResponse | Promise<OidcTokenResponse> = (value) => value,
     ) =>
-      f.operations.run((operation) =>
-        tokens.forOperation(operation, issuer).exchange(
-          {
-            clientId,
-            clientIp,
-            authentication,
-            clientSecret,
-            grantType: "authorization_code",
-            ...(code === undefined ? {} : { code, redirectUri, codeVerifier }),
-            ...input,
-          },
-          deliver,
-        ),
+      tokens.forIssuer(issuer).exchange(
+        {
+          clientId,
+          clientIp,
+          authentication,
+          clientSecret,
+          grantType: "authorization_code",
+          ...(code === undefined ? {} : { code, redirectUri, codeVerifier }),
+          ...input,
+        },
+        deliver,
       ),
   };
 }
@@ -443,11 +438,7 @@ test("a browser-bound continuation resumes once and returns its original state",
   const login = await f.authorize(clientId, false);
   if (login.kind !== "login") throw new Error("Expected a continuation");
   const resume = (browserBinding: string) =>
-    f.operations.run((operation) =>
-      f.oidc
-        .forOperation(operation, issuer)
-        .resume(login.handle, { browserBinding, globalSessionToken: f.root.bearer }),
-    );
+    f.oidc.forIssuer(issuer).resume(login.handle, { browserBinding, globalSessionToken: f.root.bearer });
   const mismatch = await captureRejection(resume("different-browser"));
   expect(mismatch).toBeInstanceOf(OidcProtocolError);
   expect(mismatch).toMatchObject({ errorCode: "invalid_request" });
@@ -465,14 +456,16 @@ test("a browser-bound continuation resumes once and returns its original state",
   expect(await f.state.readContinuation(login.handle, login.browserBinding)).toBeNull();
 });
 
-test("Token expiry is clipped to its ClientSession and enforced by Redis", async () => {
+test("Token expiry is clipped to its ClientSession and enforced by UserInfo", async () => {
   const code = issuedCode(await f.authorize(clientId));
   const tokens = tokenFixture();
   const received = await tokens.exchange(code);
-  const { observation } = await tokens.resolve(received.access_token);
+  expect(await tokens.userInfo(received.access_token)).toHaveProperty("subjectIdentifier");
   const token = await f.state.readToken(received.access_token);
   if (!token) throw new Error("missing access token");
-  expect(token.expiresAt).toBe(observation.clientSession.expiresAt);
+  const client = await f.db.query.clientSessions.findFirst({ where: { id: token.clientSessionId } });
+  if (!client) throw new Error("missing client session");
+  expect(token.expiresAt).toBe(client.expiresAt.getTime());
   expect(received.expires_in).toBe(Math.floor((token.expiresAt - token.issuedAt) / 1000));
   expect(received.expires_in).toBeGreaterThan(0);
 
@@ -480,9 +473,9 @@ test("Token expiry is clipped to its ClientSession and enforced by Redis", async
     .update(accessTokens)
     .set({ issuedAt: new Date(Date.now() - 5000), expiresAt: new Date(Date.now() - 1000) })
     .where(eq(accessTokens.tokenId, token.id));
-  const rejection = await captureRejection(tokens.resolve(received.access_token));
+  const rejection = await captureRejection(tokens.userInfo(received.access_token));
   expect(rejection).toBeInstanceOf(OidcProtocolError);
-  expect(rejection).toMatchObject({ errorCode: "invalid_grant" });
+  expect(rejection).toMatchObject({ errorCode: "invalid_token", status: 401 });
 });
 
 test("logout during Client Maintenance consumes confirmation and terminates the current root", async () => {
@@ -494,19 +487,17 @@ test("logout during Client Maintenance consumes confirmation and terminates the 
     confirmationTtlSeconds: 60,
   });
   const globalSessionToken = f.root.bearer;
-  const confirmation = await f.operations.run((operation) =>
-    logout.forOperation(operation, issuer).begin(new URLSearchParams({ client_id: clientId }), { globalSessionToken }),
-  );
+  const confirmation = await logout
+    .forIssuer(issuer)
+    .begin(new URLSearchParams({ client_id: clientId }), { globalSessionToken });
   expect(confirmation.kind).toBe("confirm");
   if (confirmation.kind !== "confirm") throw new Error("Expected logout confirmation");
   const confirm = (xsrf: string) =>
-    f.operations.run((operation) =>
-      logout.forOperation(operation, issuer).confirm(new URLSearchParams({ xsrf, logout: "yes" }), {
-        handle: confirmation.handle,
-        binding: confirmation.binding,
-        globalSessionToken,
-      }),
-    );
+    logout.forIssuer(issuer).confirm(new URLSearchParams({ xsrf, logout: "yes" }), {
+      handle: confirmation.handle,
+      binding: confirmation.binding,
+      globalSessionToken,
+    });
   const wrongCsrf = await captureRejection(confirm("a".repeat(43)));
   expect(wrongCsrf).toMatchObject({ errorCode: "invalid_request" });
   expect(await confirm(confirmation.xsrf)).toMatchObject({

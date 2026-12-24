@@ -15,7 +15,6 @@ import { createCustomSsoRefreshTokenState } from "@backend/protocols/custom-sso/
 import { createCustomSsoState } from "@backend/protocols/custom-sso/protocol/state";
 import { createSsoRedirectUrlValidator } from "@backend/protocols/custom-sso/redirect-url.validator";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
-import { createPermittedClientSubjectProjectionService } from "@iam/contracts-core/subject-projection";
 import { captureRejection } from "@iam/test-support/assertions";
 import { clientAuthRateLimiter, login, unexpected } from "../../login";
 
@@ -25,7 +24,7 @@ const redirectUri = "https://rp.example/orders/home";
 const codeVerifier = "custom-sso-verifier".repeat(3);
 
 async function fixture() {
-  const { db, kernel, run, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
+  const { db, kernel, globalSessionToken, subjectIdentifier, subjectFacts } = await login(pg().db);
   const clients: ClientSnapshotReader = {
     acquire: async (clientCode) => ({
       kind: "present",
@@ -72,24 +71,19 @@ async function fixture() {
       credentials: {
         authenticate: async (clientCode, secret) => (secret === client.clientSecret ? { clientCode } : null),
       },
-      projection: createPermittedClientSubjectProjectionService({
-        subjectFacts,
-        assertPermission: (op, subject) => op.requirePermission(subject),
-      }),
+      subjectFacts,
     },
     stores,
   );
 
-  const granted = await run((op) =>
-    authorization.forOperation(op).authorize({
-      clientCode: client.clientCode,
-      redirectUrl: redirectUri,
-      state: "state",
-      codeChallenge: createHash("sha256").update(codeVerifier).digest("base64url"),
-      codeChallengeMethod: "S256",
-      globalSessionToken,
-    }),
-  );
+  const granted = await authorization.authorize({
+    clientCode: client.clientCode,
+    redirectUrl: redirectUri,
+    state: "state",
+    codeChallenge: createHash("sha256").update(codeVerifier).digest("base64url"),
+    codeChallengeMethod: "S256",
+    globalSessionToken,
+  });
   if (granted.kind !== "granted") throw new Error("Expected authorization code");
   const code = granted.code;
   expect(code).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
@@ -99,14 +93,9 @@ async function fixture() {
   expect(JSON.stringify(rows)).not.toContain(code.slice(3));
 
   const exchange = (verifier = codeVerifier, deliver?: (result: CustomSsoExchangeResult) => never) =>
-    run((op) =>
-      operations
-        .forOperation(op)
-        .exchange({ ...client, redirectUri, code: granted.code, codeVerifier: verifier }, deliver),
-    );
-  const refresh = (refreshToken: string) =>
-    run((op) => operations.forOperation(op).refresh({ ...client, refreshToken }));
-  const userInfo = (sid: string) => run((op) => operations.forOperation(op).resolveUserInfo(sid, client.clientCode));
+    operations.exchange({ ...client, redirectUri, code: granted.code, codeVerifier: verifier }, deliver);
+  const refresh = (refreshToken: string) => operations.refresh({ ...client, refreshToken });
+  const userInfo = (sid: string) => operations.resolveUserInfo(sid, client.clientCode);
   return { exchange, refresh, userInfo, subjectIdentifier };
 }
 

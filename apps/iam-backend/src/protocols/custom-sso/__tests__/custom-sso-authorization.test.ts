@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import { createSubjectAccessOperations } from "@backend/identity/subject-access";
 import { ClientSsoProtocol, ClientStatus, SubjectClaim } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { unusedKernel } from "../../__tests__/memory";
@@ -16,9 +15,6 @@ function unexpected(): never {
 }
 
 function fixture(callbackEndpoints = [callbackEndpoint]) {
-  const operations = createSubjectAccessOperations({
-    store: { read: unexpected },
-  });
   const kernel = unusedKernel();
   const config = {
     protocol: ClientSsoProtocol.CustomSso as const,
@@ -59,11 +55,13 @@ function fixture(callbackEndpoints = [callbackEndpoint]) {
   return {
     writes,
     authorize(url: string, callbackUrl?: string, resumeHandle?: string) {
-      return operations.run((operation) =>
-        authorization
-          .forOperation(operation)
-          .authorize({ clientCode: "rp", redirectUrl: url, callbackUrl, resumeHandle, state: "original" }),
-      );
+      return authorization.authorize({
+        clientCode: "rp",
+        redirectUrl: url,
+        callbackUrl,
+        resumeHandle,
+        state: "original",
+      });
     },
   };
 }
