@@ -1,5 +1,10 @@
+import type {
+  FilterCondition,
+  FilterExpression,
+  FilterScalarValue,
+  SearchScope,
+} from "@iam/contracts-core/document-filter";
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
-import type { FilterCondition, FilterExpression, FilterScalarValue, SearchScope } from "./filter-ast";
 import { comparableCondition, isPostgresRepresentable } from "./filter-values";
 
 export const FILTER_MAX_CANDIDATE_CLAUSES = 64;

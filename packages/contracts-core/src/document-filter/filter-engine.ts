@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   buildSearchScope,
+  FILTER_OPERATORS,
   type FilterCondition,
   type FilterExpression,
   type FilterForShape,
@@ -83,39 +84,27 @@ function createConditionSchema(scope: SearchScope): z.ZodType<FilterCondition> {
   return z
     .object({
       field: pathSchema,
-      op: z.string(),
+      op: z.enum(FILTER_OPERATORS),
       value: z.unknown(),
     })
     .strict()
     .transform((condition, context) => {
-      const comparable = scope.comparableByPath.get(condition.field)!;
-      if (comparable.fact.kind === "scalar") {
-        if (condition.op === "eq") {
-          const value = comparable.fact.valueSchema.safeParse(condition.value);
-          if (!value.success) {
-            addInvalidValueIssue(context);
-            return z.NEVER;
-          }
-          return {
-            field: condition.field,
-            op: "eq",
-            value: value.data as FilterScalarValue,
-          };
-        }
-        if (condition.op === "in") {
-          const values = normalizeMembershipValues(condition.value, comparable.fact.valueSchema, context);
-          if (values === z.NEVER) return z.NEVER;
-          return { field: condition.field, op: "in", value: values };
-        }
+      const comparable = scope.comparableByPath.get(condition.field);
+      if (!comparable?.operators.includes(condition.op)) {
         addInvalidOperatorIssue(context);
         return z.NEVER;
       }
-
-      if (condition.op !== "containsAny" && condition.op !== "containsAll") {
-        addInvalidOperatorIssue(context);
-        return z.NEVER;
+      const { fact } = comparable;
+      const schema = fact.kind === "scalar" ? fact.valueSchema : fact.itemValueSchema;
+      if (condition.op === "eq") {
+        const value = schema.safeParse(condition.value);
+        if (!value.success) {
+          addInvalidValueIssue(context);
+          return z.NEVER;
+        }
+        return { field: condition.field, op: condition.op, value: value.data as FilterScalarValue };
       }
-      const values = normalizeMembershipValues(condition.value, comparable.fact.itemValueSchema, context);
+      const values = normalizeMembershipValues(condition.value, schema, context);
       if (values === z.NEVER) return z.NEVER;
       return { field: condition.field, op: condition.op, value: values };
     });
@@ -145,6 +134,7 @@ function normalizeMembershipValues(
       context.addIssue({
         code: "custom",
         path: ["value"],
+        params: { limit: "distinct" },
         message: `Filter value contains more than ${FILTER_MAX_IN_VALUES} distinct items`,
       });
       return z.NEVER;
@@ -170,40 +160,75 @@ function addInvalidValueIssue(context: z.RefinementCtx) {
   });
 }
 
-function validateFilterBudget(input: unknown, context: z.RefinementCtx) {
-  const violation = findFilterBudgetViolation(input);
-  if (violation === null) return;
-  context.addIssue({ code: "custom", message: violation });
+export type FilterIssue = {
+  path: PropertyKey[];
+  limit?: BudgetViolation["limit"] | "distinct";
+};
+
+// Each recursive union reports paths relative to its own expression.
+export function findFilterIssue(issues: readonly z.core.$ZodIssue[]): FilterIssue | undefined {
+  for (const issue of issues) {
+    if (issue.code === "custom") return { path: issue.path, limit: issue.params?.limit };
+    if (issue.code !== "invalid_union") continue;
+    for (const branch of issue.errors) {
+      const nested = findFilterIssue(branch);
+      if (nested) return { path: [...issue.path, ...nested.path], limit: nested.limit };
+    }
+  }
 }
 
+function validateFilterBudget(input: unknown, context: z.RefinementCtx) {
+  const violation = filterBudgetIssue(input);
+  if (violation === null) return;
+  const { path, limit, message } = violation;
+  context.addIssue({ code: "custom", message, path, params: { limit } });
+}
+
+type BudgetViolation = {
+  path: (string | number)[];
+  limit: "depth" | "nodes" | "raw" | "children";
+  message: string;
+};
+
 export function findFilterBudgetViolation(input: unknown): string | null {
-  const pending: { value: unknown; depth: number }[] = [{ value: input, depth: 1 }];
+  return filterBudgetIssue(input)?.message ?? null;
+}
+
+function filterBudgetIssue(input: unknown): BudgetViolation | null {
+  const pending: { value: unknown; depth: number; path: (string | number)[] }[] = [
+    { value: input, depth: 1, path: [] },
+  ];
   let nodes = 0;
 
-  while (pending.length > 0) {
-    const current = pending.pop()!;
+  for (let current = pending.pop(); current; current = pending.pop()) {
+    const { value, depth, path } = current;
     nodes += 1;
-    if (current.depth > FILTER_MAX_DEPTH) return `Filter depth exceeds ${FILTER_MAX_DEPTH}`;
-    if (nodes > FILTER_MAX_NODES) return `Filter node count exceeds ${FILTER_MAX_NODES}`;
-    if (!isUnknownRecord(current.value)) continue;
+    if (depth > FILTER_MAX_DEPTH) return { path, limit: "depth", message: `Filter depth exceeds ${FILTER_MAX_DEPTH}` };
+    if (nodes > FILTER_MAX_NODES)
+      return { path, limit: "nodes", message: `Filter node count exceeds ${FILTER_MAX_NODES}` };
+    if (!isUnknownRecord(value)) continue;
 
-    if (Array.isArray(current.value.value) && current.value.value.length > FILTER_MAX_RAW_VALUES) {
-      return `Filter value contains more than ${FILTER_MAX_RAW_VALUES} raw items`;
+    if (Array.isArray(value.value) && value.value.length > FILTER_MAX_RAW_VALUES) {
+      return { path, limit: "raw", message: `Filter value contains more than ${FILTER_MAX_RAW_VALUES} raw items` };
     }
 
     for (const operator of ["and", "or"] as const) {
-      const children = current.value[operator];
+      const children = value[operator];
       if (!Array.isArray(children)) continue;
-      if (children.length > FILTER_MAX_CHILDREN)
-        return `Filter ${operator} contains more than ${FILTER_MAX_CHILDREN} children`;
-      for (const child of children) pending.push({ value: child, depth: current.depth + 1 });
+      if (children.length > FILTER_MAX_CHILDREN) {
+        return {
+          path,
+          limit: "children",
+          message: `Filter ${operator} contains more than ${FILTER_MAX_CHILDREN} children`,
+        };
+      }
+      for (let index = children.length - 1; index >= 0; index--) {
+        pending.push({ value: children[index], depth: depth + 1, path: [...path, operator, index] });
+      }
     }
-    if ("not" in current.value) pending.push({ value: current.value.not, depth: current.depth + 1 });
-    if (isUnknownRecord(current.value.exists) && "where" in current.value.exists) {
-      pending.push({
-        value: current.value.exists.where,
-        depth: current.depth + 1,
-      });
+    if ("not" in value) pending.push({ value: value.not, depth: depth + 1, path: [...path, "not"] });
+    if (isUnknownRecord(value.exists) && "where" in value.exists) {
+      pending.push({ value: value.exists.where, depth: depth + 1, path: [...path, "exists", "where"] });
     }
   }
   return null;

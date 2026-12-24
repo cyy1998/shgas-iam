@@ -1,22 +1,30 @@
+import { getUserStatusOptions, getUserTypeOptions, OrganizationLevel, OrganizationType } from "@iam/contracts-core";
 import {
-  getUserStatusOptions,
-  getUserTypeOptions,
-  OrganizationLevel,
-  OrganizationResponsibilityTypeCodeSchema,
-  OrganizationType,
-  UserDocumentSchema,
-} from "@iam/contracts-core";
+  FILTER_MAX_CHILDREN,
+  FILTER_MAX_DEPTH,
+  FILTER_MAX_IN_VALUES,
+  FILTER_MAX_NODES,
+  FILTER_MAX_RAW_VALUES,
+  FILTER_MAX_STRING_LENGTH,
+  type FilterCondition,
+  type FilterExpression,
+  type FilterIssue,
+  type FilterScalarValue,
+  findFilterIssue,
+  type SearchScope,
+  type UserDocumentFilter,
+  UserDocumentFilterSchema,
+  userDocumentFilterScope,
+} from "@iam/contracts-core/document-filter";
 
 export type AdmissionReferenceKind = "organization" | "position" | "role";
-export type ConditionValue = string | number | boolean;
+export type ConditionValue = FilterScalarValue;
 export type ConditionField = {
   label: string;
   options?: { label: string; value: ConditionValue }[];
   reference?: AdmissionReferenceKind;
-  collection?: boolean;
   nullable?: boolean;
   integer?: boolean;
-  validate?: (value: ConditionValue) => boolean;
   validationMessage?: string;
 };
 
@@ -44,19 +52,27 @@ const pathFields = {
 } satisfies Record<string, ConditionField>;
 
 export type ConditionScope = {
+  search: SearchScope;
   fields: Record<string, ConditionField>;
   collections: Record<string, { label: string; scope: ConditionScope; hint?: string }>;
 };
 
-const pathScope: ConditionScope = { fields: pathFields, collections: {} };
+function collectionScope(search: SearchScope, path: string) {
+  const collection = search.collectionByPath.get(path);
+  if (!collection) throw new Error(`Unknown admission collection: ${path}`);
+  return collection.scope;
+}
+
+const employmentSearch = collectionScope(userDocumentFilterScope, "employments");
+const responsibilitySearch = collectionScope(employmentSearch, "responsibilities");
 
 export function buildUserScope(responsibilityTypes: readonly { code: string; name: string }[] = []): ConditionScope {
   const responsibilityScope: ConditionScope = {
+    search: responsibilitySearch,
     fields: {
       "type.code": {
         label: "责任类型编码",
         options: responsibilityTypes.map(({ code, name }) => ({ label: `${name}（${code}）`, value: code })),
-        validate: (value) => OrganizationResponsibilityTypeCodeSchema.safeParse(value).success,
         validationMessage: "请输入有效的责任类型编码。",
       },
       "type.name": { label: "责任类型名称" },
@@ -67,13 +83,18 @@ export function buildUserScope(responsibilityTypes: readonly { code: string; nam
     collections: {
       "targetOrganization.path": {
         label: "存在满足条件的责任目标组织路径节点",
-        scope: pathScope,
+        scope: {
+          search: collectionScope(responsibilitySearch, "targetOrganization.path"),
+          fields: pathFields,
+          collections: {},
+        },
         hint: "条件匹配同一个路径节点。按路径组织编码匹配时，包含该组织自身及其后代。",
       },
     },
   };
 
   const employmentScope: ConditionScope = {
+    search: employmentSearch,
     fields: {
       isPrimary: {
         label: "是否主任职",
@@ -87,12 +108,12 @@ export function buildUserScope(responsibilityTypes: readonly { code: string; nam
       "organization.type": organizationFields.type,
       "position.code": { label: "岗位编码", reference: "position" },
       "position.name": { label: "岗位名称" },
-      roles: { label: "角色编码", reference: "role", collection: true },
+      roles: { label: "角色编码", reference: "role" },
     },
     collections: {
       "organization.path": {
         label: "存在满足条件的任职组织路径节点",
-        scope: pathScope,
+        scope: { search: collectionScope(employmentSearch, "organization.path"), fields: pathFields, collections: {} },
         hint: "条件匹配同一个路径节点。按路径组织编码匹配时，包含该组织自身及其后代。",
       },
       responsibilities: {
@@ -104,11 +125,11 @@ export function buildUserScope(responsibilityTypes: readonly { code: string; nam
   };
 
   return {
+    search: userDocumentFilterScope,
     fields: {
       userType: { label: "用户类型", options: getUserTypeOptions() },
       subjectIdentifier: {
         label: "主体标识",
-        validate: (value) => UserDocumentSchema.shape.subjectIdentifier.safeParse(value).success,
         validationMessage: "请输入有效的主体标识（UUID）。",
       },
       username: { label: "账号" },
@@ -135,7 +156,7 @@ const operatorLabels = {
   containsAny: "包含任一",
   containsAll: "包含全部",
 };
-type Operator = keyof typeof operatorLabels;
+type Operator = FilterCondition["op"];
 export type ConditionKind = "field" | "and" | "or" | "not" | `exists:${string}`;
 
 type DraftValue = { id: number; value: ConditionValue | undefined };
@@ -144,17 +165,6 @@ export type ConditionDraft = { id: number } & (
   | { kind: "and" | "or" | "not"; children: ConditionDraft[] }
   | { kind: "exists"; path: string; child: ConditionDraft }
 );
-
-type Filter =
-  | {
-      field: string;
-      op: Operator;
-      value: ConditionValue | ConditionValue[];
-    }
-  | { and: Filter[] }
-  | { or: Filter[] }
-  | { not: Filter }
-  | { exists: { path: string; where: Filter } };
 
 export function appendDraftItem<T extends { id: number }>(siblings: readonly T[], item: T): T[] {
   const id = (siblings.at(-1)?.id ?? -1) + 1;
@@ -166,7 +176,7 @@ export function draftValue(value?: ConditionValue, id = 0): DraftValue {
 }
 
 export function operators(scope: ConditionScope, field: string): { label: string; value: Operator }[] {
-  const allowed: Operator[] = scope.fields[field]?.collection ? ["containsAny", "containsAll"] : ["eq", "in"];
+  const allowed = scope.search.comparableByPath.get(field)?.operators ?? [];
   return allowed.map((value) => ({ value, label: operatorLabels[value] }));
 }
 
@@ -192,40 +202,79 @@ export function changeKind(kind: ConditionKind, scope: ConditionScope): Conditio
   }
 }
 
-export function readDraft(filter: Filter, id = 0): ConditionDraft {
+export function readDraft(filter: FilterExpression, id = 0): ConditionDraft {
   if ("and" in filter) return { id, kind: "and", children: filter.and.map(readDraft) };
   if ("or" in filter) return { id, kind: "or", children: filter.or.map(readDraft) };
   if ("not" in filter) return { id, kind: "not", children: [readDraft(filter.not)] };
   if ("exists" in filter)
     return { id, kind: "exists", path: filter.exists.path, child: readDraft(filter.exists.where) };
   const { field, op, value } = filter;
-  return { id, kind: "field", field, op, values: (Array.isArray(value) ? value : [value]).map(draftValue) };
+  return { id, kind: "field", field, op, values: (op === "eq" ? [value] : value).map(draftValue) };
 }
 
-export function writeFilter(draft: ConditionDraft, scope: ConditionScope): Filter | undefined {
-  if (draft.kind === "field") {
-    const field = scope.fields[draft.field];
-    const values = draft.values.map(({ value }) => value);
-    if (
-      !field ||
-      values.length === 0 ||
-      !values.every(
-        (value): value is ConditionValue => value !== undefined && value !== "" && (field.validate?.(value) ?? true),
-      )
-    )
-      return undefined;
-    const value = draft.op === "eq" ? values[0] : [...new Set(values)];
-    return value === undefined ? undefined : { field: draft.field, op: draft.op, value };
+function rawDraftExpression(draft: ConditionDraft): unknown {
+  switch (draft.kind) {
+    case "field": {
+      const { field, op, values } = draft;
+      if (op === "eq" && values.length !== 1) return undefined;
+      return { field, op, value: op === "eq" ? values[0].value : values.map(({ value }) => value) };
+    }
+    case "exists":
+      return { exists: { path: draft.path, where: rawDraftExpression(draft.child) } };
+    case "not":
+      return draft.children.length === 1 ? { not: rawDraftExpression(draft.children[0]) } : undefined;
+    default:
+      return { [draft.kind]: draft.children.map(rawDraftExpression) };
   }
-  if (draft.kind === "exists") {
-    const collection = scope.collections[draft.path];
-    const where = collection && writeFilter(draft.child, collection.scope);
-    return where && { exists: { path: draft.path, where } };
+}
+
+export type ConditionIssue = { node: ConditionDraft; message: string };
+
+const limitMessages = {
+  depth: `准入条件最多嵌套 ${FILTER_MAX_DEPTH} 层。`,
+  nodes: `准入条件最多包含 ${FILTER_MAX_NODES} 个节点（含分组）。`,
+  children: `每组最多包含 ${FILTER_MAX_CHILDREN} 个子条件。`,
+  raw: `每个集合最多填写 ${FILTER_MAX_RAW_VALUES} 个值（含重复值）。`,
+  distinct: `每个集合最多包含 ${FILTER_MAX_IN_VALUES} 个不同的值。`,
+} satisfies Record<NonNullable<FilterIssue["limit"]>, string>;
+
+function conditionIssue(
+  draft: ConditionDraft,
+  scope: ConditionScope,
+  { path, limit }: FilterIssue,
+): ConditionIssue | undefined {
+  let node = draft;
+  for (const step of path) {
+    if (node.kind === "exists" && step === "exists") {
+      const collection = scope.collections[node.path];
+      if (!collection?.scope) return { node, message: "请选择有效的集合。" };
+      scope = collection.scope;
+      node = node.child;
+    } else if (node.kind === "not" && step === "not") {
+      node = node.children[0];
+    } else if ((node.kind === "and" || node.kind === "or") && typeof step === "number") {
+      node = node.children[step];
+    }
   }
-  const children = draft.children.map((child) => writeFilter(child, scope));
-  if (children.length === 0 || !children.every((child) => child !== undefined)) return undefined;
-  if (draft.kind === "not") return children[0] && { not: children[0] };
-  return draft.kind === "and" ? { and: children } : { or: children };
+  if (limit) return { node, message: limitMessages[limit] };
+  if (node.kind !== "field") return undefined;
+  const field = scope.fields[node.field];
+  if (!field) return { node, message: "请选择有效的字段。" };
+  if (path.at(-1) === "op") return { node, message: "运算符与所选字段不匹配。" };
+  if (node.values.some(({ value }) => value === undefined)) return undefined;
+  if (node.values.some(({ value }) => typeof value === "string" && value.length > FILTER_MAX_STRING_LENGTH)) {
+    return { node, message: `条件值最多包含 ${FILTER_MAX_STRING_LENGTH} 个字符。` };
+  }
+  return { node, message: field.validationMessage ?? `请输入有效的${field.label}。` };
+}
+
+type DraftValidation = { filter: UserDocumentFilter; issue?: never } | { filter: undefined; issue?: ConditionIssue };
+
+export function validateDraft(draft: ConditionDraft, scope: ConditionScope): DraftValidation {
+  const result = UserDocumentFilterSchema.safeParse(rawDraftExpression(draft));
+  if (result.success) return { filter: result.data };
+  const issue = findFilterIssue(result.error.issues);
+  return { filter: undefined, issue: issue && conditionIssue(draft, scope, issue) };
 }
 
 export function classifyAdmissionFailure(status: number | undefined) {

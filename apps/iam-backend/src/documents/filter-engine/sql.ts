@@ -1,8 +1,7 @@
+import type { FilterExpression, SearchFactShape, SearchObjectFact } from "@iam/contracts-core/document-filter";
+import { createFilterEngine, type ParsedFilter } from "@iam/contracts-core/document-filter";
 import { isSQLWrapper, type SQL, type SQLWrapper } from "drizzle-orm";
-import type { FilterExpression } from "./filter-ast";
-import { createFilterEngine, type ParsedFilter } from "./filter-engine";
 import { compileFilter, type FilterCompileContext } from "./filter-sql";
-import type { SearchFactShape, SearchObjectFact } from "./structure";
 
 export {
   compileFilter,

@@ -1,7 +1,7 @@
-import { evaluateFilter } from "@backend/documents/filter-engine";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
-import { projectPublishedUserDocument } from "./document-projection";
-import { parseUserDocumentFilter } from "./user-document-filter";
+import { parseUserDocumentFilter } from "@iam/contracts-core/document-filter";
+import { evaluateFilter } from "../../filter-engine/testing/filter-eval";
+import { projectPublishedUserDocument } from "../user/document-projection";
 
 export function evaluateUserDocumentAdmission(
   { clientCode, subjectIdentifier, filter }: ApplicationAdmissionInput,

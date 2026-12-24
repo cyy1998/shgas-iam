@@ -1,4 +1,4 @@
-import type { FilterCondition, FilterScalarValue } from "./filter-ast";
+import type { FilterCondition, FilterScalarValue } from "@iam/contracts-core/document-filter";
 
 // Both evaluators treat strings that cannot occur in a stored document as non-matches.
 export function comparableCondition(condition: FilterCondition): FilterCondition | undefined {

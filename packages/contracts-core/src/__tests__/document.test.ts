@@ -7,6 +7,26 @@ import {
   UserType,
 } from "@iam/contracts-core";
 import { OrganizationDocumentSchema, UserDocumentSchema } from "../document";
+import { findFilterIssue, UserDocumentFilterSchema } from "../document-filter";
+
+test("user filters locate the distinct-value limit inside an employment without disclosing role names", () => {
+  const result = UserDocumentFilterSchema.safeParse({
+    exists: {
+      path: "employments",
+      where: {
+        and: [
+          { field: "isPrimary", op: "eq", value: false },
+          { not: { field: "roles", op: "containsAll", value: Array.from({ length: 51 }, (_, i) => `role-${i}`) } },
+        ],
+      },
+    },
+  });
+  if (result.success) throw new Error("Expected a filter validation error");
+  expect(findFilterIssue(result.error.issues)).toEqual({
+    path: ["exists", "where", "and", 1, "not", "value"],
+    limit: "distinct",
+  });
+});
 
 test("published organization references retain complete path coordinates and remove storage fields", () => {
   const organization = OrganizationReferenceSchema.parse({

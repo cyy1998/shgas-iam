@@ -4,7 +4,7 @@ import {
   userScope as emptyUserScope,
   fieldDraft,
   readDraft,
-  writeFilter,
+  validateDraft,
 } from "@admin/domain/client-admission";
 import { useOrganizationResponsibilityTypes } from "@admin/features/organization-responsibility/useOrganizationResponsibilityTypes";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
@@ -88,7 +88,7 @@ export function useClientAdmissionController({
     };
   }, [load, detailRequests, userSearchRequests]);
 
-  const filter = writeFilter(draft, userScope);
+  const { filter, issue } = useMemo(() => validateDraft(draft, userScope), [draft, userScope]);
   const dirty = filter === undefined ? draft !== savedDraft : JSON.stringify(filter) !== JSON.stringify(policy?.filter);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
@@ -217,6 +217,7 @@ export function useClientAdmissionController({
     result,
     operationNotice,
     invalidCondition,
+    issue,
     hasValidFilter: filter !== undefined,
     dirty,
     userSearch: { selectedUser, options, searchKeyword, searching, findUsers, selectUser },

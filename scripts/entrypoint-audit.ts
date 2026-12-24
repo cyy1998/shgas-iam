@@ -47,6 +47,7 @@ export const entrypointRoles: Readonly<Record<string, RoleAuditRule>> = {
       `${backendSource}/directory/delegation`,
       `${backendSource}/documents/core/user/subject-facts`,
       `${backendSource}/documents/filter-engine`,
+      "packages/contracts-core/src/document-filter",
       `${backendSource}/documents/jobs/worker.ts`,
     ],
     allowedPaths: [

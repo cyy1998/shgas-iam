@@ -1,10 +1,7 @@
-import {
-  createFilterEngine,
-  type FilterForShape,
-  type ParsedFilter,
-  searchStructureFromSchema,
-} from "@backend/documents/filter-engine";
-import { UserDocumentQueryableSchema } from "@iam/contracts-core";
+import { UserDocumentQueryableSchema } from "../document";
+import type { FilterForShape } from "./filter-ast";
+import { createFilterEngine, type ParsedFilter } from "./filter-engine";
+import { searchStructureFromSchema } from "./schema-structure";
 
 export const userDocumentStructure = searchStructureFromSchema(UserDocumentQueryableSchema);
 const engine = createFilterEngine(userDocumentStructure);

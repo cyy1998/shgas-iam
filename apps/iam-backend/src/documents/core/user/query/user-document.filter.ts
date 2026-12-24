@@ -6,9 +6,13 @@ import {
   textArray,
 } from "@backend/documents/filter-engine/sql";
 import { userDocuments as table } from "@backend/platform/db/schema/public";
+import {
+  type ParsedUserDocumentFilter,
+  userDocumentFilterScope,
+  userDocumentStructure,
+} from "@iam/contracts-core/document-filter";
 import { type SQLWrapper, sql } from "drizzle-orm";
 import { clientRoleBucketKey, clientRoleIndexPrefix, globalRoleIndexKey } from "../document";
-import { type ParsedUserDocumentFilter, userDocumentFilterScope, userDocumentStructure } from "../user-document-filter";
 import { userScalarColumns } from "./user-document-search.projection";
 
 export {
@@ -17,7 +21,7 @@ export {
   type UserDocumentFilter,
   UserDocumentFilterSchema,
   UserDocumentParsedFilterSchema,
-} from "../user-document-filter";
+} from "@iam/contracts-core/document-filter";
 
 const canonicalUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 

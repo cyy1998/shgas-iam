@@ -1,6 +1,7 @@
 import type { DbClient } from "@backend/platform/db";
 import { userDocuments } from "@backend/platform/db/schema/public";
 import { type ApplicationAdmissionInput, type ApplicationAdmissionResult, ClientCodeSchema } from "@iam/contracts-core";
+import { parseUserDocumentFilter } from "@iam/contracts-core/document-filter";
 import { and, eq, sql } from "drizzle-orm";
 import { USER_DOCUMENT_SCHEMA_VERSION } from "./document";
 import {
@@ -8,9 +9,6 @@ import {
   validateLiveUserDocumentAuthority,
 } from "./publication/user-document-columns";
 import { compileParsedUserDocumentFilter } from "./query/user-document.filter";
-import { parseUserDocumentFilter } from "./user-document-filter";
-
-export { evaluateUserDocumentAdmission } from "./admission-evaluator";
 
 export function createApplicationAdmissionEvaluator(db: DbClient) {
   return {
