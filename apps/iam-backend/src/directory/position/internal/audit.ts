@@ -7,6 +7,7 @@ export function buildPositionAudit(
   position: { id?: number | null; posCode: string; posName: string; status?: PositionStatus },
   details: Record<string, unknown>,
   auditContext?: AdminAuditContext,
+  eventTime?: Date,
 ): AuditLogInput {
   return buildAdminResourceAudit(
     action,
@@ -23,5 +24,6 @@ export function buildPositionAudit(
       ...details,
     },
     auditContext,
+    eventTime,
   );
 }

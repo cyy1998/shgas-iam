@@ -68,8 +68,10 @@ export function usePositionsController() {
   };
 
   const [deleting, setDeleting] = useState<DeletionTarget | null>(null);
-  const onDelete = (row: PositionVo) =>
+  const onDelete = (row: PositionVo) => {
+    cancelPositionRequest();
     setDeleting({ kind: "position", id: row.id, code: row.posCode, name: row.posName });
+  };
 
   const onStatusChange = async (row: PositionVo, status: number) => {
     const release = statusLock.tryAcquire(row.posCode);

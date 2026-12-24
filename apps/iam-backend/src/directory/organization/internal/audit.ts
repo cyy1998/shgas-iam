@@ -7,6 +7,7 @@ export function buildOrganizationAudit(
   organization: { id: number; orgCode: string; orgName: string; status?: OrganizationStatus },
   details: Record<string, unknown>,
   auditContext?: AdminAuditContext,
+  eventTime?: Date,
 ): AuditLogInput {
   return buildAdminResourceAudit(
     action,
@@ -23,5 +24,6 @@ export function buildOrganizationAudit(
       ...details,
     },
     auditContext,
+    eventTime,
   );
 }

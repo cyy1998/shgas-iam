@@ -1,15 +1,14 @@
+import { delegationManualLabels, delegationPeriodLabels } from "@admin/domain/delegation";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
   confirmDeletion,
   type DeletionPreview,
   type DeletionTarget,
+  deletionFailure,
   previewDeletion,
 } from "@admin/services/directory-deletion";
-import {
-  ClientDelegationStatus,
-  EmploymentStatus,
-  OrganizationResponsibilityAssignmentStatus,
-} from "@iam/contracts-core";
+import { EmploymentStatus, OrganizationResponsibilityAssignmentStatus } from "@iam/contracts-core";
+import { observeDelegations } from "@iam/contracts-core/delegation";
 import { Alert, Button, Modal, message, Spin } from "antd";
 import { useEffect, useState } from "react";
 
@@ -17,11 +16,24 @@ type Ready = Extract<DeletionPreview, { state: "ready" }>;
 type Props = {
   target: DeletionTarget;
   onClose: () => void;
-  onDeleted: () => void;
+  onInvalidated: () => void | Promise<void>;
   onViewChildren?: () => void;
 };
 
+function impactCounts({ employments, assignments, delegations }: Ready) {
+  const parts = [];
+  if (employments.length) {
+    const primary = employments.filter((row) => row.isPrimary).length;
+    parts.push(`${employments.length} 条任职${primary ? `（含 ${primary} 条主岗）` : ""}`);
+  }
+  if (assignments.length) parts.push(`${assignments.length} 条责任任命`);
+  if (delegations.length) parts.push(`${delegations.length} 条应用委托`);
+  return parts.join("、");
+}
+
 function Impact({ employments, assignments, delegations }: Ready) {
+  const [observedAt] = useState(Date.now);
+  const { rows } = observeDelegations(delegations, "all", observedAt);
   const ending = new Set(employments.map((row) => row.id));
   return (
     <>
@@ -63,12 +75,13 @@ function Impact({ employments, assignments, delegations }: Ready) {
       {delegations.length > 0 && (
         <>
           <h4>结束应用委托（{delegations.length}）</h4>
-          <p>包括暂停、尚未开始或已自然到期但未手动结束的委托。</p>
+          <p>以下是预览时的状态。暂停、尚未开始或已自然到期的委托也会结束。</p>
           <ul>
-            {delegations.map((row) => (
+            {rows.map((row) => (
               <li key={row.id}>
-                {row.clientName}（{row.clientCode}） · {row.delegator} → {row.delegatee} ·{" "}
-                {row.status === ClientDelegationStatus.Pause ? "暂停" : "启用"} ·{" "}
+                {row.clientName}（{row.clientCode}） · {row.delegatorName}（{row.delegator}） → {row.delegateeName}（
+                {row.delegatee}） · {delegationManualLabels[row.state.manual]} ·{" "}
+                {row.state.active ? "生效中" : delegationPeriodLabels[row.state.period]} ·{" "}
                 {new Date(row.startTime).toLocaleString()} 至 {new Date(row.endTime).toLocaleString()}
               </li>
             ))}
@@ -79,8 +92,8 @@ function Impact({ employments, assignments, delegations }: Ready) {
   );
 }
 
-export default function DeletionModal({ target, onClose, onDeleted, onViewChildren }: Props) {
-  const [preview, setPreview] = useState<DeletionPreview | { state: "loading" } | { state: "error"; message: string }>({
+export default function DeletionModal({ target, onClose, onInvalidated, onViewChildren }: Props) {
+  const [preview, setPreview] = useState<DeletionPreview | { state: "loading" } | ReturnType<typeof deletionFailure>>({
     state: "loading",
   });
   const { active, tryAcquire } = useSingleFlight();
@@ -92,7 +105,7 @@ export default function DeletionModal({ target, onClose, onDeleted, onViewChildr
         if (current) setPreview(result);
       },
       (err) => {
-        if (current) setPreview({ state: "error", message: err instanceof Error ? err.message : "预览失败" });
+        if (current) setPreview(deletionFailure(err, "preview"));
       },
     );
     return () => {
@@ -100,17 +113,25 @@ export default function DeletionModal({ target, onClose, onDeleted, onViewChildr
     };
   }, [target, preview.state]);
 
+  async function refreshList() {
+    onClose();
+    try {
+      await onInvalidated();
+    } catch {
+      message.warning("列表刷新失败，请重新加载。");
+    }
+  }
+
   async function submit() {
     if (preview.state !== "ready") return;
     const release = tryAcquire();
     if (!release) return;
     try {
       await confirmDeletion(preview.target, preview.version);
-      message.success("已删除");
-      onClose();
-      onDeleted();
+      message.success(counts ? `已删除${label}，已结束 ${counts}` : "已删除");
+      await refreshList();
     } catch (err) {
-      setPreview({ state: "error", message: err instanceof Error ? err.message : "删除失败，请重新预览。" });
+      setPreview(deletionFailure(err, "confirm"));
     } finally {
       release();
     }
@@ -118,14 +139,12 @@ export default function DeletionModal({ target, onClose, onDeleted, onViewChildr
 
   const label = target.kind === "organization" ? "组织" : "岗位";
   const name = "target" in preview ? preview.target.name : target.name;
-  const hasImpact =
-    preview.state === "ready" &&
-    preview.employments.length + preview.assignments.length + preview.delegations.length > 0;
+  const counts = preview.state === "ready" ? impactCounts(preview) : "";
   return (
     <Modal
       open
       title={`删除${label} ${name}？`}
-      width={hasImpact ? 720 : 480}
+      width={counts ? 720 : 480}
       closable={!active}
       keyboard={!active}
       mask={{ closable: !active }}
@@ -137,7 +156,7 @@ export default function DeletionModal({ target, onClose, onDeleted, onViewChildr
           </Button>
           {preview.state === "ready" && (
             <Button type="primary" danger loading={active} onClick={submit}>
-              {hasImpact ? "结束关联并删除" : "确定"}
+              {counts ? "结束关联并删除" : "确定"}
             </Button>
           )}
           {preview.state === "blocked" && preview.reason === "children" && (
@@ -149,6 +168,11 @@ export default function DeletionModal({ target, onClose, onDeleted, onViewChildr
               }}
             >
               查看下级组织
+            </Button>
+          )}
+          {preview.state === "invalidated" && (
+            <Button type="primary" onClick={refreshList}>
+              刷新列表
             </Button>
           )}
           {preview.state === "error" && (
@@ -165,10 +189,12 @@ export default function DeletionModal({ target, onClose, onDeleted, onViewChildr
       }
     >
       <p>
-        {label}编码：{target.code}
+        {label}编码：{"target" in preview ? preview.target.code : target.code}
       </p>
       {preview.state === "loading" && <Spin aria-label="正在检查删除影响" />}
-      {preview.state === "error" && <Alert type="error" showIcon title={preview.message} />}
+      {(preview.state === "error" || preview.state === "invalidated") && (
+        <Alert type="error" showIcon title={preview.message} />
+      )}
       {preview.state === "blocked" && (
         <Alert
           type="warning"
@@ -181,12 +207,12 @@ export default function DeletionModal({ target, onClose, onDeleted, onViewChildr
         />
       )}
       {preview.state === "ready" &&
-        (hasImpact ? (
+        (counts ? (
           <>
             <Alert
               type="warning"
               showIcon
-              title={`将结束 ${preview.employments.length} 条任职（含 ${preview.employments.filter((row) => row.isPrimary).length} 条主岗）、${preview.assignments.length} 条责任任命${target.kind === "organization" ? `、${preview.delegations.length} 条应用委托` : ""}`}
+              title={`将结束 ${counts}`}
               description="删除和结束关联均不可恢复。账号、其他任职和历史记录会保留，相关人员的角色和权限可能变化。"
             />
             <div style={{ maxHeight: "48vh", overflowY: "auto", overflowWrap: "anywhere" }}>

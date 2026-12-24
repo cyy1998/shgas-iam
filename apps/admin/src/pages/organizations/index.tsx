@@ -195,6 +195,7 @@ export default function OrganizationsPage() {
         <Col xs={24} lg={16} xl={17}>
           <Card size="small" styles={{ body: { padding: 0 } }}>
             <OrgDetailPanel
+              key={detailData?.id ?? selectedCode}
               loading={detailLoading}
               detail={detailData}
               selectedCode={selectedCode}
@@ -218,7 +219,7 @@ export default function OrganizationsPage() {
               }}
               onSelectChild={selectOrganization}
               onChanged={refreshAll}
-              onDeleted={onDetailChanged}
+              onInvalidated={onDetailChanged}
             />
           </Card>
         </Col>

@@ -34,7 +34,7 @@ type Props = {
   onCreateChild: (parentCode: string) => void;
   onSelectChild: (orgCode: string) => void;
   onChanged: () => void;
-  onDeleted?: (orgCode: string) => void;
+  onInvalidated?: (orgCode: string) => void;
 };
 
 const childColumns = (onSelectChild: (orgCode: string) => void): ColumnsType<OrganizationTreeNode> => [
@@ -70,7 +70,7 @@ export default function OrgDetailPanel({
   onCreateChild,
   onSelectChild,
   onChanged,
-  onDeleted,
+  onInvalidated,
 }: Props) {
   const [deleting, setDeleting] = useState<DeletionTarget | null>(null);
   const [tab, setTab] = useState("organization-detail");
@@ -197,8 +197,8 @@ export default function OrgDetailPanel({
         <DeletionModal
           target={deleting}
           onClose={() => setDeleting(null)}
-          onDeleted={() => {
-            if (onDeleted) onDeleted(deleting.code);
+          onInvalidated={() => {
+            if (onInvalidated) onInvalidated(deleting.code);
             else onChanged();
           }}
           onViewChildren={() => {

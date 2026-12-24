@@ -630,8 +630,10 @@ type Shape67 = {
   endTime: Date;
   delegatorId: number;
   delegator: null | string;
+  delegatorName: null | string;
   delegateeId: number;
   delegatee: null | string;
+  delegateeName: null | string;
   clientId: number;
   clientCode: null | string;
   clientName: null | string;

@@ -14,7 +14,7 @@ import {
 } from "@backend/platform/runtime/audit";
 import { ClientDelegationStatus } from "@iam/contracts-core";
 import { eq } from "drizzle-orm";
-import { DeletionPreviewExpiredError, type DeletionTarget, lockDeletionImpact } from "./deletion-impact";
+import { DeletionPreviewExpiredError, type DeletionTarget, readDeletionImpact } from "./deletion-impact";
 import type { AdminSourceCommandDeps } from "./source-command";
 
 export interface DeletionConfirmation {
@@ -31,7 +31,14 @@ export async function endConfirmedRelationships(
   { targetId, version, authorization, auditContext }: DeletionConfirmation,
 ) {
   if (target.id !== targetId) throw new DeletionPreviewExpiredError();
-  const impact = await lockDeletionImpact(tx.db, target, authorization);
+  const impact = await readDeletionImpact(tx.db, target, authorization, "confirm");
+  if (target.kind === "organization" && impact.state === "blocked" && impact.reason === "restricted") {
+    authorization.organization().denyMutation({
+      operationId: "admin.organization.confirmDelete",
+      resourceIdentifier: target.code,
+      reason: "ACTION_NOT_GRANTED",
+    });
+  }
   if (impact.state !== "ready" || impact.version !== version) throw new DeletionPreviewExpiredError();
   const { employments, assignments, delegations } = impact;
   const cause = { kind: target.kind, action: "delete", id: target.id, batchId: randomUUID() } as const;
@@ -60,8 +67,12 @@ export async function endConfirmedRelationships(
         {
           changed: true,
           userId: row.userId,
+          username: row.username,
           orgId: row.orgId,
+          orgCode: row.orgCode,
           posId: row.posId,
+          posCode: row.posCode,
+          endTime: change.finalPeriod.endTime,
           isPrimary: row.isPrimary,
           ...change,
           cause,
@@ -88,7 +99,16 @@ export async function endConfirmedRelationships(
       buildAdminResourceAudit(
         "admin.delegation.update",
         { type: "delegation", id: row.id },
-        { changed: true, fromStatus: row.status, patch, cause },
+        {
+          changed: true,
+          fromStatus: row.status,
+          clientId: row.clientId,
+          delegatorUserId: row.delegatorId,
+          delegateeUserId: row.delegateeId,
+          organizationScopeId: target.id,
+          patch,
+          cause,
+        },
         auditContext,
         transactionTime,
       ),
@@ -96,9 +116,12 @@ export async function endConfirmedRelationships(
   }
   if (changes.length) await deps.recordUserDocumentChanges(tx, changes);
   return {
-    batchId: cause.batchId,
-    endedEmployments: employments.length,
-    endedAssignments: assignments.length,
-    endedDelegations: delegations.length,
+    transactionTime,
+    summary: {
+      batchId: cause.batchId,
+      endedEmployments: employments.length,
+      endedAssignments: assignments.length,
+      endedDelegations: delegations.length,
+    },
   };
 }

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { bindEmploymentParticipants } from "@backend/directory/employment/admin";
 import { createCreateEmploymentUseCase } from "@backend/directory/employment/internal/create";
+import { createTransferEmploymentUseCase } from "@backend/directory/employment/internal/transfer";
 import { createOrganizationAdmin } from "@backend/directory/organization/admin";
 import { createPositionAdmin } from "@backend/directory/position/admin";
 import {
@@ -190,6 +192,21 @@ test("one confirmation ends the union of incoming and held assignments once, pre
   ).toBe(true);
   const audits = await db.select().from(auditLogs).orderBy(auditLogs.id);
   expect(audits).toHaveLength(10);
+  expect(audits.every((row) => row.eventTime.toISOString() === "2026-09-07T00:00:00.000Z")).toBe(true);
+  expect(
+    audits.find((row) => row.action === "admin.employment.end" && row.targetId === local.id)?.details,
+  ).toMatchObject({
+    username: user.username,
+    orgCode: org.orgCode,
+    posCode: pos.posCode,
+    endTime: "2026-09-07",
+  });
+  expect(audits.find((row) => row.action === "admin.delegation.update")?.details).toMatchObject({
+    clientId: preview.delegations[0]?.clientId,
+    delegatorUserId: user.id,
+    delegateeUserId: outside.id,
+    organizationScopeId: org.id,
+  });
   const summary = audits.at(-1);
   expect(summary).toMatchObject({
     action: "admin.organization.delete",
@@ -218,7 +235,7 @@ test.each(["incoming", "outgoing", "delegation"])(
     const preview = await hr.org.previewDelete(target);
     expect(preview).toEqual({ state: "blocked", reason: "restricted", target: full.target });
     expect(await captureRejection(hr.org.confirmDelete({ ...target, version: full.version }))).toMatchObject({
-      code: "CONFLICT",
+      code: "FORBIDDEN",
     });
     expect(await captureRejection(hr.pos.previewDelete(position))).toMatchObject({ code: "FORBIDDEN" });
     expect(await captureRejection(hr.pos.confirmDelete({ ...position, version: full.version }))).toMatchObject({
@@ -419,4 +436,67 @@ test("ended employments remain readable by original identity after organization 
     });
     expect(page).toMatchObject({ total: 1, rows: [history] });
   }
+});
+
+test("an ended tenure on a deleted position is visible only to full administrators across HR read paths", async () => {
+  const { db, org, user, position, local } = await fixture();
+  const api = caller().pos;
+  const preview = await api.previewDelete(position);
+  if (preview.state !== "ready") throw new Error("Expected ready preview");
+  await api.confirmDelete({ ...position, version: preview.version });
+  const reader = createAdminApiRepositories(db).employment;
+  const scope = { organizationIds: [org.id] };
+  expect(await reader.getEmploymentByIdForAdmin(local.id)).toMatchObject({ status: EmploymentStatus.Disable });
+  expect(await reader.getEmploymentByIdForAdmin(local.id, scope)).toBeNull();
+  expect(await reader.getAllEmploymentsByUserIdForAdmin(user.id, user, false)).toEqual([]);
+  expect(
+    await reader.searchEmploymentsFuzzyForAdminPaged(
+      {
+        pageNum: 1,
+        pageSize: 10,
+        conditions: {
+          fuzzyConditions: {},
+          exactConditions: { usernames: [user.username], statuses: [EmploymentStatus.Disable] },
+        },
+      },
+      scope,
+    ),
+  ).toEqual({ rows: [], total: 0 });
+});
+
+test("an in-flight transfer within the same organization leaves deletion pending a fresh review", async () => {
+  const { local, org, otherPos, target } = await fixture();
+  const api = caller().org;
+  const preview = await api.previewDelete(target);
+  if (preview.state !== "ready") throw new Error("Expected ready preview");
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const transfer = createTransferEmploymentUseCase(dependencies(), (tx) => {
+    const participants = bindEmploymentParticipants(tx);
+    return {
+      ...participants,
+      employmentStore: {
+        ...participants.employmentStore,
+        async createEmploymentRecord(input) {
+          waiting.resolve();
+          await release.promise;
+          return participants.employmentStore.createEmploymentRecord(input);
+        },
+      },
+    };
+  }).execute({ employmentId: local.id, newOrgCode: org.orgCode, newPosCode: otherPos.posCode, isPrimary: true });
+  await Promise.race([transfer, waiting.promise]);
+  const timeout = setTimeout(() => release.resolve(), 5000);
+  try {
+    expect(await api.previewDelete(target)).toEqual(preview);
+    const error = await captureRejection(api.confirmDelete({ ...target, version: preview.version }));
+    expect(error).toMatchObject({ code: "CONFLICT", cause: { code: DirectoryErrorCode.DeletionPreviewExpired } });
+  } finally {
+    clearTimeout(timeout);
+    release.resolve();
+    await Promise.allSettled([transfer]);
+  }
+  expect(await transfer).toMatchObject({ changed: true });
+  const refreshed = await api.previewDelete(target);
+  expect(refreshed).toMatchObject({ state: "ready", employments: [{ posId: otherPos.id }] });
 });

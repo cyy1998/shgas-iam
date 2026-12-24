@@ -3,7 +3,8 @@ import type { AdminAuthorizedOperation } from "@backend/directory/authorization/
 import { isEndpointPairWithinReadScope } from "@backend/directory/authorization/responsibility-scope";
 import { DomainBusinessError, DomainHttpStatus } from "@backend/directory/domain/errors";
 import { OPEN_ORGANIZATION_RESPONSIBILITY_ASSIGNMENT_STATUSES } from "@backend/directory/domain/organization-responsibility";
-import type { SqlSession } from "@backend/platform/db";
+import type { SourceTx, SourceUnitOfWork, SqlSession } from "@backend/platform/db";
+import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   organizationResponsibilityAssignments as assignment,
   clients,
@@ -31,12 +32,19 @@ export type DeletionTarget = { id: number; code: string; name: string; updateTim
 );
 
 export class DeletionPreviewExpiredError extends DomainBusinessError {
-  constructor() {
-    super("删除目标或关联已变化，请重新预览并确认。", {
+  constructor(message = "删除目标或关联已变化，请重新预览并确认。") {
+    super(message, {
       code: DirectoryErrorCode.DeletionPreviewExpired,
       httpStatus: DomainHttpStatus.Conflict,
     });
   }
+}
+
+function rethrowLockConflict(error: unknown): never {
+  if (extractPostgresError(error)?.code === "55P03") {
+    throw new DeletionPreviewExpiredError("关联记录正在变更，请稍后重新预览并确认。");
+  }
+  throw error;
 }
 
 const holder = {
@@ -54,8 +62,10 @@ const holder = {
 const destination = alias(organizations, "assignment_destination");
 const recipient = alias(users, "delegation_recipient");
 
-async function lockDelegations(db: SqlSession, orgId: number) {
-  return db
+type DeletionPhase = "preview" | "confirm";
+
+async function readDelegations(db: SqlSession, orgId: number, phase: DeletionPhase) {
+  const query = db
     .select({
       id: delegation.id,
       status: delegation.status,
@@ -63,8 +73,10 @@ async function lockDelegations(db: SqlSession, orgId: number) {
       endTime: delegation.endTime,
       delegatorId: delegation.delegatorUserId,
       delegator: users.username,
+      delegatorName: users.name,
       delegateeId: delegation.delegateeUserId,
       delegatee: recipient.username,
+      delegateeName: recipient.name,
       clientId: delegation.clientId,
       clientCode: clients.clientCode,
       clientName: clients.clientName,
@@ -75,14 +87,28 @@ async function lockDelegations(db: SqlSession, orgId: number) {
     .leftJoin(recipient, eq(recipient.id, delegation.delegateeUserId))
     .leftJoin(clients, eq(clients.id, delegation.clientId))
     .where(and(eq(delegation.organizationScopeId, orgId), ne(delegation.status, ClientDelegationStatus.Disable)))
-    .orderBy(delegation.id)
-    .for("update", { of: delegation });
+    .orderBy(delegation.id);
+  if (phase === "preview") return query;
+  return query.for("update", { of: delegation, noWait: true }).catch(rethrowLockConflict);
 }
 
-export async function lockDeletionImpact<T extends DeletionTarget>(
+export function previewDeletionImpact<T extends DeletionTarget>(
+  uow: SourceUnitOfWork,
+  authorization: AdminAuthorizedOperation,
+  readTarget: (tx: SourceTx) => Promise<T>,
+) {
+  return uow.transaction(async (tx) => {
+    await tx.db.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`);
+    const target = await readTarget(tx);
+    return readDeletionImpact(tx.db, target, authorization, "preview");
+  });
+}
+
+export async function readDeletionImpact<T extends DeletionTarget>(
   db: SqlSession,
   target: T,
   authorization: AdminAuthorizedOperation,
+  phase: DeletionPhase,
 ) {
   if (target.kind === "position" && !authorization.isFullAdmin) throw new AuthzForbiddenError("无管理端操作权限");
   if (target.kind === "organization") {
@@ -93,7 +119,7 @@ export async function lockDeletionImpact<T extends DeletionTarget>(
       .limit(1);
     if (children.length) return { state: "blocked", target, reason: "children" } as const;
   }
-  const employments = await db
+  const employmentQuery = db
     .select({
       ...holder,
       id: employment.id,
@@ -115,10 +141,13 @@ export async function lockDeletionImpact<T extends DeletionTarget>(
         inArray(employment.status, OPEN_EMPLOYMENT_STATUSES),
       ),
     )
-    .orderBy(employment.id)
-    .for("update", { of: employment });
+    .orderBy(employment.id);
+  const employments =
+    phase === "preview"
+      ? await employmentQuery
+      : await employmentQuery.for("update", { of: employment, noWait: true }).catch(rethrowLockConflict);
   const employmentIds = employments.map((row) => row.id);
-  const assignments = await db
+  const assignmentQuery = db
     .select({
       ...holder,
       id: assignment.id,
@@ -149,9 +178,12 @@ export async function lockDeletionImpact<T extends DeletionTarget>(
         ),
       ),
     )
-    .orderBy(assignment.id)
-    .for("update", { of: assignment });
-  const delegations = target.kind === "organization" ? await lockDelegations(db, target.id) : [];
+    .orderBy(assignment.id);
+  const assignments =
+    phase === "preview"
+      ? await assignmentQuery
+      : await assignmentQuery.for("update", { of: assignment, noWait: true }).catch(rethrowLockConflict);
+  const delegations = target.kind === "organization" ? await readDelegations(db, target.id, phase) : [];
   const { readScope } = authorization.organizationResponsibility();
   const employmentScope = authorization.employment();
   if (

@@ -87,9 +87,25 @@ test("deleting a department ends its appointments but preserves an outside holde
   await page.goto("/iam-admin/positions");
   const positionRow = page.getByRole("row").filter({ hasText: posCode });
   await positionRow.getByRole("button", { name: /删\s*除/ }).click();
-  await expect(dialog).toContainText("任职");
+  await expect(dialog).toContainText("将结束 1 条任职");
+  const added = await callAdminTrpcMutation(request, "admin.employment.create", {
+    username: adminUsername,
+    orgCode: organizationCode,
+    posCode,
+    startTime: "2099-01-01",
+  });
+  await confirm.click();
+  const retry = dialog.getByRole("button", { name: "重新预览" });
+  await expect(retry).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  expect(await readEmployment(outside.result.id)).toMatchObject({ status: EmploymentStatus.Enable });
+  expect(await readEmployment(added.result.id)).toMatchObject({ status: EmploymentStatus.Pending });
+  await retry.click();
+  await expect(dialog).toContainText("将结束 2 条任职");
+  await expect(dialog).toContainText("待生效");
   await confirm.click();
   await expect(dialog).toBeHidden();
   await expect(positionRow).toHaveCount(0);
+  expect(await readEmployment(added.result.id)).toMatchObject({ status: EmploymentStatus.Disable });
   expect(await readEmployment(outside.result.id)).toMatchObject({ status: EmploymentStatus.Disable });
 });

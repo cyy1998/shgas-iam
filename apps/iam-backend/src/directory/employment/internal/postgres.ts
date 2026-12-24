@@ -336,7 +336,10 @@ async function attachEmploymentRelations(
     loadOrganizationAncestorPaths(tx, orgIds, {
       includeDeletedAncestors: includeDeletedParents && rows.some((row) => row.status === EmploymentStatus.Disable),
     }),
-    tx.select().from(positions).where(inArray(positions.id, posIds)),
+    tx
+      .select()
+      .from(positions)
+      .where(and(inArray(positions.id, posIds), includeDeletedParents ? undefined : eq(positions.isDelete, false))),
   ]);
 
   const userMap = new Map(userRows.map((user) => [user.id, user]));

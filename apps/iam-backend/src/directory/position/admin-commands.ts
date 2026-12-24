@@ -1,5 +1,5 @@
 import { type DeletionConfirmation, endConfirmedRelationships } from "@backend/directory/admin/confirmed-deletion";
-import { DeletionPreviewExpiredError, lockDeletionImpact } from "@backend/directory/admin/deletion-impact";
+import { DeletionPreviewExpiredError, previewDeletionImpact } from "@backend/directory/admin/deletion-impact";
 import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import type { AdminAuthorizedOperation } from "@backend/directory/authorization/admin";
@@ -163,12 +163,12 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
   }
 
   async function previewDelete(input: { posCode: string; targetId: number }, authorization: AdminAuthorizedOperation) {
-    return deps.uow.transaction(async (sourceTx) => {
+    return previewDeletionImpact(deps.uow, authorization, async (sourceTx) => {
       const tx = bind(sourceTx, deps);
-      const existing = await tx.positionRepository.lockPositionByCode(input.posCode);
+      const existing = await tx.positionRepository.getPositionByCode(input.posCode);
       if (!existing) throw new PositionNotFoundError();
       if (existing.id !== input.targetId) throw new DeletionPreviewExpiredError();
-      return lockDeletionImpact(sourceTx.db, target(existing), authorization);
+      return target(existing);
     });
   }
 
@@ -189,7 +189,7 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
       const tx = bind(sourceTx, deps);
       const existing = await tx.positionRepository.lockPositionByCode(posCode);
       if (existing === null) throw new PositionNotFoundError();
-      const summary = confirmation
+      const batch = confirmation
         ? await endConfirmedRelationships(sourceTx, deps, target(existing), confirmation)
         : undefined;
       if (await tx.positionRepository.hasOpenEmployments(existing.id)) {
@@ -202,11 +202,12 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
           "admin.position.delete",
           existing,
           {
-            ...summary,
+            ...batch?.summary,
             deleted: true,
             changed: true,
           },
           auditContext,
+          batch?.transactionTime,
         ),
       );
       await tx.userDocumentInvalidation.recordChanges([{ kind: "position", positionId: existing.id }]);

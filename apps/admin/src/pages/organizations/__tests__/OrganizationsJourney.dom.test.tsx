@@ -1,7 +1,7 @@
 import OrganizationsPage from "@admin/pages/organizations";
 import OrgTree from "@admin/pages/organizations/components/OrgTree";
 import type { OrganizationChildrenPage } from "@admin/services/organization";
-import { OrganizationStatus, OrganizationType } from "@iam/contracts-core";
+import { ClientDelegationStatus, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { DirectoryErrorCode } from "@iam/contracts-directory";
 import { message } from "antd";
 import { expect, it, vi } from "vitest";
@@ -599,7 +599,10 @@ it("previews blocked direct deletion, distinguishes outside holders and submits 
         {
           id: 9,
           clientName: "财务应用",
+          status: ClientDelegationStatus.Enable,
           delegator: "delegator",
+          delegatorName: "原经办人",
+          delegateeName: "受托人",
           delegatee: "delegatee",
           startTime: "2025-01-01",
           endTime: "2025-02-01",
@@ -613,13 +616,30 @@ it("previews blocked direct deletion, distinguishes outside holders and submits 
   expect(await dialog.findByText(/待生效.*主岗/)).toBeVisible();
   expect(dialog.getByText(/将结束 1 条任职（含 1 条主岗）、1 条责任任命、1 条应用委托/)).toBeVisible();
   expect(dialog.getByText(/外部人员.*仅结束任命，保留任职/)).toBeVisible();
-  expect(dialog.getByText(/财务应用/)).toBeVisible();
+  expect(dialog.getByText(/财务应用.*原经办人.*受托人.*已到期/)).toBeVisible();
   expect(dialog.getByText(/自然到期/)).toBeVisible();
   expect(dialog.getByText(/角色和权限/)).toBeVisible();
   expect(inputs("admin.organization.confirmDelete")).toEqual([]);
   fireEvent.click(dialog.getByRole("button", { name: "结束关联并删除" }));
-  expect(await screen.findByText("已删除")).toBeVisible();
+  expect(
+    await screen.findByText("已删除组织，已结束 1 条任职（含 1 条主岗）、1 条责任任命、1 条应用委托"),
+  ).toBeVisible();
   expect(inputs("admin.organization.confirmDelete")).toEqual([
     { orgCode: root.orgCode, targetId: root.id, version: "reviewed" },
   ]);
+});
+
+it("refreshes the organization list instead of retrying a reused code with the old ID", async () => {
+  const { inputs } = await mountOrganization({
+    "admin.organization.previewDelete": () => rpcFailure(409, DirectoryErrorCode.DeletionPreviewExpired, "目标已变化"),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /删\s*除/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const refresh = await dialog.findByRole("button", { name: "刷新列表" });
+  expect(dialog.getByText(/编码已被复用/)).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "重新预览" })).not.toBeInTheDocument();
+  fireEvent.click(refresh);
+  expect(await screen.findByText("请选择左侧组织查看详情")).toBeVisible();
+  expect(inputs("admin.organization.previewDelete")).toEqual([{ orgCode: root.orgCode, targetId: root.id }]);
+  expect(inputs("admin.organization.confirmDelete")).toEqual([]);
 });

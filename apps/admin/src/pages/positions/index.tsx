@@ -99,7 +99,16 @@ export default function PositionsPage() {
           onClose={() => setAttributeDefinitionsOpen(false)}
         />
       )}
-      {deleting && <DeletionModal target={deleting} onClose={closeDeletion} onDeleted={reload} />}
+      {deleting && (
+        <DeletionModal
+          target={deleting}
+          onClose={closeDeletion}
+          onInvalidated={() => {
+            if (detail?.id === deleting.id) closeDetail();
+            return reload();
+          }}
+        />
+      )}
       <PositionDetailDrawer detail={detail} onClose={closeDetail} />
       <PositionFormModal
         key={form.initialValues ? `edit:${form.initialValues.posCode}` : "create"}
