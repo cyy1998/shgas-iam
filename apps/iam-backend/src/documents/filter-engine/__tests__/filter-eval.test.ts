@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
-import { createFilterEngine, evaluateFilter, searchStructureFromSchema } from "../index";
+import { createFilterEngine, searchStructureFromSchema } from "../index";
+import { evaluateFilter } from "../testing/filter-eval";
 
 const engine = createFilterEngine(
   searchStructureFromSchema(

@@ -1,4 +1,9 @@
-import { ClientDelegationStatus } from "@iam/contracts-core/delegation";
+import {
+  ClientDelegationStatus,
+  type DelegationFilter,
+  type ObservedDelegation,
+  observeDelegations,
+} from "@iam/contracts-core/delegation";
 import { ServiceError } from "@sso/domain/service-error";
 import { useRequestSequence } from "@sso/hooks/useRequestSequence";
 import {
@@ -11,26 +16,13 @@ import { Alert, Button, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd
 import { useCallback, useEffect, useRef, useState } from "react";
 import DelegationEditor from "./DelegationEditor";
 
-type StatusFilter = "open" | "all" | "planned" | "active" | "paused" | "expired" | "ended";
-function lifecycle(record: DelegationDetail, now: number) {
-  const period = now < record.startTime.getTime() ? "未开始" : now > record.endTime.getTime() ? "已到期" : "期间内";
-  if (record.status === ClientDelegationStatus.Disable) return `已结束（${period}）`;
-  if (record.status === ClientDelegationStatus.Pause) return `暂停（${period}）`;
-  return period === "期间内" ? "生效中" : period;
-}
-function matches(record: DelegationDetail, filter: StatusFilter, now: number) {
-  if (filter === "all") return true;
-  if (filter === "ended") return record.status === ClientDelegationStatus.Disable;
-  if (record.status === ClientDelegationStatus.Disable) return false;
-  if (filter === "open") return true;
-  if (filter === "paused") return record.status === ClientDelegationStatus.Pause;
-  if (filter === "expired") return record.endTime.getTime() < now;
-  if (filter === "planned") return record.status === ClientDelegationStatus.Enable && now < record.startTime.getTime();
-  return (
-    record.status === ClientDelegationStatus.Enable &&
-    record.startTime.getTime() <= now &&
-    now <= record.endTime.getTime()
-  );
+const periodLabels = { scheduled: "未开始", current: "期间内", expired: "已到期" };
+
+function lifecycle({ state }: ObservedDelegation<DelegationDetail>) {
+  const period = periodLabels[state.period];
+  if (state.manual === "ended") return `已结束（${period}）`;
+  if (state.manual === "paused") return `暂停（${period}）`;
+  return state.active ? "生效中" : period;
 }
 
 export default function DelegationSettings() {
@@ -41,14 +33,18 @@ export default function DelegationSettings() {
   const requests = useRequestSequence();
   const [editing, setEditing] = useState<DelegationDetail | "create">();
   const [mutating, setMutating] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
+  const [statusFilter, setStatusFilter] = useState<DelegationFilter>("open");
+  const [observedAt, setObservedAt] = useState(Date.now);
   const mutationPending = useRef(false);
   const refresh = useCallback(async () => {
     const { isCurrent } = requests.start();
     setLoading(true);
     try {
       const result = await searchPersonalDelegations(direction);
-      if (isCurrent()) setRecords(result);
+      if (isCurrent()) {
+        setRecords(result);
+        setObservedAt(Date.now());
+      }
     } catch (failure) {
       if (isCurrent()) setError(failure instanceof Error ? failure.message : "委托加载失败");
     } finally {
@@ -60,6 +56,13 @@ export default function DelegationSettings() {
     void refresh();
     return requests.invalidate;
   }, [refresh, requests]);
+  const { rows, refreshAfterMs } = observeDelegations(records, statusFilter, observedAt);
+  useEffect(() => {
+    if (refreshAfterMs === undefined) return;
+    const delay = Math.max(1, observedAt + refreshAfterMs - Date.now());
+    const timer = window.setInterval(() => setObservedAt(Date.now()), delay);
+    return () => window.clearInterval(timer);
+  }, [observedAt, refreshAfterMs]);
   async function changeStatus(record: DelegationDetail, status: ClientDelegationStatus) {
     if (mutationPending.current) return;
     mutationPending.current = true;
@@ -89,7 +92,7 @@ export default function DelegationSettings() {
         ]}
       />
       <Space wrap style={{ marginBottom: 16 }}>
-        <Select<StatusFilter>
+        <Select<DelegationFilter>
           aria-label="委托状态筛选"
           value={statusFilter}
           onChange={setStatusFilter}
@@ -97,7 +100,7 @@ export default function DelegationSettings() {
           options={[
             { value: "open", label: "未结束" },
             { value: "all", label: "全部" },
-            { value: "planned", label: "未开始" },
+            { value: "scheduled", label: "未开始" },
             { value: "active", label: "生效中" },
             { value: "paused", label: "暂停" },
             { value: "expired", label: "已到期" },
@@ -114,10 +117,10 @@ export default function DelegationSettings() {
         </Button>
       </Space>
       {error && <Alert type="error" showIcon title={error} />}
-      <Table<DelegationDetail>
+      <Table<ObservedDelegation<DelegationDetail>>
         rowKey="id"
         loading={loading}
-        dataSource={records.filter((record) => matches(record, statusFilter, Date.now()))}
+        dataSource={rows}
         scroll={{ x: 1100 }}
         pagination={{ pageSize: 10 }}
         columns={[
@@ -138,7 +141,7 @@ export default function DelegationSettings() {
               `${row.organizationScope.orgName}及下级${row.organizationScope.isDelete ? "（已删除）" : ""}`,
           },
           { title: "期间", render: (_, row) => `${row.startTime.toLocaleString()} — ${row.endTime.toLocaleString()}` },
-          { title: "状态", render: (_, row) => <Tag>{lifecycle(row, Date.now())}</Tag> },
+          { title: "状态", render: (_, row) => <Tag>{lifecycle(row)}</Tag> },
           { title: "说明", dataIndex: "description" },
           ...(direction === "outgoing"
             ? [

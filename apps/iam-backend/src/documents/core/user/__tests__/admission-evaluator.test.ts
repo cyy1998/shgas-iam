@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { OrganizationLevel, OrganizationType, UserStatus, UserType } from "@iam/contracts-core";
-import { evaluateUserDocumentAdmission } from "../admission-evaluator";
+import { parseUserDocumentFilter } from "@iam/contracts-core/document-filter";
+import { evaluateUserDocumentAdmission } from "../../testing/admission-evaluator";
 import type { PublishedUserDocument } from "../document";
-import { parseUserDocumentFilter } from "../user-document-filter";
 import { and, is, not, predicate, within, withinEmployment } from "./filter-fixture";
 
 const subjectIdentifier = "5ee46272-9123-4ec3-9d8d-8a7a6ac7f888";

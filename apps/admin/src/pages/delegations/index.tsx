@@ -17,20 +17,8 @@ export default function DelegationsPage() {
   const filterValues = Form.useWatch((values: DelegationFilters) => values, { form: filterForm, preserve: true }) ?? {};
   const moreFilterCount = [filterValues.orgCode, filterValues.startTime, filterValues.endTime].filter(Boolean).length;
   const hasFilters = Object.values(filterValues).some((value) => value !== undefined && value !== null && value !== "");
-  const {
-    rows,
-    observedAt,
-    loading,
-    saving,
-    warning,
-    error,
-    load,
-    refresh,
-    dismissWarning,
-    changeStatus,
-    openEditor,
-    editor,
-  } = useDelegationsController(filterForm);
+  const { rows, loading, saving, warning, error, load, refresh, dismissWarning, changeStatus, openEditor, editor } =
+    useDelegationsController(filterForm);
 
   return (
     <PageContainer title={false} breadcrumbRender={false}>
@@ -134,7 +122,6 @@ export default function DelegationsPage() {
           </Form>
           <DelegationsTable
             rows={rows}
-            observedAt={observedAt}
             loading={loading}
             saving={saving}
             onEdit={openEditor}

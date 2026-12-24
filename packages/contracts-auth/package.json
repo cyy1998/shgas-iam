@@ -5,7 +5,8 @@
   "private": true,
   "exports": {
     ".": "./src/index.ts",
-    "./login-credential": "./src/login-credential.ts"
+    "./login-credential": "./src/login-credential.ts",
+    "./testing": "./src/__tests__/validation-cases.ts"
   },
   "scripts": {
     "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",

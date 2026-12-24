@@ -1,5 +1,5 @@
-import type { FilterExpression } from "./filter-ast";
-import { comparableCondition } from "./filter-values";
+import type { FilterExpression } from "@iam/contracts-core/document-filter";
+import { comparableCondition } from "../filter-values";
 
 function readPath(document: unknown, path: string): unknown {
   let value = document;

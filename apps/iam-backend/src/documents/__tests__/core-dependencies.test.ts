@@ -5,7 +5,7 @@ test("the public filter engine, document builder and admission evaluator can loa
   const entrypoints = [
     "filter-engine/index.ts",
     "core/user/build/document-builder.core.ts",
-    "core/user/admission-evaluator.ts",
+    "core/testing/admission-evaluator.ts",
   ].map((file) => resolve(import.meta.dir, "..", file));
   const { metafile } = await Bun.build({ entrypoints, target: "bun", metafile: true });
   if (!metafile) throw new Error("Missing document dependency graph");

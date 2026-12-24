@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./http": "./src/http/index.ts",
     "./custom-attributes": "./src/custom-attributes.ts",
+    "./document-filter": "./src/document-filter/index.ts",
     "./subject-access": "./src/subject-access.ts",
     "./delegation": "./src/delegation/wire.ts",
     "./subject-projection": "./src/subject-projection/index.ts",

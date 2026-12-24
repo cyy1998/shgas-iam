@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { createClientAdmin, createClientRepository } from "@backend/directory/client/admin";
-import { publishUserDocument } from "@backend/documents/core/testing";
+import { publishUserDocument, readPublishedUserDocument } from "@backend/documents/core/testing";
+import { evaluateUserDocumentAdmission } from "@backend/documents/core/testing/admission-evaluator";
 import { createApplicationAdmissionEvaluator } from "@backend/documents/core/user/admission";
 import { UserDocumentFilterSchema } from "@backend/documents/core/user/query";
 import { createSourceUnitOfWork } from "@backend/platform/db";
@@ -156,6 +157,22 @@ test("a rolled-back policy save hides database diagnostics from the response and
 });
 
 const formal = { field: "userType", op: "eq", value: UserType.Formal } as const;
+
+test("invalid direct saves and previews leave a saved admission policy intact", async () => {
+  const application = app();
+  expect((await command(application, "save", { filter: formal })).status).toBe(200);
+  for (const filter of [
+    { or: Array(17).fill(formal) },
+    { field: "username", op: "in", value: Array(501).fill("alice") },
+    { field: "username", op: "in", value: Array.from({ length: 51 }, (_, i) => `user-${i}`) },
+    { exists: { path: "employments", where: { field: "roles", op: "eq", value: "reader" } } },
+  ]) {
+    expect((await command(application, "save", { filter })).status).toBe(400);
+    expect((await command(application, "preview", { filter, userId: 1 })).status).toBe(400);
+  }
+  expect(await readAdminResult(await detail(application))).toEqual({ enabled: false, filter: formal, allowedActions });
+  expect(await getPg().db.query.auditLogs.findMany()).toHaveLength(1);
+});
 
 test("saving an application admission expression persists the policy while disabled and records redacted audit", async () => {
   const application = app();
@@ -340,6 +357,14 @@ test("trial evaluates independently scoped employments, role visibility, subtree
     const trial = await command(application, "preview", { userId, filter });
     expect(trial.status).toBe(200);
     expect(await readAdminResult(trial)).toEqual({ status: expected });
+    const publication = await readPublishedUserDocument(getPg().db, userId);
+    if (!publication) throw new Error("Expected a published user");
+    expect(
+      evaluateUserDocumentAdmission(
+        { clientCode: "expense", subjectIdentifier: publication.subjectIdentifier, filter },
+        publication,
+      ),
+    ).toBe(expected);
   }
   const hasEmployment = (where: unknown) => ({ exists: { path: "employments", where } });
   const orgSubtree = (code: string) => ({
@@ -350,6 +375,7 @@ test("trial evaluates independently scoped employments, role visibility, subtree
   const canReview = { field: "roles", op: "containsAll", value: ["expense:approve", "global:review"] };
   const privateRole = { field: "roles", op: "containsAny", value: ["other:private"] };
   const missingMobile = { field: "mobile", op: "eq", value: "13000000001" };
+  await preview(10, hasEmployment({ and: [{ field: "isPrimary", op: "eq", value: false }, canReview] }), "match");
   await preview(10, hasEmployment({ and: [finance, approver, canReview] }), "no-match");
   await preview(10, { and: [hasEmployment(finance), hasEmployment({ and: [approver, canReview] })] }, "match");
   await preview(10, hasEmployment(orgSubtree("OPS")), "match");

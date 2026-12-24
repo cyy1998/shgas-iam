@@ -7,7 +7,7 @@ export {
   SmsUnavailableError,
 } from "./internal/sms-challenge/mobile.error";
 export { mobileCodeCooldownKey } from "./internal/sms-challenge/mobile-code-cooldown";
-export { isValidMobileNumber } from "./internal/sms-challenge/mobile-number";
+export { requireMobileNumber } from "./internal/sms-challenge/mobile-number";
 export { createSmsChallengeService, type SmsChallengeService } from "./internal/sms-challenge/sms-challenge.service";
 export type {
   SmsChallengeConfig,

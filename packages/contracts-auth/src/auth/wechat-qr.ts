@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AuthErrorCode } from "../enums/api-error-code";
 import { SMS_CODE_REGEX, SmsSendResultSchema } from "./sms-code";
+import { MOBILE_NUMBER_REGEX, normalizeMobileNumber } from "./validation";
 
 export const WechatQrIdSchema = z.string().regex(/^[0-9a-f]{48}$/u);
 export const WechatQrStatusSchema = z.enum(["waiting", "confirmed", "binding_required", "consumed", "restart"]);
@@ -31,10 +32,7 @@ export const WechatQrBindPasswordSchema = z.object({
 });
 
 export const WechatQrSendSmsSchema = z.object({
-  phoneNumber: z
-    .string()
-    .trim()
-    .regex(/^1[3-9]\d{9}$/u),
+  phoneNumber: z.string().overwrite(normalizeMobileNumber).regex(MOBILE_NUMBER_REGEX),
   capToken: z.string().min(1).max(1024).optional(),
 });
 export const WechatQrBindSmsSchema = WechatQrSendSmsSchema.extend({

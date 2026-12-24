@@ -3,6 +3,7 @@ import {
   appendDraftItem,
   type ConditionDraft,
   type ConditionField,
+  type ConditionIssue,
   type ConditionKind,
   type ConditionScope,
   type ConditionValue,
@@ -31,6 +32,7 @@ type EditorProps = {
   disabled: boolean;
   onChange: (draft: ConditionDraft) => void;
   onRemove?: () => void;
+  issue?: ConditionIssue & { id: string };
 };
 
 export function ClientAdmissionConditionEditor({
@@ -40,6 +42,7 @@ export function ClientAdmissionConditionEditor({
   disabled,
   onChange,
   onRemove,
+  issue,
 }: EditorProps) {
   const kindId = useId();
   const collections = Object.entries(scope.collections).map(([path, { label }]) => ({
@@ -84,6 +87,7 @@ export function ClientAdmissionConditionEditor({
                 clientCode={clientCode}
                 scope={collection.scope}
                 draft={draft.child}
+                issue={issue}
                 disabled={disabled}
                 onChange={(child) => onChange({ ...draft, child })}
               />
@@ -98,6 +102,7 @@ export function ClientAdmissionConditionEditor({
                 key={child.id}
                 {...{ clientCode, scope, disabled }}
                 draft={child}
+                issue={issue}
                 onChange={(value) =>
                   onChange({
                     ...draft,
@@ -133,6 +138,11 @@ export function ClientAdmissionConditionEditor({
             </Button>
           )}
         </>
+      )}
+      {issue?.node === draft && (
+        <Typography.Text id={issue.id} type="danger" role="alert">
+          {issue.message}
+        </Typography.Text>
       )}
     </div>
   );
@@ -227,9 +237,6 @@ function FieldComparison({
       )}
       {field.reference === "role" && (
         <Typography.Text type="secondary">仅匹配该应用的有效角色和有效全局角色。</Typography.Text>
-      )}
-      {field.validate && draft.values.some(({ value }) => value !== undefined && !field.validate?.(value)) && (
-        <Typography.Text type="danger">{field.validationMessage ?? `请输入有效的${field.label}。`}</Typography.Text>
       )}
     </>
   );

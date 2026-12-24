@@ -3,6 +3,7 @@ import {
   createOrganizationResponsibilityResolver,
   type OrganizationResponsibilityResolver,
 } from "@backend/directory/assignment-resolution/organization-responsibility";
+import { expandUserDocumentSource } from "@backend/documents/core/user/worker";
 import type { DbClient } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { employments, organizationResponsibilityAssignments, organizations } from "@backend/platform/db/schema/public";
@@ -61,6 +62,33 @@ afterAll(async () => {
 });
 
 describe("OrganizationResponsibilityResolver", () => {
+  testResponsibilityResolution(
+    "reads target responsibilities once for holder and user document expansion",
+    async (db) => {
+      await db.insert(organizationResponsibilityAssignments).values(assignment());
+      const resolver = createOrganizationResponsibilityResolver(db);
+      const target = { targetOrganizationIds: [20], at };
+
+      const direct = await harness.measureQueries(() =>
+        resolver.resolveHolderEmploymentIds({ ...target, includeDescendants: false }),
+      );
+      const subtree = await harness.measureQueries(() => resolver.resolveHolderEmploymentIds(target));
+      const organization = await harness.measureQueries(() =>
+        expandUserDocumentSource(db, { kind: "organization", organizationId: 20 }, at),
+      );
+      const attributes = await harness.measureQueries(() =>
+        expandUserDocumentSource(db, { kind: "organization-custom-attributes", organizationId: 20 }, at),
+      );
+
+      expect({ direct, subtree, organization, attributes }).toEqual({
+        direct: { queryCount: 1, result: [100] },
+        subtree: { queryCount: 2, result: [100] },
+        organization: { queryCount: 4, result: [900] },
+        attributes: { queryCount: 3, result: [900] },
+      });
+    },
+  );
+
   testResponsibilityResolution(
     "resolves effective responsibilities and cross-tree reverse holders after the Employment cutoff",
     async (db) => {
@@ -149,7 +177,7 @@ describe("OrganizationResponsibilityResolver", () => {
       SELECT id, 'broad-target-' || id, 'Broad target ' || id, 20, '/20/' || id, 2, ${OrganizationType.Department}
       FROM generate_series(1000, 2001) AS id
     `);
-    await db.insert(organizationResponsibilityAssignments).values(assignment(101, 2001));
+    await db.insert(organizationResponsibilityAssignments).values(assignment(101, 2001, { typeCode: "supervising" }));
     await db.execute(sql`
       INSERT INTO organization_closure (ancestor_id, descendant_id, depth)
       SELECT 20, id, 1 FROM generate_series(1000, 2001) AS id
@@ -162,12 +190,23 @@ describe("OrganizationResponsibilityResolver", () => {
       FROM generate_series(1000, 1999) AS id
     `);
 
-    const holders = await createOrganizationResponsibilityResolver(db).resolveHolderEmploymentIds({
-      targetOrganizationIds: [20],
+    const resolver = createOrganizationResponsibilityResolver(db);
+    const target = { targetOrganizationIds: [20], at };
+    const holders = await resolver.resolveHolderEmploymentIds(target);
+    const supervising = await resolver.resolveHolderEmploymentIds({ ...target, typeCodes: ["supervising"] });
+    const direct = await resolver.resolveHolderEmploymentIds({ ...target, includeDescendants: false });
+    const organization = await expandUserDocumentSource(db, { kind: "organization", organizationId: 20 }, at);
+    const attributes = await expandUserDocumentSource(
+      db,
+      { kind: "organization-custom-attributes", organizationId: 20 },
       at,
-    });
+    );
 
     expect(holders).toEqual([100, 101]);
+    expect(supervising).toEqual([101]);
+    expect(direct).toEqual([]);
+    expect(organization.toSorted((left, right) => left - right)).toEqual([900, 901]);
+    expect(attributes).toEqual([]);
   });
 
   testResponsibilityResolution(
@@ -244,6 +283,19 @@ describe("OrganizationResponsibilityResolver", () => {
     },
   );
 
+  testResponsibilityResolution("rejects unknown assignment statuses during resolution", async (db) => {
+    await db.execute(sql`
+      ALTER TABLE organization_responsibility_assignment
+        DROP CONSTRAINT organization_responsibility_assignment_open_cardinality_check,
+        DROP CONSTRAINT organization_responsibility_assignment_status_check,
+        DROP CONSTRAINT organization_responsibility_assignment_period_check
+    `);
+    await db.insert(organizationResponsibilityAssignments).values(assignment());
+    await db.execute(sql`UPDATE organization_responsibility_assignment SET status = 99`);
+
+    await expectResolutionFailure(createOrganizationResponsibilityResolver(db), "assignment-status-unknown");
+  });
+
   testResponsibilityResolution("rejects open assignments whose persisted type is disabled", async (db) => {
     await db.insert(organizationResponsibilityAssignments).values(assignment());
     await db.execute(sql`UPDATE organization_responsibility_type SET enabled = false WHERE code = 'head'`);
@@ -267,11 +319,15 @@ describe("OrganizationResponsibilityResolver", () => {
     },
   );
 
-  const unknownReferences = [
+  const invalidReferences = [
     ["holder-employment-status-unknown", sql`UPDATE employment SET status=99 WHERE id=100`],
     ["target-organization-status-unknown", sql`UPDATE organization SET status=99 WHERE id=20`],
+    [
+      "target-organization-not-effective",
+      sql`UPDATE organization SET status=${OrganizationStatus.Disable} WHERE id=20`,
+    ],
   ] as const;
-  for (const [reason, corrupt] of unknownReferences) {
+  for (const [reason, corrupt] of invalidReferences) {
     test.each([AssignmentStatus.Enable, AssignmentStatus.Pause, AssignmentStatus.Disable])(
       `checks ${reason} only for current assignments (status %s)`,
       (status) =>
@@ -331,7 +387,9 @@ describe("OrganizationResponsibilityResolver", () => {
       harness.runInRollback(async (db) => {
         await db.execute(sql`DROP INDEX org_resp_assignment_open_single_unique_idx`);
 
-        await db.insert(organizationResponsibilityAssignments).values([assignment(), assignment(101, 20, { status })]);
+        await db
+          .insert(organizationResponsibilityAssignments)
+          .values([assignment(100, 21, { typeCode: "supervising" }), assignment(), assignment(101, 20, { status })]);
 
         const resolver = createOrganizationResponsibilityResolver(db);
         for (const employmentIds of [[100], [100, ...Array.from({ length: 2000 }, (_, index) => index + 1000), 101]]) {
@@ -343,6 +401,18 @@ describe("OrganizationResponsibilityResolver", () => {
           });
         }
         await expectResolutionFailure(resolver, "single-cardinality-violated");
+        const failure = await captureRejection(
+          resolver.resolveHolderEmploymentIds({
+            targetOrganizationIds: [21, ...Array.from({ length: 999 }, (_, index) => index + 1000), 20],
+            includeDescendants: false,
+            typeCodes: ["supervising"],
+            at,
+          }),
+        );
+        expect(failure).toMatchObject({
+          name: "OrganizationResponsibilityIntegrityError",
+          reason: "single-cardinality-violated",
+        });
       }),
   );
 });

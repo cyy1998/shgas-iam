@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
+import { newPasswordCases } from "@iam/contracts-auth/testing";
+import { isStrongPassword } from "../password-hasher";
+
+test.each(newPasswordCases)("validates new password '$password' without trimming", ({ password, valid }) => {
+  expect(isStrongPassword(password)).toBe(valid);
+});
 
 const { hashPassword, verifyPassword } = createPasswordHasher(4);
 

@@ -1,7 +1,11 @@
+import {
+  FILTER_MAX_CHILDREN,
+  FILTER_MAX_RAW_VALUES,
+  FILTER_MAX_STRING_LENGTH,
+  FILTER_OPERATORS,
+  findFilterBudgetViolation,
+} from "@iam/contracts-core/document-filter";
 import { z } from "zod";
-import { FILTER_OPERATORS } from "./filter-ast";
-import { FILTER_MAX_CHILDREN, FILTER_MAX_RAW_VALUES, findFilterBudgetViolation } from "./filter-engine";
-import { FILTER_MAX_STRING_LENGTH } from "./structure";
 
 interface FilterTransportSchemaOptions {
   /** Recursive references use the returned schema, including caller-owned protocol metadata. */

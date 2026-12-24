@@ -1,5 +1,6 @@
 import type { PublishedUserLoginProfile } from "@backend/directory/domain/user";
 import type { AuditLogWriter } from "@backend/platform/runtime/audit";
+import { MOBILE_NUMBER_REGEX, normalizeMobileNumber } from "@iam/contracts-auth";
 import type { HumanVerification } from "../../human-verification";
 import { buildMobileLoginFailureAudit, buildMobileLoginSuccessAudit } from "../auth.audit";
 import { HumanVerificationAction } from "../human-verification/human-verification-action";
@@ -26,7 +27,7 @@ export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
     input: LoginWithMobileInput,
     { requestContext, createPrincipalSession }: LoginOptions,
   ): Promise<LoginResult> {
-    const phone = input.phoneNumber.trim();
+    const phone = normalizeMobileNumber(input.phoneNumber);
     const humanAttempt = await deps.humanVerification.beginLoginAttempt(
       HumanVerificationAction.MobileLogin,
       phone,
@@ -34,7 +35,7 @@ export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
       { requestContext },
     );
 
-    const activeUser = await deps.users.getActiveUserByMobile(phone);
+    const activeUser = MOBILE_NUMBER_REGEX.test(phone) ? await deps.users.getActiveUserByMobile(phone) : null;
     const runLoginProtection = <T>(user: MobileLoginUser, operation: () => Promise<T>) =>
       runLoginProtectionOperation({
         operation,

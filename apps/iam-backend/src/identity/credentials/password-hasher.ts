@@ -1,14 +1,9 @@
 import { WeakPasswordError } from "@backend/directory/domain/user";
 import type { createPasswordHasher } from "@backend/platform/runtime/password-hasher";
-
-const LETTER_CHECK_REGEX = /[a-z]/i;
-const DIGIT_CHECK_REGEX = /\d/;
+import { getNewPasswordIssue } from "@iam/contracts-auth";
 
 export function isStrongPassword(password: string): boolean {
-  if (password.length < 8) {
-    return false;
-  }
-  return LETTER_CHECK_REGEX.test(password) && DIGIT_CHECK_REGEX.test(password);
+  return getNewPasswordIssue(password) === null;
 }
 
 export function assertStrongPassword(password: string) {

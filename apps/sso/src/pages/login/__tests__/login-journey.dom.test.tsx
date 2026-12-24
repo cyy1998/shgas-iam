@@ -70,7 +70,7 @@ it.each([false, true])("continues the original login after the mobile binding st
   if (skip) {
     fireEvent.click(skipButton);
   } else {
-    fill(screen.getByPlaceholderText("请输入手机号"), phoneNumber);
+    fill(screen.getByPlaceholderText("请输入手机号"), ` ${phoneNumber} `);
     fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
     expect(await screen.findByRole("button", { name: "42 s" })).toBeDisabled();
     const code = screen.getByPlaceholderText("验证码");
@@ -94,7 +94,12 @@ it("keeps login and binding SMS cooldowns separate", async () => {
   );
   renderSsoApp(`${loginPath}&loginType=SMS`);
   const phoneNumber = "13900000001";
-  fill(await screen.findByPlaceholderText("请输入手机号"), phoneNumber);
+  const phone = await screen.findByPlaceholderText("请输入手机号");
+  fill(phone, "12000000000");
+  fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByText("请填写正确的手机号")).toBeVisible();
+  expect(sends).toEqual([]);
+  fill(phone, ` ${phoneNumber} `);
   fireEvent.click(screen.getByRole("button", { name: "获取验证码" }));
   expect(await screen.findByRole("button", { name: "37 s" })).toBeDisabled();
   expect(sends).toEqual([{ phoneNumber, usage: "login" }]);
@@ -236,7 +241,7 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
     }),
   );
   renderSsoApp(`${loginPath}&loginType=SMS`);
-  fill(await screen.findByPlaceholderText("请输入手机号"), "17721462865");
+  fill(await screen.findByPlaceholderText("请输入手机号"), " 17721462865 ");
   const code = screen.getByPlaceholderText("验证码");
   const submit = screen.getByRole("button", { name: /安全登录/ });
   fill(code, "1234");
@@ -254,7 +259,7 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
 
 it("uses the Custom SSO guard label and resumes after submitting a whitespace-sensitive password", async () => {
   const replace = observeContinuation();
-  const password = "  secret 123  ";
+  const password = " old ";
   const submitted: string[] = [];
   const getLoginKey = vi.fn(() => ok(loginCredentialKey));
   const discovery = vi.fn(() => new HttpResponse(null, { status: 503 }));

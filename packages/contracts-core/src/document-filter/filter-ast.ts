@@ -3,7 +3,12 @@ import type { SearchFactShape, SearchScalarArrayFact, SearchScalarFact } from ".
 
 export type FilterScalarValue = string | number | boolean;
 
-export const FILTER_OPERATORS = ["eq", "in", "containsAny", "containsAll"] as const;
+const operatorsByKind = {
+  scalar: ["eq", "in"],
+  "scalar-array": ["containsAny", "containsAll"],
+} as const;
+
+export const FILTER_OPERATORS = [...operatorsByKind.scalar, ...operatorsByKind["scalar-array"]] as const;
 
 export type FilterCondition = { readonly field: string } & (
   | { readonly op: "eq"; readonly value: FilterScalarValue }
@@ -69,6 +74,7 @@ export type FilterForShape<Shape extends SearchFactShape> =
 interface ComparablePath {
   readonly segments: string[];
   readonly fact: SearchScalarFact | SearchScalarArrayFact;
+  readonly operators: readonly FilterCondition["op"][];
 }
 
 interface CollectionPath {
@@ -89,7 +95,7 @@ export function buildSearchScope(fields: SearchFactShape): SearchScope {
     for (const [field, fact] of Object.entries(shape)) {
       const segments = [...prefix, field];
       if (fact.kind === "scalar" || fact.kind === "scalar-array") {
-        comparableByPath.set(segments.join("."), { segments, fact });
+        comparableByPath.set(segments.join("."), { segments, fact, operators: operatorsByKind[fact.kind] });
         continue;
       }
       if (fact.kind === "object") {

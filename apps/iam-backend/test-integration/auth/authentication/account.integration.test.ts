@@ -55,6 +55,7 @@ async function fixture(
   fixtureLogger = logger,
   config?: {
     hasMobile?: boolean;
+    initialPassword?: string;
     humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
     smsChallenge?: Partial<SystemConfigValueMap["sms_challenge"]>;
     smsProviderResultCode?: string;
@@ -112,7 +113,7 @@ async function fixture(
     seedAuthUser(pg.db, redis, {
       username,
       name: "Fixture User",
-      password,
+      password: config?.initialPassword ?? password,
       mobile: config?.hasMobile === false ? null : mobile,
       wxId: "fixture-member",
     }),
@@ -266,12 +267,14 @@ function wrongCode(code: string) {
 }
 
 test("account password changes work with a root Cookie and keep that session usable", async () => {
-  const f = await fixture();
+  const oldPassword = " old ";
+  const newPassword = " Abc 123 ";
+  const f = await fixture({}, logger, { initialPassword: oldPassword });
   const userAgent = "password-browser";
-  const root = await loginToken(await f.passwordLogin(password, { "User-Agent": userAgent }));
+  const root = await loginToken(await f.passwordLogin(oldPassword, { "User-Agent": userAgent }));
   const changed = await f.post(
     "/auth/account/password",
-    { oldPassword: password, newPassword },
+    { oldPassword, newPassword },
     { ...f.accountHeaders(root), Authorization: "ignored-because-cookie-wins", "X-Request-ID": "self-password-change" },
   );
   expect(changed.status).toBe(200);
@@ -281,8 +284,9 @@ test("account password changes work with a root Cookie and keep that session usa
     status: "resolved",
     value: { userSession: { amr: ["pwd"], origin: { userAgent } } },
   });
-  const oldLogin = await f.passwordLogin();
+  const oldLogin = await f.passwordLogin(oldPassword);
   expect(oldLogin.status).toBe(400);
+  expect((await f.passwordLogin(newPassword.trim())).status).toBe(400);
   await loginToken(await f.passwordLogin(newPassword));
   const audits = await f.pg.db.select().from(auditLogs);
   expect(audits.find(({ action }) => action === "self.password.change")).toMatchObject({
@@ -408,6 +412,23 @@ test("rejects anonymous and application sessions at both binding endpoints and p
   }
   const publicSend = await f.post("/auth/sms/send", { usage: "bindPhone", phoneNumber });
   expect(publicSend.status).toBe(422);
+  expect(f.sms).toEqual([]);
+});
+
+test("direct login and binding requests reject invalid mobile prefixes without sending an SMS", async () => {
+  const f = await fixture();
+  const headers = f.accountHeaders(await f.issueRoot());
+  const phoneNumber = "12000000000";
+  const input = { phoneNumber, code: "004217" };
+  for (const response of [
+    await f.sendLoginCode(phoneNumber),
+    await f.sendBindingCode(phoneNumber, headers),
+    await f.post("/auth/account/mobile", input, headers),
+  ]) {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: DirectoryErrorCode.InvalidMobile });
+  }
+  await invalidSmsLogin(await f.post("/auth/login/mobile", input));
   expect(f.sms).toEqual([]);
 });
 
@@ -1146,9 +1167,11 @@ test("malformed codes and weak passwords leave the six-digit recovery challenge 
     expect(weak.status).toBe(400);
     expect(await weak.json()).toMatchObject({ code: DirectoryErrorCode.WeakPassword });
   }
-  const reset = await submit({ phoneNumber: "177****2865" });
+  const rawPassword = " Abc 123 ";
+  const reset = await submit({ phoneNumber: "177****2865", newPassword: rawPassword });
   expect(reset.status).toBe(200);
-  await loginToken(await f.passwordLogin(newPassword));
+  expect((await f.passwordLogin(rawPassword.trim())).status).toBe(400);
+  await loginToken(await f.passwordLogin(rawPassword));
 });
 
 test("reissuing a code preserves the recovery budget without restricting login", async () => {

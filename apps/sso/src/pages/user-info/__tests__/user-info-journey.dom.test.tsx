@@ -15,6 +15,32 @@ registerSsoAppLifecycle();
 
 const userInfoPath = "*/api/iam/sso/user-info";
 
+it("requires an exact confirmation and preserves spaces in old and new passwords", async () => {
+  const writes: unknown[] = [];
+  server.use(
+    http.post("*/api/iam/auth/account/password", async ({ request }) => {
+      writes.push(await request.json());
+      return ok(true);
+    }),
+  );
+  const { user } = renderSsoApp("/portal/userInfo");
+  const oldPassword = " old ";
+  const newPassword = " Abc 123 ";
+  fireEvent.change(await screen.findByPlaceholderText("请输入当前密码"), { target: { value: oldPassword } });
+  fireEvent.change(screen.getByPlaceholderText("请输入新密码"), { target: { value: newPassword } });
+  const confirmation = screen.getByPlaceholderText("请再次输入新密码");
+  fireEvent.change(confirmation, { target: { value: newPassword.trim() } });
+  const save = screen.getByRole("button", { name: "保存设置" });
+  await user.click(save);
+  expect(await screen.findByText("两次输入的密码不一致")).toBeVisible();
+  expect(writes).toEqual([]);
+
+  fireEvent.change(confirmation, { target: { value: newPassword } });
+  await user.click(save);
+  expect(await screen.findByText("更换成功！")).toBeVisible();
+  expect(writes).toEqual([{ oldPassword, newPassword }]);
+});
+
 it("recovers mobile binding after a missing response and a spent SMS code", async () => {
   const phones: unknown[] = [];
   const writes: { phoneNumber: string; code: string }[] = [];
@@ -33,7 +59,12 @@ it("recovers mobile binding after a missing response and a spent SMS code", asyn
   );
   const { user } = renderSsoApp("/portal/userInfo");
   await user.click(await screen.findByRole("tab", { name: /绑定手机号/ }));
-  fireEvent.change(screen.getByPlaceholderText("请输入手机号"), { target: { value: "13900000001" } });
+  const phone = screen.getByPlaceholderText("请输入手机号");
+  fireEvent.change(phone, { target: { value: "12000000000" } });
+  await user.click(screen.getByRole("button", { name: "获取验证码" }));
+  expect(await screen.findByText("请输入正确的手机号")).toBeVisible();
+  expect(phones).toEqual([]);
+  fireEvent.change(phone, { target: { value: " 13900000001 " } });
   const code = screen.getByPlaceholderText("请输入验证码");
   fireEvent.change(code, { target: { value: "123456" } });
   const submit = screen.getByRole("button", { name: "保存设置" });

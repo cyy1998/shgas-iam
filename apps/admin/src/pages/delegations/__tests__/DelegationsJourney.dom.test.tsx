@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fillField, selectAntdOption, submitModal } from "~admin/test/mocks/factories";
 import { mockAdminRpc, type RpcResolvers, rpcFailure } from "~admin/test/mocks/rpc";
 import { server } from "~admin/test/mocks/server";
-import { fireEvent, render, screen, waitFor, within } from "~admin/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "~admin/test/render";
 import { registerMswLifecycle } from "~admin/test/setup-msw";
 
 registerMswLifecycle();
@@ -57,6 +57,52 @@ async function mountDelegations(overrides: RpcResolvers) {
       rpc.requests.filter(({ procedure }) => procedure === `admin.delegation.${action}`).map(({ input }) => input),
   };
 }
+
+function setDelegationClock(time: string) {
+  vi.useFakeTimers({ now: new Date(time), toFake: ["Date", "setInterval", "clearInterval"] });
+}
+
+it("updates the label when the browser rounds the clock at expiry", async () => {
+  setDelegationClock(row.endTime);
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => Math.floor(new Date().getTime() / 10) * 10);
+  try {
+    const { inputs } = await mountDelegations({});
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("生效中")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByText("已到期")).toBeVisible();
+    expect(inputs("search")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("updates the active filter and label at both inclusive boundaries without reloading", async () => {
+  setDelegationClock("2025-12-31T23:59:59.000Z");
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  try {
+    const { inputs } = await mountDelegations({
+      "admin.delegation.search": () => [{ ...row, endTime: "2026-01-01T00:00:01.000Z" }],
+    });
+    expect(screen.getByText("未开始")).toBeVisible();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "委托状态" }));
+    fireEvent.click(screen.getByText("生效中", { selector: ".ant-select-item-option-content" }));
+    await waitFor(() => expect(screen.queryByText("出差代办")).not.toBeInTheDocument());
+    await advance(1000);
+    expect(screen.getByRole("table")).toHaveTextContent("生效中");
+    await advance(1000);
+    expect(screen.getByText("出差代办")).toBeVisible();
+    await advance(1);
+    expect(screen.queryByText("出差代办")).not.toBeInTheDocument();
+    expect(inputs("search")).toEqual([{}, { statuses: [1] }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("retains combined filters, offers historical apps only for filtering and creates from selected identities", async () => {
   const { user, inputs } = await mountDelegations({
@@ -270,4 +316,12 @@ it("distinguishes expired, future and inclusive-end delegations and keeps delete
   for (const label of ["结束历史", "未来代办", "闭区间截止点"])
     expect(screen.queryByText(label)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "恢复" })).toBeEnabled();
+  await selectAntdOption(screen.getByRole("combobox", { name: "委托状态" }), "未开始");
+  expect(await screen.findByRole("row", { name: /未来代办/ })).toHaveTextContent("暂停");
+  expect(screen.queryByText("出差代办")).not.toBeInTheDocument();
+  await selectAntdOption(screen.getByRole("combobox", { name: "委托状态" }), "暂停");
+  expect(await screen.findByRole("row", { name: /出差代办/ })).toHaveTextContent("已到期");
+  expect(screen.getByRole("row", { name: /未来代办/ })).toHaveTextContent("未开始");
+  expect(screen.queryByText("结束历史")).not.toBeInTheDocument();
+  expect(inputs("search").at(-1)).toMatchObject({ statuses: [2] });
 });

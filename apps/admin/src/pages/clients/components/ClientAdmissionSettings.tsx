@@ -52,6 +52,7 @@ export function ClientAdmissionSettings({
     result,
     operationNotice,
     invalidCondition,
+    issue,
     hasValidFilter,
     dirty,
     userSearch: { selectedUser, options, searchKeyword, searching, findUsers, selectUser },
@@ -171,6 +172,7 @@ export function ClientAdmissionSettings({
                     clientCode={clientCode}
                     scope={userScope}
                     draft={draft}
+                    issue={issue && { ...issue, id: conditionId }}
                     disabled={Boolean(editReason)}
                     onChange={changeDraft}
                   />
@@ -195,7 +197,7 @@ export function ClientAdmissionSettings({
                         {saveHint}
                       </Typography.Text>
                     )}
-                    {!invalidCondition && invalidHint && (
+                    {!issue && !invalidCondition && invalidHint && (
                       <Typography.Text id={conditionId} type="secondary">
                         {invalidHint}
                       </Typography.Text>

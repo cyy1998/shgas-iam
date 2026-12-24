@@ -271,7 +271,7 @@ describe("backend boundaries", () => {
       "directory/effective-roles",
       "documents/core/user/build/document-build-input",
       "documents/core/user/build/document-builder.core",
-      "documents/core/user/user-document-filter",
+      "documents/core/user/document-projection",
       "documents/filter-engine/filter-transport",
       "identity/authentication/internal/login/login-with-mobile.use-case",
       "identity/authentication/internal/wechat-qr/wechat-qr-completion.use-case",

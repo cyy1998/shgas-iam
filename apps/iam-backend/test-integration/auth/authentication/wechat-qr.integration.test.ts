@@ -968,10 +968,10 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
       if (method === "password") {
         completed = await bindPassword(f, qr.requestId);
       } else if (method === "sms") {
-        const send = await bindSms(f, qr.requestId);
+        const send = await bindSms(f, qr.requestId, undefined, ` ${mobile} `);
         expect(await send.json()).toMatchObject({ data: { decision: "sent" } });
         const code = deliveredWechatCode(f.messages[0]);
-        completed = await bindSms(f, qr.requestId, code);
+        completed = await bindSms(f, qr.requestId, code, `\t${mobile} `);
       } else {
         const attempts = await Promise.all([
           desktop(f, completePath, { method: "POST" }),

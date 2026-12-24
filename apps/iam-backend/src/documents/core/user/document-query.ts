@@ -1,11 +1,11 @@
 import { ClientCodeSchema } from "@iam/contracts-core";
+import { parseUserDocumentFilter, UserDocumentParsedFilterSchema } from "@iam/contracts-core/document-filter";
 import { DocumentPaginationSchema, userDocumentSelection, userDocumentSorting } from "@iam/contracts-directory";
 import type { z } from "zod";
 import { compileParsedUserDocumentFilter } from "./query/user-document.filter";
-import { parseUserDocumentFilter, UserDocumentParsedFilterSchema } from "./user-document-filter";
 
+export { type UserDocumentFilter, UserDocumentFilterSchema } from "@iam/contracts-core/document-filter";
 export { projectPublishedUserDocument, projectUserDocument } from "./document-projection";
-export { type UserDocumentFilter, UserDocumentFilterSchema } from "./user-document-filter";
 export const UserDocumentSearchRequestSchema = DocumentPaginationSchema.safeExtend({
   filter: UserDocumentParsedFilterSchema.optional(),
   select: userDocumentSelection.parsedSelectSchema.optional(),

@@ -1,9 +1,8 @@
 import { createHash, createHmac, randomInt, randomUUID } from "node:crypto";
-import { InvalidMobileError } from "@backend/directory/domain/user";
-import { SMS_CODE_LENGTH, SMS_CODE_REGEX } from "@iam/contracts-auth";
+import { normalizeMobileNumber, SMS_CODE_LENGTH, SMS_CODE_REGEX } from "@iam/contracts-auth";
 import { SmsCooldownError, SmsSendFailedError, SmsUnavailableError } from "./mobile.error";
 import { mobileCodeCooldownKey } from "./mobile-code-cooldown";
-import { isValidMobileNumber } from "./mobile-number";
+import { requireMobileNumber } from "./mobile-number";
 import { SmsActivationUnconfirmedError, SmsChallengeExpiredError, SmsQuotaError } from "./sms-challenge.error";
 import {
   activateScript,
@@ -88,8 +87,7 @@ export function createSmsChallengeService({
   }
 
   async function issue(...[scope, expiresAt]: [scope: StandardScope] | [scope: WechatScope, expiresAt: number]) {
-    const phone = scope.phone.trim();
-    if (!isValidMobileNumber(phone)) throw new InvalidMobileError("无效手机号");
+    const phone = requireMobileNumber(scope.phone);
     if (scope.purpose === "wechat_bind" && !Number.isSafeInteger(expiresAt)) throw new SmsChallengeExpiredError();
     if (inFlightSends >= config.maxConcurrentSends) throw new SmsUnavailableError();
     inFlightSends += 1;
@@ -170,7 +168,7 @@ export function createSmsChallengeService({
   }
 
   async function consume(scope: SmsChallengeScope, code: string): Promise<SmsChallengeConsumeResult> {
-    const canonical = canonicalScope(scope, scope.phone.trim());
+    const canonical = canonicalScope(scope, normalizeMobileNumber(scope.phone));
     const candidate = SMS_CODE_REGEX.test(code) ? code : "";
     const candidates = digestsForCode(canonical, candidate);
     const { maxAttempts } = await readPolicy();
