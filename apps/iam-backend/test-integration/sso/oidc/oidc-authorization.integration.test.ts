@@ -252,35 +252,55 @@ test("OIDC Confidential optional PKCE rejects partial and non-S256 authorization
   }
 });
 
-const freshParameters: Array<Record<string, string>> = [{ prompt: "login" }, { max_age: "0" }];
+type OidcFixture = Awaited<ReturnType<typeof fixture>>;
+
+async function startLogin(f: OidcFixture, parameters?: Record<string, string>) {
+  const response = await f.authorize(parameters);
+  const url = redirectLocation(response, f.issuer);
+  return {
+    response,
+    url,
+    guard: async () => (await f.request(`/oidc/login-guard${url.search}`)).json(),
+    bind: () => f.bindLogin(url),
+    resume: () => f.request(`/oidc/resume${url.search}`),
+  };
+}
+
+async function reauthenticateBySms(f: OidcFixture, token: string) {
+  const refreshed = await f.kernel.run(async (sessions) => {
+    const root = await sessions.resolveUserSession(token);
+    if (root.status !== "resolved") throw new Error("Test session unavailable");
+    return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
+  });
+  if (refreshed.status !== "reauthenticated") throw new Error(`Expected reauthentication, got ${refreshed.status}`);
+  return refreshed.value.userSession.userSessionId;
+}
 
 test("two forced logins stay independent while a normal request can reuse the same root", async () => {
   const f = await fixture(redisHarness());
   try {
-    const first = redirectLocation(await f.authorize({ prompt: "login", state: "A" }), f.issuer);
-    const second = redirectLocation(await f.authorize({ max_age: "0", state: "B" }), f.issuer);
-    const ordinary = redirectLocation(await f.authorize(), f.issuer);
-    const guard = async (url: URL) => (await f.request(`/oidc/login-guard${url.search}`)).json();
-    const resume = (url: URL) => f.request(`/oidc/resume${url.search}`);
-    for (const tab of [first, second]) expect(await guard(tab)).toMatchObject({ decision: "login" });
+    const first = await startLogin(f, { prompt: "login", state: "A" });
+    const second = await startLogin(f, { max_age: "0", state: "B" });
+    const ordinary = await startLogin(f);
+    for (const tab of [first, second]) expect(await tab.guard()).toMatchObject({ decision: "login" });
     const token = await f.login();
-    await f.bindLogin(first);
-    expect(await guard(first)).toMatchObject({ decision: "continue" });
-    expect(await guard(second)).toMatchObject({ decision: "login" });
-    expect(redirectLocation(await resume(second)).searchParams.get("error")).toBe("login_required");
-    expect(responseCode(await resume(ordinary))).toBeTruthy();
+    await first.bind();
+    expect(await first.guard()).toMatchObject({ decision: "continue" });
+    expect(await second.guard()).toMatchObject({ decision: "login" });
+    expect(redirectLocation(await second.resume()).searchParams.get("error")).toBe("login_required");
+    expect(responseCode(await ordinary.resume())).toBeTruthy();
     await f.login();
-    expect(await guard(first)).toMatchObject({ error: "invalid_request" });
-    expect(redirectLocation(await resume(first)).searchParams.get("error")).toBe("login_required");
+    expect(await first.guard()).toMatchObject({ error: "invalid_request" });
+    expect(redirectLocation(await first.resume()).searchParams.get("error")).toBe("login_required");
     f.cookies.set("global_session", token);
-    const responses = await Promise.all([resume(first), resume(first)]);
+    const responses = await Promise.all([first.resume(), first.resume()]);
     expect(responses.map((response) => response.status).sort()).toEqual([303, 400]);
     const result = responses.find((response) => response.status === 303);
     if (!result) throw new Error("Expected one successful resume");
     expect(responses.find((response) => response.status === 400)?.headers.has("Location")).toBe(false);
     expect(responseCode(result)).toBeTruthy();
     expect(redirectLocation(result).searchParams.get("state")).toBe("A");
-    expect((await resume(first)).status).toBe(400);
+    expect((await first.resume()).status).toBe(400);
   } finally {
     await f.close();
   }
@@ -289,8 +309,8 @@ test("two forced logins stay independent while a normal request can reuse the sa
 test("login finishing after its deadline cannot bind, resume or extend the request", async () => {
   const f = await fixture(redisHarness(), { ttl: { code: 30, continuation: 1 } });
   try {
-    const login = redirectLocation(await f.authorize({ prompt: "login" }), f.issuer);
-    const handle = login.searchParams.get("oidcReturn");
+    const login = await startLogin(f, { prompt: "login" });
+    const handle = login.url.searchParams.get("oidcReturn");
     const binding = f.cookies.get("oidc_interaction_binding");
     if (!handle || !binding) throw new Error("Expected a bound OIDC continuation");
     const prepare = () => f.oidcLogin.forIssuer(f.issuer).prepareLogin(handle, binding);
@@ -303,7 +323,7 @@ test("login finishing after its deadline cannot bind, resume or extend the reque
       errorCode: "invalid_request",
     });
     expect(await captureRejection(prepare())).toMatchObject({ errorCode: "invalid_request" });
-    expect((await f.request(`/oidc/resume${login.search}`)).status).toBe(400);
+    expect((await login.resume()).status).toBe(400);
   } finally {
     await f.close();
   }
@@ -312,17 +332,16 @@ test("login finishing after its deadline cannot bind, resume or extend the reque
 test("a concurrent login prevents a stale reusable resume from issuing a code", async () => {
   const f = await fixture(redisHarness());
   try {
-    const login = redirectLocation(await f.authorize(), f.issuer);
+    const login = await startLogin(f);
     await f.login();
     f.scope.afterNext("open", async () => {
       await f.login();
-      await f.bindLogin(login);
+      await login.bind();
     });
-    const resume = () => f.request(`/oidc/resume${login.search}`);
-    const stale = await resume();
+    const stale = await login.resume();
     expect(stale.status).toBe(400);
     expect(stale.headers.has("Location")).toBe(false);
-    expect(responseCode(await resume())).toBeTruthy();
+    expect(responseCode(await login.resume())).toBeTruthy();
   } finally {
     await f.close();
   }
@@ -331,15 +350,15 @@ test("a concurrent login prevents a stale reusable resume from issuing a code", 
 test("a bound login cannot be resumed after root revocation", async () => {
   const f = await fixture(redisHarness());
   try {
-    const login = redirectLocation(await f.authorize({ prompt: "login" }), f.issuer);
+    const login = await startLogin(f, { prompt: "login" });
     const token = await f.login();
-    await f.bindLogin(login);
+    await login.bind();
     await f.kernel.run(async (sessions) => {
       const root = await sessions.resolveUserSession(token);
       if (root.status !== "resolved") throw new Error("Expected root");
       await sessions.revokeObservedUserSession(root.value);
     });
-    const result = await f.request(`/oidc/resume${login.search}`);
+    const result = await login.resume();
     expect(result.status).toBe(400);
     expect(await result.json()).toMatchObject({ error: "login_required" });
   } finally {
@@ -347,38 +366,30 @@ test("a bound login cannot be resumed after root revocation", async () => {
   }
 });
 
-const reauthenticationParameters: Record<string, string>[] = [...freshParameters, { max_age: "1" }];
+const reauthenticationParameters: Record<string, string>[] = [{ prompt: "login" }, { max_age: "0" }, { max_age: "1" }];
 test.each(reauthenticationParameters)("OIDC validates authentication on the same root for %p", async (parameters) => {
   const f = await fixture(redisHarness());
   try {
     const token = await f.login();
     if (parameters.max_age === "1") await Bun.sleep(1100);
-    const first = await f.authorize(parameters);
-    expect(first.status).toBe(302);
-    const login = redirectLocation(first, f.issuer);
-    expect(login.pathname).toBe("/portal/login");
+    const login = await startLogin(f, parameters);
+    expect(login.response.status).toBe(302);
+    expect(login.url.pathname).toBe("/portal/login");
     expect(f.cookies.get("global_session")).toBe(token);
-    const guard = await f.request(`/oidc/login-guard${login.search}`);
-    expect(await guard.json()).toEqual({
+    expect(await login.guard()).toEqual({
       decision: "login",
       clientCode: f.clientId,
       clientName: "OIDC application",
       reauth: true,
     });
-    const resume = () => f.request(`/oidc/resume${login.search}`);
-    expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
-    const refreshed = await f.kernel.run(async (sessions) => {
-      const root = await sessions.resolveUserSession(token);
-      if (root.status !== "resolved") throw new Error("Test session unavailable");
-      return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
-    });
-    expect(refreshed.status).toBe("reauthenticated");
+    expect(redirectLocation(await login.resume()).searchParams.get("error")).toBe("login_required");
+    await reauthenticateBySms(f, token);
     if (parameters.max_age !== "1") {
-      expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
-      await f.bindLogin(login);
+      expect(redirectLocation(await login.resume()).searchParams.get("error")).toBe("login_required");
+      await login.bind();
     }
-    expect(await (await f.request(`/oidc/login-guard${login.search}`)).json()).toMatchObject({ decision: "continue" });
-    expect(responseCode(await resume())).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+    expect(await login.guard()).toMatchObject({ decision: "continue" });
+    expect(responseCode(await login.resume())).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     expect(f.cookies.get("global_session")).toBe(token);
   } finally {
     await f.close();
@@ -392,41 +403,30 @@ test.each(["a refreshed root", "a root from another tab"])(
     try {
       const refreshedRoot = scenario === "a refreshed root";
       if (refreshedRoot) await f.login();
-      const first = await f.authorize({ max_age: "1", ...(refreshedRoot ? { prompt: "login" } : {}) });
-      expect(first.status).toBe(302);
-      const login = redirectLocation(first, f.issuer);
-      const handle = login.searchParams.get("oidcReturn");
+      const login = await startLogin(f, { max_age: "1", ...(refreshedRoot ? { prompt: "login" } : {}) });
+      expect(login.response.status).toBe(302);
+      const handle = login.url.searchParams.get("oidcReturn");
       const browserBinding = f.cookies.get("oidc_interaction_binding");
       if (!handle || !browserBinding) throw new Error("Continuation required");
       const token = f.cookies.get("global_session") ?? (await f.login());
-      const refresh = () =>
-        f.kernel.run(async (sessions) => {
-          const root = await sessions.resolveUserSession(token);
-          if (root.status !== "resolved") throw new Error("Test session unavailable");
-          return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
-        });
       if (refreshedRoot) {
-        expect((await refresh()).status).toBe("reauthenticated");
-        await f.bindLogin(login);
+        await reauthenticateBySms(f, token);
+        await login.bind();
       }
-      const guard = () => f.request(`/oidc/login-guard${login.search}`);
-      expect(await (await guard()).json()).toMatchObject({ decision: "continue" });
+      expect(await login.guard()).toMatchObject({ decision: "continue" });
 
       await Bun.sleep(1100);
-      const stale = await guard();
-      expect(await stale.json()).toMatchObject({ decision: "login", reauth: true });
+      expect(await login.guard()).toMatchObject({ decision: "login", reauth: true });
       expect(f.cookies.get("global_session")).toBe(token);
       const inspected = await f.oidcLogin
         .forIssuer(f.issuer)
         .inspectLoginContinuation(handle, { browserBinding, globalSessionToken: token });
       expect(inspected).toMatchObject({ decision: "login", existingSessionToken: token });
-      const resume = () => f.request(`/oidc/resume${login.search}`);
-      expect(redirectLocation(await resume()).searchParams.get("error")).toBe("login_required");
+      expect(redirectLocation(await login.resume()).searchParams.get("error")).toBe("login_required");
       const complete = await f.oidcLogin.forIssuer(f.issuer).prepareLogin(handle, browserBinding, token);
-      const refreshed = await refresh();
-      if (refreshed.status !== "reauthenticated") throw new Error("Expected refreshed root");
-      await complete(refreshed.value.userSession.userSessionId);
-      expect(responseCode(await resume())).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+      const userSessionId = await reauthenticateBySms(f, token);
+      await complete(userSessionId);
+      expect(responseCode(await login.resume())).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
     } finally {
       await f.close();
     }
@@ -450,20 +450,15 @@ test("OIDC ID Token hints check the current account and preserve the browser ses
     expect(redirectLocation(mismatch).searchParams.get("error")).toBe("login_required");
     const stale = await f.authorize({ prompt: "none", max_age: "0" });
     expect(redirectLocation(stale).searchParams.get("error")).toBe("login_required");
-    const interactive = await f.authorize({ id_token_hint: otherHint });
-    const login = redirectLocation(interactive, f.issuer);
-    await f.bindLogin(login);
-    expect(await (await f.request(`/oidc/login-guard${login.search}`)).json()).toMatchObject({
-      error: "invalid_request",
-    });
-    const denied = await f.request(`/oidc/resume${login.search}`);
-    expect(redirectLocation(denied).searchParams.get("error")).toBe("login_required");
+    const login = await startLogin(f, { id_token_hint: otherHint });
+    await login.bind();
+    expect(await login.guard()).toMatchObject({ error: "invalid_request" });
+    expect(redirectLocation(await login.resume()).searchParams.get("error")).toBe("login_required");
     expect(f.cookies.get("global_session")).toBe(token);
-    const matchingRequest = await f.authorize({ prompt: "login", id_token_hint: await hint(f.subjectIdentifier) });
-    const matchingLogin = redirectLocation(matchingRequest, f.issuer);
+    const matchingLogin = await startLogin(f, { prompt: "login", id_token_hint: await hint(f.subjectIdentifier) });
     await f.login();
-    await f.bindLogin(matchingLogin);
-    expect(responseCode(await f.request(`/oidc/resume${matchingLogin.search}`))).toMatch(/^ac_[\w-]{43}$/u);
+    await matchingLogin.bind();
+    expect(responseCode(await matchingLogin.resume())).toMatch(/^ac_[\w-]{43}$/u);
   } finally {
     await f.close();
   }
