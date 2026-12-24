@@ -129,7 +129,8 @@ test("creates a delegation with selected safe identities and refreshes the manag
   expect(submitted).not.toHaveProperty("delegatorUserId");
   expect(searches).toEqual([{ direction: "outgoing" }, { direction: "outgoing" }]);
   fireEvent.click(screen.getByRole("tab", { name: "委托给我的" }));
-  await waitFor(() => expect(searches.at(-1)).toEqual({ direction: "incoming" }));
+  await screen.findByText(delegationRecord.description);
+  expect(searches).toEqual([{ direction: "outgoing" }, { direction: "outgoing" }, { direction: "incoming" }]);
   for (const name of ["新建委托", "编辑", "暂停", "结束"]) {
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
@@ -202,14 +203,16 @@ test("history filters keep expired open records manageable and ended records rea
   render(<DelegationSettings />);
   await screen.findByText("到期委托");
   expect(screen.queryByText("结束委托")).not.toBeInTheDocument();
-  fireEvent.mouseDown(screen.getByLabelText("委托状态筛选"));
-  fireEvent.click(await screen.findByText("已结束"));
-  await screen.findByText("结束委托");
+  selectStatus("全部");
+  expect(screen.getByText("未来委托")).toBeVisible();
+  expect(screen.getByText("到期委托")).toBeVisible();
+  expect(screen.getByText("结束委托")).toBeVisible();
+  selectStatus("已结束");
+  expect(screen.getByText("结束委托")).toBeVisible();
   expect(screen.queryByText("到期委托")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
-  fireEvent.mouseDown(screen.getByLabelText("委托状态筛选"));
-  fireEvent.click(await screen.findByText("已到期"));
-  await screen.findByText("到期委托");
+  selectStatus("已到期");
+  expect(screen.getByText("到期委托")).toBeVisible();
   expect(screen.getByRole("button", { name: "编辑" })).toBeEnabled();
   expect(screen.queryByText("未来委托")).not.toBeInTheDocument();
 });

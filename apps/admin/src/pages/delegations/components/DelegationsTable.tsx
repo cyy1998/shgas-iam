@@ -1,25 +1,26 @@
-import { formatDelegationIdentity, periodState } from "@admin/domain/delegation";
+import { formatDelegationIdentity } from "@admin/domain/delegation";
 import type { DelegationVo } from "@admin/services/delegation";
-import { ClientDelegationStatus } from "@iam/contracts-core";
+import { ClientDelegationStatus, type ObservedDelegation } from "@iam/contracts-core/delegation";
 import { Button, Modal, Space, Table, Tag } from "antd";
+
+const manualLabels = { enabled: "启用", paused: "暂停", ended: "已结束" };
+const periodLabels = { scheduled: "未开始", current: "期间内", expired: "已到期" };
 
 export function DelegationsTable({
   rows,
-  observedAt,
   loading,
   saving,
   onEdit,
   onChangeStatus,
 }: {
-  rows: DelegationVo[];
-  observedAt: number;
+  rows: ObservedDelegation<DelegationVo>[];
   loading: boolean;
   saving: boolean;
   onEdit: (row: DelegationVo) => void;
   onChangeStatus: (row: DelegationVo, status: ClientDelegationStatus) => Promise<void>;
 }) {
   return (
-    <Table<DelegationVo>
+    <Table<ObservedDelegation<DelegationVo>>
       size="small"
       rowKey="id"
       loading={loading}
@@ -59,22 +60,8 @@ export function DelegationsTable({
           title: "状态",
           render: (_, row) => (
             <Space>
-              <Tag>
-                {row.status === ClientDelegationStatus.Disable
-                  ? "已结束"
-                  : row.status === ClientDelegationStatus.Pause
-                    ? "暂停"
-                    : "启用"}
-              </Tag>
-              <Tag>
-                {periodState(row, observedAt) === "scheduled"
-                  ? "未开始"
-                  : periodState(row, observedAt) === "expired"
-                    ? "已到期"
-                    : row.status === ClientDelegationStatus.Enable
-                      ? "生效中"
-                      : "期间内"}
-              </Tag>
+              <Tag>{manualLabels[row.state.manual]}</Tag>
+              <Tag>{row.state.active ? "生效中" : periodLabels[row.state.period]}</Tag>
             </Space>
           ),
         },

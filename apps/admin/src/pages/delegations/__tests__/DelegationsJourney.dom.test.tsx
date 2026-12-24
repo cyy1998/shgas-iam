@@ -304,4 +304,12 @@ it("distinguishes expired, future and inclusive-end delegations and keeps delete
   for (const label of ["结束历史", "未来代办", "闭区间截止点"])
     expect(screen.queryByText(label)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "恢复" })).toBeEnabled();
+  await selectAntdOption(screen.getByRole("combobox", { name: "委托状态" }), "未开始");
+  expect(await screen.findByRole("row", { name: /未来代办/ })).toHaveTextContent("暂停");
+  expect(screen.queryByText("出差代办")).not.toBeInTheDocument();
+  await selectAntdOption(screen.getByRole("combobox", { name: "委托状态" }), "暂停");
+  expect(await screen.findByRole("row", { name: /出差代办/ })).toHaveTextContent("已到期");
+  expect(screen.getByRole("row", { name: /未来代办/ })).toHaveTextContent("未开始");
+  expect(screen.queryByText("结束历史")).not.toBeInTheDocument();
+  expect(inputs("search").at(-1)).toMatchObject({ statuses: [2] });
 });

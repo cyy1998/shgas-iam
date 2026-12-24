@@ -1,4 +1,4 @@
-import { type BusinessState, delegationStatuses, matchesState } from "@admin/domain/delegation";
+import { delegationStatuses } from "@admin/domain/delegation";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
 import {
@@ -8,7 +8,11 @@ import {
   searchDelegations,
   updateDelegation,
 } from "@admin/services/delegation";
-import type { ClientDelegationStatus } from "@iam/contracts-core";
+import {
+  type ClientDelegationStatus,
+  type DelegationBusinessState,
+  observeDelegations,
+} from "@iam/contracts-core/delegation";
 import { Form, type FormInstance, message } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useCallback, useEffect, useState } from "react";
@@ -19,7 +23,7 @@ export type DelegationFilters = {
   delegatee?: string;
   clientId?: number;
   orgCode?: string;
-  businessState?: BusinessState;
+  businessState?: DelegationBusinessState;
   startTime?: Dayjs;
   endTime?: Dayjs;
 };
@@ -33,8 +37,8 @@ export function useDelegationsController(filterForm: FormInstance<DelegationFilt
   const [editing, setEditing] = useState<DelegationVo>();
   const [warning, setWarning] = useState<string>();
   const [error, setError] = useState<string>();
-  const [observedAt, setObservedAt] = useState(Date.now());
-  const [businessState, setBusinessState] = useState<BusinessState>();
+  const [observedAt, setObservedAt] = useState(Date.now);
+  const [businessState, setBusinessState] = useState<DelegationBusinessState>();
   const listRequests = useRequestSequence();
   const load = useCallback(async () => {
     const request = listRequests.start();
@@ -72,10 +76,12 @@ export function useDelegationsController(filterForm: FormInstance<DelegationFilt
       listRequests.invalidate();
     };
   }, [load, listRequests]);
+  const { rows: visibleRows, refreshAfterMs } = observeDelegations(rows, businessState ?? "all", observedAt);
   useEffect(() => {
-    const timer = window.setInterval(() => setObservedAt(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (refreshAfterMs === undefined) return;
+    const timer = window.setTimeout(() => setObservedAt(Date.now()), observedAt + refreshAfterMs - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [observedAt, refreshAfterMs]);
   const handleWriteFailure = (cause: unknown) => {
     if (cause instanceof DelegationWriteUnconfirmedError) {
       setWarning(cause.message);
@@ -120,8 +126,7 @@ export function useDelegationsController(filterForm: FormInstance<DelegationFilt
   };
 
   return {
-    rows: rows.filter((row) => !businessState || matchesState(row, businessState, observedAt)),
-    observedAt,
+    rows: visibleRows,
     loading,
     saving,
     warning,

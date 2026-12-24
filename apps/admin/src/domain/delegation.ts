@@ -1,9 +1,6 @@
-import { ClientDelegationStatus } from "@iam/contracts-core";
+import { ClientDelegationStatus, type DelegationBusinessState } from "@iam/contracts-core/delegation";
 
-type DelegationPeriod = { startTime: string | Date; endTime: string | Date };
-
-export type BusinessState = "scheduled" | "active" | "paused" | "expired" | "ended";
-export const delegationBusinessStates: { value: BusinessState; label: string }[] = [
+export const delegationBusinessStates: { value: DelegationBusinessState; label: string }[] = [
   { value: "scheduled", label: "未开始" },
   { value: "active", label: "生效中" },
   { value: "paused", label: "暂停" },
@@ -11,27 +8,11 @@ export const delegationBusinessStates: { value: BusinessState; label: string }[]
   { value: "ended", label: "已结束" },
 ];
 
-export function periodState(row: DelegationPeriod, now: number) {
-  if (new Date(row.startTime).getTime() > now) return "scheduled";
-  return new Date(row.endTime).getTime() < now ? "expired" : "active";
-}
-
-export function matchesState(
-  row: DelegationPeriod & { status: ClientDelegationStatus },
-  selected: BusinessState,
-  now: number,
-) {
-  if (selected === "ended") return row.status === ClientDelegationStatus.Disable;
-  if (selected === "paused") return row.status === ClientDelegationStatus.Pause;
-  if (row.status === ClientDelegationStatus.Disable) return false;
-  return periodState(row, now) === selected && (selected !== "active" || row.status === ClientDelegationStatus.Enable);
-}
-
 export function formatDelegationIdentity(name: string, code: string, deleted: boolean) {
   return `${name}（${code}）${deleted ? " · 已删除" : ""}`;
 }
 
-export function delegationStatuses(state: BusinessState): ClientDelegationStatus[] {
+export function delegationStatuses(state: DelegationBusinessState): ClientDelegationStatus[] {
   switch (state) {
     case "ended":
       return [ClientDelegationStatus.Disable];

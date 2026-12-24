@@ -2,6 +2,12 @@ import { z } from "zod";
 import { ClientDelegationStatus } from "../enums/client-delegation.status";
 
 export { ClientDelegationStatus } from "../enums/client-delegation.status";
+export {
+  type DelegationBusinessState,
+  type DelegationFilter,
+  type ObservedDelegation,
+  observeDelegations,
+} from "./state";
 
 const username = z.string().min(1).max(64);
 export const DelegationCreateSchema = z
