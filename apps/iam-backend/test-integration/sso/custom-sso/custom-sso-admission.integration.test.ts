@@ -265,6 +265,11 @@ test("Custom SSO checks max_age again after admission and keeps the request for 
     expect(denied.searchParams.get("error")).toBe("login_required");
     expect(denied.searchParams.get("state")).toBe("opaque");
     expect(denied.searchParams.has("code")).toBe(false);
+    const interactive = await f.app.request(`${authorization}&max_age=1`, {
+      headers: { Cookie: `global_session=${await f.login()}` },
+    });
+    expect(interactive.status).toBe(302);
+    expect(interactive.headers.get("location")).toMatch(/^\/portal\/login\?ssoReturn=[\w-]{43}$/u);
     delay = false;
     headers.Cookie = `${binding}; global_session=${await f.login()}`;
     const fresh = await resume();

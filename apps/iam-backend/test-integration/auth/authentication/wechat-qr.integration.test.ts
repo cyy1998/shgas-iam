@@ -829,6 +829,20 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
     },
   );
 
+  test(`${protocol} accepts reauthentication on the same bound root after max_age passes`, async () => {
+    const f = await setup(protocol, false, { maxAge: 60 });
+    const first = await continuationPasswordLogin(f);
+    const token = sessionToken(first);
+    const cookie = `${f.browserCookie}; global_session=${token}`;
+    expectRejectedWithoutCookie(await continuationPasswordLogin(f, { cookie }));
+    await getDatabase().db.update(userSessions).set({ authTime: sql`now() - interval '2 minutes'` });
+    expect(await f.resume(token)).toMatchObject(loginRequired);
+    const refreshed = await continuationPasswordLogin(f, { cookie });
+    expect(refreshed.status).toBe(200);
+    expect(sessionToken(refreshed) === token).toBe(true);
+    expect(await f.resume(token)).toMatchObject(granted);
+  });
+
   test(`${protocol} QR inspection leaves a reusable request unbound until active login`, async () => {
     const f = await setup(protocol, false, { maxAge: 60 });
     const first = sessionToken(await passwordLogin(f.auth));

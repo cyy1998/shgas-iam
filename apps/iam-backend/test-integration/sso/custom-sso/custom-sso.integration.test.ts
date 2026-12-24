@@ -270,14 +270,20 @@ test("Custom SSO rejects malformed PKCE and reauthentication parameters before r
   }
 });
 
-const reauthenticationParameters: Record<string, string>[] = [{ prompt: "login" }, { max_age: "0" }, { max_age: "1" }];
-test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed root for %p", async (parameters) => {
+const reauthenticationParameters: { parameters: Record<string, string>; signedIn: boolean }[] = [
+  { parameters: { prompt: "login" }, signedIn: false },
+  { parameters: { max_age: "0" }, signedIn: false },
+  { parameters: { prompt: "login" }, signedIn: true },
+  { parameters: { max_age: "0" }, signedIn: true },
+  { parameters: { max_age: "1" }, signedIn: true },
+];
+test.each(reauthenticationParameters)("Custom SSO checks authentication for %p", async ({ parameters, signedIn }) => {
   const f = await businessFixture(redisHarness());
   try {
     const query = new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback", ...parameters });
     if (parameters.max_age === "1") await Bun.sleep(1050);
     const started = await f.request(`/sso/authorize?${query}`, {
-      headers: { Cookie: `global_session=${f.root}` },
+      headers: signedIn ? { Cookie: `global_session=${f.root}` } : {},
     });
     expect(started.status).toBe(302);
     const login = new URL(started.headers.get("Location") ?? "", "https://iam.example");
