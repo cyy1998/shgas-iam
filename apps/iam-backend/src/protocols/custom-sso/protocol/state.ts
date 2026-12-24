@@ -3,14 +3,20 @@ import {
   consumeTransientState,
   digest as hash,
   readAuthorizationCode,
-  saveAuthorizationCode,
   saveTransientState,
 } from "@backend/identity/session-kernel/postgres";
 import { z } from "zod";
+import type { LoginResume } from "../../authentication-continuation";
 import { matchesCodeBinding, opaqueAuthorizationCode, parseAuthorizationCode } from "../../authorization-code";
 import { createContinuationStore } from "../../continuation-store";
 import { CustomSsoStateUnavailableError } from "../authorization.error";
-import { type CustomSsoCodeRecord, codeRecordSchema, continuationSchema, randomHandle } from "./continuation";
+import {
+  type CustomSsoCodeRecord,
+  type CustomSsoContinuation,
+  codeRecordSchema,
+  continuationSchema,
+  randomHandle,
+} from "./continuation";
 
 export {
   type AcceptedAuthorization,
@@ -63,13 +69,20 @@ export function createTrustedSsoResumeStore(db: SessionDb, ttlSeconds = 60) {
 }
 
 export function createCustomSsoState(db: SessionDb) {
+  const { issueCode, ...continuations } = createContinuationStore(
+    db,
+    "custom_sso_cont",
+    continuationSchema,
+    CustomSsoStateUnavailableError,
+  );
   return {
     consumeTrustedResume: createTrustedSsoResumeStore(db).consume,
-    async saveCode(record: CustomSsoCodeRecord) {
+    ...continuations,
+    async saveCode(record: CustomSsoCodeRecord, resume?: LoginResume<CustomSsoContinuation>) {
       const { codeId, ...payload } = codeRecordSchema.parse(record);
       const { userSessionId, clientSessionId, clientCode } = payload;
-      await run(
-        saveAuthorizationCode(db, {
+      return issueCode(
+        {
           protocol: "custom_sso",
           clientCode,
           userSessionId,
@@ -77,7 +90,8 @@ export function createCustomSsoState(db: SessionDb) {
           codeDigest: hash(opaqueAuthorizationCode(codeId)),
           payload,
           lifetime: { issuedAt: payload.issuedAt, expiresAt: payload.expiresAt },
-        }),
+        },
+        resume,
       );
     },
     async readCode(clientCode: string, code: string) {
@@ -92,6 +106,5 @@ export function createCustomSsoState(db: SessionDb) {
         throw new CustomSsoStateUnavailableError("corrupt");
       return parsed.data;
     },
-    ...createContinuationStore(db, "custom_sso_cont", continuationSchema, CustomSsoStateUnavailableError),
   };
 }

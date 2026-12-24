@@ -4,11 +4,12 @@ import {
   digest,
   readTransientState,
   type SessionDb,
+  saveAuthorizationCode,
   saveTransientState,
 } from "@backend/identity/session-kernel/postgres";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import type { z } from "zod";
-import type { Authentication } from "./authentication-continuation";
+import type { Authentication, LoginResume } from "./authentication-continuation";
 
 export function createContinuationStore<Saved extends { version: 2; authentication: Authentication }>(
   db: SessionDb,
@@ -38,6 +39,14 @@ export function createContinuationStore<Saved extends { version: 2; authenticati
       const parsed = schema.safeParse(row.payload);
       if (!parsed.success) throw new StateError("corrupt");
       return { saved: parsed.data, expiresAt: row.expiresAt.getTime() };
+    },
+    async issueCode(code: Parameters<typeof saveAuthorizationCode>[1], resume?: LoginResume<Saved>) {
+      if (!resume) {
+        await run(saveAuthorizationCode(db, code));
+        return true;
+      }
+      const { handle, browserBinding, saved } = resume;
+      return run(commitLoginContinuation(db, key(handle, browserBinding), saved, { kind: "consume", code }));
     },
     async consumeContinuation(handle: string, binding: string, saved: Saved) {
       return run(commitLoginContinuation(db, key(handle, binding), saved, { kind: "consume" }));

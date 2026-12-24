@@ -12,7 +12,7 @@ import {
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
 import { z } from "zod";
-import { initialAuthentication, isAuthenticationTooOld } from "../authentication-continuation";
+import { initialAuthentication, isAuthenticationTooOld, type LoginResume } from "../authentication-continuation";
 import { opaqueAuthorizationCode } from "../authorization-code";
 import { authenticationDecision, createOidcAuthorizationContext, type OidcBrowserInput } from "./continuation";
 import { OidcProtocolError } from "./errors";
@@ -53,7 +53,7 @@ function callbackParameters(issuer: string, state: string | undefined) {
   return { iss: issuer, ...(state === undefined ? {} : { state }) };
 }
 
-type Resume = { handle: string; browserBinding: string; saved: OidcContinuation };
+type Resume = LoginResume<OidcContinuation>;
 
 export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOptions, state: OidcProtocolStores["codes"]) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
@@ -257,19 +257,22 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
         if (isAuthenticationTooOld(accepted.maxAge, opened.value)) return loginRequired(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
-        await consume(resume);
         const { userSession, clientSession } = opened.value;
         const codeId = randomHandle();
-        await state.saveCode({
-          ...accepted,
-          version: 1,
-          protocol: "oidc",
-          codeId,
-          userSessionId: userSession.userSessionId,
-          clientSessionId: clientSession.clientSessionId,
-          issuedAt: lifetime.issuedAt,
-          expiresAt: lifetime.expiresAt,
-        });
+        const issued = await state.saveCode(
+          {
+            ...accepted,
+            version: 1,
+            protocol: "oidc",
+            codeId,
+            userSessionId: userSession.userSessionId,
+            clientSessionId: clientSession.clientSessionId,
+            issuedAt: lifetime.issuedAt,
+            expiresAt: lifetime.expiresAt,
+          },
+          resume,
+        );
+        if (!issued) invalid("Login request has already been used");
         return {
           kind: "response",
           response: {

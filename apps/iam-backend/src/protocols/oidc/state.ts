@@ -1,28 +1,32 @@
 import type { SessionDb } from "@backend/identity/session-kernel/postgres";
-import {
-  digest as hash,
-  readAuthorizationCode,
-  saveAuthorizationCode,
-} from "@backend/identity/session-kernel/postgres";
+import { digest as hash, readAuthorizationCode } from "@backend/identity/session-kernel/postgres";
+import type { LoginResume } from "../authentication-continuation";
 import { matchesCodeBinding, opaqueAuthorizationCode, parseAuthorizationCode } from "../authorization-code";
 import { createContinuationStore } from "../continuation-store";
 import { OidcStateUnavailableError } from "./errors";
-import { codeRecordSchema, continuationSchema, type OidcCodeRecord } from "./wire";
+import { codeRecordSchema, continuationSchema, type OidcCodeRecord, type OidcContinuation } from "./wire";
 
 export { digest } from "./wire";
 
 export function createOidcState(db: SessionDb) {
+  const { issueCode, ...continuations } = createContinuationStore(
+    db,
+    "oidc_cont",
+    continuationSchema,
+    OidcStateUnavailableError,
+  );
   function run<T>(work: Promise<T>) {
     return work.catch((cause: unknown) => {
       throw new OidcStateUnavailableError("unknown", { cause });
     });
   }
   return {
-    async saveCode(record: OidcCodeRecord) {
+    ...continuations,
+    async saveCode(record: OidcCodeRecord, resume?: LoginResume<OidcContinuation>) {
       const { codeId, ...payload } = codeRecordSchema.parse(record);
       const { userSessionId, clientSessionId, clientId } = payload;
-      await run(
-        saveAuthorizationCode(db, {
+      return issueCode(
+        {
           protocol: "oidc",
           clientCode: clientId,
           userSessionId,
@@ -31,7 +35,8 @@ export function createOidcState(db: SessionDb) {
           codeDigest: hash(opaqueAuthorizationCode(codeId)),
           payload,
           lifetime: { issuedAt: payload.issuedAt, expiresAt: payload.expiresAt },
-        }),
+        },
+        resume,
       );
     },
     async readCode(clientCode: string, code: string) {
@@ -51,6 +56,5 @@ export function createOidcState(db: SessionDb) {
         throw new OidcStateUnavailableError("corrupt");
       return parsed.data;
     },
-    ...createContinuationStore(db, "oidc_cont", continuationSchema, OidcStateUnavailableError),
   };
 }

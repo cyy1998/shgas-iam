@@ -148,7 +148,9 @@ export function commitLoginContinuation(
   db: SessionDb,
   key: StateKey & { kind: "oidc_cont" | "custom_sso_cont" },
   expected: StoredPayload["payload"],
-  change: { kind: "consume" } | { kind: "bind"; payload: StoredPayload["payload"] },
+  change:
+    | { kind: "consume"; code?: Parameters<typeof saveAuthorizationCode>[1] }
+    | { kind: "bind"; payload: StoredPayload["payload"] },
 ) {
   return inTransaction(db, async (tx) => {
     const where = and(boundState(key), eq(states.payload, expected));
@@ -156,6 +158,8 @@ export function commitLoginContinuation(
     if (!locked) return false;
     const mutation = change.kind === "consume" ? tx.delete(states) : tx.update(states).set({ payload: change.payload });
     const result = await mutation.where(boundState(key));
-    return result.count === 1;
+    if (result.count !== 1) return false;
+    if (change.kind === "consume" && change.code) await saveAuthorizationCode(tx, change.code);
+    return true;
   });
 }

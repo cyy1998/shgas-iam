@@ -91,7 +91,7 @@ test("expired browser continuations and Custom SSO Codes cannot deliver credenti
   expect(new URL(ordinary.headers.get("Location") ?? "").searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
 });
 
-test("both protocols reject mixed and repeated handles without consuming either login", async () => {
+async function pendingLogins() {
   const custom = await businessFixture(redisHarness());
   const oidc = await oidcFixture(redisHarness());
   const query = new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback" });
@@ -102,19 +102,51 @@ test("both protocols reject mixed and repeated handles without consuming either 
   const binding = first.headers.getSetCookie()[0]?.split(";")[0];
   const headers = { Cookie: `global_session=${custom.root}; ${binding}` };
   await oidc.login();
-  for (const [prefix, own, other, request, success] of [
-    ["/sso", customQuery, oidcQuery, (path: string) => custom.request(path, { headers }), 302],
-    ["/oidc", oidcQuery, customQuery, oidc.request, 303],
-  ] as const) {
+  return [
+    {
+      own: customQuery,
+      other: oidcQuery,
+      state: custom.codes,
+      success: 302,
+      invalid: 422,
+      request: (path: string) => custom.request(`/sso/${path}`, { headers }),
+    },
+    {
+      own: oidcQuery,
+      other: customQuery,
+      state: oidc.oidcState,
+      success: 303,
+      invalid: 400,
+      request: (path: string) => oidc.request(`/oidc/${path}`),
+    },
+  ];
+}
+
+test("both protocols reject mixed and repeated handles without consuming either login", async () => {
+  for (const { own, other, request, success, invalid } of await pendingLogins()) {
     for (const action of ["login-guard", "resume"]) {
       for (const extra of [other, own]) {
-        const rejected = await request(`${prefix}/${action}?${own}&${extra}`);
-        expect(rejected.status).toBe(prefix === "/sso" ? 422 : 400);
+        const rejected = await request(`${action}?${own}&${extra}`);
+        expect(rejected.status).toBe(invalid);
         expect(rejected.headers.has("location")).toBe(false);
       }
     }
-    const granted = await request(`${prefix}/resume?${own}`);
+    const granted = await request(`resume?${own}`);
     expect(granted.status).toBe(success);
     expect(new URL(granted.headers.get("location") ?? "").searchParams.get("code")).toMatch(/^ac_[\w-]{43}$/u);
+  }
+});
+
+test("a failed code insert leaves both protocols' login requests available for one retry", async () => {
+  for (const { state, request, own, success } of await pendingLogins()) {
+    const resume = () => request(`resume?${own}`);
+    const pending = await state.snapshot();
+    state.failQuery("authorization_code");
+    const failure = await resume();
+    expect(failure.status).toBe(503);
+    expect(failure.headers.has("location")).toBe(false);
+    expect(await state.snapshot()).toEqual(pending);
+    expect((await resume()).status).toBe(success);
+    expect((await resume()).status).toBe(400);
   }
 });

@@ -1,4 +1,5 @@
 import type { RefreshTokenFamilyPort } from "@backend/identity/refresh-token-family";
+import type { LoginResume } from "../../authentication-continuation";
 import type { CustomSsoCodeRecord, CustomSsoContinuation, CustomSsoContinuationReader } from "./continuation";
 
 export interface CustomSsoRefreshResult {
@@ -16,7 +17,7 @@ export interface CustomSsoProtocolStores {
       redirectUrl: string;
       state?: string;
     }): Promise<Buffer | null>;
-    saveCode(record: CustomSsoCodeRecord): Promise<void>;
+    saveCode(record: CustomSsoCodeRecord, resume?: LoginResume<CustomSsoContinuation>): Promise<boolean>;
     saveContinuation(
       pending: Omit<CustomSsoContinuation, "version">,
       binding: string,

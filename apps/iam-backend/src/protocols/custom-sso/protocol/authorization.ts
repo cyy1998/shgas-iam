@@ -13,6 +13,7 @@ import {
   authenticationDecision,
   initialAuthentication,
   isAuthenticationTooOld,
+  type LoginResume,
 } from "../../authentication-continuation";
 import { opaqueAuthorizationCode } from "../../authorization-code";
 import {
@@ -81,7 +82,7 @@ function selectCallbackEndpoint(
   throw new InvalidRedirectUriError("无法唯一确定回调地址");
 }
 
-type Resume = LoginContinuationInput & { saved: CustomSsoContinuation };
+type Resume = LoginResume<CustomSsoContinuation>;
 
 function restart(): never {
   throw new BadRequestError("登录请求已失效，请返回应用重新发起登录");
@@ -148,7 +149,7 @@ export function createCustomSsoAuthorizationCore(
     return { accepted, client: snapshot };
   }
   async function consume(input?: Resume) {
-    if (input && !(await state.consumeContinuation(input.continuation, input.browserBinding ?? "", input.saved))) {
+    if (input && !(await state.consumeContinuation(input.handle, input.browserBinding, input.saved))) {
       restart();
     }
   }
@@ -187,18 +188,21 @@ export function createCustomSsoAuthorizationCore(
     const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl).catch(mapSessionStorageError);
     if (lifetime.remainingSeconds <= 0) return sessionLost(accepted);
     const { userSession, clientSession } = opened.value;
-    await consume(resume);
     const codeId = randomHandle();
-    await state.saveCode({
-      ...accepted,
-      version: 1,
-      protocol: "custom_sso",
-      codeId,
-      userSessionId: userSession.userSessionId,
-      clientSessionId: clientSession.clientSessionId,
-      issuedAt: lifetime.issuedAt,
-      expiresAt: lifetime.expiresAt,
-    });
+    const issued = await state.saveCode(
+      {
+        ...accepted,
+        version: 1,
+        protocol: "custom_sso",
+        codeId,
+        userSessionId: userSession.userSessionId,
+        clientSessionId: clientSession.clientSessionId,
+        issuedAt: lifetime.issuedAt,
+        expiresAt: lifetime.expiresAt,
+      },
+      resume,
+    );
+    if (!issued) restart();
     return {
       kind: "granted" as const,
       ...accepted,
@@ -260,7 +264,8 @@ export function createCustomSsoAuthorizationCore(
         if (decision === "restart") restart();
         if (observation && decision === "continue") {
           const result = await completeAuthorization(sessions, saved.authorization, observation, snapshot, {
-            ...input,
+            handle: input.continuation,
+            browserBinding: input.browserBinding ?? "",
             saved,
           });
           if (result) return result;

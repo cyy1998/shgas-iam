@@ -7,6 +7,8 @@ export const authenticationSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type Authentication = z.infer<typeof authenticationSchema>;
+export type LoginResume<Saved> = { handle: string; browserBinding: string; saved: Saved };
+
 type Request = { prompt?: string; maxAge?: number };
 type Observation = { observedAt: number; userSession: { userSessionId: string; authTime: number } };
 
