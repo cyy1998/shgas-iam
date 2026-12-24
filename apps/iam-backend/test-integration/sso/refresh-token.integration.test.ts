@@ -11,6 +11,7 @@ import {
 } from "@backend/platform/db/schema/public";
 import { SsoTokenRefreshResultSchema } from "@backend/surfaces/sso/routes/sso/sso.schema";
 import { ClientSsoProtocol, OidcClientType, OidcScope, SubjectClaim } from "@iam/contracts-core";
+import { waitForCondition } from "@iam/test-support/external-test-resources";
 import { eq, sql } from "drizzle-orm";
 import { OidcCodeTokenResponseSchema, oidcFixture, useSsoRedis } from "./support/sso-testkit";
 
@@ -263,12 +264,20 @@ for (const protocol of ["oidc", "custom_sso"] as const) {
             : { kind: "refresh_family_compensated", status, familyStatus: status },
         });
       }
-      const [family] = await db
-        .select()
-        .from(refreshTokenFamilies)
-        .where(eq(refreshTokenFamilies.id, familyId))
-        .for("update");
-      expect(family).toMatchObject({ currentGeneration: 2, status: grace || fault === "error" ? "active" : "revoked" });
+      async function readFamily() {
+        const [family] = await db.select().from(refreshTokenFamilies).where(eq(refreshTokenFamilies.id, familyId));
+        return family;
+      }
+      if (fault === "timeout") {
+        await waitForCondition(async () => (await readFamily())?.status === "revoked", {
+          timeoutMs: 2000,
+          description: "refresh family revocation after the HTTP response",
+        });
+      }
+      expect(await readFamily()).toMatchObject({
+        currentGeneration: 2,
+        status: grace || fault === "error" ? "active" : "revoked",
+      });
       if (grace) {
         const recovered = await rotated(await f.refresh(refreshToken));
         expect(await f.store.readToken(recovered.access)).toBeTruthy();
