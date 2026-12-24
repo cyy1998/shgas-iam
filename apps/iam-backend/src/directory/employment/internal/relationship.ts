@@ -13,30 +13,46 @@ export function openEmploymentRelationship(userId: number, orgId: number, posId:
   );
 }
 
+export async function lockEmploymentPlacement(
+  db: Pick<SqlSession, "select">,
+  target: { orgId: number; posId: number } | { orgCode: string; posCode: string },
+) {
+  const organization = db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(
+      and(
+        "orgId" in target ? eq(organizations.id, target.orgId) : eq(organizations.orgCode, target.orgCode),
+        eq(organizations.status, OrganizationStatus.Enable),
+        eq(organizations.isDelete, false),
+      ),
+    )
+    .for("key share");
+  const position = db
+    .select({ id: positions.id })
+    .from(positions)
+    .where(
+      and(
+        "posId" in target ? eq(positions.id, target.posId) : eq(positions.posCode, target.posCode),
+        eq(positions.status, PositionStatus.Enable),
+        eq(positions.isDelete, false),
+      ),
+    )
+    .for("key share");
+  const [placement] = await db
+    .select({
+      organizationId: sql<number | null>`(${organization})`,
+      positionId: sql<number | null>`(${position})`,
+    })
+    .from(sql`(select 1) as probe`);
+  if (!placement) throw new Error("Employment placement query returned no row");
+  return placement;
+}
+
 export function createPurveyorEmploymentStore(db: SqlSession) {
   return {
-    async getPlacement(orgCode: string, posCode: string) {
-      const [placement] = await db
-        .select({ organizationId: organizations.id, positionId: positions.id })
-        .from(sql`(select 1) as probe`)
-        .leftJoin(
-          organizations,
-          and(
-            eq(organizations.orgCode, orgCode),
-            eq(organizations.status, OrganizationStatus.Enable),
-            eq(organizations.isDelete, false),
-          ),
-        )
-        .leftJoin(
-          positions,
-          and(
-            eq(positions.posCode, posCode),
-            eq(positions.status, PositionStatus.Enable),
-            eq(positions.isDelete, false),
-          ),
-        );
-      if (!placement) throw new Error("Purveyor placement query returned no row");
-      return placement;
+    getPlacement(orgCode: string, posCode: string) {
+      return lockEmploymentPlacement(db, { orgCode, posCode });
     },
     async getEmploymentByUserOrgPosId(userId: number, orgId: number, posId: number) {
       const [row] = await db

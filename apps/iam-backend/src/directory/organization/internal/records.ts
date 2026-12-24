@@ -2,6 +2,7 @@ import {
   type Organization,
   OrganizationCodeExistsError,
   type OrganizationCreateDto,
+  OrganizationNotFoundError,
   type OrganizationUpdateDto,
 } from "@backend/directory/domain/organization";
 import type { Database, SqlSession } from "@backend/platform/db";
@@ -23,6 +24,21 @@ type OrganizationWithRelations = OrganizationRecord & {
   parent: OrganizationRecord | null;
   children: OrganizationRecord[];
 };
+
+export async function lockEnabledOrganization(db: Pick<SqlSession, "select">, id: number) {
+  const [organization] = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(
+      and(
+        eq(organizations.id, id),
+        eq(organizations.isDelete, false),
+        eq(organizations.status, OrganizationStatus.Enable),
+      ),
+    )
+    .for("key share");
+  if (!organization) throw new OrganizationNotFoundError("组织不存在或未启用");
+}
 
 export async function findEnabledOrganizationByCode(db: Pick<SqlSession, "select">, orgCode: string) {
   return firstRow(
@@ -149,6 +165,10 @@ export function createOrganizationRecords(db: Database | SqlSession) {
     findOrganizationIdByCode: (orgCode: string) => findOrganizationIdByCode(db, orgCode),
     async setOrganization(organizationCreateDto: OrganizationCreateValues, parentOrganization: Organization | null) {
       const { parentCode, ...org } = organizationCreateDto;
+      if (parentCode) {
+        if (!parentOrganization) throw new OrganizationNotFoundError("父组织不存在或未启用");
+        await lockEnabledOrganization(db, parentOrganization.id);
+      }
       const newOrganization = await write(async () => firstRow(await db.insert(organizations).values(org).returning()));
       if (newOrganization === null) throw new Error("Organization insert returned no row");
       const path = `${parentOrganization ? parentOrganization.path : ""}/${newOrganization.id}`;

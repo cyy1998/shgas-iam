@@ -1,4 +1,5 @@
-import { EmploymentAlreadyExistsError } from "@backend/directory/domain/employment/errors";
+import { EmploymentAlreadyExistsError, PositionNotFoundError } from "@backend/directory/domain/employment/errors";
+import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import {
   findEnabledOrganizationByCode,
   loadOrganizationAncestorPaths,
@@ -14,7 +15,7 @@ import type { SQLWrapper } from "drizzle-orm";
 import { and, asc, count, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { EmploymentAdminPaginationQueryDto } from "../admin-schema";
-import { openEmploymentRelationship } from "./relationship";
+import { lockEmploymentPlacement, openEmploymentRelationship } from "./relationship";
 
 interface AdminEmploymentRecordCreate {
   userId: number;
@@ -260,6 +261,9 @@ export function createEmploymentRepository(db: EmploymentSql) {
       return { rows: await attachEmploymentRelations(rows, db), total: firstRow(totalRows)?.value ?? 0 };
     },
     async createEmploymentRecord(data: AdminEmploymentRecordCreate) {
+      const placement = await lockEmploymentPlacement(db, data);
+      if (placement.organizationId === null) throw new OrganizationNotFoundError();
+      if (placement.positionId === null) throw new PositionNotFoundError();
       try {
         const created = firstRow(
           await db

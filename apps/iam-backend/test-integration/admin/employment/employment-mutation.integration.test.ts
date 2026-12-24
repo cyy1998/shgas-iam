@@ -6,10 +6,12 @@ import {
   EmploymentAdminPaginationQueryDtoSchema,
   type EmploymentParticipants,
 } from "@backend/directory/employment/admin";
+import { createOrganizationCommands } from "@backend/directory/organization/admin";
 import {
   bindManageOrganizationResponsibilityAssignmentLifecycleParticipants,
   createManageOrganizationResponsibilityAssignmentLifecycleUseCase,
 } from "@backend/directory/organization-responsibility/admin";
+import { createPositionCommands } from "@backend/directory/position/admin";
 import { documentQueues } from "@backend/documents/jobs";
 import type { SourceTx } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
@@ -1870,3 +1872,46 @@ describe("Employment mutations through production PostgreSQL UnitOfWork", () => 
     });
   });
 });
+
+for (const target of ["organization", "position"] as const) {
+  test(`a concurrent Employment creation cannot survive the deletion of its ${target}`, async () => {
+    await seedVacancy();
+    const { db, sql } = getHarness();
+    const command = commands().create;
+    const pending = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const dependencies = createTestSourceCommandDependencies({
+      sourceDb: db,
+      clock: { nowDate: () => now },
+      boss: getBoss(),
+    });
+    const source = {
+      ...dependencies,
+      async recordUserDocumentChanges(...args: Parameters<typeof dependencies.recordUserDocumentChanges>) {
+        await dependencies.recordUserDocumentChanges(...args);
+        pending.resolve();
+        await release.promise;
+      },
+    };
+    const deletion =
+      target === "organization"
+        ? createOrganizationCommands({
+            ...source,
+            organizationRepository: createAdminApiRepositories(db).organization,
+          }).deleteOrganization("ORG")
+        : createPositionCommands(source).deletePosition("POS");
+    await Promise.race([pending.promise, deletion]);
+    const create = command.execute(createInput).then(
+      () => "created",
+      (error: unknown) => error,
+    );
+    try {
+      await waitForPostgresLock(sql, target);
+    } finally {
+      release.resolve();
+      await deletion;
+    }
+    expect(await create).toMatchObject({ httpStatus: 404 });
+    expect(await db.select().from(employments)).toEqual([]);
+  });
+}

@@ -22,13 +22,13 @@ export function createPositionRepository(db: Database | SqlSession) {
   }
   return {
     getPositionByCode: (posCode: string) => findPositionByCode(db, posCode),
-    async lockPositionByCode(posCode: string) {
+    async lockPositionByCode(posCode: string, purpose: "edit" | "delete" = "delete") {
       return firstRow(
         await db
           .select()
           .from(positions)
           .where(and(eq(positions.posCode, posCode), eq(positions.isDelete, false)))
-          .for("update"),
+          .for(purpose === "edit" ? "no key update" : "update"),
       );
     },
     async getPositionDetailByCode(posCode: string) {

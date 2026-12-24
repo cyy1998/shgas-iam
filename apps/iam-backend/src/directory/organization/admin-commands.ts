@@ -190,7 +190,7 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
       throw new BadRequestError("至少提交一个组织更新字段");
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
-      const existing = await tx.organizationRepository.lockOrganizationByCode(orgCode);
+      const existing = await tx.organizationRepository.lockOrganizationByCode(orgCode, "edit");
       if (existing === null) throw new OrganizationNotFoundError();
       if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(existing.id)) {
         authorization.denyMutation({

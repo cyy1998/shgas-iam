@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { AdminOrganizationResponsibilityAuthorization } from "@backend/directory/authorization/admin";
-import { OrganizationHasOpenResponsibilityAssignmentError } from "@backend/directory/domain/organization";
+import {
+  OrganizationHasOpenResponsibilityAssignmentError,
+  OrganizationNotFoundError,
+} from "@backend/directory/domain/organization";
 import {
   OrganizationResponsibilityAssignmentCardinalityConflictError,
   OrganizationResponsibilityAssignmentDuplicateOpenError,
   OrganizationResponsibilityAssignmentNotFoundError,
   OrganizationResponsibilityAssignmentUnmanageableConflictError,
+  OrganizationResponsibilityHolderEmploymentUnavailableError,
 } from "@backend/directory/domain/organization-responsibility";
 import { bindEmploymentParticipants, type EmploymentParticipants } from "@backend/directory/employment/admin";
 import {
@@ -975,6 +979,35 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
     const service = assignmentReads();
     await expectAssignmentReadsToFailClosed(service, assignmentId, "parent lifecycle is invalid");
   });
+
+  for (const parent of ["target", "holder"] as const) {
+    test(`rejects an Assignment when the ${parent} is removed after prechecks`, async () => {
+      const fixture = await seedScenario();
+      const uow = createUnitOfWork(fixture.now);
+      const prechecked = Promise.withResolvers<void>();
+      const removal = prechecked.promise.then(async () => {
+        if (parent === "target") {
+          await createOrganizationCommand(uow).deleteOrganization("TARGET");
+        } else {
+          await directoryCommands(uow).employment.endEmployment.execute({ employmentId: fixture.employmentId });
+        }
+      });
+
+      const command = createRawUseCase(fixture.now, async () => {
+        prechecked.resolve();
+        await removal;
+      });
+      const error = await captureRejection(
+        command.execute(assignmentInput(fixture.employmentId, "head"), {
+          authorization: testFullOrganizationResponsibilityAuthorization,
+        }),
+      );
+      expect(error).toBeInstanceOf(
+        parent === "target" ? OrganizationNotFoundError : OrganizationResponsibilityHolderEmploymentUnavailableError,
+      );
+      expect(await assignmentRows()).toEqual([]);
+    });
+  }
 
   test("rolls back Organization Pause when a concurrent Assignment commits before the final writer guard", async () => {
     const fixture = await seedScenario();

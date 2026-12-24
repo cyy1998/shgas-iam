@@ -91,7 +91,7 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
       throw new BadRequestError("至少提交一个岗位更新字段");
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
-      const existing = await tx.positionRepository.lockPositionByCode(posCode);
+      const existing = await tx.positionRepository.lockPositionByCode(posCode, "edit");
       if (existing === null) throw new PositionNotFoundError();
       const attributes = await prepareCustomAttributeWrite(
         tx.customAttributeDefinitions,
