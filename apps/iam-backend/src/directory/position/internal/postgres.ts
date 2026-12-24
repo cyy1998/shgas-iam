@@ -1,7 +1,7 @@
 import type { Database, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
-import { employments, positions } from "@backend/platform/db/schema/public";
+import { employments, POSITION_CODE_UNIQUE_INDEX, positions } from "@backend/platform/db/schema/public";
 import { OPEN_EMPLOYMENT_STATUSES } from "@iam/contracts-core";
 import { and, count, eq, getTableColumns, inArray } from "drizzle-orm";
 import type { PositionCreateValues, PositionFuzzyQueryDto, PositionUpdateValues } from "../admin-schema";
@@ -9,16 +9,13 @@ import { PositionCodeExistsError } from "../admin-schema";
 import { findPositionByCode } from "../internal-queries";
 
 export function createPositionRepository(db: Database | SqlSession) {
-  async function write<T>(operation: () => Promise<T>, conflictMessage: string): Promise<T> {
+  async function write<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
     } catch (error) {
       const detail = extractPostgresError(error);
-      if (
-        detail?.code === "23505" &&
-        (detail.constraint === "position_post_code_unique" || detail.constraint === "position_post_code_key")
-      ) {
-        throw new PositionCodeExistsError(conflictMessage);
+      if (detail?.code === "23505" && detail.constraint === POSITION_CODE_UNIQUE_INDEX) {
+        throw new PositionCodeExistsError();
       }
       throw error;
     }
@@ -47,10 +44,7 @@ export function createPositionRepository(db: Database | SqlSession) {
       return firstRow(rows) ?? null;
     },
     async setPosition(positionCreateDto: PositionCreateValues) {
-      return write(
-        async () => firstRow(await db.insert(positions).values(positionCreateDto).returning()),
-        "重复岗位code代码",
-      );
+      return write(async () => firstRow(await db.insert(positions).values(positionCreateDto).returning()));
     },
     async searchPositionsFuzzy(positionAdminQueryDto: PositionFuzzyQueryDto) {
       const { exactConditions, fuzzyConditions } = positionAdminQueryDto.conditions;
@@ -76,16 +70,14 @@ export function createPositionRepository(db: Database | SqlSession) {
       });
     },
     async updatePositionByCode(posCode: string, data: PositionUpdateValues) {
-      return write(
-        async () =>
-          firstRow(
-            await db
-              .update(positions)
-              .set(compactUpdate(data))
-              .where(and(eq(positions.posCode, posCode), eq(positions.isDelete, false)))
-              .returning(),
-          ),
-        "重命名岗位编码失败：岗位编码已存在",
+      return write(async () =>
+        firstRow(
+          await db
+            .update(positions)
+            .set(compactUpdate(data))
+            .where(and(eq(positions.posCode, posCode), eq(positions.isDelete, false)))
+            .returning(),
+        ),
       );
     },
     async softDeletePositionByCode(posCode: string) {

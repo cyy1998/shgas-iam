@@ -16,7 +16,7 @@ export { PositionNotFoundError } from "@backend/directory/domain/employment/erro
 export { PositionDtoSchema } from "@backend/directory/domain/position/schema";
 
 export class PositionCodeExistsError extends DomainBusinessError {
-  constructor(message: string = "岗位编码已存在") {
+  constructor(message: string = "编码已存在") {
     super(message, {
       code: DirectoryErrorCode.PositionCodeExists,
       httpStatus: DomainHttpStatus.Conflict,

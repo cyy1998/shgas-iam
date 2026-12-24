@@ -160,11 +160,13 @@ async function readExisting(
   const [organization] = await tx
     .select()
     .from(organizations)
-    .where(eq(organizations.orgCode, input.organization.orgCode));
-  const [position] = await tx.select().from(positions).where(eq(positions.posCode, input.position.posCode));
+    .where(and(eq(organizations.orgCode, input.organization.orgCode), eq(organizations.isDelete, false)));
+  const [position] = await tx
+    .select()
+    .from(positions)
+    .where(and(eq(positions.posCode, input.position.posCode), eq(positions.isDelete, false)));
   if (
     !organization ||
-    organization.isDelete ||
     organization.status !== OrganizationStatus.Enable ||
     organization.orgName !== input.organization.orgName ||
     organization.orgType !== input.organization.orgType ||
@@ -175,7 +177,6 @@ async function readExisting(
     organization.businessParentId !== -1 ||
     organization.path !== `/${organization.id}` ||
     !position ||
-    position.isDelete ||
     position.status !== PositionStatus.Enable ||
     position.posName !== input.position.posName
   )

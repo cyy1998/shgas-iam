@@ -16,6 +16,7 @@ import {
   auditLogs,
   clientDelegations,
   employments,
+  ORGANIZATION_CODE_UNIQUE_INDEX,
   organizationClosures,
   organizationDocuments,
   organizationResponsibilityAssignments,
@@ -267,6 +268,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
   });
   for (const actor of ["scoped-outside", "full-outside", "scoped-inside"] as const) {
     test(`${actor} classifies a real code race after rollback without leaking an outside organization`, async () => {
+      await seedOrganizationRow(getHarness().db, { orgCode: "RACED", isDelete: true });
       const parent = await seedOrganization("PARENT");
       await seedOrganization("OTHER", actor === "scoped-inside" ? parent.id : undefined);
       const prechecked = Promise.withResolvers<void>();
@@ -275,8 +277,8 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         ...tx,
         organizationRepository: {
           ...tx.organizationRepository,
-          getAnyOrganizationByCode: async (code) => {
-            const row = await tx.organizationRepository.getAnyOrganizationByCode(code);
+          findOrganizationIdByCode: async (code) => {
+            const row = await tx.organizationRepository.findOrganizationIdByCode(code);
             if (code === "RACED") {
               prechecked.resolve();
               await release.promise;
@@ -333,8 +335,9 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         expect(denyMutation).not.toHaveBeenCalled();
       }
       const after = await facts();
-      expect(after.organizations).toHaveLength(actor === "scoped-inside" ? 2 : 3);
-      expect(after.organizations.find((row) => row.orgCode === "RACED")).toMatchObject({
+      const current = after.organizations.filter((row) => !row.isDelete);
+      expect(current).toHaveLength(actor === "scoped-inside" ? 2 : 3);
+      expect(current.find((row) => row.orgCode === "RACED")).toMatchObject({
         orgName: actor === "scoped-inside" ? "OTHER" : "Winner",
       });
       expect(after.audits).toMatchObject([
@@ -423,7 +426,9 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         () => service.setOrganization(parseOrganization("OCCUPIED", "New", OrganizationType.Department)),
         () => service.updateOrganization("ORGANIZATION", { orgCode: "OCCUPIED" }),
       ]) {
-        expect(await captureRejection(command())).toBeInstanceOf(OrganizationCodeExistsError);
+        const error = await captureRejection(command());
+        expect(error).toBeInstanceOf(OrganizationCodeExistsError);
+        expect(error).toMatchObject({ code: "ORG.CODE_EXISTS", httpStatus: 409, message: "编码已存在" });
       }
       expect(await facts()).toEqual(before);
     });
@@ -729,19 +734,25 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
     });
   }
 
-  test("soft-deleted codes remain occupied for create and rename", async () => {
-    await seedOrganization("OCCUPIED");
-    await seedOrganization();
+  test("reuses deleted organization codes for creation and rename without moving employment history", async () => {
+    const original = await seedOrganization("REUSED");
+    await seedOrganizationHolder(original.id, EmploymentStatus.Disable);
     const { service } = createCommand();
-    await service.deleteOrganization("OCCUPIED");
-    const before = await facts();
-    for (const command of [
-      () => service.setOrganization(departmentInput("OCCUPIED", "New")),
-      () => service.updateOrganization("ORGANIZATION", { orgCode: "OCCUPIED" }),
-    ]) {
-      expect(await captureRejection(command())).toBeInstanceOf(OrganizationCodeExistsError);
-    }
-    expect(await facts()).toEqual(before);
+    await service.deleteOrganization("REUSED");
+    const first = await service.setOrganization(departmentInput("REUSED", "First"));
+    await service.deleteOrganization("REUSED");
+    const second = await service.setOrganization(departmentInput("REUSED", "Second"));
+    await service.updateOrganization("REUSED", { orgCode: "OTHER" });
+    await service.updateOrganization("OTHER", { orgCode: "REUSED", orgName: "Current" });
+
+    expect((await facts()).organizations).toMatchObject([
+      { id: original.id, orgCode: "REUSED", orgName: "REUSED", isDelete: true },
+      { id: first.result.id, orgCode: "REUSED", orgName: "First", isDelete: true },
+      { id: second.result.id, orgCode: "REUSED", orgName: "Current", isDelete: false },
+    ]);
+    expect(await getHarness().db.select().from(employments)).toMatchObject([{ orgId: original.id }]);
+    await drainDocuments(getHarness().db, "organization");
+    expect(await searchOrganizations(["REUSED"])).toMatchObject([{ code: "REUSED", name: "Current" }]);
   });
 
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {
@@ -756,7 +767,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       }),
     );
     expect(raw).toHaveProperty("cause");
-    expect(extractPostgresError(raw)).toEqual({ code: "23505", constraint: "organization_org_code_key" });
+    expect(extractPostgresError(raw)).toEqual({ code: "23505", constraint: ORGANIZATION_CODE_UNIQUE_INDEX });
     await getHarness().sql`create unique index organization_test_name_unique on organization (org_name)`;
     try {
       const { service } = createCommand();
@@ -784,8 +795,8 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
         ...tx,
         organizationRepository: {
           ...tx.organizationRepository,
-          getAnyOrganizationByCode: async (code) => {
-            const current = await tx.organizationRepository.getAnyOrganizationByCode(code);
+          findOrganizationIdByCode: async (code) => {
+            const current = await tx.organizationRepository.findOrganizationIdByCode(code);
             if (code === "WINNER") {
               arrived++;
               if (arrived === 2) gate.resolve();
@@ -813,6 +824,7 @@ describe("Organization mutations through production PostgreSQL UnitOfWork", () =
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       const rejected = results.find((result) => result.status === "rejected");
       expect(rejected?.reason).toBeInstanceOf(OrganizationCodeExistsError);
+      expect(rejected?.reason).toMatchObject({ code: "ORG.CODE_EXISTS", httpStatus: 409, message: "编码已存在" });
       const after = await facts();
       expect(after.organizations.filter((organization) => organization.orgCode === "WINNER")).toHaveLength(1);
       expect(after.organizations).toHaveLength(operation === "create" ? 1 : 2);

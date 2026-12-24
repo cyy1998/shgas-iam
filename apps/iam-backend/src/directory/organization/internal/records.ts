@@ -7,7 +7,11 @@ import {
 import type { Database, SqlSession } from "@backend/platform/db";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow } from "@backend/platform/db/query-utils";
-import { organizationClosures, organizations } from "@backend/platform/db/schema/public";
+import {
+  ORGANIZATION_CODE_UNIQUE_INDEX,
+  organizationClosures,
+  organizations,
+} from "@backend/platform/db/schema/public";
 import { getChildOrganizationLevel, OrganizationStatus } from "@iam/contracts-core";
 import type { CustomAttributeValues } from "@iam/contracts-core/custom-attributes";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
@@ -126,10 +130,7 @@ export function createOrganizationRecords(db: Database | SqlSession) {
       return await operation();
     } catch (error) {
       const detail = extractPostgresError(error);
-      if (
-        detail?.code === "23505" &&
-        (detail.constraint === "organization_org_code_unique" || detail.constraint === "organization_org_code_key")
-      ) {
+      if (detail?.code === "23505" && detail.constraint === ORGANIZATION_CODE_UNIQUE_INDEX) {
         throw new OrganizationCodeExistsError();
       }
       throw error;
@@ -143,15 +144,6 @@ export function createOrganizationRecords(db: Database | SqlSession) {
   }
 
   return {
-    async getAnyOrganizationByCode(orgCode: string) {
-      return firstRow(
-        await db
-          .select({ id: organizations.id })
-          .from(organizations)
-          .where(eq(organizations.orgCode, orgCode))
-          .limit(1),
-      );
-    },
     findEnabledOrganizationByCode: (orgCode: string) => findEnabledOrganizationByCode(db, orgCode),
     findOrganizationByCodeIncludingDisabled: (orgCode: string) => findOrganizationByCodeIncludingDisabled(db, orgCode),
     findOrganizationIdByCode: (orgCode: string) => findOrganizationIdByCode(db, orgCode),

@@ -19,6 +19,29 @@ afterEach(async () => {
   await harness?.close();
 });
 
+test("directory codes become reusable without rewriting existing deleted rows", async () => {
+  const { sql } = harness;
+  await migrateThrough(sql, "20261223081157_document_dirty_indexes");
+  await sql`ALTER TABLE position RENAME CONSTRAINT position_post_code_key TO position_post_code_unique`;
+  await sql`INSERT INTO organization (org_code, org_name, path, level, org_type, is_delete)
+    VALUES ('HQ', 'Original', '/1', 1, '分公司', true)`;
+  await sql`INSERT INTO position (post_code, post_name, is_delete) VALUES ('DEV', 'Original', true)`;
+  await sql`INSERT INTO role (role_code, role_name, role_type, is_delete) VALUES ('global:dev', 'Original', 'global', true)`;
+  const history = async () => [
+    ...(await sql`SELECT * FROM organization WHERE is_delete`),
+    ...(await sql`SELECT * FROM position WHERE is_delete`),
+    ...(await sql`SELECT * FROM role WHERE is_delete`),
+  ];
+  const before = await history();
+
+  await migrateThrough(sql, "20261224001609_directory_code_reuse");
+  await sql`INSERT INTO organization (org_code, org_name, path, level, org_type)
+    VALUES ('HQ', 'New', '/2', 1, '分公司')`;
+  await sql`INSERT INTO position (post_code, post_name) VALUES ('DEV', 'New')`;
+  await sql`INSERT INTO role (role_code, role_name, role_type) VALUES ('global:dev', 'New', 'global')`;
+  expect(await history()).toEqual(before);
+});
+
 test("SSO foundations preserve legacy clients and sessions and enforce the new contract", async () => {
   const { sql } = harness;
   await migrateThrough(sql, "20261214152611_add_session_fk_and_expiry_indexes");

@@ -1,6 +1,6 @@
 import { RoleKind, RoleStatus, RoleType } from "@iam/contracts-core";
 import { sql } from "drizzle-orm";
-import { check, foreignKey, index, integer, pgEnum, snakeCase, varchar } from "drizzle-orm/pg-core";
+import { check, foreignKey, index, integer, pgEnum, snakeCase, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
 import { baseColumns } from "../_shared/base-columns";
@@ -8,11 +8,13 @@ import { clients } from "./clients";
 
 export const roleKindEnum = pgEnum("role_kind", [RoleKind.Basic, RoleKind.Composite]);
 
+export const ROLE_CODE_UNIQUE_INDEX = "role_role_code_non_deleted_or_system_idx";
+
 export const roles = snakeCase.table(
   "role",
   {
     id: baseColumns.id,
-    roleCode: varchar({ length: 64 }).notNull().unique(),
+    roleCode: varchar({ length: 64 }).notNull(),
     roleName: varchar({ length: 128 }).notNull(),
     roleKind: roleKindEnum().notNull().default(RoleKind.Basic),
     roleType: varchar({ length: 16 }).$type<RoleType>().notNull().default(RoleType.Client),
@@ -24,6 +26,9 @@ export const roles = snakeCase.table(
     updateTime: baseColumns.updateTime,
   },
   (table) => [
+    uniqueIndex(ROLE_CODE_UNIQUE_INDEX)
+      .on(table.roleCode)
+      .where(sql`${table.isDelete} = false OR ${table.roleCode} IN ('iam:admin', 'iam:hr-admin')`),
     index("idx_client_id").on(table.clientId),
     foreignKey({
       name: "role_client_id_fkey",

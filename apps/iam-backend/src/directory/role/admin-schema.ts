@@ -74,7 +74,7 @@ export class RoleNotFoundError extends DomainBusinessError {
 }
 
 export class RoleCodeExistsError extends DomainBusinessError {
-  constructor(message: string = "角色编码已存在") {
+  constructor(message: string = "编码已存在") {
     super(message, {
       code: DirectoryErrorCode.RoleCodeExists,
       httpStatus: DomainHttpStatus.Conflict,

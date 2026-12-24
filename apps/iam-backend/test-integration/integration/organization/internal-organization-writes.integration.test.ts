@@ -106,10 +106,10 @@ function createWriteServices(options: OrganizationAppOptions = {}) {
         const checked = options.hideOccupiedCodeInTransaction
           ? {
               ...repository,
-              getAnyOrganizationByCode: async (orgCode: string) =>
+              findOrganizationIdByCode: async (orgCode: string) =>
                 orgCode === options.hideOccupiedCodeInTransaction
                   ? null
-                  : await repository.getAnyOrganizationByCode(orgCode),
+                  : await repository.findOrganizationIdByCode(orgCode),
             }
           : repository;
         return options.decorateRepository?.(checked) ?? checked;
@@ -626,14 +626,13 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     },
   );
 
-  for (const occupiedBy of ["disabled", "soft-deleted"] as const) {
-    test(`returns a stable conflict when a ${occupiedBy} organization occupies the normalized code`, async () => {
+  for (const status of [OrganizationStatus.Pause, OrganizationStatus.Disable]) {
+    test(`status ${status} reserves the normalized organization code for create and rename`, async () => {
       await seedOrganization(harness.db, {
         orgCode: "SUPPLIER",
         orgName: "Existing supplier",
         orgType: OrganizationType.External,
-        status: occupiedBy === "disabled" ? OrganizationStatus.Disable : OrganizationStatus.Enable,
-        isDelete: occupiedBy === "soft-deleted",
+        status,
       });
 
       const conflict = await request("POST", "/purveyors", {
@@ -644,8 +643,10 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
         status: 409,
         body: { code: "ORG.ALREADY_EXISTS" },
       });
-      const rows = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "SUPPLIER"));
-      expect(rows).toHaveLength(1);
+      const rename = await request("PUT", "/GY", { orgCode: "  SUPPLIER  " });
+      expect(rename).toMatchObject({ status: 409, body: { code: "ORG.CODE_EXISTS" } });
+      const rows = await harness.db.select().from(organizations).orderBy(organizations.id);
+      expect(rows).toMatchObject([{ orgCode: "GY" }, { orgCode: "SUPPLIER", orgName: "Existing supplier" }]);
     });
   }
 
@@ -690,25 +691,23 @@ describe("Internal Organization HTTP writes with production PostgreSQL", () => {
     });
   });
 
-  test("uses the normalized update code for conflicts including tombstones", async () => {
-    await request("POST", "/purveyors", {
-      orgCode: "SUPPLIER",
-      orgName: "Supplier",
-    });
-    await seedOrganization(harness.db, {
-      orgCode: "OCCUPIED",
-      orgName: "Deleted",
-      orgType: OrganizationType.External,
-      isDelete: true,
-    });
+  test("registers and renames a supplier using deleted codes and keeps both historical identities", async () => {
+    const original = await seedOrganization(harness.db, { orgCode: "SUPPLIER", isDelete: true });
+    const retired = await seedOrganization(harness.db, { orgCode: "REUSED", isDelete: true });
 
-    const conflict = await request("PUT", "/SUPPLIER", { orgCode: "  OCCUPIED  " });
-    expect(conflict).toMatchObject({
-      status: 409,
-      body: { code: "ORG.CODE_EXISTS" },
-    });
-    const [persisted] = await harness.db.select().from(organizations).where(eq(organizations.orgCode, "SUPPLIER"));
-    expect(persisted).toMatchObject({ orgCode: "SUPPLIER", orgName: "Supplier" });
+    const created = await request("POST", "/purveyors", { orgCode: "  SUPPLIER  ", orgName: "New" });
+    expect(created).toMatchObject({ status: 200, body: { data: true } });
+    const current = await harness.db.query.organizations.findFirst({ where: { orgCode: "SUPPLIER", isDelete: false } });
+    expect(current?.id).toBeNumber();
+
+    const renamed = await request("PUT", "/SUPPLIER", { orgCode: "  REUSED  " });
+    expect(renamed).toMatchObject({ status: 200, body: { data: true } });
+    expect((await organizationWriteState()).organizations).toMatchObject([
+      { orgCode: "GY" },
+      { id: original.id, orgCode: "SUPPLIER", isDelete: true },
+      { id: retired.id, orgCode: "REUSED", isDelete: true },
+      { id: current?.id, orgCode: "REUSED", orgName: "New", isDelete: false },
+    ]);
   });
 
   test("accepts and persists a 64-character organization code", async () => {

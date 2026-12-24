@@ -4,6 +4,7 @@ import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import {
   employments,
   insertUserSchema,
+  ORGANIZATION_CODE_UNIQUE_INDEX,
   updateUserSchema,
   users,
   userWechatExternalBindings,
@@ -30,7 +31,7 @@ test("organization codes are case-sensitive and a duplicate exposes PostgreSQL m
 
   const failure = await captureRejection(seedOrganization(db, { orgCode: "HQ" }));
   expect(failure).toBeInstanceOf(DrizzleQueryError);
-  expect(extractPostgresError(failure)).toEqual({ code: "23505", constraint: "organization_org_code_key" });
+  expect(extractPostgresError(failure)).toEqual({ code: "23505", constraint: ORGANIZATION_CODE_UNIQUE_INDEX });
 });
 
 test("employment dates accept open bounds and reject equal or reversed bounded periods", async () => {

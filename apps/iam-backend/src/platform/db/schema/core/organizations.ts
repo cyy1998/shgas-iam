@@ -1,16 +1,18 @@
 import { OrganizationLevel, OrganizationStatus, OrganizationType } from "@iam/contracts-core";
 import { type CustomAttributeValues, CustomAttributeValuesSchema } from "@iam/contracts-core/custom-attributes";
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, snakeCase, text } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, snakeCase, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-orm/zod";
 import { z } from "zod";
 import { baseColumns } from "../_shared/base-columns";
+
+export const ORGANIZATION_CODE_UNIQUE_INDEX = "organization_org_code_non_deleted_idx";
 
 export const organizations = snakeCase.table(
   "organization",
   {
     id: baseColumns.id,
-    orgCode: text().notNull().unique(),
+    orgCode: text().notNull(),
     orgName: text().notNull(),
     parentId: integer().notNull().default(-1),
     businessParentId: integer().notNull().default(-1),
@@ -27,6 +29,7 @@ export const organizations = snakeCase.table(
     updateTime: baseColumns.updateTime,
   },
   (table) => [
+    uniqueIndex(ORGANIZATION_CODE_UNIQUE_INDEX).on(table.orgCode).where(sql`${table.isDelete} = false`),
     index("idx_parentId").on(table.parentId),
     check("organization_custom_attributes_object_check", sql`jsonb_typeof(${table.customAttributes}) = 'object'`),
   ],

@@ -68,7 +68,7 @@ function fixture({
   const queryDeps = {
     organizationRepository: {
       ...createOrganizationRepository(db),
-      getAnyOrganizationByCode: unexpectedTestCall,
+      findOrganizationIdByCode: unexpectedTestCall,
       getOrganizationByCodeForAdmin: async () => parent,
       countOpenEmploymentsByOrgCode: async () => 0,
       listOrgChildrenByParentCode,
@@ -95,7 +95,7 @@ function fixture({
         organizationRepository: {
           ...participants.organizationRepository,
           lockOrganizationByCode: async () => existing,
-          getAnyOrganizationByCode: async () => null,
+          findOrganizationIdByCode: async () => null,
           findEnabledOrganizationByCode: async () => parent,
           findOrganizationByCodeIncludingDisabled: async () => parent,
           setOrganization,
