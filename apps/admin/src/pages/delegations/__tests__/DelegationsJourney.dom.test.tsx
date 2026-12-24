@@ -37,7 +37,7 @@ const row: DelegationVo = {
 const paused = { ...row, status: 2, allowedActions: { edit: allowed, pause: denied, resume: allowed, end: allowed } };
 const done = { changed: true, result: null };
 
-function renderDelegations(overrides: RpcResolvers) {
+async function mountDelegations(overrides: RpcResolvers) {
   const rpc = mockAdminRpc({
     "admin.delegation.search": () => [row],
     "admin.delegation.selectUsers": () => [row.delegatorUser, row.delegateeUser],
@@ -50,6 +50,7 @@ function renderDelegations(overrides: RpcResolvers) {
   });
   server.use(rpc.handler);
   const view = render(<DelegationsPage />);
+  await screen.findByText(row.description ?? "");
   return {
     ...view,
     inputs: (action: string) =>
@@ -57,17 +58,15 @@ function renderDelegations(overrides: RpcResolvers) {
   };
 }
 
-async function mountDelegations(overrides: RpcResolvers) {
-  const view = renderDelegations(overrides);
-  await screen.findByText(row.description ?? "");
-  return view;
+function setDelegationClock(time: string) {
+  vi.useFakeTimers({ now: new Date(time), toFake: ["Date", "setInterval", "clearInterval"] });
 }
 
 it("updates the label when the browser rounds the clock at expiry", async () => {
-  vi.useFakeTimers({ now: new Date(row.endTime) });
+  setDelegationClock(row.endTime);
   const clock = vi.spyOn(Date, "now").mockImplementation(() => Math.floor(new Date().getTime() / 10) * 10);
   try {
-    const { inputs } = renderDelegations({});
+    const { inputs } = await mountDelegations({});
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByText("生效中")).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(10));
@@ -80,28 +79,25 @@ it("updates the label when the browser rounds the clock at expiry", async () => 
 });
 
 it("updates the active filter and label at both inclusive boundaries without reloading", async () => {
-  vi.useFakeTimers({ now: new Date("2025-12-31T23:59:59.000Z") });
+  setDelegationClock("2025-12-31T23:59:59.000Z");
   const advance = (ms: number) =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
   try {
-    const { inputs } = renderDelegations({
+    const { inputs } = await mountDelegations({
       "admin.delegation.search": () => [{ ...row, endTime: "2026-01-01T00:00:01.000Z" }],
     });
-    await advance(0);
     expect(screen.getByText("未开始")).toBeVisible();
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "委托状态" }));
     fireEvent.click(screen.getByText("生效中", { selector: ".ant-select-item-option-content" }));
-    await advance(0);
-    expect(screen.queryByText("出差代办")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("出差代办")).not.toBeInTheDocument());
     await advance(1000);
     expect(screen.getByRole("table")).toHaveTextContent("生效中");
     await advance(1000);
     expect(screen.getByText("出差代办")).toBeVisible();
     await advance(1);
     expect(screen.queryByText("出差代办")).not.toBeInTheDocument();
-    await advance(0);
     expect(inputs("search")).toEqual([{}, { statuses: [1] }]);
   } finally {
     vi.useRealTimers();

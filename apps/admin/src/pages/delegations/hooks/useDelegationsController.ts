@@ -79,8 +79,9 @@ export function useDelegationsController(filterForm: FormInstance<DelegationFilt
   const { rows: visibleRows, refreshAfterMs } = observeDelegations(rows, businessState ?? "all", observedAt);
   useEffect(() => {
     if (refreshAfterMs === undefined) return;
-    const timer = window.setTimeout(() => setObservedAt(Date.now()), observedAt + refreshAfterMs - Date.now());
-    return () => window.clearTimeout(timer);
+    const delay = Math.max(1, observedAt + refreshAfterMs - Date.now());
+    const timer = window.setInterval(() => setObservedAt(Date.now()), delay);
+    return () => window.clearInterval(timer);
   }, [observedAt, refreshAfterMs]);
   const handleWriteFailure = (cause: unknown) => {
     if (cause instanceof DelegationWriteUnconfirmedError) {

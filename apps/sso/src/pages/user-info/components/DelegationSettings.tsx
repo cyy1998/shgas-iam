@@ -59,8 +59,9 @@ export default function DelegationSettings() {
   const { rows, refreshAfterMs } = observeDelegations(records, statusFilter, observedAt);
   useEffect(() => {
     if (refreshAfterMs === undefined) return;
-    const timer = window.setTimeout(() => setObservedAt(Date.now()), observedAt + refreshAfterMs - Date.now());
-    return () => window.clearTimeout(timer);
+    const delay = Math.max(1, observedAt + refreshAfterMs - Date.now());
+    const timer = window.setInterval(() => setObservedAt(Date.now()), delay);
+    return () => window.clearInterval(timer);
   }, [observedAt, refreshAfterMs]);
   async function changeStatus(record: DelegationDetail, status: ClientDelegationStatus) {
     if (mutationPending.current) return;
