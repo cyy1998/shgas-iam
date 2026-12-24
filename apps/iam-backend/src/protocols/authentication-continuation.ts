@@ -10,6 +10,16 @@ export type Authentication = z.infer<typeof authenticationSchema>;
 export type LoginResume<Saved> = { handle: string; browserBinding: string; saved: Saved; authenticatedUntil?: number };
 export type CodeIssueResult = "committed" | "invalid" | "login_required";
 
+export interface ContinuationReader<Saved> {
+  readContinuation(handle: string, binding: string): Promise<{ saved: Saved; expiresAt: number } | null>;
+}
+
+export interface AuthorizationStore<Saved, Code> extends ContinuationReader<Saved> {
+  saveCode(record: Code, resume?: LoginResume<Saved>): Promise<CodeIssueResult>;
+  saveContinuation(pending: Omit<Saved, "version">, binding: string, ttlSeconds: number): Promise<string>;
+  consumeContinuation(handle: string, binding: string, saved: Saved): Promise<boolean>;
+}
+
 type AuthenticationRequest = { prompt?: string; maxAge?: number };
 type Observation = { observedAt: number; userSession: { userSessionId: string; authTime: number } };
 

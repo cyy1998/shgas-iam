@@ -2,17 +2,13 @@ import type { ClientSnapshotReader } from "@backend/identity/client-snapshot";
 import type { AuthenticatedRoot, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
 import { resolveOptionalPermittedRootSession } from "@backend/identity/subject-access/core";
 import { ClientSsoProtocol, ClientStatus } from "@iam/contracts-core";
-import { authenticationDecision as decide } from "../authentication-continuation";
+import { type ContinuationReader, authenticationDecision as decide } from "../authentication-continuation";
 import { OidcProtocolError } from "./errors";
 import type { OidcContinuation } from "./wire";
 
 interface OidcContinuationOptions {
   kernel: SessionKernel;
   clients: ClientSnapshotReader;
-}
-
-export interface OidcContinuationStore {
-  readContinuation(handle: string, binding: string): Promise<{ saved: OidcContinuation; expiresAt: number } | null>;
 }
 
 export function authenticationDecision(
@@ -31,7 +27,10 @@ function invalid(description: string): never {
   throw new OidcProtocolError("invalid_request", description);
 }
 
-export function createOidcAuthorizationContext(options: OidcContinuationOptions, state: OidcContinuationStore) {
+export function createOidcAuthorizationContext(
+  options: OidcContinuationOptions,
+  state: ContinuationReader<OidcContinuation>,
+) {
   return {
     forIssuer(issuer: string) {
       async function client(clientId: string) {

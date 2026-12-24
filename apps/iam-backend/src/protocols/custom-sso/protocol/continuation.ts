@@ -9,7 +9,11 @@ import { BadRequestError } from "@backend/platform/runtime/errors";
 import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { z } from "zod";
-import { authenticationDecision, authenticationSchema } from "../../authentication-continuation";
+import {
+  authenticationDecision,
+  authenticationSchema,
+  type ContinuationReader,
+} from "../../authentication-continuation";
 import { acquireCustomSsoClient } from "../internal/traffic-gate";
 
 const acceptedSchema = z
@@ -58,16 +62,9 @@ export interface LoginContinuationInput {
   browserBinding?: string;
 }
 
-export interface CustomSsoContinuationReader {
-  readContinuation(
-    handle: string,
-    binding: string,
-  ): Promise<{ saved: CustomSsoContinuation; expiresAt: number } | null>;
-}
-
 export function createCustomSsoAuthorizationContext(
   options: CustomSsoContinuationOptions,
-  state: CustomSsoContinuationReader,
+  state: ContinuationReader<CustomSsoContinuation>,
 ) {
   function client(clientCode: string) {
     return acquireCustomSsoClient(options.clients, clientCode);

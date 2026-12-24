@@ -1,15 +1,10 @@
 import type { RefreshTokenFamilyPort } from "@backend/identity/refresh-token-family";
-import type { CodeIssueResult, LoginResume } from "../authentication-continuation";
-import type { OidcContinuationStore } from "./continuation";
+import type { AuthorizationStore } from "../authentication-continuation";
 import type { OidcRefreshMetadata } from "./token-record";
 import type { OidcCodeRecord, OidcContinuation, OidcLogoutRecord, OidcTokenResponse } from "./wire";
 
 export interface OidcProtocolStores {
-  codes: OidcContinuationStore & {
-    saveCode(record: OidcCodeRecord, resume?: LoginResume<OidcContinuation>): Promise<CodeIssueResult>;
-    saveContinuation(pending: Omit<OidcContinuation, "version">, binding: string, ttl: number): Promise<string>;
-    consumeContinuation(handle: string, binding: string, saved: OidcContinuation): Promise<boolean>;
-  };
+  codes: AuthorizationStore<OidcContinuation, OidcCodeRecord>;
   exchange: import("@backend/identity/refresh-token-family").CodeExchange;
   refreshTokens: RefreshTokenFamilyPort<OidcTokenResponse & { refresh_token: string }, OidcRefreshMetadata>;
   clientAuthRateLimiter: {

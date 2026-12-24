@@ -1,6 +1,6 @@
 import type { RefreshTokenFamilyPort } from "@backend/identity/refresh-token-family";
-import type { CodeIssueResult, LoginResume } from "../../authentication-continuation";
-import type { CustomSsoCodeRecord, CustomSsoContinuation, CustomSsoContinuationReader } from "./continuation";
+import type { AuthorizationStore } from "../../authentication-continuation";
+import type { CustomSsoCodeRecord, CustomSsoContinuation } from "./continuation";
 
 export interface CustomSsoRefreshResult {
   sid: string;
@@ -10,20 +10,13 @@ export interface CustomSsoRefreshResult {
 }
 
 export interface CustomSsoProtocolStores {
-  codes: CustomSsoContinuationReader & {
+  codes: AuthorizationStore<CustomSsoContinuation, CustomSsoCodeRecord> & {
     consumeTrustedResume(input: {
       handle: string;
       client: string;
       redirectUrl: string;
       state?: string;
     }): Promise<Buffer | null>;
-    saveCode(record: CustomSsoCodeRecord, resume?: LoginResume<CustomSsoContinuation>): Promise<CodeIssueResult>;
-    saveContinuation(
-      pending: Omit<CustomSsoContinuation, "version">,
-      binding: string,
-      ttlSeconds: number,
-    ): Promise<string>;
-    consumeContinuation(handle: string, binding: string, saved: CustomSsoContinuation): Promise<boolean>;
   };
   exchange: import("@backend/identity/refresh-token-family").CodeExchange;
   refreshTokens: RefreshTokenFamilyPort<CustomSsoRefreshResult>;
