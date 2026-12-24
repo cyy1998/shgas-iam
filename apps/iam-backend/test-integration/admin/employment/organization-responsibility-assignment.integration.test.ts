@@ -1418,6 +1418,13 @@ describe("Organization Responsibility Assignment PostgreSQL command", () => {
       expect(targetPage.items).toEqual([detail]);
       expect(globalPage).toMatchObject({ items: [detail], total: 1, nextCursor: null });
     }
+
+    const replacement = await seedOrganization(getHarness().db, { orgCode: "TARGET", orgName: "New Target" });
+    const created = await createUseCase(endedAt).execute(assignmentInput(fixture.employmentId, "head"));
+    expect(await service.detailAssignment({ id: created.result.id })).toMatchObject({
+      targetOrganization: { id: replacement.id, orgName: "New Target", isDelete: false },
+    });
+    expect(await service.detailAssignment({ id: assignmentId })).toEqual(detail);
   });
 
   for (const deletedRelation of ["user", "position", "organization"] as const) {

@@ -135,7 +135,7 @@ export default function OrgDetailPanel({
   const onDelete = () => {
     Modal.confirm({
       title: `删除组织 ${detail.orgName}？`,
-      content: "服务端将检查该组织及全部下级组织；存在开放责任任命时会拒绝删除。软删除后不会出现在列表中。",
+      content: "该组织或下级组织有未结束的责任任命时，无法删除。",
       okType: "danger",
       onOk: async () => {
         try {

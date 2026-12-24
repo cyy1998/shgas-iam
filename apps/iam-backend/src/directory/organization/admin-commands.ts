@@ -72,7 +72,7 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
     try {
       return await mutation.transaction(async (sourceTx) => {
         const tx = bind(sourceTx, deps);
-        const newOrg = await tx.organizationRepository.getAnyOrganizationByCode(organizationCreateDto.orgCode);
+        const occupied = await tx.organizationRepository.findOrganizationIdByCode(organizationCreateDto.orgCode);
         const parentCode = organizationCreateDto.parentCode;
         let parentOrg: Organization | null = null;
         if (authorization?.kind === "scoped") {
@@ -107,7 +107,11 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
         } else if (parentCode) {
           parentOrg = await tx.organizationRepository.findEnabledOrganizationByCode(parentCode);
         }
-        if (authorization?.kind === "scoped" && newOrg !== null && !authorization.organizationIds.includes(newOrg.id)) {
+        if (
+          authorization?.kind === "scoped" &&
+          occupied !== null &&
+          !authorization.organizationIds.includes(occupied.id)
+        ) {
           authorization.denyMutation({
             operationId: "admin.organization.create",
             resourceIdentifier: organizationCreateDto.orgCode,
@@ -115,8 +119,8 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
             concealExistence: true,
           });
         }
-        if (newOrg !== null) {
-          throw new OrganizationCodeExistsError("待创建组织编码已存在");
+        if (occupied !== null) {
+          throw new OrganizationCodeExistsError();
         }
         if (organizationCreateDto.parentCode && parentOrg === null)
           throw new OrganizationNotFoundError("父组织不存在或未启用");
@@ -160,7 +164,7 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
     } catch (error) {
       if (authorization?.kind === "scoped" && error instanceof OrganizationCodeExistsError) {
         // The failed transaction has rolled back; use the root reader for visibility.
-        const occupied = await deps.organizationRepository.getAnyOrganizationByCode(organizationCreateDto.orgCode);
+        const occupied = await deps.organizationRepository.findOrganizationIdByCode(organizationCreateDto.orgCode);
         if (occupied === null || !authorization.organizationIds.includes(occupied.id)) {
           authorization.denyMutation({
             operationId: "admin.organization.create",
@@ -237,9 +241,9 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
       const changed = changedFields.length > 0;
       if (!changed && data.status === undefined) return { changed: false, result: null };
       if (updates.orgCode !== undefined) {
-        const conflict = await tx.organizationRepository.getAnyOrganizationByCode(updates.orgCode);
+        const conflict = await tx.organizationRepository.findOrganizationIdByCode(updates.orgCode);
         if (conflict !== null) {
-          throw new OrganizationCodeExistsError(`组织编码已存在: ${updates.orgCode}`);
+          throw new OrganizationCodeExistsError();
         }
       }
       const becomesInactive = updates.status !== undefined && updates.status !== OrganizationStatus.Enable;

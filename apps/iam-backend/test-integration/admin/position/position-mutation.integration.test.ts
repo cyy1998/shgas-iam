@@ -8,7 +8,7 @@ import {
 } from "@backend/directory/position/admin";
 import { documentQueues } from "@backend/documents/jobs";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
-import { auditLogs, positions } from "@backend/platform/db/schema/public";
+import { auditLogs, employments, POSITION_CODE_UNIQUE_INDEX, positions } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import {
   seedEmployment,
@@ -266,25 +266,43 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
     expect(await facts()).toEqual(before);
   });
 
-  test("soft-deleted codes remain occupied for create and rename", async () => {
-    await seedPosition("OCCUPIED");
-    await seedPosition();
+  test("reuses deleted position codes for creation and rename without moving employment history", async () => {
+    const original = await seedPosition("REUSED");
+    await seedPositionHolder(original.id, EmploymentStatus.Disable);
     const { service } = createCommand();
-    await service.deletePosition("OCCUPIED");
-    const before = await facts();
-    for (const [command, message] of [
-      [
-        () => service.setPosition({ posCode: "  OCCUPIED  ", posName: "New", status: PositionStatus.Enable }),
-        "重复岗位code代码",
-      ],
-      [() => service.updatePosition("POSITION", { posCode: "  OCCUPIED  " }), "重命名岗位编码失败：岗位编码已存在"],
-    ] as const) {
-      const error = await captureRejection(command());
-      expect(error).toBeInstanceOf(PositionCodeExistsError);
-      expect(error).toMatchObject({ httpStatus: 409, message });
-    }
-    expect(await facts()).toEqual(before);
+    await service.deletePosition("REUSED");
+    const first = await service.setPosition(enabledPosition("  REUSED  ", "First"));
+    await service.deletePosition("REUSED");
+    const second = await service.setPosition(enabledPosition("REUSED", "Second"));
+    await service.updatePosition("REUSED", { posCode: "OTHER" });
+    await service.updatePosition("OTHER", { posCode: "  REUSED  ", posName: "Current" });
+
+    expect((await facts()).positions).toMatchObject([
+      { id: original.id, posCode: "REUSED", posName: "REUSED", isDelete: true },
+      { id: first.result.id, posCode: "REUSED", posName: "First", isDelete: true },
+      { id: second.result.id, posCode: "REUSED", posName: "Current", isDelete: false },
+    ]);
+    expect(await getHarness().db.select().from(employments)).toMatchObject([{ posId: original.id }]);
   });
+
+  test.each([PositionStatus.Pause, PositionStatus.Disable])(
+    "position status %i still blocks create and rename",
+    async (status) => {
+      await seedPositionRow(getHarness().db, { posCode: "OCCUPIED", status });
+      await seedPosition();
+      const { service } = createCommand();
+      const before = await facts();
+      for (const command of [
+        () => service.setPosition(enabledPosition("  OCCUPIED  ", "New")),
+        () => service.updatePosition("POSITION", { posCode: "  OCCUPIED  " }),
+      ]) {
+        const error = await captureRejection(command());
+        expect(error).toBeInstanceOf(PositionCodeExistsError);
+        expect(error).toMatchObject({ code: "POSITION.CODE_EXISTS", httpStatus: 409, message: "编码已存在" });
+      }
+      expect(await facts()).toEqual(before);
+    },
+  );
 
   test("extracts real Drizzle cause metadata and preserves unknown unique constraints", async () => {
     await seedPosition();
@@ -292,7 +310,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
       getHarness().db.insert(positions).values({ posCode: "POSITION", posName: "Other" }),
     );
     expect(raw).toHaveProperty("cause");
-    expect(extractPostgresError(raw)).toEqual({ code: "23505", constraint: "position_post_code_key" });
+    expect(extractPostgresError(raw)).toEqual({ code: "23505", constraint: POSITION_CODE_UNIQUE_INDEX });
     await getHarness().sql`create unique index position_test_name_unique on position (post_name)`;
     try {
       const { service } = createCommand();
@@ -347,7 +365,7 @@ describe("Position mutations through production PostgreSQL UnitOfWork", () => {
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       const rejected = results.find((result) => result.status === "rejected");
       expect(rejected?.reason).toBeInstanceOf(PositionCodeExistsError);
-      expect(rejected?.reason).toMatchObject({ httpStatus: 409 });
+      expect(rejected?.reason).toMatchObject({ code: "POSITION.CODE_EXISTS", httpStatus: 409, message: "编码已存在" });
       const after = await facts();
       expect(after.positions.filter((position) => position.posCode === "WINNER")).toHaveLength(1);
       expect(after.positions).toHaveLength(operation === "create" ? 1 : 2);

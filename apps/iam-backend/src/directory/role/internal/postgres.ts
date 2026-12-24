@@ -8,6 +8,7 @@ import {
   employments,
   organizations,
   positions,
+  ROLE_CODE_UNIQUE_INDEX,
   roleInclusions,
   roles,
   users,
@@ -35,8 +36,7 @@ export function createRoleRepository(db: Database | SqlSession) {
     } catch (error) {
       const detail = extractPostgresError(error);
       if (detail?.code === "23505") {
-        if (detail.constraint === "role_role_code_key" || detail.constraint === "role_role_code_unique")
-          throw new RoleCodeExistsError();
+        if (detail.constraint === ROLE_CODE_UNIQUE_INDEX) throw new RoleCodeExistsError();
         if (detail.constraint === "role_assignment_role_id_target_type_target_id_key")
           throw new RoleAssignmentExistsError();
       }

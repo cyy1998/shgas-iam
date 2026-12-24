@@ -1,0 +1,223 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "ef92e4ff-9f9b-40a6-9998-d84f243970b0",
+  "prevIds": [
+    "1bb3f899-7620-4ae5-bd64-065ab89f9eea"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization"
+      ],
+      "writes": [
+        "s|uq|public.organization.organization_org_code_key",
+        "n|uq|public.organization.organization_org_code_key",
+        "e|uq|public.organization.organization_org_code_key",
+        "n|con|public.organization.organization_org_code_key",
+        "n|rel|public.organization_org_code_key"
+      ],
+      "reads": [
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "e|col|public.organization.org_code"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.organization.org_code"
+      ]
+    },
+    {
+      "statementType": "drop_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "position"
+      ],
+      "writes": [
+        "s|uq|public.position.position_post_code_key",
+        "n|uq|public.position.position_post_code_key",
+        "e|uq|public.position.position_post_code_key",
+        "n|con|public.position.position_post_code_key",
+        "n|rel|public.position_post_code_key"
+      ],
+      "reads": [
+        "n|tbl|public.position",
+        "n|sch|public",
+        "e|col|public.position.post_code"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.position.post_code"
+      ]
+    },
+    {
+      "statementType": "drop_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "role"
+      ],
+      "writes": [
+        "s|uq|public.role.role_role_code_key",
+        "n|uq|public.role.role_role_code_key",
+        "e|uq|public.role.role_role_code_key",
+        "n|con|public.role.role_role_code_key",
+        "n|rel|public.role_role_code_key"
+      ],
+      "reads": [
+        "n|tbl|public.role",
+        "n|sch|public",
+        "e|col|public.role.role_code"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.role.role_code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization",
+        "organization_org_code_non_deleted_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_org_code_non_deleted_idx",
+        "n|idx|public.organization_org_code_non_deleted_idx",
+        "e|idx|public.organization_org_code_non_deleted_idx",
+        "n|rel|public.organization_org_code_non_deleted_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.organization.org_code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "position",
+        "position_post_code_non_deleted_idx"
+      ],
+      "writes": [
+        "s|idx|public.position_post_code_non_deleted_idx",
+        "n|idx|public.position_post_code_non_deleted_idx",
+        "e|idx|public.position_post_code_non_deleted_idx",
+        "n|rel|public.position_post_code_non_deleted_idx"
+      ],
+      "reads": [
+        "n|tbl|public.position",
+        "n|sch|public",
+        "n|col|public.position.post_code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "role",
+        "role_role_code_non_deleted_or_system_idx"
+      ],
+      "writes": [
+        "s|idx|public.role_role_code_non_deleted_or_system_idx",
+        "n|idx|public.role_role_code_non_deleted_or_system_idx",
+        "e|idx|public.role_role_code_non_deleted_or_system_idx",
+        "n|rel|public.role_role_code_non_deleted_or_system_idx"
+      ],
+      "reads": [
+        "n|tbl|public.role",
+        "n|sch|public",
+        "n|col|public.role.role_code"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization",
+        "name": "organization_org_code_non_deleted_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"is_delete\" = false",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "position",
+        "name": "position_post_code_non_deleted_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "post_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"is_delete\" = false",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "role",
+        "name": "role_role_code_non_deleted_or_system_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "role_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"is_delete\" = false OR \"role_code\" IN ('iam:admin', 'iam:hr-admin')",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "uniques\u0000[\"public\",\"organization\",\"organization_org_code_key\"]"
+    },
+    {
+      "op": "drop",
+      "key": "uniques\u0000[\"public\",\"position\",\"position_post_code_key\"]"
+    },
+    {
+      "op": "drop",
+      "key": "uniques\u0000[\"public\",\"role\",\"role_role_code_key\"]"
+    }
+  ]
+}

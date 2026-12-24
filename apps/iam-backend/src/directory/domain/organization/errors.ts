@@ -20,7 +20,7 @@ export class OrganizationAlreadyExistsError extends DomainBusinessError {
 }
 
 export class OrganizationCodeExistsError extends DomainBusinessError {
-  constructor(message: string = "组织编码已存在") {
+  constructor(message: string = "编码已存在") {
     super(message, {
       code: DirectoryErrorCode.OrganizationCodeExists,
       httpStatus: DomainHttpStatus.Conflict,

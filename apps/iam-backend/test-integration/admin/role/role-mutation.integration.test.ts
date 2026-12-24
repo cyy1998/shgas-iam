@@ -32,6 +32,7 @@ import { createRoleAdapter } from "@backend/surfaces/admin/routes/admin/role/rol
 import { addTestAdminAuthorizationMiddleware } from "@backend/surfaces/admin/testing/admin-authorization";
 import {
   mountAdminRpc,
+  readAdminError,
   readAdminResult,
   requestAdminMutation,
   requestAdminQuery,
@@ -42,6 +43,7 @@ import {
   RoleAssignmentTargetType,
   RoleKind,
   RoleStatus,
+  RoleType,
   UserType,
 } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
@@ -173,7 +175,13 @@ test("Admin tRPC manages Global Roles with an explicit type and no Client", asyn
   expect(await readAdminResult(detail)).toMatchObject({ roleName: "Reviewer", roleType: "global", client: null });
   const deleted = await requestAdminMutation(app, "admin.role.delete", { roleCode: "global:reviewer" });
   expect(deleted.status).toBe(200);
-  expect((await requestAdminMutation(app, "admin.role.create", global)).status).toBe(409);
+  expect((await requestAdminMutation(app, "admin.role.create", global)).status).toBe(200);
+  const duplicate = await requestAdminMutation(app, "admin.role.create", global);
+  expect(duplicate.status).toBe(409);
+  expect(await readAdminError(duplicate)).toMatchObject({
+    serviceCode: "ROLE.CODE_EXISTS",
+    serviceMessage: "编码已存在",
+  });
 });
 
 test("Admin creates and reads Basic and explicit Composite Roles under either ownership", async () => {
@@ -328,6 +336,21 @@ test("Admin Role deletion removes both sides of the graph and keeps the emptied 
       ),
     ),
   );
+
+  const recreated = await service.createRole({
+    roleCode: removed.roleCode,
+    roleName: "Replacement",
+    roleKind: RoleKind.Composite,
+    clientCode: "test-client",
+    status: RoleStatus.Enable,
+  });
+  expect(recreated.result.id).not.toBe(removed.id);
+  expect(await service.getRoleDetailByCode(removed.roleCode)).toMatchObject({
+    id: recreated.result.id,
+    assignmentCount: 0,
+    members: [],
+    containers: [],
+  });
 
   const assigned = await requestAdminMutation(app, "admin.role.assignments.create", {
     roleCode: "emptied",
@@ -1147,7 +1170,75 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     expect(await facts()).toEqual(before);
   });
 
-  test("soft-deleted role codes remain occupied and real unknown constraints stay internal", async () => {
+  test.each([
+    { roleCode: "test-client:reuse", clientCode: "test-client" },
+    { roleCode: "global:reuse", roleType: RoleType.Global },
+  ] as const)("reuses $roleCode across Basic and Composite role lifetimes", async (owner) => {
+    await seedClient(getPg().db, { clientCode: "test-client" });
+    const { service } = createCommand();
+    const input = { ...owner, roleName: "Reused", status: RoleStatus.Enable };
+    const first = await service.createRole(input);
+    await service.deleteRole(owner.roleCode);
+    const second = await service.createRole({ ...input, roleKind: RoleKind.Composite });
+    await service.deleteRole(owner.roleCode);
+    const current = await service.createRole(input);
+    expect((await facts()).roles).toMatchObject([
+      { id: first.result.id, roleKind: RoleKind.Basic, isDelete: true },
+      { id: second.result.id, roleKind: RoleKind.Composite, isDelete: true },
+      { id: current.result.id, roleKind: RoleKind.Basic, isDelete: false },
+    ]);
+    expect(await service.getRoleDetailByCode(owner.roleCode)).toMatchObject({ id: current.result.id });
+  });
+
+  test.each([RoleStatus.Pause, RoleStatus.Disable])(
+    "role status %i reserves the code across clients until deletion",
+    async (status) => {
+      const original = await seedRole("SHARED", RoleKind.Basic, status);
+      const other = await seedClient(getPg().db, { clientCode: "other" });
+      const { service } = createCommand();
+      const input = { roleCode: "SHARED", roleName: "New", clientCode: other.clientCode, status: RoleStatus.Enable };
+      expect(await captureRejection(service.createRole(input))).toMatchObject({
+        code: "ROLE.CODE_EXISTS",
+        httpStatus: 409,
+        message: "编码已存在",
+      });
+      await service.deleteRole("SHARED");
+      const created = await service.createRole(input);
+      expect(created.result.id).not.toBe(original.id);
+      expect(created.result.clientId).toBe(other.id);
+    },
+  );
+
+  test.each(["iam:admin", "iam:hr-admin"])("reserves the deleted system code %s", async (roleCode) => {
+    await seedRole(roleCode);
+    const { service } = createCommand();
+    await service.deleteRole(roleCode);
+    const input = { roleCode, roleName: "New", clientCode: "test-client", status: RoleStatus.Enable };
+    expect(await captureRejection(service.createRole(input))).toMatchObject({
+      code: "ROLE.CODE_EXISTS",
+      httpStatus: 409,
+      message: "编码已存在",
+    });
+    expect((await service.createRole({ ...input, roleCode: roleCode.toUpperCase() })).changed).toBe(true);
+  });
+
+  test("keeps assignments on deleted organization and position IDs when codes are reused", async () => {
+    const db = getPg().db;
+    const role = await seedRole();
+    const org = await seedOrganization(db, { orgCode: "ORG", isDelete: true });
+    const position = await seedPosition(db, { posCode: "POSITION", isDelete: true });
+    const assignments = [
+      { targetType: RoleAssignmentTargetType.Organization, targetId: org.id },
+      { targetType: RoleAssignmentTargetType.Position, targetId: position.id },
+    ];
+    for (const target of assignments) await seedRoleAssignment(db, { roleId: role.id, ...target });
+    const { employment } = await seedEmployment();
+    const effective = await createRoleAssignmentResolver(db).resolveEffectiveRoles({ employmentIds: [employment.id] });
+    expect(effective.get(employment.id)).toEqual([]);
+    expect((await facts()).assignments).toMatchObject(assignments);
+  });
+
+  test("real unknown unique constraints stay internal", async () => {
     await seedRole();
     const { service } = createCommand();
     const raw = await captureRejection(
@@ -1155,17 +1246,6 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     );
     expect(raw).toHaveProperty("cause");
     expect(extractPostgresError(raw)?.code).toBe("23505");
-    await service.deleteRole("ROLE");
-    expect(
-      await captureRejection(
-        service.createRole({
-          roleCode: "ROLE",
-          roleName: "New",
-          clientCode: "test-client",
-          status: RoleStatus.Enable,
-        }),
-      ),
-    ).toBeInstanceOf(RoleCodeExistsError);
     await getPg().sql`create unique index role_test_name_unique on role(role_name)`;
     try {
       const before = await facts();
@@ -1215,7 +1295,7 @@ describe("Role mutations through production PostgreSQL UnitOfWork", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((result) => result.status === "rejected");
     expect(rejected?.reason).toBeInstanceOf(RoleCodeExistsError);
-    expect(rejected?.reason).toMatchObject({ httpStatus: 409, message: "角色编码已存在" });
+    expect(rejected?.reason).toMatchObject({ code: "ROLE.CODE_EXISTS", httpStatus: 409, message: "编码已存在" });
     const after = await facts();
     expect(after.roles.filter((role) => role.roleCode === "WINNER")).toHaveLength(1);
     expect(after.audits).toHaveLength(1);

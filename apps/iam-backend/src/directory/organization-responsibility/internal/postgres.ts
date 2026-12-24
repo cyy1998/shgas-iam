@@ -166,7 +166,9 @@ export function createAssignmentStore(db: ResponsibilitySql) {
       .leftJoin(employments, eq(employments.id, employmentId))
       .leftJoin(
         organizations,
-        "id" in target ? eq(organizations.id, target.id) : eq(organizations.orgCode, target.orgCode),
+        "id" in target
+          ? eq(organizations.id, target.id)
+          : and(eq(organizations.orgCode, target.orgCode), eq(organizations.isDelete, false)),
       );
     if (!row) throw new Error("Organization Responsibility endpoint lookup returned no row");
     return row;

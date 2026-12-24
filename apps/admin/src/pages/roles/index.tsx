@@ -44,12 +44,12 @@ export default function RolesPage() {
   const onDelete = (row: RoleVo) => {
     Modal.confirm({
       title: `删除角色 ${row.roleName}？`,
-      content: "仅无分配对象的角色可以删除，删除后不会再出现在角色列表中。",
+      content: "该角色仍有分配对象时，无法删除。",
       okType: "danger",
       onOk: async () => {
         try {
           const outcome = await deleteRole(row.roleCode);
-          message.success(outcome.changed ? "角色已删除" : "无需修改");
+          message.success(outcome.changed ? "已删除" : "无需修改");
           reload();
         } catch (err) {
           handleError(err);

@@ -35,8 +35,8 @@ export function createInternalOrganizationCommands(
   async function setOrganization(input: OrganizationCreateDto) {
     return await deps.uow.transaction(async (tx) => {
       const repository = bindRepository(tx.db);
-      const newOrg = await repository.getAnyOrganizationByCode(input.orgCode);
-      if (newOrg !== null) {
+      const occupied = await repository.findOrganizationIdByCode(input.orgCode);
+      if (occupied !== null) {
         throw new OrganizationAlreadyExistsError("待创建组织已存在");
       }
       const parentOrg = input.parentCode ? await repository.findEnabledOrganizationByCode(input.parentCode) : null;
@@ -54,7 +54,7 @@ export function createInternalOrganizationCommands(
         throw new OrganizationNotFoundError("组织不存在");
       }
       if (data.orgCode && data.orgCode !== orgCode) {
-        const conflict = await repository.getAnyOrganizationByCode(data.orgCode);
+        const conflict = await repository.findOrganizationIdByCode(data.orgCode);
         if (conflict !== null) {
           throw new OrganizationCodeExistsError(`组织编码已存在: ${data.orgCode}`);
         }

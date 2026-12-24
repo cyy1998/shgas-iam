@@ -70,7 +70,7 @@ export function usePositionsController() {
   const onDelete = (row: PositionVo) => {
     Modal.confirm({
       title: `删除岗位 ${row.posName}？`,
-      content: "软删除后不会出现在列表中，如需恢复请联系管理员。",
+      content: "该岗位有未结束的任职时，无法删除。",
       okType: "danger",
       onOk: async () => {
         try {
