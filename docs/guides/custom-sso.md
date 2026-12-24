@@ -57,7 +57,7 @@
 
 需要登录时，IAM 将原授权参数保存在服务端，并将浏览器重定向到 `/portal/login?ssoReturn=…`。统一登录页用该句柄检查登录状态，并在认证后访问 `GET /sso/resume?ssoReturn=…`。接入方始终从 `/sso/authorize` 发起授权。
 
-IAM 签发的 Code 是以 `ac_` 开头的 46 字符随机串，只能消费一次。过渡期内仍可兑换已签发且未过期的旧格式 Code。应用应原样提交 Code。`UserSession` 期限固定。Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限的最小值。`/sso/authorize` 忽略查询参数中的 `token`。
+IAM 只接受以 `ac_` 开头的 46 字符一次性 Code。应用应原样提交 Code。收到旧版三段式 Code 时，重新发起授权。`UserSession` 期限固定。Token 响应的 `ttl`（秒）取协议 TTL、`UserSession` 剩余期限与 `ClientSession` 剩余期限的最小值。`/sso/authorize` 忽略查询参数中的 `token`。
 
 ## 业务后端兑换
 

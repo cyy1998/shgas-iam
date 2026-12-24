@@ -2,6 +2,13 @@
 
 用于更新登录/企微/OIDC 配置、轮换 OIDC 签名密钥、全量清理会话与排查读取缓存异常。日常配置更新保留会话。操作前阅读[运维通用约定](ops-conventions.md)，生产维护从目标版本的 `IAM_BACKEND_IMAGE` 启动 [Ops](deployment.md#一次性-ops-维护环境)。源码执行与环境变量规则见 [Ops README](../../apps/iam-backend/src/surfaces/ops/README.md)。
 
+## 登录响应与授权码升级
+
+两项变更可以独立发布。逐个入口核对版本和回退镜像，记录最后一次旧码签发时间与当时的有效期。
+
+1. **登录响应**。先让所有 Auth API 副本同时返回 `nextStep`、`token` 和 `isMobileSet`。再发布只读取 `nextStep` 的 Portal，更新直连客户端和响应校验器，验证仅凭 `global_session` Cookie 可续接。确认已打开或缓存的旧登录页已刷新或退出，且没有调用方依赖旧字段后，再发布只返回 `data.nextStep` 的 Auth API。需要回退旧页面时，先恢复兼容的 Auth API。
+2. **授权码**。确认所有 SSO API 入口和回退版本只签发 `ac_` 格式的 Code。以最后一个旧签发实例退出时间作为最后签发时间的上界。等待时间须超过各入口旧实例实际配置的 `IAM_SSO_API_AUTH_CODE_TTL_SECONDS` 和 `IAM_SSO_API_OIDC_AUTHORIZATION_CODE_TTL_SECONDS` 中的最大值，再发布拒绝三段式 Code 的 SSO API。若恢复旧签发实例，须重新计时。
+
 ## SSO 客户端密钥切换
 
 **升级前先安排凭据重新签发和交付。** `client_sso_secret_dual_slot` 迁移会删除明文列 `client.sso_secret` 及其元数据，不会回填摘要。原来的密钥无法继续认证。Internal API 密钥不受影响。
