@@ -38,7 +38,7 @@ function fixture({
   }));
   const createPrincipalSession = mock(async () => {
     events.push("session");
-    return { token: "oa-session" };
+    return { token: "oa-session", remainingSeconds: 240 };
   });
   const recordAuditLog = mock(async () => {
     events.push("audit");
@@ -50,7 +50,7 @@ function fixture({
     createInvalidClientError: () => invalidClientError,
     clock: { now: () => now },
     config: { nodeEnv },
-    principalSessions: { createPrincipalSession },
+    createPrincipalSession,
     currentSessions: { resolve: async () => null, logout: async () => undefined },
     users: { getActiveUserByUsername, getLoginProfileById },
   });
@@ -122,6 +122,7 @@ test("accepts a five-minute-old signed timestamp in development and audits the n
   expect(result).toEqual({
     kind: "authenticated",
     token: "oa-session",
+    remainingSeconds: 240,
     isMobileSet: true,
   });
 

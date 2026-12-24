@@ -6,7 +6,6 @@ import { buildPasswordLoginFailureAudit, buildPasswordLoginSuccessAudit } from "
 import { isHumanVerificationRequiredError } from "../human-verification/human-verification.error";
 import { HumanVerificationAction } from "../human-verification/human-verification-action";
 import { LoginFailedError } from "./login.error";
-import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
 import { runLoginProtectionOperation } from "./login-protection.helper";
 import type {
   AuthenticationLoginFailureStatus,
@@ -14,14 +13,13 @@ import type {
   AuthenticationLoginRestrictionStatus,
 } from "./login-restriction.type";
 import { formatLoginFailureMessage, formatTemporaryLoginRestrictionMessage } from "./login-restriction-message";
-import type { LoginWithPasswordInput, LoginWithPasswordOptions, PasswordLoginUser } from "./login-with-password.type";
-import { toSessionOrigin } from "./session-origin";
+import { authentication, type LoginOptions, type LoginResult } from "./login-session";
+import type { LoginWithPasswordInput, PasswordLoginUser } from "./login-with-password.type";
 
 export interface LoginWithPasswordDeps {
   auditLogWriter: AuditLogWriter;
   humanVerification: Pick<HumanVerification, "beginLoginAttempt">;
   loginRestriction: AuthenticationLoginRestriction;
-  principalSessions: LoginPrincipalSessions;
   verifyUserPassword: (user: { password: string | null }, password: string) => Promise<boolean>;
   users: {
     getActiveUserByUsername: (username: string) => Promise<PasswordLoginUser | null>;
@@ -31,8 +29,10 @@ export interface LoginWithPasswordDeps {
 }
 
 export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
-  async function execute(input: LoginWithPasswordInput, options: LoginWithPasswordOptions = {}) {
-    const requestContext = options.requestContext;
+  async function execute(
+    input: LoginWithPasswordInput,
+    { requestContext, createPrincipalSession }: LoginOptions,
+  ): Promise<LoginResult> {
     const humanAttempt = await deps.humanVerification.beginLoginAttempt(
       HumanVerificationAction.PasswordLogin,
       input.username,
@@ -98,23 +98,12 @@ export function createLoginWithPasswordUseCase(deps: LoginWithPasswordDeps) {
 
     const loginProfile = await deps.users.getLoginProfileById(activeUser.id);
     await runLoginProtection(() => deps.loginRestriction.clearLoginState(activeUser.id));
-    const { token, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
-      activeUser.subjectIdentifier,
-      {
-        amr: ["pwd"],
-        origin: toSessionOrigin(requestContext),
-        ...(options.existingSessionToken ? { existingSessionToken: options.existingSessionToken } : {}),
-      },
-    );
+    const session = await createPrincipalSession(activeUser.subjectIdentifier, authentication("pwd", requestContext));
     await deps.auditLogWriter.recordAuditLog({
       ...requestContext,
       ...buildPasswordLoginSuccessAudit({ ...loginProfile, id: activeUser.id }),
     });
-    return {
-      token,
-      ...(remainingSeconds === undefined ? {} : { remainingSeconds }),
-      isMobileSet: loginProfile.mobile !== null,
-    };
+    return { ...session, isMobileSet: loginProfile.mobile !== null };
   }
 
   return { execute };

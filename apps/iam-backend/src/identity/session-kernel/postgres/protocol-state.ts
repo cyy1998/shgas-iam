@@ -113,10 +113,7 @@ type StateKey = { handleDigest: Buffer; browserDigest: Buffer } & (
   | { kind: "oidc_cont" | "custom_sso_cont" | "sso_trusted_resume"; csrfDigest?: never }
 );
 
-export async function saveTransientState(
-  db: SessionDb,
-  input: StateKey & StoredPayload & { completionDigest?: string | null },
-) {
+export async function saveTransientState(db: SessionDb, input: StateKey & StoredPayload) {
   const { ttlSeconds, ...state } = input;
   await db.insert(states).values({ ...state, expiresAt: deadline(ttlSeconds) });
 }
@@ -127,7 +124,7 @@ function boundState(input: StateKey) {
     eq(states.handleDigest, input.handleDigest),
     eq(states.browserDigest, input.browserDigest),
     input.kind === "oidc_logout" ? eq(states.csrfDigest, input.csrfDigest) : undefined,
-    gt(states.expiresAt, sql`now()`),
+    gt(states.expiresAt, input.kind === "oidc_cont" ? sql`clock_timestamp()` : sql`now()`),
   );
 }
 
@@ -136,25 +133,26 @@ export async function readTransientState(db: SessionDb, input: StateKey) {
   return row ?? null;
 }
 
-export async function consumeTransientState(db: SessionDb, input: StateKey) {
+export async function consumeTransientState(
+  db: SessionDb,
+  input: StateKey & { kind: Exclude<StateKey["kind"], "oidc_cont"> },
+) {
   const [row] = await db.delete(states).where(boundState(input)).returning();
   return row ?? null;
 }
 
-export function updateTransientState(
+export function commitOidcContinuation(
   db: SessionDb,
-  key: StateKey,
-  updater: (
-    row: typeof states.$inferSelect,
-  ) => Partial<Pick<typeof states.$inferSelect, "completionDigest" | "payload">> | null,
+  key: StateKey & { kind: "oidc_cont" },
+  expected: StoredPayload["payload"],
+  change: { kind: "consume" } | { kind: "bind"; payload: StoredPayload["payload"] },
 ) {
   return inTransaction(db, async (tx) => {
-    const where = boundState(key);
-    const [row] = await tx.select().from(states).where(where).for("update");
-    if (!row) return false;
-    const patch = updater(row);
-    if (!patch) return false;
-    await tx.update(states).set(patch).where(where);
-    return true;
+    const where = and(boundState(key), eq(states.payload, expected));
+    const [locked] = await tx.select({ kind: states.kind }).from(states).where(where).for("update");
+    if (!locked) return false;
+    const mutation = change.kind === "consume" ? tx.delete(states) : tx.update(states).set({ payload: change.payload });
+    const result = await mutation.where(boundState(key));
+    return result.count === 1;
   });
 }

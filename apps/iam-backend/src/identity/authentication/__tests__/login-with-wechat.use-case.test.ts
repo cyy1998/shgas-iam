@@ -8,7 +8,7 @@ function fixture(initialCache: string | null = null) {
   let cached = initialCache;
   const owner = { id: 1001, subjectIdentifier };
   const getActiveUserByWxId = mock<() => Promise<typeof owner | null>>(async () => owner);
-  const createPrincipalSession = mock(async () => ({ token: "root-token-secret" }));
+  const createPrincipalSession = mock(async () => ({ token: "root-token-secret", remainingSeconds: 240 }));
   const recordAuditLog = mock(async () => undefined);
   const getWxUserId = mock(async () => "wx-member-secret");
   const wait = mock(async () => undefined);
@@ -22,7 +22,7 @@ function fixture(initialCache: string | null = null) {
     auditLogWriter: { recordAuditLog },
     cache: { del, get: async () => cached, set },
     delay: { wait },
-    principalSessions: { createPrincipalSession },
+    createPrincipalSession,
     users: {
       getActiveUserByWxId,
       getLoginProfileById: async () => ({ username: "138550", name: "测试用户", mobile: null }),
@@ -36,8 +36,9 @@ test("reuses a callback code only while the same active user owns its WeCom memb
   const { useCase, getActiveUserByWxId, createPrincipalSession, recordAuditLog, getWxUserId } = fixture();
 
   const input = { code: "authorization-code-secret" };
-  expect(await useCase.execute(input)).toEqual({ token: "root-token-secret", isMobileSet: false });
-  expect(await useCase.execute(input)).toEqual({ token: "root-token-secret", isMobileSet: false });
+  const expected = { token: "root-token-secret", remainingSeconds: 240, isMobileSet: false };
+  expect(await useCase.execute(input)).toEqual(expected);
+  expect(await useCase.execute(input)).toEqual(expected);
   expect(getWxUserId).toHaveBeenCalledTimes(1);
   expect(recordAuditLog).toHaveBeenCalledTimes(1);
   for (const value of [input.code, "wx-member-secret", "root-token-secret"]) {

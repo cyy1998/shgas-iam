@@ -3,7 +3,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSessionKernel } from "@backend/identity/session-kernel";
-import { auditLogs, userDocuments, users, userWechatExternalBindings } from "@backend/platform/db/schema/public";
+import {
+  auditLogs,
+  protocolTransientStates,
+  userDocuments,
+  userSessions,
+  users,
+  userWechatExternalBindings,
+} from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
 import createApp from "@backend/platform/http/core/create-app";
@@ -29,7 +36,7 @@ import {
   UserStatus,
 } from "@iam/contracts-core";
 import { SYSTEM_CONFIG_DEFAULTS, type SystemConfigValueMap } from "@iam/contracts-directory";
-import { eq, isNotNull } from "drizzle-orm";
+import { eq, isNotNull, isNull, sql } from "drizzle-orm";
 import pino from "pino";
 import { sm2 } from "sm-crypto";
 import { setSystemConfigSection } from "../../directory/system-config/fixtures";
@@ -54,23 +61,34 @@ function cookie(response: Response, name: string) {
   return value;
 }
 
+function sessionToken(response: Response) {
+  return cookie(response, "global_session").slice("global_session=".length);
+}
+
 function required(value: string | null) {
   if (!value) throw new Error("Expected a redirect or state value");
   return value;
 }
 
-function passwordLogin(auth: Pick<Awaited<ReturnType<typeof createAuthApiApp>>, "app">, username = "test-qr-user") {
+type PasswordCredentials = { username?: string; password?: string; nonce?: string };
+
+function passwordLogin(
+  auth: Pick<Awaited<ReturnType<typeof createAuthApiApp>>, "app">,
+  credentials: PasswordCredentials = {},
+  login?: { cookie: string; oidcReturn: string },
+) {
   return auth.app.request("/auth/login/password", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(login && { Cookie: login.cookie }) },
     body: JSON.stringify({
+      oidcReturn: login?.oidcReturn,
       credential: createLoginCredential({
-        username,
-        password,
+        username: credentials.username ?? "test-qr-user",
+        password: credentials.password ?? password,
         kid: "fixture",
         publicKey: keys.publicKey,
         now: Date.now(),
-        nonce: randomUUID(),
+        nonce: credentials.nonce ?? randomUUID(),
       }),
     }),
   });
@@ -122,6 +140,7 @@ async function setup(
     humanVerification?: Partial<SystemConfigValueMap["human_verification"]>;
     smsChallenge?: Partial<SystemConfigValueMap["sms_challenge"]>;
     reauthAccount?: "same" | "different";
+    maxAge?: number;
   } = {},
 ) {
   const {
@@ -218,15 +237,18 @@ async function setup(
       code_challenge: createHash("sha256").update("qr-fixture").digest("base64url"),
       code_challenge_method: "S256",
       state,
-      prompt: "login",
+      ...(fixture.maxAge === undefined ? { prompt: "login" } : { max_age: String(fixture.maxAge) }),
     });
     let existingSessionToken: string | undefined;
     if (reauthAccount) {
       const username = reauthAccount === "same" ? "test-qr-user" : "other-qr-user";
       if (reauthAccount === "different") await seedAuthUser(pg.db, redis, { username, password });
-      const login = await passwordLogin(auth, username);
+      const login = await passwordLogin(auth, { username });
       expect(login.status).toBe(200);
-      existingSessionToken = cookie(login, "global_session").slice("global_session=".length);
+      existingSessionToken = sessionToken(login);
+      if (fixture.maxAge) {
+        await pg.db.update(userSessions).set({ authTime: sql`now() - interval '1 hour'` });
+      }
     }
     const initial = await oidc.forIssuer(issuer).authorize(parameters, { globalSessionToken: existingSessionToken });
     if (initial.kind !== "login") throw new Error("Expected an OIDC continuation");
@@ -639,6 +661,151 @@ test("mobile-only WeCom serves the callback and leaves desktop routes unmounted"
   expect(await callback.text()).toContain("扫码请求已失效");
 });
 
+function oidcPasswordLogin(
+  f: Fixture,
+  { cookie = f.browserCookie, ...credentials }: PasswordCredentials & { cookie?: string } = {},
+) {
+  return passwordLogin(f.auth, credentials, { cookie, oidcReturn: required(f.query.get("oidcReturn")) });
+}
+
+function expectRejectedWithoutCookie(response: Response) {
+  expect(response.status).toBe(400);
+  expect(response.headers.getSetCookie()).toEqual([]);
+}
+
+test.each(["same", "different"] as const)(
+  "OIDC password binds the %s account and rejects late submissions",
+  async (reauthAccount) => {
+    const f = await setup("oidc", false, { reauthAccount });
+    if (!f.existingSessionToken) throw new Error("Expected session");
+    const nonce = randomUUID();
+    for (const cookie of ["", "oidc_interaction_binding=wrong"]) {
+      expectRejectedWithoutCookie(await oidcPasswordLogin(f, { cookie, nonce }));
+    }
+    expectRejectedWithoutCookie(await oidcPasswordLogin(f, { password: "wrong-password" }));
+    expect(await f.resume(f.existingSessionToken)).toMatchObject({
+      response: { parameters: { error: "login_required" } },
+    });
+    const result = await oidcPasswordLogin(f, { nonce });
+    expect(await result.json()).toMatchObject({ data: { nextStep: "continue" } });
+    const token = sessionToken(result);
+    expect(token === f.existingSessionToken).toBe(reauthAccount === "same");
+    expectRejectedWithoutCookie(await oidcPasswordLogin(f));
+    expect(await f.resume(token)).toMatchObject({ response: { parameters: { code: expect.any(String) } } });
+    expect((await oidcPasswordLogin(f)).status).toBe(400);
+  },
+);
+
+test("concurrent OIDC password submissions deliver only the winning root", async () => {
+  const f = await setup("oidc", false);
+  if (!f.resolveRoot) throw new Error("Expected OIDC fixture");
+  const { db } = getDatabase();
+  await seedAuthUser(db, f.redis, { username: "second-user", password });
+  const attempts = await Promise.all([oidcPasswordLogin(f), oidcPasswordLogin(f, { username: "second-user" })]);
+  expect(attempts.map((attempt) => attempt.status).sort()).toEqual([200, 400]);
+  const winner = attempts.find((attempt) => attempt.status === 200);
+  if (!winner) throw new Error("Expected one successful login");
+  expect(attempts.find((attempt) => attempt.status === 400)?.headers.getSetCookie()).toEqual([]);
+  const token = sessionToken(winner);
+  const root = await f.resolveRoot(token);
+  if (root.status !== "resolved") throw new Error("Expected an active session");
+  const active = await db.select({ id: userSessions.id }).from(userSessions).where(isNull(userSessions.revokedAt));
+  expect(active).toEqual([{ id: root.value.userSession.userSessionId }]);
+  expect(await f.resume(token)).toMatchObject({ response: { parameters: { code: expect.any(String) } } });
+});
+
+test("OIDC SMS binds only after a verified challenge and ignores client session IDs", async () => {
+  const f = await setup("oidc", false, { reauthAccount: "same" });
+  if (!f.existingSessionToken) throw new Error("Expected session");
+  const post = (path: string, body: object, cookie = f.browserCookie) =>
+    f.auth.app.request(
+      ssoOrigin + path,
+      {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      { peerIp: "192.0.2.14" },
+    );
+  const sent = await post("/auth/sms/send", { phoneNumber: mobile, usage: "login" });
+  expect(sent.status).toBe(200);
+  const code = required(f.messages[0]?.match(/短信登录，验证码：([0-9]{6})。/u)?.[1] ?? null);
+  const submit = (code: string, cookie = f.browserCookie) =>
+    post(
+      "/auth/login/mobile",
+      {
+        phoneNumber: mobile,
+        code,
+        oidcReturn: f.query.get("oidcReturn"),
+        userSessionId: randomUUID(),
+      },
+      cookie,
+    );
+  expectRejectedWithoutCookie(await submit(code, "oidc_interaction_binding=wrong"));
+  expect((await submit(code === "000000" ? "111111" : "000000")).status).not.toBe(200);
+  expect(await f.resume(f.existingSessionToken)).toMatchObject({
+    response: { parameters: { error: "login_required" } },
+  });
+  const result = await submit(code);
+  expect(await result.json()).toMatchObject({ data: { nextStep: "continue" } });
+  expect(cookie(result, "global_session")).toBe(`global_session=${f.existingSessionToken}`);
+  expect(await f.resume(f.existingSessionToken)).toMatchObject({
+    response: { parameters: { code: expect.any(String) } },
+  });
+});
+
+test.each([
+  { method: "password", maxAge: undefined },
+  { method: "password", maxAge: 60 },
+  { method: "wechat", maxAge: 60 },
+])(
+  "failed continuation storage cannot satisfy OIDC reauthentication via $method (max_age=$maxAge)",
+  async ({ method, maxAge }) => {
+    const f = await setup("oidc", false, { reauthAccount: "same", maxAge });
+    if (!f.existingSessionToken) throw new Error("Expected session");
+    const { db } = getDatabase();
+    await db.execute(sql`CREATE FUNCTION reject_login_binding() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'unavailable'; END $$`);
+    try {
+      await db.execute(sql`CREATE TRIGGER reject_login_binding BEFORE UPDATE OF payload ON ${protocolTransientStates}
+      FOR EACH ROW EXECUTE FUNCTION reject_login_binding()`);
+      let failed: Response;
+      if (method === "wechat") {
+        const qr = await startQr(f);
+        await confirmOnPhone(f, qr.mobileUrl);
+        failed = await desktop(f, `/${qr.requestId}/complete`, { method: "POST" });
+      } else {
+        failed = await oidcPasswordLogin(f);
+      }
+      expect(failed.status).toBe(503);
+      expect(failed.headers.getSetCookie()).toEqual([]);
+      expect(failed.headers.has("Retry-After")).toBe(true);
+      expect(await f.resume(f.existingSessionToken)).toMatchObject({
+        response: { parameters: { error: "login_required" } },
+      });
+    } finally {
+      await db.execute(sql`DROP FUNCTION reject_login_binding() CASCADE`);
+    }
+  },
+);
+
+test("a bound OIDC request cannot start a new QR login after another tab changes the root", async () => {
+  const f = await setup("oidc", false, { environment: { IAM_AUTH_API_DB_POOL_MAX: "1" } });
+  const login = await oidcPasswordLogin(f);
+  expect(login.status).toBe(200);
+  const other = await passwordLogin(f.auth);
+  const start = await desktop(f, "", {
+    method: "POST",
+    headers: { Cookie: `${f.browserCookie}; ${cookie(other, "global_session")}` },
+  });
+  expectRejectedWithoutCookie(start);
+});
+
+test("OIDC password cannot complete a request from a different issuer", async () => {
+  const f = await setup("oidc", false, { continuationOrigin: qrMobileOrigin });
+  expectRejectedWithoutCookie(await oidcPasswordLogin(f));
+});
+
 for (const protocol of ["custom_sso", "oidc"] as const) {
   for (const method of ["linked", "password", "sms"] as const) {
     test(`${protocol} resumes the original browser after WeCom confirmation (${method})`, async () => {
@@ -685,14 +852,20 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
       }
       expect(completed.status).toBe(200);
       expect(await completed.json()).toMatchObject({ data: { decision: "continue" } });
-      const root = cookie(completed, "global_session").slice("global_session=".length);
+      const root = sessionToken(completed);
       const replayed = await desktop(f, completePath, { method: "POST" });
       expect(await replayed.json()).toMatchObject({ data: { decision: "restart" } });
       expect(replayed.headers.getSetCookie()).toEqual([]);
       if (protocol === "oidc" && method === "linked") {
+        const retried = await desktop(f, completePath, {
+          method: "POST",
+          headers: { Cookie: `${f.browserCookie}; global_session=${root}` },
+        });
+        expect(await retried.json()).toMatchObject({ data: { decision: "continue" } });
+        expect(retried.headers.getSetCookie()).toEqual([]);
         const passwordResponse = await passwordLogin(f.auth);
         expect(passwordResponse.status).toBe(200);
-        const otherRoot = cookie(passwordResponse, "global_session").slice("global_session=".length);
+        const otherRoot = sessionToken(passwordResponse);
         expect(otherRoot).not.toBe(root);
         const wrongRoot = await f.resume(otherRoot);
         expect(wrongRoot).toMatchObject({ kind: "response", response: { parameters: { error: "login_required" } } });
@@ -721,7 +894,7 @@ for (const protocol of ["custom_sso", "oidc"] as const) {
 
 test.each(["same", "different"] as const)("OIDC reauthenticates the %s account via WeCom QR", async (reauthAccount) => {
   const f = await setup("oidc", false, { reauthAccount });
-  if (!("existingSessionToken" in f) || !f.existingSessionToken) throw new Error("Expected a previous session");
+  if (!f.existingSessionToken) throw new Error("Expected a previous session");
   const before = await f.resolveRoot(f.existingSessionToken);
   if (before.status !== "resolved") throw new Error("Expected the previous session to be active");
   const qr = await startQr(f);
@@ -730,7 +903,7 @@ test.each(["same", "different"] as const)("OIDC reauthenticates the %s account v
   await confirmOnPhone(f, qr.mobileUrl);
   const completed = await desktop(f, `/${qr.requestId}/complete`, { method: "POST" });
   expect(await completed.json()).toMatchObject({ data: { decision: "continue" } });
-  const root = cookie(completed, "global_session").slice("global_session=".length);
+  const root = sessionToken(completed);
   const after = await f.resolveRoot(root);
   if (after.status !== "resolved") throw new Error("Expected the QR session to be active");
   expect(after.value.userSession.amr).toEqual(["wechat"]);
@@ -823,9 +996,7 @@ test("replacing a QR after commit preserves the binding and pending publication"
 
 test("OIDC desktop start rejects a continuation from a different issuer with its original Cookie", async () => {
   const f = await setup("oidc", false, { continuationOrigin: qrMobileOrigin });
-  const result = await desktop(f, "", { method: "POST" });
-  expect(result.status).toBe(400);
-  expect(result.headers.getSetCookie()).toEqual([]);
+  expectRejectedWithoutCookie(await desktop(f, "", { method: "POST" }));
 });
 
 test("development OpenAPI includes canonical authentication and both WeCom route families", async () => {

@@ -4,7 +4,12 @@ import jsonContentRequired from "@backend/platform/http/core/openapi/helpers/jso
 import createSuccessResponseSchema from "@backend/platform/http/core/openapi/schemas/create-success-schema";
 import { sensitiveNoStore } from "@backend/platform/http/http";
 import { createRoute, z } from "@hono/zod-openapi";
-import { LoginResultSchema, MobileLoginResultSchema, SMS_CODE_REGEX } from "@iam/contracts-auth";
+import {
+  ContinuationHandleSchema,
+  LoginResultSchema,
+  MobileLoginResultSchema,
+  SMS_CODE_REGEX,
+} from "@iam/contracts-auth";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 
 const routePrefix = "";
@@ -22,6 +27,7 @@ export const loginPassword = createRoute({
           example: "iam-login-v1.eyJ2IjoxLCJhbGciOiJT...",
         }),
         capToken: z.string().optional(),
+        oidcReturn: ContinuationHandleSchema.optional(),
       }),
       "用户名密码登录参数",
     ),
@@ -43,6 +49,7 @@ export const loginMobile = createRoute({
         phoneNumber: z.string().openapi({ example: "17721462865" }),
         code: z.string().regex(SMS_CODE_REGEX, "请输入 6 位数字验证码").openapi({ example: "001234" }),
         capToken: z.string().optional(),
+        oidcReturn: ContinuationHandleSchema.optional(),
       }),
       "手机登录参数",
     ),

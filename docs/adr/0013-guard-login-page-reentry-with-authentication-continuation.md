@@ -8,10 +8,23 @@ status: accepted
 
 统一登录页仅承接有效 Authentication Continuation。已有有效 `UserSession` 且满足授权请求时直接续接原授权。`forceLogin` 等普通页面查询参数没有重认证或换号权限。
 
-- **协议驱动重认证**。OIDC 和 Custom SSO 接受 `prompt=login` 或要求更新认证时间的 `max_age`。OIDC 还会在已验证的 `id_token_hint` 与当前主体不一致时要求重新登录。已有有效根会话且需要交互时，服务端在续接中记录 `reauthFrom` 并保留 `global_session`。守卫在重认证尚未满足时返回 `decision: "login"` 和 `reauth: true`。`prompt=none` 需要登录时返回 `login_required`。暂态故障时守卫拒绝续接并保留 Cookie。
-- **同用户刷新与换号轮换**。认证成功且主体与访问上下文相同时，调用 `session-kernel` 的 `reauthenticateObservedUserSession` 原地刷新 `authTime` 和 `amr`，保留原 `global_session`、固定到期时间和其他 `ClientSession`。换号时创建新 `UserSession`，更新 `global_session` 并尽力撤销旧根会话。
-- **短期登录完成证明**。OIDC 守卫允许首次登录或重认证时签发短期 HttpOnly 完成证明。续接在签发 Code 前核对认证是否满足原请求，需完成证明的路径同时校验证明与根会话的绑定。
-- **代价**：这是页面加载守卫而非跨标签页原子仲裁，并发登录仍可能产生多个根；账号恢复与可跳过手机绑定不进入此守卫。前端状态机见[SSO 登录守卫](../engineering/frontend-architecture.md#sso-登录守卫)。
+### OIDC 按授权请求记录认证结果
+
+同一浏览器的登录页共享 Cookie。先后打开两个强制登录页时，第二次展示页面曾覆盖第一个请求的完成证明。现在 `protocol_transient_state` 中每个 `oidcReturn` 独立记录认证状态。
+
+| 状态            | 续接条件                                                                               |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `reusable`      | 普通请求可复用满足原要求的有效根会话，包括另一标签页刚建立的会话。                     |
+| `required`      | `prompt=login` 或 `max_age=0` 要求本次请求主动认证。其他请求刷新同一根会话也不能满足。 |
+| `authenticated` | 当前有效根会话必须匹配本次认证记录的 `userSessionId`。                                 |
+
+Auth API 按入口 issuer、浏览器绑定和有效期检查句柄。密码、短信验证成功或原桌面浏览器领取企微扫码结果后，服务端在同一事务中新建或刷新根会话，并把续接更新为 `authenticated`。写入失败时两者一起回滚，原会话不会因这次失败获得新的认证时间。复用已有会话不写记录。更新和一次性消费都要求原记录仍有效且内容与读取时一致。迟到的写入不能替换已确认的根，读取旧状态的请求也无法发码。
+
+登录守卫、扫码入口和续接共用上述判定。守卫只读续接记录。正数 `max_age` 和已验证的 `id_token_hint` 所指主体始终生效。已绑定的认证超龄后，可在同一根会话上重新认证。若已绑定的根会话失效、被替换或主体不符，登录页提示重新发起授权，扫码入口不再生成二维码。SSO API 续接时重新检查账号资格、客户端状态和应用准入。`prompt=none` 需要交互时直接返回 `login_required`。
+
+同一账号和访问上下文重新认证时，`reauthenticateObservedUserSession` 刷新 `authTime` 和 `amr`，保留原根、到期时间和应用会话。换号会创建新根并尽力撤销旧根。各标签页仍共享 `global_session`，不能同时维持不同账号。可跳过的手机补绑不改变认证结果。见[登录守卫](../engineering/frontend-architecture.md#sso-登录守卫)和[版本切换](../releases/authentication-and-session.md#oidc-登录续接切换)。
+
+Custom SSO 保留原有 `reauthFrom` 判定。两种协议在已有有效根且仍需认证时返回 `decision: "login"` 和 `reauth: true`。暂态故障时保留 Cookie。
 
 ## 图片验证码绑定触发操作
 

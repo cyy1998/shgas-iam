@@ -1,12 +1,7 @@
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import type {
-  AuthenticatedRoot,
-  SessionKernel,
-  SessionScope,
-  UserSessionObservation,
-} from "@backend/identity/session-kernel/core";
+import type { AuthenticatedRoot, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
-import { isAuthenticationTooOld, needsContinuationReauthentication } from "@backend/platform/runtime/reauth";
+import { isAuthenticationTooOld } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import {
@@ -19,18 +14,12 @@ import {
 } from "@iam/contracts-core";
 import { z } from "zod";
 import { opaqueAuthorizationCode } from "../authorization-code";
-import { createOidcAuthorizationContext, type OidcBrowserInput } from "./continuation";
+import { authenticationDecision, createOidcAuthorizationContext, type OidcBrowserInput } from "./continuation";
 import { OidcProtocolError } from "./errors";
 import type { OidcProtocolStores } from "./ports";
 import type { OidcHintVerificationPort } from "./signing";
 import type { OidcAuthorizationResponse } from "./wire";
-import {
-  type AcceptedAuthorization,
-  digest,
-  OidcResponseModeSchema,
-  parseCompletionDigest,
-  randomHandle,
-} from "./wire";
+import { type AcceptedAuthorization, type OidcContinuation, OidcResponseModeSchema, randomHandle } from "./wire";
 
 export type { OidcBrowserInput } from "./continuation";
 
@@ -64,19 +53,7 @@ function callbackParameters(issuer: string, state: string | undefined) {
   return { iss: issuer, ...(state === undefined ? {} : { state }) };
 }
 
-function hasFirstLoginProof(
-  completionDigest: string | null,
-  completion: string | undefined,
-  root: UserSessionObservation,
-) {
-  const { root: exactRoot, guard } = parseCompletionDigest(completionDigest);
-  if (!exactRoot) return Boolean(completion && guard === digest(completion));
-  if (exactRoot === digest(root.userSession.userSessionId)) return true;
-  const amr = root.userSession.amr;
-  return Boolean(
-    completion && guard === digest(completion) && amr.length === 1 && (amr[0] === "pwd" || amr[0] === "sms"),
-  );
-}
+type Resume = { handle: string; browserBinding: string; saved: OidcContinuation };
 
 export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOptions, state: OidcProtocolStores["codes"]) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
@@ -84,8 +61,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
   const context = createOidcAuthorizationContext(options, state);
   return {
     forIssuer(issuer: string) {
-      const { client, root, continuation, inspectLoginContinuation, prepareWechatQrCompletion } =
-        context.forIssuer(issuer);
+      const { client, root, continuation, inspectLoginContinuation } = context.forIssuer(issuer);
       async function accept(parameters: URLSearchParams) {
         // Only known parameters participate. Disabled claims/resource and arbitrary extensions stay ignored.
         const known = [
@@ -197,13 +173,6 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
         };
         return { accepted, observedClient, hintedSubject };
       }
-      function needsReauthentication(accepted: AcceptedAuthorization, observed: UserSessionObservation) {
-        return (
-          accepted.prompt.split(" ").includes("login") ||
-          accepted.maxAge === 0 ||
-          (accepted.maxAge !== undefined && isAuthenticationTooOld(accepted.maxAge, observed))
-        );
-      }
       function loginRequired(
         accepted: AcceptedAuthorization,
         clearGlobalSessionCookie = false,
@@ -263,8 +232,8 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           parameters: { ...context, error, error_description: description },
         });
       }
-      async function consume(resume?: { handle: string; browserBinding: string }) {
-        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding)))
+      async function consume(resume?: Resume) {
+        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding, resume.saved)))
           invalid("Login request has already been used");
       }
       async function completeAuthorization(
@@ -272,7 +241,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
         accepted: AcceptedAuthorization,
         parent: AuthenticatedRoot,
         policy: AdmissionPolicy,
-        resume?: { handle: string; browserBinding: string },
+        resume?: Resume,
       ): Promise<OidcAuthorizationResult> {
         const denied = await checkAdmission(accepted, parent, policy);
         if (denied) {
@@ -285,6 +254,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           protocol: "oidc",
         });
         if (opened.status === "missing") return loginRequired(accepted);
+        if (accepted.maxAge && isAuthenticationTooOld(accepted.maxAge, opened.value)) return loginRequired(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
         await consume(resume);
@@ -317,27 +287,25 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           const { accepted, observedClient, hintedSubject } = await accept(parameters);
           return options.kernel.run(async (sessions): Promise<OidcAuthorizationResult> => {
             const parent = await root(sessions, browser.globalSessionToken);
-            if (
-              parent &&
-              !needsReauthentication(accepted, parent) &&
-              (hintedSubject === undefined || hintedSubject === parent.subject.subjectIdentifier)
-            ) {
+            const pending: Omit<OidcContinuation, "version"> = {
+              authorization: accepted,
+              hintedSubject,
+              authentication:
+                accepted.prompt.split(" ").includes("login") || accepted.maxAge === 0
+                  ? { kind: "required" }
+                  : { kind: "reusable" },
+            };
+            if (parent && authenticationDecision(pending, parent) === "continue") {
               return await completeAuthorization(sessions, accepted, parent, observedClient);
             }
             const clearGlobalSessionCookie = !parent && Boolean(browser.globalSessionToken);
             if (accepted.prompt === "none") return loginRequired(accepted, clearGlobalSessionCookie);
-            const reauthFrom = parent && {
-              userSessionId: parent.userSession.userSessionId,
-              authTime: parent.userSession.authTime,
-            };
             const browserBinding = browser.browserBinding || randomHandle();
             const uiLocales = parameters.get("ui_locales");
             const handle = await state.saveContinuation(
               {
-                authorization: accepted,
-                completionDigest: null,
+                ...pending,
                 ...(uiLocales ? { uiLocales } : {}),
-                ...(reauthFrom ? { reauthFrom } : {}),
               },
               browserBinding,
               continuationTtl,
@@ -351,36 +319,18 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
             };
           });
         },
-        inspectLoginContinuation,
         async checkLoginContinuation(handle: string, browser: OidcBrowserInput) {
-          const { saved, observedClient } = await continuation(handle, browser);
-          const { clientId: clientCode } = saved.authorization;
-          const { clientName } = observedClient;
-          const parent = await options.kernel.run((sessions) => root(sessions, browser.globalSessionToken));
-          const reauth =
-            parent !== null && needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent);
-          if (parent && !reauth) {
-            return { decision: "continue" as const, clientCode, clientName, clearGlobalSessionCookie: false };
-          }
-          const completion = randomHandle();
-          if (
-            !(await state.updateCompletion(handle, browser.browserBinding ?? "", issuer, {
-              kind: "guard",
-              digest: digest(completion),
-            }))
-          )
-            invalid("Login request is invalid or expired");
+          const { clientCode, clientName, decision, existingSessionToken, clearGlobalSessionCookie } =
+            await inspectLoginContinuation(handle, browser);
+          if (decision === "restart") invalid("Please restart authorization");
           return {
-            decision: "login" as const,
+            decision,
             clientCode,
             clientName,
-            clearGlobalSessionCookie: !parent && Boolean(browser.globalSessionToken),
-            completion,
-            ttl: continuationTtl,
-            ...(reauth || saved.reauthFrom ? { reauth: true } : {}),
+            clearGlobalSessionCookie,
+            ...(existingSessionToken ? { reauth: true } : {}),
           };
         },
-        prepareWechatQrCompletion,
         async resume(
           handle: string,
           browser: OidcBrowserInput,
@@ -399,17 +349,10 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
                 Boolean(browser.globalSessionToken),
               );
             }
-            const requiresProof = saved.reauthFrom
-              ? saved.completionDigest !== null
-              : needsReauthentication(saved.authorization, parent);
-            if (
-              needsContinuationReauthentication(saved.authorization.maxAge, saved.reauthFrom, parent) ||
-              (requiresProof && !hasFirstLoginProof(saved.completionDigest, browser.completion, parent))
-            ) {
-              return loginRequired(saved.authorization);
-            }
+            if (authenticationDecision(saved, parent) !== "continue") return loginRequired(saved.authorization);
             return await completeAuthorization(sessions, saved.authorization, parent, observedClient, {
               handle,
+              saved,
               browserBinding: browser.browserBinding ?? "",
             });
           });

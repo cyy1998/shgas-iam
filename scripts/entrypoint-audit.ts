@@ -11,7 +11,7 @@ const loginSecurity = ["bcrypt", "bcrypt-ts", "sm-crypto", "@cap.js/server", "pn
 const backendSource = "apps/iam-backend/src";
 const protocolPaths = [`${backendSource}/protocols/oidc`, `${backendSource}/protocols/custom-sso`];
 export const oidcContinuationModules: ReadonlySet<string> = new Set([
-  "wechat-qr",
+  "auth",
   "continuation",
   "errors",
   "state",

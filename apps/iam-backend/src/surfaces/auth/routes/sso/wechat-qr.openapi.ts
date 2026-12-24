@@ -17,7 +17,7 @@ import {
 } from "@iam/contracts-auth";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
 import { bindingSmsSendErrors } from "../sms-send.openapi";
-import { WechatQrContinuationQuery } from "./wechat-qr-continuation.http";
+import { WechatQrContinuationQuery } from "./login-continuation.http";
 
 const tags = ["企业微信扫码"];
 const continuationSchema = "WechatQrContinuation";

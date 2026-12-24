@@ -160,17 +160,24 @@ function createScope(db: pg.SessionDb, readSessionTtls: SessionKernelOptions["re
       status: !result ? "unknown" : result.userSessionsTerminated ? "terminated" : "already_terminated",
     };
   }
-  return {
-    async createUserSession(authentication: UserSessionAuthentication) {
-      const { userSessionTtlSeconds } = await read(readSessionTtls);
+  async function prepareUserSession(authentication: UserSessionAuthentication) {
+    const { userSessionTtlSeconds } = await read(readSessionTtls);
+    return async (source: pg.SessionDb = db) => {
       const result = await read(() =>
-        pg.createUserSession(db, { ...authentication, ttlSeconds: userSessionTtlSeconds }),
+        pg.createUserSession(source, { ...authentication, ttlSeconds: userSessionTtlSeconds }),
       );
       if (!result) throw new SubjectAccessDisabledError();
       return {
         bearer: result.bearer,
         observation: observe(result.record.createdAt.getTime(), userRecord(result.record)),
       };
+    };
+  }
+  return {
+    prepareUserSession,
+    async createUserSession(authentication: UserSessionAuthentication) {
+      const create = await prepareUserSession(authentication);
+      return create();
     },
     async findLogoutTarget(bearer: string, kind: "root" | "custom_sso") {
       const row =
@@ -195,10 +202,14 @@ function createScope(db: pg.SessionDb, readSessionTtls: SessionKernelOptions["re
     },
     resolveUserSession: (bearer: string) => resolveUserSessionByDigest(pg.digest(bearer)),
     resolveUserSessionByDigest,
-    async reauthenticateObservedUserSession(observation: UserSessionObservation, amr: readonly string[]) {
+    async reauthenticateObservedUserSession(
+      observation: UserSessionObservation,
+      amr: readonly string[],
+      source: pg.SessionDb = db,
+    ) {
       requireObservation(observation);
       if ("clientSession" in observation) throw new SessionObservationRequiredError();
-      const result = await read(() => pg.reauthenticateUserSession(db, observation.userSession.userSessionId, amr));
+      const result = await read(() => pg.reauthenticateUserSession(source, observation.userSession.userSessionId, amr));
       return result
         ? { status: "reauthenticated" as const, value: observe(result.observedAt, userRecord(result.record)) }
         : { status: "missing" as const };

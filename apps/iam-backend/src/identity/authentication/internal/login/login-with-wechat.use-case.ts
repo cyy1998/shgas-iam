@@ -4,9 +4,8 @@ import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { z } from "zod";
 import { buildWechatLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "./login.error";
-import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
+import { authentication, type CreatePrincipalSession, type LoginResult } from "./login-session";
 import type { LoginWithWechatInput, LoginWithWechatOptions, WechatLoginUser } from "./login-with-wechat.type";
-import { toSessionOrigin } from "./session-origin";
 
 export interface LoginWithWechatDeps {
   auditLogWriter: AuditLogWriter;
@@ -18,7 +17,7 @@ export interface LoginWithWechatDeps {
   delay: {
     wait: (milliseconds: number) => Promise<void>;
   };
-  principalSessions: LoginPrincipalSessions;
+  createPrincipalSession: CreatePrincipalSession;
   users: {
     getActiveUserByWxId: (wxId: string) => Promise<WechatLoginUser | null>;
     getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
@@ -47,11 +46,7 @@ export function createLoginWithWechatUseCase(deps: LoginWithWechatDeps) {
     requestContext: LoginWithWechatOptions["requestContext"],
     retryTimes: number = 0,
     maxTimes: number = 5,
-  ): Promise<{
-    token: string;
-    remainingSeconds?: number;
-    isMobileSet: boolean;
-  }> {
+  ): Promise<LoginResult> {
     if (retryTimes > maxTimes) {
       await deps.cache.del(`wx-code:${code}`);
       throw new LoginFailedError("微信登录超时");
@@ -72,21 +67,14 @@ export function createLoginWithWechatUseCase(deps: LoginWithWechatDeps) {
       throw new LoginFailedError("用户不存在");
     }
     const loginProfile = await deps.users.getLoginProfileById(liveUser.id);
-    const { token, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
+    const session = await deps.createPrincipalSession(
       liveUser.subjectIdentifier,
-      {
-        amr: ["wechat"],
-        origin: toSessionOrigin(requestContext),
-      },
+      authentication("wechat", requestContext),
     );
-    return {
-      token,
-      ...(remainingSeconds === undefined ? {} : { remainingSeconds }),
-      isMobileSet: loginProfile.mobile !== null,
-    };
+    return { ...session, isMobileSet: loginProfile.mobile !== null };
   }
 
-  async function execute(input: LoginWithWechatInput, options: LoginWithWechatOptions = {}) {
+  async function execute(input: LoginWithWechatInput, options: LoginWithWechatOptions = {}): Promise<LoginResult> {
     const codeCached = await deps.cache.get(`wx-code:${input.code}`);
     if (codeCached !== null) {
       return retry(input.code, options.requestContext);
@@ -99,23 +87,16 @@ export function createLoginWithWechatUseCase(deps: LoginWithWechatDeps) {
       throw new LoginFailedError("用户不存在");
     }
     const loginProfile = await deps.users.getLoginProfileById(liveUser.id);
-    const { token, remainingSeconds } = await deps.principalSessions.createPrincipalSession(
+    const session = await deps.createPrincipalSession(
       liveUser.subjectIdentifier,
-      {
-        amr: ["wechat"],
-        origin: toSessionOrigin(options.requestContext),
-      },
+      authentication("wechat", options.requestContext),
     );
     await deps.auditLogWriter.recordAuditLog({
       ...options.requestContext,
       ...buildWechatLoginSuccessAudit({ ...loginProfile, id: liveUser.id }),
     });
     await deps.cache.set(`wx-code:${input.code}`, JSON.stringify({ userId: liveUser.id, wxId }), "EX", 600);
-    return {
-      token,
-      ...(remainingSeconds === undefined ? {} : { remainingSeconds }),
-      isMobileSet: loginProfile.mobile !== null,
-    };
+    return { ...session, isMobileSet: loginProfile.mobile !== null };
   }
 
   return { execute };

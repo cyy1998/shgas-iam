@@ -8,6 +8,7 @@ export async function login(
     username: string;
     password: string;
     capToken?: string;
+    oidcReturn?: string;
   },
   options: { imageCaptchaProof?: string } = {},
 ) {
@@ -21,6 +22,7 @@ export async function login(
     body: JSON.stringify({
       credential,
       capToken: body.capToken,
+      oidcReturn: body.oidcReturn,
     }),
   });
   return LoginResultSchema.parse(result);
@@ -31,6 +33,7 @@ export async function mobileLogin(
     phoneNumber: string;
     code: string;
     capToken?: string;
+    oidcReturn?: string;
   },
   options: { imageCaptchaProof?: string } = {},
 ) {

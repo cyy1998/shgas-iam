@@ -94,7 +94,7 @@ const gatewayDependencies = new Map<string, readonly string[]>([
 const authSource = `${backendSource}/surfaces/auth`;
 const authEntry = `${backendSource}/entry/auth.ts`;
 const oidcSource = `${backendSource}/protocols/oidc`;
-const oidcWechatQrModule = `${oidcSource}/wechat-qr`;
+const oidcAuthModule = `${oidcSource}/auth`;
 const customSsoSource = `${backendSource}/protocols/custom-sso`;
 const roleAssignmentSchema = `${backendSource}/platform/db/schema`;
 const roleAssignmentSchemaOwners = [
@@ -1105,12 +1105,12 @@ function checkBackendModuleBoundaries(sources: readonly IndexedFile[], report: R
           `OIDC and Custom SSO must remain independent: "${moduleSpecifier}".`,
         );
       }
-      if (auth && isAtOrBelow(target, oidcSource) && target !== oidcWechatQrModule) {
+      if (auth && isAtOrBelow(target, oidcSource) && target !== oidcAuthModule) {
         report(
           "oidc-continuation-boundary",
           file,
           line,
-          `Auth may only ${depOp(declaration)} the OIDC WeChat QR continuation module ("protocols/oidc/wechat-qr"): "${moduleSpecifier}".`,
+          `Auth may only ${depOp(declaration)} the OIDC login continuation module ("protocols/oidc/auth"): "${moduleSpecifier}".`,
         );
       }
       if (

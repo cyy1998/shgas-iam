@@ -1,77 +1,95 @@
-import type { SessionKernel, SessionOrigin, SessionScope } from "@backend/identity/session-kernel/core";
+import type { SessionKernel, SessionScope, UserSessionObservation } from "@backend/identity/session-kernel/core";
 import type { LoginIdentity } from "@backend/identity/subject-access/core";
+import type { Database, SqlSession } from "@backend/platform/db";
+import type { LoginAuthentication } from "./login-session";
 
-type PrincipalSessionOptions = { amr?: readonly string[]; origin?: SessionOrigin; existingSessionToken?: string };
+interface LoginDependencies {
+  db: Database;
+  kernel: SessionKernel;
+  checkLogin(subjectIdentifier: string): Promise<LoginIdentity>;
+}
 
-/** The credential use cases remain the only callers that supply authenticated identity. */
-export function createUserSessionAuthenticationAdapter(
-  kernel: SessionKernel,
-  checkLogin: (subjectIdentifier: string) => Promise<LoginIdentity>,
+export function createLoginSessions(deps: LoginDependencies) {
+  return forRequest.bind(null, deps);
+}
+
+export type LoginSessions = ReturnType<typeof forRequest>;
+
+function forRequest(
+  { db, kernel, checkLogin }: LoginDependencies,
+  existingSessionToken?: string,
+  complete?: (userSessionId: string, tx: SqlSession) => Promise<void>,
 ) {
+  async function commit<T extends { observation: UserSessionObservation } | null>(
+    write: (tx?: SqlSession) => Promise<T>,
+  ) {
+    if (!complete) return write();
+    return db.transaction(async (tx) => {
+      const result = await write(tx);
+      if (result) await complete(result.observation.userSession.userSessionId, tx);
+      return result;
+    });
+  }
+
   async function issuePrincipalSession(
     sessions: SessionScope,
     login: LoginIdentity,
-    options: PrincipalSessionOptions,
-    beforeDelivery?: (userSessionId: string) => Promise<void>,
+    authentication: LoginAuthentication,
+    beforeDelivery?: () => Promise<void>,
   ) {
-    const { existingSessionToken, amr = [] } = options;
     const existing =
       existingSessionToken && existingSessionToken.length <= 4096
         ? await sessions.resolveUserSession(existingSessionToken)
         : undefined;
     const previous = existing?.status === "resolved" ? existing.value : undefined;
+
     if (
       existingSessionToken &&
       previous?.userSession.subjectIdentifier === login.subjectIdentifier &&
       previous.userSession.userId === login.userId &&
       previous.userSession.accessVersion === login.accessVersion
     ) {
-      const refreshed = await sessions.reauthenticateObservedUserSession(previous, amr);
-      if (refreshed.status === "reauthenticated") {
-        await beforeDelivery?.(refreshed.value.userSession.userSessionId);
-        return { token: existingSessionToken, remainingSeconds: refreshed.value.remainingSeconds };
+      const refreshed = await commit(async (tx) => {
+        const result = await sessions.reauthenticateObservedUserSession(previous, authentication.amr, tx);
+        return result.status === "reauthenticated" ? { observation: result.value } : null;
+      });
+      if (refreshed) {
+        await beforeDelivery?.();
+        return { token: existingSessionToken, remainingSeconds: refreshed.observation.remainingSeconds };
       }
     }
 
-    const { bearer, observation } = await sessions.createUserSession({
-      ...login,
-      amr: [...amr],
-      origin: options.origin,
-    });
-    if (beforeDelivery) {
-      try {
-        await beforeDelivery(observation.userSession.userSessionId);
-      } catch (error) {
-        // The claim stays consumed. A root whose bearer was never sent can be revoked exactly.
-        try {
-          const result = await sessions.revokeObservedUserSession(observation);
-          if (result.status === "unknown") {
-            throw new Error("Undelivered WeChat QR session revocation was not confirmed");
-          }
-        } catch (cleanupError) {
-          throw new AggregateError([error, cleanupError], "WeChat QR completion and session cleanup failed");
-        }
-        throw error;
+    const create = await sessions.prepareUserSession({ ...authentication, ...login });
+    const { bearer, observation } = await commit(create);
+    try {
+      await beforeDelivery?.();
+    } catch (error) {
+      if ((await sessions.revokeObservedUserSession(observation)).status === "unknown") {
+        throw new AggregateError(
+          [error, new Error("Undelivered session revocation was not confirmed")],
+          "Login completion and session cleanup failed",
+        );
       }
+      throw error;
     }
     if (previous) await sessions.revokeObservedUserSession(previous);
     return { token: bearer, remainingSeconds: observation.remainingSeconds };
   }
 
   return {
-    async createPrincipalSession(subjectIdentifier: string, options: PrincipalSessionOptions = {}) {
+    async createPrincipalSession(subjectIdentifier: string, authentication: LoginAuthentication) {
       const login = await checkLogin(subjectIdentifier);
-      return kernel.run((sessions) => issuePrincipalSession(sessions, login, options));
+      return kernel.run((sessions) => issuePrincipalSession(sessions, login, authentication));
     },
     async createClaimedPrincipalSession(
       subjectIdentifier: string,
-      options: PrincipalSessionOptions,
+      authentication: LoginAuthentication,
       claim: () => Promise<boolean>,
-      beforeDelivery: (userSessionId: string) => Promise<void>,
+      beforeDelivery: () => Promise<void>,
     ) {
       const login = await checkLogin(subjectIdentifier);
       if (!(await claim())) return null;
-      return kernel.run((sessions) => issuePrincipalSession(sessions, login, options, beforeDelivery));
+      return kernel.run((sessions) => issuePrincipalSession(sessions, login, authentication, beforeDelivery));
     },
   };
 }

@@ -10,6 +10,7 @@ export { cleanupExpiredSessionStorage, clearAllSessionsAndTokens, inventorySessi
 export {
   type CodeKey,
   type CodeRow,
+  commitOidcContinuation,
   consumeTransientState,
   exchangeAuthorizationCode,
   readAuthorizationCode,
@@ -17,7 +18,6 @@ export {
   revokeCodeCredentials,
   saveAuthorizationCode,
   saveTransientState,
-  updateTransientState,
 } from "./protocol-state";
 export {
   revokeAllUserSessions,

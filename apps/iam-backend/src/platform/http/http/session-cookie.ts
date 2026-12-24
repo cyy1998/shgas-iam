@@ -2,8 +2,18 @@ import { setCookie } from "hono/cookie";
 
 export const GLOBAL_SESSION_COOKIE_NAME = "global_session";
 
-export function buildGlobalSessionCookieOptions(maxAge: number, secure?: boolean) {
-  return { httpOnly: true, sameSite: "Lax" as const, secure, maxAge, path: "/" };
+export function setGlobalSessionCookie(
+  context: Parameters<typeof setCookie>[0],
+  session: { token: string; remainingSeconds: number },
+  secure?: boolean,
+) {
+  setCookie(context, GLOBAL_SESSION_COOKIE_NAME, session.token, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure,
+    maxAge: session.remainingSeconds,
+    path: "/",
+  });
 }
 
 export function expireSessionCookies(

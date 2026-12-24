@@ -7,13 +7,12 @@ import { LoginFailedError } from "../login/login.error";
 import { LoginProtectionUnavailableError } from "../login/login-protection.error";
 import type { AuthenticationLoginRestriction } from "../login/login-restriction.type";
 import { formatTemporaryLoginRestrictionMessage } from "../login/login-restriction-message";
-import { toSessionOrigin } from "../login/session-origin";
-import type { createUserSessionAuthenticationAdapter } from "../login/user-session.adapter";
+import { authentication } from "../login/login-session";
+import type { LoginSessions } from "../login/user-session.adapter";
 import type { WechatQrBrowser, WechatQrState } from "./wechat-qr.state";
 
 interface WechatQrCompletionDeps {
   state: Pick<WechatQrState, "readDesktop" | "claimDesktop">;
-  principalSessions: Pick<ReturnType<typeof createUserSessionAuthenticationAdapter>, "createClaimedPrincipalSession">;
   users: {
     getActiveUserById: (userId: number) => Promise<{ id: number; subjectIdentifier: string } | null>;
     getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
@@ -22,33 +21,25 @@ interface WechatQrCompletionDeps {
   auditLogWriter: AuditLogWriter;
 }
 
-export interface WechatQrDesktopContinuation {
-  browser: WechatQrBrowser;
-  clientCode: string;
-  clientName: string;
-  expiresAt: number;
-  hasRoot: boolean;
-  existingSessionToken?: string;
-}
-
-export type PrepareWechatQrContinuation = (
-  root: { kind: "existing" } | { kind: "created"; userSessionId: string },
-) => Promise<void>;
+export type WechatQrDesktopContinuation = { browser: WechatQrBrowser } & (
+  | { decision: "continue" }
+  | { decision: "restart" }
+  | {
+      decision: "login";
+      clientCode: string;
+      clientName: string;
+      expiresAt: number;
+      createClaimedPrincipalSession: LoginSessions["createClaimedPrincipalSession"];
+    }
+);
 
 export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps) {
-  const { state, principalSessions, users, loginRestriction, auditLogWriter } = options;
+  const { state, users, loginRestriction, auditLogWriter } = options;
 
   return {
-    async execute(
-      continuation: WechatQrDesktopContinuation,
-      requestId: string,
-      requestContext: AuditRequestContext,
-      prepareContinuation?: PrepareWechatQrContinuation,
-    ) {
-      if (continuation.hasRoot) {
-        await prepareContinuation?.({ kind: "existing" });
-        return { kind: "existing" as const };
-      }
+    async execute(continuation: WechatQrDesktopContinuation, requestId: string, requestContext: AuditRequestContext) {
+      if (continuation.decision === "continue") return { kind: "existing" as const };
+      if (continuation.decision === "restart") return { kind: "restart" as const };
       const request = await state.readDesktop(continuation.browser, requestId);
       if (request?.status === "waiting" || request?.status === "binding_required") return { kind: "pending" as const };
       if (request?.status !== "confirmed") return { kind: "restart" as const };
@@ -64,16 +55,11 @@ export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps)
       });
       if (restriction) throw new LoginFailedError(formatTemporaryLoginRestrictionMessage(restriction));
       const profile = await users.getLoginProfileById(member.userId);
-      const session = await principalSessions.createClaimedPrincipalSession(
+      const session = await continuation.createClaimedPrincipalSession(
         member.subjectIdentifier,
-        {
-          amr: ["wechat"],
-          origin: toSessionOrigin(requestContext),
-          ...(continuation.existingSessionToken ? { existingSessionToken: continuation.existingSessionToken } : {}),
-        },
+        authentication("wechat", requestContext),
         () => state.claimDesktop(continuation.browser, requestId, member, continuation.expiresAt),
-        async (userSessionId) => {
-          await prepareContinuation?.({ kind: "created", userSessionId });
+        async () => {
           await auditLogWriter.recordAuditLog({
             ...requestContext,
             ...buildWechatLoginSuccessAudit({ ...profile, id: member.userId }, "cross_device"),
@@ -81,7 +67,7 @@ export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps)
         },
       );
       if (!session) return { kind: "restart" as const };
-      return { kind: "created" as const, token: session.token, remainingSeconds: session.remainingSeconds };
+      return { kind: "created" as const, ...session };
     },
   };
 }

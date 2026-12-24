@@ -233,7 +233,6 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
     return {
       globalSessionToken: getCookie(c, GLOBAL_SESSION_COOKIE_NAME),
       browserBinding: getCookie(c, "oidc_interaction_binding"),
-      completion: getCookie(c, "oidc_login_completion"),
     };
   }
   function respond(c: Context, response: OidcAuthorizationResponse, preserveRegisteredQuery = false) {
@@ -532,8 +531,6 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
       .forIssuer(issuer)
       .checkLoginContinuation(c.req.query("oidcReturn") ?? "", browser(c));
     if (value.clearGlobalSessionCookie) clearGlobalSessionCookie(c);
-    if (value.decision === "login")
-      setCookie(c, "oidc_login_completion", value.completion, { ...cookieOptions, maxAge: value.ttl });
     return c.json(
       OidcLoginGuardSchema.parse({
         decision: value.decision,
@@ -549,8 +546,6 @@ export function createOidcHttpRouter(options: OidcHttpOptions) {
       .resume(c.req.query("oidcReturn") ?? "", browser(c), (value) => {
         requestLocales.set(c.req.raw, value);
       });
-    if (value.kind === "denied" || (value.kind === "response" && "code" in value.response.parameters))
-      deleteCookie(c, "oidc_login_completion", cookieOptions);
     return result(c, value);
   });
   return router;

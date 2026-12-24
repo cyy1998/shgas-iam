@@ -105,6 +105,20 @@ describe("auth routes", () => {
     ).toBe(true);
   });
 
+  test("password and mobile login accept only well-formed optional OIDC handles", () => {
+    const mobile = loginMobile.request.body.content["application/json"].schema;
+    for (const [schema, body] of [
+      [loginPasswordSchema, { credential: "iam-login-v1.payload" }],
+      [mobile, { phoneNumber: "17721462865", code: "001234" }],
+    ] as const) {
+      expect(schema.safeParse(body).success).toBe(true);
+      expect(schema.safeParse({ ...body, oidcReturn: "a".repeat(43) }).success).toBe(true);
+      for (const oidcReturn of ["", "invalid", null]) {
+        expect(schema.safeParse({ ...body, oidcReturn }).success).toBe(false);
+      }
+    }
+  });
+
   test("password login rejects legacy plaintext payload", () => {
     expect(
       loginPasswordSchema.safeParse({
@@ -149,6 +163,18 @@ describe("auth routes", () => {
   });
 });
 
+const callbackLogin = {
+  loginWithOa: {
+    execute: async () => ({
+      kind: "authenticated" as const,
+      token: "oa-session",
+      isMobileSet: true,
+      remainingSeconds: 64,
+    }),
+  },
+  loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true, remainingSeconds: 64 }) },
+};
+
 test("OA and WeChat login redirects apply all sensitive response headers", async () => {
   const handle = `tr_${"a".repeat(43)}`;
   const issued: unknown[] = [];
@@ -160,11 +186,8 @@ test("OA and WeChat login redirects apply all sensitive response headers", async
         return handle;
       },
     },
-    authentication: {
-      loginWithOa: { execute: async () => ({ kind: "authenticated", token: "oa-session", isMobileSet: true }) },
-      loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true }) },
-    },
-    config: { readSessionTtls: async () => ({ userSessionTtlSeconds: 3600 }), cookieSecure: false },
+    authentication: callbackLogin,
+    cookieSecure: false,
   });
   const app = createRouter().openapi(loginOA, handlers.loginOA).openapi(loginWX, handlers.loginWX);
   const target = "client=app&redirectUrl=https%3A%2F%2Fapp.example";
@@ -181,7 +204,7 @@ test("OA and WeChat login redirects apply all sensitive response headers", async
       rootToken: token,
     });
     expect(response.headers.get("Location")).toBe(`/sso/authorize?${target}&resumeHandle=${handle}&state=original`);
-    expect(response.headers.get("Set-Cookie")).toContain(`global_session=${token};`);
+    expect(response.headers.get("Set-Cookie")).toContain(`global_session=${token}; Max-Age=64`);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Pragma")).toBe("no-cache");
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
@@ -196,11 +219,8 @@ test("OA and WeChat login map transient trusted-resume failures to retryable 503
         throw new CustomSsoStateUnavailableError("unknown");
       },
     },
-    authentication: {
-      loginWithOa: { execute: async () => ({ kind: "authenticated", token: "oa-session", isMobileSet: true }) },
-      loginWithWechat: { execute: async () => ({ token: "wx-session", isMobileSet: true }) },
-    },
-    config: { readSessionTtls: async () => ({ userSessionTtlSeconds: 3600 }), cookieSecure: false },
+    authentication: callbackLogin,
+    cookieSecure: false,
   });
   const app = createRouter().openapi(loginOA, handlers.loginOA).openapi(loginWX, handlers.loginWX);
   app.onError(createErrorHandler(pino({ level: "silent" })));

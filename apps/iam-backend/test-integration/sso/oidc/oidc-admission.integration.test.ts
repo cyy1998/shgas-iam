@@ -367,16 +367,38 @@ test("OIDC new authorization uses the last valid publication and preserves earli
   }
 });
 
+test("OIDC declines a session that exceeds max_age during application admission", async () => {
+  const f = await admissionFixture({
+    beforeEvaluation: async () => {
+      await Bun.sleep(1100);
+    },
+  });
+  try {
+    await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
+    await publishUserDocument(f.db, 1);
+    const login = redirect(await f.authorize({ max_age: "1" }), f.issuer);
+    await f.login();
+    const response = await f.request(`/oidc/resume${login.search}`);
+    const parameters = redirect(response).searchParams;
+    expect(parameters.get("error")).toBe("login_required");
+    expect(parameters.has("code")).toBe(false);
+    expect(await (await f.request(`/oidc/login-guard${login.search}`)).json()).toMatchObject({ decision: "login" });
+  } finally {
+    await f.close();
+  }
+});
+
 test("OIDC resumes matching admission with the accepted PKCE and scope", async () => {
   const f = await admissionFixture();
   try {
     await f.db.update(users).set({ userType: UserType.Formal }).where(eq(users.id, 1));
     await publishUserDocument(f.db, 1);
-    const initial = await f.authorize({ nonce: "accepted-nonce" });
+    const initial = await f.authorize({ nonce: "accepted-nonce", prompt: "login" });
     const login = redirect(initial, "https://iam.example");
     const handle = login.searchParams.get("oidcReturn");
     if (!handle) throw new Error("Expected OIDC continuation");
     await f.login();
+    await f.bindLogin(login);
     const before = f.state.acquisitions;
     const response = await f.request(`/oidc/resume?oidcReturn=${handle}`);
     expect(response.status).toBe(303);

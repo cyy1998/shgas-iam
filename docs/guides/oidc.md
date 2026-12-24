@@ -74,8 +74,9 @@ Authorization: Bearer {access_token}
 - `response_type` 只支持 `code`。缺失或为空时返回 `invalid_request`，传入其他值时返回 `unsupported_response_type`。
 - `prompt` 接受空格分隔的值。`none` 须单独使用，否则返回 `invalid_request`。未使用 `none` 时，IAM 忽略未知扩展值。包含 `consent` 时返回 `consent_required`，包含 `select_account` 时返回 `account_selection_required`。
 - `max_age` 使用十进制非负安全整数表示允许距上次认证的秒数。`0` 要求重新认证。正数须以 `1`–`9` 开头，只含数字，最大为 `9007199254740991`。空值、前导零、符号、小数、指数和空白均无效。
-- `/oidc/auth` 可传 `id_token_hint`。IAM 验证签名和 issuer，并以其中的 `sub` 检查当前主体。`prompt=login`、`max_age` 要求更新认证或当前主体与 hint 不匹配时，交互请求进入统一登录页。使用 `prompt=none` 时，无有效根会话、认证时间不满足或主体不匹配均返回 `login_required`。同用户且访问上下文相同时重新认证会原地刷新认证事实，保持根会话及其他应用会话。换号会创建新根并尽力撤销旧根。见[登录与应用会话](../features/login-and-session.md#登录与应用会话)。
-- 交互登录使用与浏览器绑定的短期 `oidcReturn` 句柄续接。OA、微信登录恢复时，IAM 使用一次性句柄关联应用、回调和 `state`。根会话凭据保留在 Cookie 中。RP 只处理登记地址收到的授权响应。
+- `prompt=login` 或 `max_age=0` 要求用户在本次授权中完成认证。普通请求可复用另一标签页建立的有效会话。正数 `max_age` 在续接时仍生效。IAM 验证 `id_token_hint` 的签名和 issuer，并在发码前再次核对其中的 `sub`。静默请求 `prompt=none` 需要登录时直接返回 `login_required`。
+- 登录页按浏览器绑定的短期句柄 `oidcReturn` 记录认证结果。认证后只能用对应根会话续接一次。标签页共享根登录。同账号且访问上下文相同时重新认证会保留其他应用会话。换号会创建新根并尽力撤销旧根。若登录期间换号或原请求已失效，RP 应重新发起授权。见[登录与应用会话](../features/login-and-session.md#登录与应用会话)。
+- RP 只处理登记地址收到的授权响应。OA、微信登录恢复时，IAM 使用一次性句柄关联应用、回调和 `state`。根会话凭据保留在 Cookie 中。
 
 ## Token、Scope 与披露范围
 

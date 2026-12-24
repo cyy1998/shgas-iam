@@ -60,16 +60,6 @@ export type OidcAuthorizationResponse = z.infer<typeof OidcAuthorizationResponse
 
 export const randomHandle = () => randomBytes(32).toString("base64url");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-export const digestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
-const completionDigestSchema = z.string().regex(/^(?:[a-f0-9]{64}|qr:[a-f0-9]{64}:(?:[a-f0-9]{64})?)$/u);
-export function parseCompletionDigest(value: string | null) {
-  if (value === null) return { root: "", guard: "" };
-  const digest = completionDigestSchema.parse(value);
-  if (!digest.startsWith("qr:")) return { root: "", guard: digest };
-  const [, root = "", guard = ""] = digest.split(":");
-  return { root, guard };
-}
-
 export const acceptedAuthorizationSchema = z
   .object({
     issuer: z.url(),
@@ -101,23 +91,17 @@ export const codeRecordSchema = acceptedAuthorizationSchema.safeExtend({
 });
 export type OidcCodeRecord = z.infer<typeof codeRecordSchema>;
 
-export const continuationSchema = z
-  .object({
-    version: z.literal(1),
-    authorization: acceptedAuthorizationSchema,
-    uiLocales: z.string().optional(),
-    browserDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-    completionDigest: completionDigestSchema.nullable(),
-    reauthFrom: z
-      .object({
-        userSessionId: z.uuid(),
-        authTime: z.number().int().nonnegative(),
-      })
-      .strict()
-      .optional(),
-    expiresAt: z.number().int().positive(),
-  })
-  .strict();
+export const continuationSchema = z.strictObject({
+  version: z.literal(2),
+  authorization: acceptedAuthorizationSchema,
+  uiLocales: z.string().optional(),
+  hintedSubject: z.string().min(1).optional(),
+  authentication: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("reusable") }),
+    z.strictObject({ kind: z.literal("required") }),
+    z.strictObject({ kind: z.literal("authenticated"), userSessionId: z.uuid() }),
+  ]),
+});
 export type OidcContinuation = z.infer<typeof continuationSchema>;
 
 export const logoutRecordSchema = z

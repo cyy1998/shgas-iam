@@ -1,16 +1,19 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
-  consumeTransientState,
   digest,
   readTransientState,
   revokeClientSession as revokeClient,
-  saveTransientState,
 } from "@backend/identity/session-kernel/postgres";
+import { protocolTransientStates } from "@backend/platform/db/schema/public";
 import { useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { createOidcState } from "@backend/protocols/oidc/state";
 import { randomHandle } from "@backend/protocols/oidc/wire";
-import { createExclusiveRedisTestHarness, runWithOwnedTestResources } from "@iam/test-support/external-test-resources";
+import {
+  createExclusiveRedisTestHarness,
+  runWithOwnedTestResources,
+  waitForCondition,
+} from "@iam/test-support/external-test-resources";
 import type Redis from "ioredis";
 import { createOidcProtocolFixture } from "./oidc-protocol.fixture";
 
@@ -68,40 +71,85 @@ test("OIDC record keeps original instance and fixed deadline when authorization 
   });
 });
 
+const authorization = {
+  issuer: "https://issuer.example",
+  clientId: "rp",
+  redirectUri: "https://rp.example/cb",
+  responseMode: "query" as const,
+  scope: "openid",
+  prompt: "",
+  maxAge: Number.MAX_SAFE_INTEGER,
+};
+
 const pg = useDrizzlePostgresTestHarness();
-test("OIDC completion keeps QR and guard independently, preserves reauthentication and never rounds maxAge", async () => {
+test("only one result binds and a stale reusable snapshot cannot consume it", async () => {
   const { db } = pg();
   const state = createOidcState(db);
-  const issuer = "https://issuer.example";
-  const guard = digest("guard").toString("hex"),
-    qr = digest("qr").toString("hex");
-  for (const reauth of [false, true]) {
-    const handle = randomHandle(),
-      binding = randomHandle();
-    const key = { handleDigest: digest(handle), browserDigest: digest(binding), kind: "oidc_cont" as const };
-    const payload = {
-      authorization: { issuer, maxAge: Number.MAX_SAFE_INTEGER },
-      ...(reauth ? { reauthFrom: { userSessionId: randomUUID() } } : {}),
-    };
-    await saveTransientState(db, { ...key, payload, ttlSeconds: 60 });
-    const read = () => readTransientState(db, key);
-    const initial = await read();
-    const update = (proof: { kind: "guard" | "qr"; digest: string } | { kind: "existing" }) =>
-      state.updateCompletion(handle, binding, issuer, proof);
-    expect(await state.updateCompletion(handle, binding, "other", { kind: "existing" })).toBe(false);
-    expect(await update({ kind: "guard", digest: guard })).toBe(true);
-    expect((await read())?.completionDigest).toBe(guard);
-    expect(await update({ kind: "existing" })).toBe(true);
-    expect((await read())?.completionDigest).toBe(reauth ? guard : null);
-    await Promise.all([update({ kind: "guard", digest: guard }), update({ kind: "qr", digest: qr })]);
-    expect((await read())?.completionDigest).toBe(`qr:${qr}:${guard}`);
-    await update({ kind: "existing" });
-    expect(await read()).toMatchObject({
-      payload,
-      expiresAt: initial?.expiresAt,
-      completionDigest: `qr:${qr}:${reauth ? guard : ""}`,
-    });
-    expect(await consumeTransientState(db, key)).not.toBeNull();
-    expect(await update({ kind: "existing" })).toBe(false);
-  }
+  const binding = randomHandle();
+  const handle = await state.saveContinuation({ authorization, authentication: { kind: "reusable" } }, binding, 60);
+  const initial = await state.readContinuation(handle, binding);
+  if (!initial) throw new Error("Expected pending continuation");
+  const bind = (id: string) => state.bindSession(handle, binding, initial.saved, id);
+  const ids = [randomUUID(), randomUUID()];
+  const writes = await Promise.all(ids.map(bind));
+  expect(writes.filter(Boolean)).toHaveLength(1);
+  const userSessionId = ids[writes.indexOf(true)];
+  expect(await bind(randomUUID())).toBe(false);
+  expect(await state.consumeContinuation(handle, binding, initial.saved)).toBe(false);
+  const completed = await state.readContinuation(handle, binding);
+  expect(completed).toMatchObject({
+    expiresAt: initial.expiresAt,
+    saved: { authorization, authentication: { kind: "authenticated", userSessionId } },
+  });
+  if (!completed) throw new Error("Expected bound continuation");
+  expect(await state.bindSession(handle, binding, completed.saved, randomUUID())).toBe(false);
+  expect(await state.consumeContinuation(handle, binding, completed.saved)).toBe(true);
+  expect(await bind(randomUUID())).toBe(false);
+});
+
+test("legacy login requests are unusable even with a valid binding", async () => {
+  const { db } = pg();
+  const state = createOidcState(db);
+  const binding = randomHandle(),
+    handle = randomHandle();
+  const key = { handleDigest: digest(handle), browserDigest: digest(binding), kind: "oidc_cont" as const };
+  await db.insert(protocolTransientStates).values({
+    ...key,
+    payload: { authorization, completionDigest: null },
+    completionDigest: `qr:${digest("root").toString("hex")}:${digest("guard").toString("hex")}`,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  const before = await readTransientState(db, key);
+  expect(before).not.toBeNull();
+  expect(await state.readContinuation(handle, binding)).toBeNull();
+  expect(await readTransientState(db, key)).toEqual(before);
+});
+
+test("expired OIDC state cannot be claimed or consumed by requests waiting for a lock", async () => {
+  const { db, sql } = pg();
+  const state = createOidcState(db);
+  const binding = randomHandle();
+  const pending = { authorization, authentication: { kind: "reusable" as const } };
+  const first = await state.saveContinuation(pending, binding, 1);
+  const second = await state.saveContinuation(pending, binding, 1);
+  const initial = await state.readContinuation(first, binding);
+  if (!initial) throw new Error("Expected pending continuation");
+  const { attempts } = await sql.begin(async (tx) => {
+    await tx`select handle_digest from protocol_transient_state where kind='oidc_cont' for update`;
+    const attempts = Promise.all([
+      state.bindSession(first, binding, initial.saved, randomUUID()),
+      state.consumeContinuation(second, binding, initial.saved),
+    ]);
+    await waitForCondition(
+      async () => {
+        const [row] =
+          await tx`select count(*)::int as waiting from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid))`;
+        return row?.waiting === 2;
+      },
+      { timeoutMs: 2000, intervalMs: 5, description: "both requests reached PostgreSQL" },
+    );
+    await tx`select pg_sleep(1.05)`;
+    return { attempts };
+  });
+  expect(await attempts).toEqual([false, false]);
 });

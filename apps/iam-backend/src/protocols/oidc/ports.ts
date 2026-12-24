@@ -6,12 +6,8 @@ import type { OidcCodeRecord, OidcContinuation, OidcLogoutRecord, OidcTokenRespo
 export interface OidcProtocolStores {
   codes: OidcContinuationStore & {
     saveCode(record: OidcCodeRecord): Promise<void>;
-    saveContinuation(
-      pending: Omit<OidcContinuation, "version" | "expiresAt" | "browserDigest">,
-      binding: string,
-      ttl: number,
-    ): Promise<string>;
-    consumeContinuation(handle: string, binding: string): Promise<boolean>;
+    saveContinuation(pending: Omit<OidcContinuation, "version">, binding: string, ttl: number): Promise<string>;
+    consumeContinuation(handle: string, binding: string, saved: OidcContinuation): Promise<boolean>;
   };
   exchange: import("@backend/identity/refresh-token-family").CodeExchange;
   refreshTokens: RefreshTokenFamilyPort<OidcTokenResponse & { refresh_token: string }, OidcRefreshMetadata>;
