@@ -27,7 +27,7 @@ export function createResolver(db: DbClient): OrganizationResponsibilityResolver
       if (employmentIds.length === 0) return result;
 
       const rows = await loadAssignmentsByIds(db, organizationResponsibilityAssignments.employmentId, employmentIds);
-      await assertBatchIntegrity(db, rows, input.at);
+      await assertPartialBatchIntegrity(db, rows, input.at);
       for (const row of rows) {
         if (!isEffective(row, input.at)) continue;
         result.get(row.employmentId)?.push({
@@ -63,7 +63,7 @@ export function createResolver(db: DbClient): OrganizationResponsibilityResolver
         organizationResponsibilityAssignments.targetOrganizationId,
         affectedTargetIds,
       );
-      await assertBatchIntegrity(db, rows, input.at);
+      assertCompleteTargetIntegrity(rows, input.at);
       return unique(
         rows
           .filter((row) => isEffective(row, input.at))
@@ -76,7 +76,7 @@ export function createResolver(db: DbClient): OrganizationResponsibilityResolver
       const typeCodes = unique(input.typeCodes);
       if (typeCodes.length === 0) return [];
       const rows = await currentAssignmentQuery(db, inArray(organizationResponsibilityAssignments.typeCode, typeCodes));
-      await assertBatchIntegrity(db, rows, input.at);
+      await assertPartialBatchIntegrity(db, rows, input.at);
       return unique(rows.filter((row) => isEffective(row, input.at)).map((row) => row.employmentId)).sort(
         (left, right) => left - right,
       );
@@ -140,7 +140,7 @@ function currentAssignmentQuery(db: DbClient, predicate: SQL) {
     );
 }
 
-async function assertBatchIntegrity(db: DbClient, rows: AssignmentRow[], at: Date) {
+async function assertPartialBatchIntegrity(db: DbClient, rows: AssignmentRow[], at: Date) {
   for (const row of rows) assertAssignmentIntegrity(row, at);
 
   const targetOrganizationIds = unique(rows.map((row) => row.targetOrganizationId));
@@ -150,7 +150,11 @@ async function assertBatchIntegrity(db: DbClient, rows: AssignmentRow[], at: Dat
     organizationResponsibilityAssignments.targetOrganizationId,
     targetOrganizationIds,
   );
-  const validatedRows = targetRows.map((row) => {
+  assertCompleteTargetIntegrity(targetRows, at);
+}
+
+function assertCompleteTargetIntegrity(rows: AssignmentRow[], at: Date) {
+  const validatedRows = rows.map((row) => {
     assertAssignmentIntegrity(row, at);
     return row;
   });
