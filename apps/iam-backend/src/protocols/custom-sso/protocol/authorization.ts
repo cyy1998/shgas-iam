@@ -178,6 +178,7 @@ export function createCustomSsoAuthorizationCore(
       .openClientSession(observation, { clientId: accepted.clientCode, protocol: "custom_sso" })
       .catch(mapSessionStorageError);
     if (opened.status !== "created" && opened.status !== "reused") return sessionLost(accepted);
+    if (accepted.maxAge && isAuthenticationTooOld(accepted.maxAge, opened.value)) return null;
     const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl).catch(mapSessionStorageError);
     if (lifetime.remainingSeconds <= 0) return sessionLost(accepted);
     const { userSession, clientSession } = opened.value;
@@ -228,7 +229,8 @@ export function createCustomSsoAuthorizationCore(
       return options.kernel.run(async (sessions) => {
         const observation = await root(sessions, trustedDigest ?? input.globalSessionToken);
         if (observation && !needsReauthentication(accepted, observation)) {
-          return await completeAuthorization(sessions, accepted, observation, client);
+          const result = await completeAuthorization(sessions, accepted, observation, client);
+          if (result) return result;
         }
         const clearGlobalSessionCookie = Boolean(!trustedDigest && input.globalSessionToken && !observation);
         if (accepted.prompt === "none") {
@@ -266,7 +268,12 @@ export function createCustomSsoAuthorizationCore(
         if (needsContinuationReauthentication(accepted.maxAge, reauthFrom, observation)) {
           return { kind: "login_required" as const, clearGlobalSessionCookie: false };
         }
-        return await completeAuthorization(sessions, accepted, observation, snapshot, input);
+        return (
+          (await completeAuthorization(sessions, accepted, observation, snapshot, input)) ?? {
+            kind: "login_required" as const,
+            clearGlobalSessionCookie: false,
+          }
+        );
       });
     },
   };

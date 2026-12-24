@@ -234,3 +234,43 @@ test("matching admission never substitutes for Subject Access", async () => {
     await f.close();
   }
 });
+
+test("Custom SSO checks max_age again after admission and keeps the request for a fresh login", async () => {
+  let delay = true;
+  const f = await fixture(redisHarness(), {
+    admission: {
+      async evaluate() {
+        if (delay) await Bun.sleep(1100);
+        return "match";
+      },
+    },
+  });
+  try {
+    f.setClient({ ...f.getClient(), ...policy });
+    const start = await f.app.request(`${authorization}&max_age=1`);
+    const login = new URL(start.headers.get("location") ?? "", "https://iam.example");
+    const binding = start.headers.getSetCookie()[0]?.split(";")[0];
+    const headers = { Cookie: `${binding}; global_session=${await f.login()}` };
+    const resume = () => f.app.request(`/sso/resume${login.search}`, { headers });
+    const stale = await resume();
+    expect(stale.status).toBe(400);
+    expect(stale.headers.get("location")).toBeNull();
+    expect(stale.headers.getSetCookie()).toEqual([]);
+    const guard = await f.app.request(`/sso/login-guard${login.search}`, { headers });
+    expect(await guard.json()).toMatchObject({ data: { decision: "login", reauth: true } });
+    const silent = await f.app.request(`${authorization}&prompt=none&max_age=1`, {
+      headers: { Cookie: `global_session=${await f.login()}` },
+    });
+    const denied = new URL(silent.headers.get("location") ?? "");
+    expect(denied.searchParams.get("error")).toBe("login_required");
+    expect(denied.searchParams.get("state")).toBe("opaque");
+    expect(denied.searchParams.has("code")).toBe(false);
+    delay = false;
+    headers.Cookie = `${binding}; global_session=${await f.login()}`;
+    const fresh = await resume();
+    expect(fresh.status).toBe(302);
+    expect(new URL(fresh.headers.get("location") ?? "").searchParams.get("code")).toMatch(/^ac_[\w-]{43}$/u);
+  } finally {
+    await f.close();
+  }
+});
