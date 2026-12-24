@@ -36,6 +36,7 @@ function organizationDetail(changeStatus: boolean) {
     createTime: "2026-08-20T00:00:00.000Z",
     updateTime: "2026-08-20T00:00:00.000Z",
     allowedActions: {
+      previewDelete: { allowed: true, reason: null },
       createChild: { allowed: true, reason: null },
       edit: { allowed: true, reason: null },
       changeStatus: changeStatus
@@ -107,7 +108,7 @@ it("shows granted roots and disables status changes in the HR edit dialog", asyn
   expect(await screen.findByRole("button", { name: /下级组织/ })).toBeDisabled();
   expect(screen.queryByRole("tab", { name: "责任任命" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /状\s*态/ })).toBeDisabled();
-  expect(screen.getByRole("button", { name: /删\s*除/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /删\s*除/ })).toBeEnabled();
   await user.hover(screen.getByRole("button", { name: /状\s*态/ }));
   expect(await screen.findByText("存在当前管理员不可管理的开放责任任命，请联系完整管理员处理")).toBeVisible();
   await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
@@ -291,12 +292,19 @@ it("keeps rejected drafts, omits untouched status and rereads committed changes"
 it.each([true, false])("reports status changes=%s and keeps detail after a deletion rejection", async (changed) => {
   const blocked = "组织中有待处理的任命";
   let deleteAttempts = 0;
+  let versions = 0;
   const { inputs, user } = await mountOrganization({
     "admin.organization.updateStatus": () => ({ ...done, changed }),
-    "admin.organization.delete": () =>
-      ++deleteAttempts === 1
-        ? rpcFailure(409, DirectoryErrorCode.OrganizationHasOpenResponsibilityAssignment, blocked)
-        : done,
+    "admin.organization.previewDelete": () => ({
+      state: "ready",
+      target: { kind: "organization", id: root.id, code: root.orgCode, name: root.orgName },
+      version: String(++versions),
+      employments: [],
+      assignments: [],
+      delegations: [],
+    }),
+    "admin.organization.confirmDelete": () =>
+      ++deleteAttempts === 1 ? rpcFailure(409, DirectoryErrorCode.DeletionPreviewExpired, blocked) : done,
   });
   await user.hover(screen.getByRole("button", { name: /状\s*态/ }));
   await user.click(await screen.findByText("切为「暂停」"));
@@ -317,12 +325,19 @@ it.each([true, false])("reports status changes=%s and keeps detail after a delet
   expect(screen.getByRole("tab", { name: "责任任命" })).toBeVisible();
   expect(screen.queryByText("已删除")).not.toBeInTheDocument();
   expect(inputs("admin.organization.detail")).toHaveLength(2);
-  expect(inputs("admin.organization.delete")).toEqual([{ orgCode: root.orgCode }]);
-  remove();
+  expect(inputs("admin.organization.confirmDelete")).toEqual([
+    { orgCode: root.orgCode, targetId: root.id, version: "1" },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "重新预览" }));
   await confirmModal(title);
   expect(await screen.findByText("已删除")).toBeVisible();
   expect(await screen.findByText("请选择左侧组织查看详情")).toBeVisible();
-  expect(inputs("admin.organization.delete")).toHaveLength(2);
+  expect(inputs("admin.organization.confirmDelete").at(-1)).toEqual({
+    orgCode: root.orgCode,
+    targetId: root.id,
+    version: "2",
+  });
+  expect(inputs("admin.organization.delete")).toEqual([]);
 });
 
 it("starts each edit, root create and child create form with its own initial values", async () => {
@@ -534,4 +549,77 @@ it("requests a load-more page once and keeps overlapping organization codes uniq
   await act(async () => pending.resolve({ result: [root, other], total: 3, pageNum: 2, pageSize: 1, pages: 3 }));
   expect(await screen.findByText("(ROOT-B)")).toBeVisible();
   expect(screen.getAllByText("(ROOT-A)")).toHaveLength(1);
+});
+
+it.each(["children", "restricted"])("prevents confirmation when preview is blocked by %s", async (reason) => {
+  const { inputs } = await mountOrganization({
+    "admin.organization.detail": () => organizationDetail(false),
+    "admin.organization.previewDelete": () => ({
+      state: "blocked",
+      reason,
+      target: { kind: "organization", id: root.id, code: root.orgCode, name: root.orgName },
+    }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /删\s*除/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  if (reason === "children") {
+    const view = await dialog.findByRole("button", { name: "查看下级组织" });
+    expect(dialog.queryByRole("button", { name: "结束关联并删除" })).not.toBeInTheDocument();
+    fireEvent.click(view);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  } else {
+    expect(await dialog.findByText(/无权管理/)).toBeVisible();
+    expect(dialog.queryByText(/结束任职|结束责任任命|结束应用委托/)).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "结束关联并删除" })).not.toBeInTheDocument();
+  }
+  expect(inputs("admin.organization.confirmDelete")).toEqual([]);
+});
+
+it("previews blocked direct deletion, distinguishes outside holders and submits the reviewed version only", async () => {
+  const { inputs } = await mountOrganization({
+    "admin.organization.detail": () => organizationDetail(false),
+    "admin.organization.previewDelete": () => ({
+      state: "ready",
+      target: { kind: "organization", id: root.id, code: root.orgCode, name: root.orgName },
+      version: "reviewed",
+      employments: [
+        { id: 4, name: "待岗人员", username: "pending", isPrimary: true, status: 4, startTime: "2030-01-01" },
+      ],
+      assignments: [
+        {
+          id: 7,
+          employmentId: 6,
+          name: "外部人员",
+          username: "external",
+          typeName: "负责人",
+          targetOrgName: root.orgName,
+        },
+      ],
+      delegations: [
+        {
+          id: 9,
+          clientName: "财务应用",
+          delegator: "delegator",
+          delegatee: "delegatee",
+          startTime: "2025-01-01",
+          endTime: "2025-02-01",
+        },
+      ],
+    }),
+    "admin.organization.confirmDelete": () => done,
+  });
+  fireEvent.click(screen.getByRole("button", { name: /删\s*除/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText(/待生效.*主岗/)).toBeVisible();
+  expect(dialog.getByText(/将结束 1 条任职（含 1 条主岗）、1 条责任任命、1 条应用委托/)).toBeVisible();
+  expect(dialog.getByText(/外部人员.*仅结束任命，保留任职/)).toBeVisible();
+  expect(dialog.getByText(/财务应用/)).toBeVisible();
+  expect(dialog.getByText(/自然到期/)).toBeVisible();
+  expect(dialog.getByText(/角色和权限/)).toBeVisible();
+  expect(inputs("admin.organization.confirmDelete")).toEqual([]);
+  fireEvent.click(dialog.getByRole("button", { name: "结束关联并删除" }));
+  expect(await screen.findByText("已删除")).toBeVisible();
+  expect(inputs("admin.organization.confirmDelete")).toEqual([
+    { orgCode: root.orgCode, targetId: root.id, version: "reviewed" },
+  ]);
 });

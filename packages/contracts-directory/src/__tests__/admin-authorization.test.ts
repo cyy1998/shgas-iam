@@ -106,12 +106,14 @@ describe("Admin authorization contract", () => {
 
     expect(
       AdminOrganizationAllowedActionsSchema.parse({
+        previewDelete: allowed,
         createChild: allowed,
         edit: allowed,
         changeStatus: denied,
         delete: denied,
       }),
     ).toEqual({
+      previewDelete: allowed,
       createChild: allowed,
       edit: allowed,
       changeStatus: denied,
@@ -119,6 +121,7 @@ describe("Admin authorization contract", () => {
     });
     expect(() =>
       AdminOrganizationAllowedActionsSchema.parse({
+        previewDelete: allowed,
         createChild: allowed,
         edit: allowed,
         changeStatus: denied,

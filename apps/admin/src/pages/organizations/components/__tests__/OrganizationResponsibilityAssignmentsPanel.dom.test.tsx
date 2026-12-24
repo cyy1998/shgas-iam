@@ -56,7 +56,13 @@ function mountOrganization(overrides: RpcResolvers) {
         statusText: "正常",
         createTime: assignment.startTime,
         updateTime: assignment.startTime,
-        allowedActions: { createChild: allowed, edit: allowed, changeStatus: allowed, delete: allowed },
+        allowedActions: {
+          previewDelete: allowed,
+          createChild: allowed,
+          edit: allowed,
+          changeStatus: allowed,
+          delete: allowed,
+        },
       }}
       childrenPage={null}
       childrenLoading={false}

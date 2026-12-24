@@ -84,6 +84,7 @@ function fixture({
   const commands = createOrganizationCommands(
     {
       organizationRepository: queryDeps.organizationRepository,
+      clock: { nowDate: () => new Date() },
       uow: createSourceCommandTestUnitOfWork(),
       recordUserDocumentChanges: (_tx, changes) => recordChanges(changes),
       recordOrganizationDocumentChanges: (_tx, changes) => recordChanges(changes),

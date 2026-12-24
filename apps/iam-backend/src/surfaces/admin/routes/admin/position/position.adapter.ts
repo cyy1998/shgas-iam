@@ -66,6 +66,20 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
       deps.positionService.updatePositionStatus(posCode, status, auditContext),
   });
 
+  const deletionTarget = z.strictObject({ posCode: z.string().min(1), targetId: z.int().positive() });
+  const previewDelete = defineAdminApiQueryOperation({
+    operationId: "admin.position.previewDelete",
+    input: deletionTarget,
+    noStore: true,
+    handler: (input, { authorization }) => deps.positionService.previewDelete(input, authorization),
+  });
+  const confirmDelete = defineAdminApiMutationOperation({
+    operationId: "admin.position.confirmDelete",
+    input: deletionTarget.extend({ version: z.string().regex(/^[a-f0-9]{64}$/) }),
+    handler: (input, { authorization, auditContext }) =>
+      deps.positionService.confirmDelete(input, auditContext, authorization),
+  });
+
   const deletePosition = defineAdminApiMutationOperation({
     operationId: "admin.position.delete",
     input: z.object({ posCode: z.string() }),
@@ -79,6 +93,8 @@ export function createPositionAdapter(deps: CreatePositionAdapterDeps) {
     create: createPosition,
     update: updatePosition,
     updateStatus: updatePositionStatus,
+    previewDelete,
+    confirmDelete,
     delete: deletePosition,
   });
 

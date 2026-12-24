@@ -144,7 +144,15 @@ it("keeps a rejected edit open and applies changes or no-ops only when submitted
 it.each([true, false])("reports the result of status changes (changed=%s) and confirms deletion", async (changed) => {
   const { inputs, user } = mountPositions({
     "admin.position.updateStatus": () => ({ ...done, changed }),
-    "admin.position.delete": () => done,
+    "admin.position.previewDelete": () => ({
+      state: "ready",
+      target: { kind: "position", id: position.id, code: position.posCode, name: position.posName },
+      version: "preview",
+      employments: [],
+      assignments: [],
+      delegations: [],
+    }),
+    "admin.position.confirmDelete": () => done,
   });
   await user.hover(await screen.findByRole("button", { name: "状态" }));
   await user.click(await screen.findByText("切为「暂停」"));
@@ -155,7 +163,10 @@ it.each([true, false])("reports the result of status changes (changed=%s) and co
   expect(inputs("admin.position.delete")).toEqual([]);
   await confirmModal(`删除岗位 ${position.posName}？`);
   expect(await screen.findByText("已删除")).toBeVisible();
-  expect(inputs("admin.position.delete")).toEqual([{ posCode: position.posCode }]);
+  expect(inputs("admin.position.confirmDelete")).toEqual([
+    { posCode: position.posCode, targetId: position.id, version: "preview" },
+  ]);
+  expect(inputs("admin.position.delete")).toEqual([]);
 });
 
 it("isolates edits across positions and opens a blank creation form", async () => {

@@ -1,8 +1,8 @@
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
 import { usePaginatedTableQuery } from "@admin/hooks/usePaginatedTableQuery";
 import { useRequestSequence } from "@admin/hooks/useRequestSequence";
+import type { DeletionTarget } from "@admin/services/directory-deletion";
 import {
-  deletePosition,
   getPosition,
   type PositionDetailVo,
   type PositionVo,
@@ -10,7 +10,7 @@ import {
   updatePositionStatus,
 } from "@admin/services/position";
 import type { ActionType } from "@ant-design/pro-components";
-import { Modal, message } from "antd";
+import { message } from "antd";
 import { useRef, useState } from "react";
 
 type PositionFilters = { text?: string };
@@ -67,22 +67,9 @@ export function usePositionsController() {
     }
   };
 
-  const onDelete = (row: PositionVo) => {
-    Modal.confirm({
-      title: `删除岗位 ${row.posName}？`,
-      content: "该岗位有未结束的任职时，无法删除。",
-      okType: "danger",
-      onOk: async () => {
-        try {
-          const outcome = await deletePosition(row.posCode);
-          message.success(outcome.changed ? "已删除" : "无需修改");
-          reload();
-        } catch (err) {
-          handleError(err);
-        }
-      },
-    });
-  };
+  const [deleting, setDeleting] = useState<DeletionTarget | null>(null);
+  const onDelete = (row: PositionVo) =>
+    setDeleting({ kind: "position", id: row.id, code: row.posCode, name: row.posName });
 
   const onStatusChange = async (row: PositionVo, status: number) => {
     const release = statusLock.tryAcquire(row.posCode);
@@ -155,6 +142,8 @@ export function usePositionsController() {
     closeDetail,
     openCreate,
     form: { open: modalOpen, initialValues: editing, onOpenChange: changeFormOpen, afterClose: clearClosedForm },
+    deleting,
+    closeDeletion: () => setDeleting(null),
     rowActions: { isOpening, openPosition, isChangingStatus: statusLock.isLocked, onStatusChange, onDelete },
   };
 }

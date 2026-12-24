@@ -227,6 +227,7 @@ function organizationAllowedActions(facts: AdminOrganizationActionFacts): AdminO
     facts.childrenCount > 0 || facts.employmentCount > 0 || facts.hasOpenResponsibilityAssignment;
   const lifecycleBlocked = facts.employmentCount > 0 || facts.hasOpenResponsibilityAssignment;
   return {
+    previewDelete: allowedDecision,
     createChild:
       facts.status === OrganizationStatusValue.Enable && facts.level !== OrganizationLevelValue.Five
         ? allowedDecision

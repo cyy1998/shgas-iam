@@ -1,6 +1,7 @@
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { createOrganizationResponsibilityParentLifecycleReader } from "@backend/directory/assignment-resolution/organization-responsibility/parent-lifecycle";
 import type { OrganizationResponsibilityReadScope } from "@backend/directory/authorization/admin";
+import { isEndpointPairWithinReadScope } from "@backend/directory/authorization/responsibility-scope";
 import type { OrganizationResponsibilityAssignmentRecordCreate } from "@backend/directory/domain/organization-responsibility";
 import {
   getOrganizationResponsibilityParentLifecycleViolation,
@@ -140,18 +141,6 @@ export function createTypeStore(db: ResponsibilitySql) {
 export function createAssignmentStore(db: ResponsibilitySql) {
   const typeStore = createTypeStore(db);
   const assignmentLifecycle = createOrganizationResponsibilityAssignmentLifecycleStore(db);
-
-  function isEndpointPairWithinReadScope(input: {
-    readScope: OrganizationResponsibilityReadScope;
-    holderOrganizationId: number;
-    targetOrganizationId: number;
-  }) {
-    return (
-      input.readScope.kind === "full" ||
-      (input.readScope.organizationIds.includes(input.holderOrganizationId) &&
-        input.readScope.organizationIds.includes(input.targetOrganizationId))
-    );
-  }
 
   const holderColumns = {
     id: employments.id,

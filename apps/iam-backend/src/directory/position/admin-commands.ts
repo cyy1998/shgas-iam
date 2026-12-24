@@ -1,10 +1,13 @@
+import { type DeletionConfirmation, endConfirmedRelationships } from "@backend/directory/admin/confirmed-deletion";
+import { DeletionPreviewExpiredError, lockDeletionImpact } from "@backend/directory/admin/deletion-impact";
 import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
+import type { AdminAuthorizedOperation } from "@backend/directory/authorization/admin";
 import { createCustomAttributeRepository } from "@backend/directory/custom-attribute/admin-queries";
 import { prepareCustomAttributeWrite } from "@backend/directory/custom-attribute/values";
 import { PositionNotFoundError } from "@backend/directory/domain/employment/errors";
 import type { UserDocumentSourceChange } from "@backend/directory/source-changes";
-import type { SourceTx, SourceUnitOfWork } from "@backend/platform/db";
+import type { SourceTx } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { type AdminAuditContext, createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
@@ -12,6 +15,7 @@ import { PositionStatus } from "@iam/contracts-core";
 import {
   type PositionCreateDto,
   PositionCreateDtoSchema,
+  type PositionDetail,
   PositionDtoSchema,
   PositionHasEmploymentError,
   type PositionUpdateDto,
@@ -21,10 +25,7 @@ import {
 import { buildPositionAudit } from "./internal/audit";
 import { createPositionRepository } from "./internal/postgres";
 
-export interface PositionCommandDeps {
-  uow: SourceUnitOfWork;
-  recordUserDocumentChanges: AdminSourceCommandDeps["recordUserDocumentChanges"];
-}
+export type PositionCommandDeps = AdminSourceCommandDeps;
 
 export function bindPositionParticipants(tx: SourceTx, source: PositionCommandDeps) {
   return {
@@ -150,11 +151,47 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
     return await updatePosition(posCode, { status }, auditContext, "admin.position.status_update");
   }
 
-  async function deletePosition(posCode: string, auditContext?: AdminAuditContext) {
+  function target(existing: Omit<PositionDetail, "employments">) {
+    return {
+      kind: "position",
+      id: existing.id,
+      code: existing.posCode,
+      name: existing.posName,
+      status: existing.status,
+      updateTime: existing.updateTime,
+    } as const;
+  }
+
+  async function previewDelete(input: { posCode: string; targetId: number }, authorization: AdminAuthorizedOperation) {
+    return deps.uow.transaction(async (sourceTx) => {
+      const tx = bind(sourceTx, deps);
+      const existing = await tx.positionRepository.lockPositionByCode(input.posCode);
+      if (!existing) throw new PositionNotFoundError();
+      if (existing.id !== input.targetId) throw new DeletionPreviewExpiredError();
+      return lockDeletionImpact(sourceTx.db, target(existing), authorization);
+    });
+  }
+
+  function confirmDelete(
+    input: { posCode: string; targetId: number; version: string },
+    auditContext: AdminAuditContext,
+    authorization: AdminAuthorizedOperation,
+  ) {
+    return runDelete(input.posCode, auditContext, { ...input, auditContext, authorization });
+  }
+
+  function deletePosition(posCode: string, auditContext?: AdminAuditContext) {
+    return runDelete(posCode, auditContext);
+  }
+
+  async function runDelete(posCode: string, auditContext?: AdminAuditContext, confirmation?: DeletionConfirmation) {
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
       const existing = await tx.positionRepository.lockPositionByCode(posCode);
       if (existing === null) throw new PositionNotFoundError();
+      const summary = confirmation
+        ? await endConfirmedRelationships(sourceTx, deps, target(existing), confirmation)
+        : undefined;
       if (await tx.positionRepository.hasOpenEmployments(existing.id)) {
         throw new PositionHasEmploymentError();
       }
@@ -165,6 +202,7 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
           "admin.position.delete",
           existing,
           {
+            ...summary,
             deleted: true,
             changed: true,
           },
@@ -177,6 +215,8 @@ export function createPositionCommands(deps: PositionCommandDeps, bind = bindPos
   }
 
   return {
+    previewDelete,
+    confirmDelete,
     deletePosition,
     setPosition,
     updatePosition,

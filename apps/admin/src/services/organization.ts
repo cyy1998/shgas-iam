@@ -48,7 +48,3 @@ export function updateOrganization(orgCode: string, data: AdminOrgInputs["update
 export function updateOrganizationStatus(orgCode: string, status: AdminOrgInputs["updateStatus"]["status"]) {
   return apiClient.admin.organization.updateStatus.mutate({ orgCode, status });
 }
-
-export function deleteOrganization(orgCode: string) {
-  return apiClient.admin.organization.delete.mutate({ orgCode });
-}

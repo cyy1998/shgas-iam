@@ -128,6 +128,8 @@ export const ADMIN_OPERATION_REGISTRY = {
   "admin.organization.create": organizationMutation(true, "orgCode"),
   "admin.organization.update": organizationMutation(true, "orgCode"),
   "admin.organization.updateStatus": organizationMutation(true, "orgCode"),
+  "admin.organization.previewDelete": { type: "query", allowHrAdmin: true },
+  "admin.organization.confirmDelete": organizationMutation(true, "orgCode"),
   "admin.organization.delete": organizationMutation(true, "orgCode"),
 
   "admin.organizationResponsibility.listTypes": { type: "query", allowHrAdmin: true },
@@ -152,6 +154,8 @@ export const ADMIN_OPERATION_REGISTRY = {
   "admin.position.create": positionMutation(false, "posCode"),
   "admin.position.update": positionMutation(false, "posCode"),
   "admin.position.updateStatus": positionMutation(false, "posCode"),
+  "admin.position.previewDelete": { type: "query", allowHrAdmin: false },
+  "admin.position.confirmDelete": positionMutation(false, "posCode"),
   "admin.position.delete": positionMutation(false, "posCode"),
 
   "admin.role.search": { type: "query", allowHrAdmin: false },

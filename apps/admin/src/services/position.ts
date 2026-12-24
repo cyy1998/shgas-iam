@@ -28,7 +28,3 @@ export function updatePosition(posCode: string, data: AdminPositionInputs["updat
 export function updatePositionStatus(posCode: string, status: AdminPositionInputs["updateStatus"]["status"]) {
   return apiClient.admin.position.updateStatus.mutate({ posCode, status });
 }
-
-export function deletePosition(posCode: string) {
-  return apiClient.admin.position.delete.mutate({ posCode });
-}

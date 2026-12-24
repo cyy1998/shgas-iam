@@ -92,6 +92,7 @@ export const AdminUserAllowedActionsSchema = z
 
 export const AdminOrganizationAllowedActionsSchema = z
   .object({
+    previewDelete: AdminAuthorizationDecisionSchema,
     createChild: AdminAuthorizationDecisionSchema,
     edit: AdminAuthorizationDecisionSchema,
     changeStatus: AdminAuthorizationDecisionSchema,

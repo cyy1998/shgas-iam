@@ -183,3 +183,26 @@ test("resignation rechecks scope after locking Assignments and reads the end ins
     details: { cause: { kind: "user", action: "resignation", userId: 7 } },
   });
 });
+
+test("confirmed deletion closes pending tenures and incoming appointments without ending their external holders", async () => {
+  const f = fixture({ kind: "admin" });
+  const cause = { kind: "organization", id: 11, action: "delete", batchId: "batch" } as const;
+  const pending = { ...employment, status: EmploymentStatus.Pending, startTime: "2026-01-10" };
+  const incoming = { ...assignment, employmentId: 42, status: AssignmentStatus.Pause, endTime: null };
+  const result = await f.lifecycle.endForDeletion({ employments: [pending], assignments: [incoming], cause });
+  expect(f.updateEmploymentRecord.mock.calls).toEqual([
+    [5, { status: EmploymentStatus.Disable, isPrimary: false, startTime: null, endTime: "2026-01-02" }],
+  ]);
+  expect(result.endedEmployments).toMatchObject([
+    { change: { employmentId: 5, previousPeriod: { startTime: "2026-01-10" } } },
+  ]);
+  expect(f.updateLockedAssignmentLifecycle).toHaveBeenCalledWith({
+    assignment: incoming,
+    status: AssignmentStatus.Disable,
+    endTime: beforeMidnight,
+  });
+  expect(f.recordAuditLog.mock.calls[0]?.[0]).toMatchObject({
+    targetId: 9,
+    details: { cause, binding: { employmentId: 42 } },
+  });
+});

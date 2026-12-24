@@ -111,6 +111,20 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     },
   });
 
+  const deletionTarget = z.strictObject({ orgCode: z.string().min(1), targetId: z.int().positive() });
+  const previewDelete = defineAdminApiQueryOperation({
+    operationId: "admin.organization.previewDelete",
+    input: deletionTarget,
+    noStore: true,
+    handler: (input, { authorization }) => deps.organizationService.previewDelete(input, authorization),
+  });
+  const confirmDelete = defineAdminApiMutationOperation({
+    operationId: "admin.organization.confirmDelete",
+    input: deletionTarget.extend({ version: z.string().regex(/^[a-f0-9]{64}$/) }),
+    handler: (input, { authorization, auditContext }) =>
+      deps.organizationService.confirmDelete(input, auditContext, authorization),
+  });
+
   const deleteOrganization = defineAdminApiMutationOperation({
     operationId: "admin.organization.delete",
     input: z.object({ orgCode: z.string() }),
@@ -128,6 +142,8 @@ export function createOrganizationAdapter(deps: CreateOrganizationAdapterDeps) {
     create: createOrganization,
     update: updateOrganization,
     updateStatus: updateOrganizationStatus,
+    previewDelete,
+    confirmDelete,
     delete: deleteOrganization,
   });
 

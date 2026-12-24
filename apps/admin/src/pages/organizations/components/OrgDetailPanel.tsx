@@ -2,10 +2,11 @@ import AuthorizationActionButton from "@admin/components/AuthorizationActionButt
 import AuthorizationActionDropdown from "@admin/components/AuthorizationActionDropdown";
 import StatusTag from "@admin/components/StatusTag";
 import CustomAttributeDetails from "@admin/features/custom-attributes/CustomAttributeDetails";
+import DeletionModal from "@admin/features/directory-deletion/DeletionModal";
 import { useAccess } from "@admin/hooks/useAccess";
 import { useSingleFlight } from "@admin/hooks/useSingleFlight";
+import type { DeletionTarget } from "@admin/services/directory-deletion";
 import {
-  deleteOrganization,
   type OrganizationChildrenPage,
   type OrganizationDetailVo,
   type OrganizationTreeNode,
@@ -15,6 +16,7 @@ import { LoadingOutlined } from "@ant-design/icons";
 import { getOrganizationStatusOptions, OrganizationStatus } from "@iam/contracts-core";
 import { Alert, Button, Empty, Modal, message, Space, Spin, Table, Tabs } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { useRef, useState } from "react";
 import styles from "../OrganizationsPage.module.less";
 import OrganizationResponsibilityAssignmentsPanel from "./OrganizationResponsibilityAssignmentsPanel";
 
@@ -70,6 +72,9 @@ export default function OrgDetailPanel({
   onChanged,
   onDeleted,
 }: Props) {
+  const [deleting, setDeleting] = useState<DeletionTarget | null>(null);
+  const [tab, setTab] = useState("organization-detail");
+  const childrenSection = useRef<HTMLDivElement>(null);
   const access = useAccess();
   const { active: statusLoading, tryAcquire } = useSingleFlight();
   if (!detail) {
@@ -132,24 +137,6 @@ export default function OrgDetailPanel({
     });
   };
 
-  const onDelete = () => {
-    Modal.confirm({
-      title: `删除组织 ${detail.orgName}？`,
-      content: "该组织或下级组织有未结束的责任任命时，无法删除。",
-      okType: "danger",
-      onOk: async () => {
-        try {
-          const outcome = await deleteOrganization(detail.orgCode);
-          message.success(outcome.changed ? "已删除" : "无需修改");
-          if (onDeleted) onDeleted(detail.orgCode);
-          else onChanged();
-        } catch (err) {
-          handleError(err);
-        }
-      },
-    });
-  };
-
   return (
     <div className={styles["detail-panel"]}>
       <div className={styles["detail-header"]}>
@@ -185,7 +172,13 @@ export default function OrgDetailPanel({
           >
             {statusLoading && <LoadingOutlined />} 状态
           </AuthorizationActionDropdown>
-          <AuthorizationActionButton danger decision={detail.allowedActions.delete} onClick={onDelete}>
+          <AuthorizationActionButton
+            danger
+            decision={detail.allowedActions.previewDelete}
+            onClick={() =>
+              setDeleting({ kind: "organization", id: detail.id, code: detail.orgCode, name: detail.orgName })
+            }
+          >
             删除
           </AuthorizationActionButton>
         </fieldset>
@@ -200,7 +193,24 @@ export default function OrgDetailPanel({
               : "当前详情与所选组织不一致，请重新加载。"}
         </span>
       )}
+      {deleting && deleting.id === detail.id && (
+        <DeletionModal
+          target={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            if (onDeleted) onDeleted(deleting.code);
+            else onChanged();
+          }}
+          onViewChildren={() => {
+            setTab("organization-detail");
+            onChildrenPageChange(1, childrenPage?.pageSize ?? 20);
+            requestAnimationFrame(() => childrenSection.current?.focus());
+          }}
+        />
+      )}
       <Tabs
+        activeKey={tab}
+        onChange={setTab}
         items={[
           {
             key: "organization-detail",
@@ -227,7 +237,7 @@ export default function OrgDetailPanel({
                   values={detail.customAttributes ?? {}}
                 />
 
-                <div className={styles["children-section"]}>
+                <div ref={childrenSection} tabIndex={-1} className={styles["children-section"]}>
                   <h4 className={styles["section-title"]}>
                     下级组织
                     {childrenPage && childrenPage.total > 0 && (

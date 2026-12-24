@@ -210,6 +210,8 @@ describe("Admin Authorization Policy", () => {
       "admin.organization.update",
       "admin.organization.updateStatus",
       "admin.organization.delete",
+      "admin.organization.previewDelete",
+      "admin.organization.confirmDelete",
       "admin.organizationResponsibility.listTypes",
       "admin.organizationResponsibility.listAssignments",
       "admin.organizationResponsibility.searchAssignments",
@@ -233,7 +235,7 @@ describe("Admin Authorization Policy", () => {
       "admin.employment.resignUser",
     ]);
     const operations = Object.entries(ADMIN_OPERATION_REGISTRY);
-    expect(operations.filter(([, operation]) => operation.allowHrAdmin === false)).toHaveLength(57);
+    expect(operations.filter(([, operation]) => operation.allowHrAdmin === false)).toHaveLength(59);
     expect(new Set(operations.filter(([, operation]) => operation.allowHrAdmin).map(([id]) => id))).toEqual(
       allowedOperationIds,
     );
@@ -804,6 +806,7 @@ describe("Admin Authorization Policy", () => {
         hasUnmanageableOpenResponsibilityAssignment: false,
       }),
     ).toEqual({
+      previewDelete: allowed,
       createChild: allowed,
       edit: allowed,
       changeStatus: allowed,
@@ -819,6 +822,7 @@ describe("Admin Authorization Policy", () => {
         hasUnmanageableOpenResponsibilityAssignment: false,
       }),
     ).toEqual({
+      previewDelete: allowed,
       createChild: wrongState,
       edit: allowed,
       changeStatus: denied("INTEGRITY_GUARD_BLOCKED"),

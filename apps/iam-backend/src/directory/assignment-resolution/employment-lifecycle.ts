@@ -330,7 +330,23 @@ export function createEmploymentLifecycle(
     };
   }
 
-  return { end, pause, changeForDate, sweep, resign };
+  async function endForDeletion<T extends LockedEmployment>(input: {
+    employments: readonly T[];
+    assignments: readonly OrganizationResponsibilityAssignmentWriteTarget[];
+    cause: Extract<ResponsibilityAssignmentCascadeCause, { action: "delete" }>;
+  }) {
+    const transactionTime = clock.nowDate();
+    const operationDate = getEmploymentDate(transactionTime);
+    const endedEmployments: { employment: T; change: EndedEmployment }[] = [];
+    for (const employment of input.employments) {
+      const change = await writeEnd(employment, operationDate, employment.startTime);
+      endedEmployments.push({ employment, change });
+    }
+    await cascade(input.assignments, input.cause, { command: "end", eventTime: transactionTime });
+    return { endedEmployments, transactionTime };
+  }
+
+  return { end, pause, changeForDate, sweep, resign, endForDeletion };
 }
 
 function mustPauseAssignments(fromStatus: EmploymentStatus, toStatus: EmploymentStatus) {
