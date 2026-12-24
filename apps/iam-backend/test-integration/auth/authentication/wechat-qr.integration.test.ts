@@ -946,9 +946,15 @@ test("development OpenAPI includes canonical authentication and both WeCom route
       }),
     ]),
   );
+  for (const [path, steps] of [
+    ["/auth/login/password", ["continue", "suggest_mobile_binding"]],
+    ["/auth/login/mobile", ["continue"]],
+  ] as const) {
+    const success = authDocument.paths[path].post.responses[200].content["application/json"].schema;
+    expect(success.properties.data.required).toEqual(["nextStep"]);
+    expect(success.properties.data.properties).toEqual({ nextStep: { type: "string", enum: steps } });
+  }
   expect(authDocument.paths).toMatchObject({
-    "/auth/login/password": { post: expect.any(Object) },
-    "/auth/login/mobile": { post: expect.any(Object) },
     "/auth/captcha/cap/{siteKey}/challenge": { post: expect.any(Object) },
     "/auth/captcha/cap/{siteKey}/redeem": { post: expect.any(Object) },
     "/auth/captcha/image/challenge": { post: expect.any(Object) },

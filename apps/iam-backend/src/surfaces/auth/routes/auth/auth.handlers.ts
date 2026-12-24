@@ -47,11 +47,7 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
       ),
     );
     return c.json(
-      resp.ok({
-        token: data.token,
-        isMobileSet: data.isMobileSet,
-        nextStep: data.isMobileSet ? "continue" : "suggest_mobile_binding",
-      } as const),
+      resp.ok({ nextStep: data.isMobileSet ? "continue" : "suggest_mobile_binding" } as const),
       HttpStatusCodes.OK,
     );
   };
@@ -76,10 +72,7 @@ export function createRootAuthHandlers(deps: CreateAuthHandlersDeps) {
         deps.config.cookieSecure,
       ),
     );
-    return c.json(
-      resp.ok({ token: data.token, isMobileSet: data.isMobileSet, nextStep: "continue" } as const),
-      HttpStatusCodes.OK,
-    );
+    return c.json(resp.ok({ nextStep: "continue" } as const), HttpStatusCodes.OK);
   };
 
   return { loginMobile, loginPassword };

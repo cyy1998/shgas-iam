@@ -42,9 +42,7 @@ async function submitPassword() {
   fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
 }
 
-const suggestBinding = http.post("*/api/iam/auth/login/password", () =>
-  ok({ token: "session", isMobileSet: false, nextStep: "suggest_mobile_binding" }),
-);
+const suggestBinding = http.post("*/api/iam/auth/login/password", () => ok({ nextStep: "suggest_mobile_binding" }));
 
 it.each([false, true])("continues the original login after the mobile binding step (skip=%s)", async (skip) => {
   const replace = observeContinuation();
@@ -167,13 +165,32 @@ it.each(["retry", "skip"])("can %s after a rejected binding during OIDC reauthen
   );
 });
 
-it("continues when the password response requests it even without a mobile", async () => {
+it.each(["sso", "oidc"])("checks the %s guard again on reload at the binding prompt", async (protocol) => {
   const replace = observeContinuation();
+  const query = `?${protocol}Return=${ssoReturn}`;
+  server.use(suggestBinding);
+  const view = renderSsoApp(`/portal/login${query}`);
+  await submitPassword();
+  expect(await screen.findByRole("button", { name: "跳过" })).toBeVisible();
+  expect(replace).not.toHaveBeenCalled();
+
+  const guardQueries: string[] = [];
   server.use(
-    http.post("*/api/iam/auth/login/password", () =>
-      ok({ token: "session", isMobileSet: false, nextStep: "continue" }),
-    ),
+    http.get(`*/${protocol}/login-guard`, ({ request }) => {
+      guardQueries.push(new URL(request.url).search);
+      const result = loginGuardResult(LoginPageGuardDecision.Continue);
+      return protocol === "oidc" ? HttpResponse.json(result) : ok(result);
+    }),
   );
+  view.unmount();
+  renderSsoApp(window.location.pathname + window.location.search);
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/${protocol}/resume${query}`));
+  expect(guardQueries).toEqual([query]);
+  expect(screen.queryByRole("button", { name: "跳过" })).not.toBeInTheDocument();
+});
+
+it("resumes directly after password login with a bound mobile", async () => {
+  const replace = observeContinuation();
   renderSsoApp(loginPath);
   await submitPassword();
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
@@ -186,7 +203,7 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
   server.use(
     http.post("*/api/iam/auth/login/mobile", async ({ request }) => {
       submitted(await request.json());
-      return ok({ isMobileSet: true, token: "sms-session", nextStep: "continue" });
+      return ok({ nextStep: "continue" });
     }),
   );
   renderSsoApp(`${loginPath}&loginType=SMS`);
@@ -202,7 +219,7 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
   expect(code).toHaveAttribute("maxlength", "6");
   fill(code, "001234");
   fireEvent.click(submit);
-  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
   expect(submitted).toHaveBeenCalledExactlyOnceWith({ phoneNumber: "17721462865", code: "001234" });
 });
 
@@ -223,7 +240,7 @@ it("uses the Custom SSO guard label and resumes after submitting a whitespace-se
     http.post<never, { credential: string }>("*/api/iam/auth/login/password", async ({ request }) => {
       const { credential } = await request.json();
       submitted.push(decryptLoginCredential(credential, loginCredentialPrivateKeys).payload.password);
-      return ok({ token: "session", isMobileSet: true, nextStep: "continue" });
+      return ok({ nextStep: "continue" });
     }),
   );
   const { user } = renderSsoApp(loginPath);

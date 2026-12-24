@@ -86,13 +86,12 @@ describe("auth routes", () => {
   test("login responses require the next step and only password can suggest binding", () => {
     const password = getJsonSchema(loginPassword, HttpStatusCodes.OK);
     const mobile = getJsonSchema(loginMobile, HttpStatusCodes.OK);
-    const data = { token: "session-id", isMobileSet: false };
     for (const schema of [password, mobile]) {
-      expect(schema.safeParse(ok(data)).success).toBe(false);
-      expect(schema.safeParse(ok({ ...data, nextStep: "unknown" })).success).toBe(false);
-      expect(schema.safeParse(ok({ ...data, nextStep: "continue" })).success).toBe(true);
+      expect(schema.safeParse(ok({})).success).toBe(false);
+      expect(schema.safeParse(ok({ nextStep: "unknown" })).success).toBe(false);
+      expect(schema.safeParse(ok({ nextStep: "continue" })).success).toBe(true);
     }
-    const suggestion = ok({ ...data, nextStep: "suggest_mobile_binding" });
+    const suggestion = ok({ nextStep: "suggest_mobile_binding" });
     expect(password.safeParse(suggestion).success).toBe(true);
     expect(mobile.safeParse(suggestion).success).toBe(false);
   });

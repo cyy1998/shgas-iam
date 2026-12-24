@@ -20,18 +20,26 @@ describe("auth service", () => {
 
   it("rejects unknown password decisions and binding suggestions from SMS login", async () => {
     createPasswordLoginCredential.mockResolvedValue("credential");
-    const session = { token: "session", isMobileSet: false };
-    request.mockResolvedValueOnce({ ...session, nextStep: "unexpected" });
+    request.mockResolvedValueOnce({ nextStep: "unexpected" });
     await expect(login({ username: "zhangsan", password: "secret" })).rejects.toThrow();
 
-    request.mockResolvedValueOnce({ ...session, nextStep: "suggest_mobile_binding" });
+    request.mockResolvedValueOnce({ nextStep: "suggest_mobile_binding" });
     await expect(mobileLogin({ phoneNumber: "13800000000", code: "123456" })).rejects.toThrow();
+  });
+
+  it("strips legacy session fields from both login responses", async () => {
+    createPasswordLoginCredential.mockResolvedValue("credential");
+    request.mockResolvedValue({ token: "session", isMobileSet: false, nextStep: "continue" });
+    await expect(login({ username: "zhangsan", password: "secret" })).resolves.toEqual({ nextStep: "continue" });
+    await expect(mobileLogin({ phoneNumber: "13800000000", code: "123456" })).resolves.toEqual({
+      nextStep: "continue",
+    });
   });
 
   it("posts encrypted password login payload", async () => {
     createPasswordLoginCredential.mockResolvedValue("credential");
 
-    const result = { token: "session", isMobileSet: false, nextStep: "suggest_mobile_binding" };
+    const result = { nextStep: "suggest_mobile_binding" };
     request.mockResolvedValue(result);
     await expect(login({ username: "zhangsan", password: "secret", capToken: "cap-token" })).resolves.toEqual(result);
 
@@ -49,7 +57,7 @@ describe("auth service", () => {
   });
 
   it("posts mobile login payload as-is", async () => {
-    const result = { token: "session", isMobileSet: true, nextStep: "continue" };
+    const result = { nextStep: "continue" };
     request.mockResolvedValue(result);
     await expect(mobileLogin({ phoneNumber: "13800000000", code: "123456" })).resolves.toEqual(result);
 

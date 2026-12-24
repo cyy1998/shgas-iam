@@ -91,7 +91,7 @@ it.each([
       await pending;
       return HttpResponse.json({ data: { wechatQrEnabled: true } }, { status: 503 });
     });
-    const submit = vi.fn(() => ok({ token: "session", isMobileSet: true, nextStep: "continue" }));
+    const submit = vi.fn(() => ok({ nextStep: "continue" }));
     server.use(http.get(capabilitiesPath, capabilities), http.post(`*/api/iam/auth/login/${loginEndpoint}`, submit));
     const oidcReturn = "c".repeat(43);
     const { user } = renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}&loginType=${loginType}`);
@@ -205,9 +205,7 @@ it("closes the old QR stream when password login suggests phone binding", async 
   server.use(
     http.post(`*${basePath}`, () => scan()),
     http.post(`*${basePath}/${requestId}/complete`, complete),
-    http.post("*/api/iam/auth/login/password", () =>
-      ok({ token: "session", isMobileSet: false, nextStep: "suggest_mobile_binding" }),
-    ),
+    http.post("*/api/iam/auth/login/password", () => ok({ nextStep: "suggest_mobile_binding" })),
   );
   const { sources } = await startQr();
   await screen.findByRole("link", { name: "企业微信扫码链接" });
