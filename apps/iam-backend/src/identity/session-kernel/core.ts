@@ -3,7 +3,6 @@ export type {
   SessionKernel,
   SessionKernelOptions,
   SessionScope,
-  UserSessionBinding,
 } from "./kernel/factory";
 export type {
   ClientSession,

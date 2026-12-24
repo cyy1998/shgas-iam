@@ -6,11 +6,11 @@ import { createUserDocumentRecorder } from "@backend/documents/jobs/documents/us
 import { createHumanVerification } from "@backend/identity/authentication/human-verification";
 import {
   createLoginCredentialParser,
+  createLoginSessions,
   createLoginWithMobileUseCase,
   createLoginWithOaUseCase,
   createLoginWithPasswordUseCase,
   createLoginWithWechatUseCase,
-  createUserSessionAuthenticationAdapter,
   type LoginWithOaDeps,
 } from "@backend/identity/authentication/login";
 import {
@@ -255,7 +255,8 @@ function composeAuthHttp(options: {
     kernel,
     clients,
   });
-  const principalSessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
+  const loginSessions = createLoginSessions({ db, kernel, checkLogin });
+  const { createPrincipalSession } = loginSessions();
   const oaCurrentSessions: LoginWithOaDeps["currentSessions"] = {
     resolve: iamRoots.resolveOptionalPermittedRoot,
     logout: iamRoots.logout,
@@ -264,7 +265,6 @@ function composeAuthHttp(options: {
     auditLogWriter,
     humanVerification,
     loginRestriction,
-    principalSessions,
   };
   const authentication = {
     loginWithMobile: createLoginWithMobileUseCase({
@@ -291,7 +291,7 @@ function composeAuthHttp(options: {
       currentSessions: oaCurrentSessions,
       clock,
       config: { nodeEnv: env.nodeEnv, maxSkewMs: env.oaLoginMaxSkewMs },
-      principalSessions,
+      createPrincipalSession,
       users: {
         getActiveUserByUsername: userRepository.getUserByUsername,
         getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
@@ -305,7 +305,7 @@ function composeAuthHttp(options: {
         set: (key, value, mode, ttlSeconds) => redis.set(key, value, mode, ttlSeconds),
       },
       delay: { wait: sleep },
-      principalSessions,
+      createPrincipalSession,
       users: {
         getActiveUserByWxId: userRepository.getUserByWxId,
         getLoginProfileById: userDocumentQuery.getLoginProfileByUserId,
@@ -321,6 +321,7 @@ function composeAuthHttp(options: {
   const httpContinuation = createLoginContinuationHttp({
     customSso: createCustomSsoWechatQrContinuation(continuation),
     oidc: createOidcLoginContinuation(continuation),
+    loginSessions,
     oidcIssuer: `${env.sso.origin}/oidc`,
     retryAfterSeconds,
   });
@@ -328,7 +329,7 @@ function composeAuthHttp(options: {
     authentication,
     cookieSecure: env.sso.cookieSecure,
     loginCredentialParser,
-    prepareOidcLogin: httpContinuation.prepareOidcLogin,
+    prepareLogin: httpContinuation.prepareLogin,
   });
   const callbacks = createRootSsoHandlers({
     authentication,
@@ -417,6 +418,7 @@ function composeAuthHttp(options: {
   account.openapi(accountRoutes.mobileSendCode, accountHandlers.mobileSendCode);
 
   const auth = createRouter()
+    .onError(httpContinuation.onError)
     .openapi(authRoutes.loginPassword, login.loginPassword)
     .openapi(authRoutes.loginMobile, login.loginMobile)
     .route("/", createOpenRoute(open))
@@ -479,7 +481,6 @@ function composeAuthHttp(options: {
     });
     const complete = createWechatQrCompletionUseCase({
       state,
-      principalSessions,
       auditLogWriter,
       loginRestriction,
       users: {

@@ -4,17 +4,15 @@ import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
 import { buildWechatLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "../login/login.error";
-import type { LoginSessionOptions } from "../login/login-principal-sessions.type";
 import { LoginProtectionUnavailableError } from "../login/login-protection.error";
 import type { AuthenticationLoginRestriction } from "../login/login-restriction.type";
 import { formatTemporaryLoginRestrictionMessage } from "../login/login-restriction-message";
-import { toSessionOrigin } from "../login/session-origin";
-import type { createUserSessionAuthenticationAdapter } from "../login/user-session.adapter";
+import { authentication } from "../login/login-session";
+import type { LoginSessions } from "../login/user-session.adapter";
 import type { WechatQrBrowser, WechatQrState } from "./wechat-qr.state";
 
 interface WechatQrCompletionDeps {
   state: Pick<WechatQrState, "readDesktop" | "claimDesktop">;
-  principalSessions: Pick<ReturnType<typeof createUserSessionAuthenticationAdapter>, "createClaimedPrincipalSession">;
   users: {
     getActiveUserById: (userId: number) => Promise<{ id: number; subjectIdentifier: string } | null>;
     getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
@@ -23,16 +21,20 @@ interface WechatQrCompletionDeps {
   auditLogWriter: AuditLogWriter;
 }
 
-export interface WechatQrDesktopContinuation extends LoginSessionOptions {
-  browser: WechatQrBrowser;
-  clientCode: string;
-  clientName: string;
-  expiresAt: number;
-  decision: "login" | "continue" | "restart";
-}
+export type WechatQrDesktopContinuation = { browser: WechatQrBrowser } & (
+  | { decision: "continue" }
+  | { decision: "restart" }
+  | {
+      decision: "login";
+      clientCode: string;
+      clientName: string;
+      expiresAt: number;
+      createClaimedPrincipalSession: LoginSessions["createClaimedPrincipalSession"];
+    }
+);
 
 export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps) {
-  const { state, principalSessions, users, loginRestriction, auditLogWriter } = options;
+  const { state, users, loginRestriction, auditLogWriter } = options;
 
   return {
     async execute(continuation: WechatQrDesktopContinuation, requestId: string, requestContext: AuditRequestContext) {
@@ -53,14 +55,9 @@ export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps)
       });
       if (restriction) throw new LoginFailedError(formatTemporaryLoginRestrictionMessage(restriction));
       const profile = await users.getLoginProfileById(member.userId);
-      const session = await principalSessions.createClaimedPrincipalSession(
+      const session = await continuation.createClaimedPrincipalSession(
         member.subjectIdentifier,
-        {
-          amr: ["wechat"],
-          bindSession: continuation.bindSession,
-          origin: toSessionOrigin(requestContext),
-          ...(continuation.existingSessionToken ? { existingSessionToken: continuation.existingSessionToken } : {}),
-        },
+        authentication("wechat", requestContext),
         () => state.claimDesktop(continuation.browser, requestId, member, continuation.expiresAt),
         async () => {
           await auditLogWriter.recordAuditLog({
@@ -70,7 +67,7 @@ export function createWechatQrCompletionUseCase(options: WechatQrCompletionDeps)
         },
       );
       if (!session) return { kind: "restart" as const };
-      return { kind: "created" as const, token: session.token, remainingSeconds: session.remainingSeconds };
+      return { kind: "created" as const, ...session };
     },
   };
 }

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createSystemConfigCacheInvalidation } from "@backend/directory/system-config/runtime";
 import { createSubjectFactsReader, createSubjectFactsRedisCache } from "@backend/documents/core/user";
 import { createHumanVerification } from "@backend/identity/authentication/human-verification";
-import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import { createLoginSessions } from "@backend/identity/authentication/login";
 import { createSmsChallengeService, mobileCodeCooldownKey } from "@backend/identity/authentication/sms-challenge";
 import { createClientSecretAuthenticator, createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createPostgresLoginRestrictionStore } from "@backend/identity/login-restriction/postgres-login-restriction-store";
@@ -122,7 +122,7 @@ async function fixture(
     db: pg.db,
     readSessionTtls: async () => SYSTEM_CONFIG_DEFAULTS.session,
   });
-  const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
+  const sessions = createLoginSessions({ db: pg.db, kernel, checkLogin })();
   const issueRoot = async (subject = subjectIdentifier) =>
     (await sessions.createPrincipalSession(subject, { amr: ["pwd"] })).token;
   const resolveRoot = (token: string | Buffer) =>

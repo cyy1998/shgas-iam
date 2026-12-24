@@ -26,6 +26,7 @@ function desktopFixture() {
     clientName: "Application",
     expiresAt: Date.now() + 60_000,
     decision: "login",
+    createClaimedPrincipalSession: unreachable,
   }));
   const startDesktop = mock(async () => ({
     requestId,

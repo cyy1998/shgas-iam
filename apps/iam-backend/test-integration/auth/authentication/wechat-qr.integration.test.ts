@@ -790,7 +790,7 @@ test.each([
 );
 
 test("a bound OIDC request cannot start a new QR login after another tab changes the root", async () => {
-  const f = await setup("oidc", false);
+  const f = await setup("oidc", false, { environment: { IAM_AUTH_API_DB_POOL_MAX: "1" } });
   const login = await oidcPasswordLogin(f);
   expect(login.status).toBe(200);
   const other = await passwordLogin(f.auth);

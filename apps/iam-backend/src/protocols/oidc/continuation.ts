@@ -79,14 +79,18 @@ export function createOidcAuthorizationContext(options: OidcContinuationOptions,
         const observedClient = await client(record.saved.authorization.clientId);
         return { ...record, observedClient };
       }
+      async function inspectSession(saved: OidcContinuation, token?: string) {
+        const parent = await options.kernel.run((sessions) => root(sessions, token, true));
+        return { parent, decision: authenticationDecision(saved, parent) };
+      }
       return {
         client,
         root,
         continuation,
+        inspectSession,
         async inspectLoginContinuation(handle: string, browser: OidcBrowserInput) {
           const { saved, observedClient, expiresAt } = await continuation(handle, browser);
-          const parent = await options.kernel.run((sessions) => root(sessions, browser.globalSessionToken, true));
-          const decision = authenticationDecision(saved, parent);
+          const { parent, decision } = await inspectSession(saved, browser.globalSessionToken);
           return {
             clientCode: saved.authorization.clientId,
             clientName: observedClient.clientName,

@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { publishUserDocument } from "@backend/documents/core/testing";
-import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import { createLoginSessions } from "@backend/identity/authentication/login";
 import {
   type BackchannelLogoutDispatcherConfig,
   createBackchannelLogoutDispatcher,
 } from "@backend/identity/backchannel-logout";
 import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
-import type { UserSessionBinding } from "@backend/identity/session-kernel/core";
 import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { createDrizzle } from "@backend/platform/db";
 import { seedClient, seedUser } from "@backend/platform/db/testing/seed";
@@ -66,9 +65,9 @@ export async function startIssuer({ registerCleanup }: OwnedTestResourceLifecycl
     db,
     readSessionTtls: async () => ({ userSessionTtlSeconds: 3600, clientSessionTtlSeconds: 1800 }),
   });
-  const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
-  const login = (bindSession?: UserSessionBinding) =>
-    sessions.createPrincipalSession(user.subjectIdentifier, { amr: ["pwd"], bindSession });
+  const loginSessions = createLoginSessions({ db, kernel, checkLogin });
+  const login = (complete?: Parameters<typeof loginSessions>[1]) =>
+    loginSessions(undefined, complete).createPrincipalSession(user.subjectIdentifier, { amr: ["pwd"] });
   const snapshots = await redis.openScope("interop", ["snapshot"]);
   const oidc = createOidcLoginContinuation({
     db,

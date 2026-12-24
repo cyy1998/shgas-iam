@@ -5,9 +5,8 @@ import { UserType } from "@iam/contracts-core";
 import { sm3 } from "sm-crypto";
 import { buildOaLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "./login.error";
-import type { LoginPrincipalSessions } from "./login-principal-sessions.type";
+import { authentication, type CreatePrincipalSession } from "./login-session";
 import type { LoginWithOaInput, LoginWithOaOptions, LoginWithOaResult, OaLoginUser } from "./login-with-oa.type";
-import { toSessionOrigin } from "./session-origin";
 
 export interface LoginWithOaDeps {
   auditLogWriter: AuditLogWriter;
@@ -22,7 +21,7 @@ export interface LoginWithOaDeps {
     nodeEnv: string;
     maxSkewMs?: number;
   };
-  principalSessions: LoginPrincipalSessions;
+  createPrincipalSession: CreatePrincipalSession;
   currentSessions: {
     resolve: (token: string) => Promise<{ subjectIdentifier: string; remainingSeconds: number } | null>;
     logout: (token: string) => Promise<unknown>;
@@ -79,10 +78,10 @@ export function createLoginWithOaUseCase(deps: LoginWithOaDeps) {
       if (current !== null) await deps.currentSessions.logout(input.currentSessionToken);
     }
     const loginProfile = await deps.users.getLoginProfileById(liveUser.id);
-    const session = await deps.principalSessions.createPrincipalSession(liveUser.subjectIdentifier, {
-      amr: ["oa"],
-      origin: toSessionOrigin(options.requestContext),
-    });
+    const session = await deps.createPrincipalSession(
+      liveUser.subjectIdentifier,
+      authentication("oa", options.requestContext),
+    );
     await deps.auditLogWriter.recordAuditLog({
       ...options.requestContext,
       ...buildOaLoginSuccessAudit({ ...loginProfile, id: liveUser.id }, input.clientCode),

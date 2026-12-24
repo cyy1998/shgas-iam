@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { publishUserDocument } from "@backend/documents/core/testing";
-import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import { createLoginSessions } from "@backend/identity/authentication/login";
 import { createClientSnapshotRuntime } from "@backend/identity/client-snapshot";
 import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
 import { clients, customAttributeDefinitions } from "@backend/platform/db/schema/public";
@@ -59,7 +59,7 @@ export async function createOidcRpFixture(
         clientSessionTtlSeconds: sessionTtlSeconds,
       }),
     });
-    const sessions = createUserSessionAuthenticationAdapter(kernel, checkLogin);
+    const loginSessions = createLoginSessions({ db: pg.db, kernel, checkLogin });
     const oidc = createOidcLoginContinuation({
       kernel,
       db: pg.db,
@@ -149,11 +149,8 @@ export async function createOidcRpFixture(
                   .forIssuer(`${origins[entry]}/oidc`)
                   .prepareLogin(handle, cookies.get("oidc_interaction_binding") ?? "")
               : undefined;
-            const { token } = await sessions.createPrincipalSession(subject, {
-              amr: ["pwd"],
-              existingSessionToken: cookies.get("global_session") ?? undefined,
-              bindSession,
-            });
+            const sessions = loginSessions(cookies.get("global_session") ?? undefined, bindSession);
+            const { token } = await sessions.createPrincipalSession(subject, { amr: ["pwd"] });
             return new Response(null, {
               headers: { "Set-Cookie": `global_session=${token}; Path=/; HttpOnly; SameSite=Lax` },
             });

@@ -5,17 +5,15 @@ import { buildMobileLoginFailureAudit, buildMobileLoginSuccessAudit } from "../a
 import { HumanVerificationAction } from "../human-verification/human-verification-action";
 import { InvalidVerificationCodeError } from "../sms-challenge/mobile.error";
 import type { SmsChallengeService } from "../sms-challenge/sms-challenge.service";
-import type { LoginPrincipalSessions, LoginResult } from "./login-principal-sessions.type";
 import { runLoginProtectionOperation } from "./login-protection.helper";
 import type { AuthenticationLoginRestriction } from "./login-restriction.type";
-import type { LoginWithMobileInput, LoginWithMobileOptions, MobileLoginUser } from "./login-with-mobile.type";
-import { toSessionOrigin } from "./session-origin";
+import { authentication, type LoginOptions, type LoginResult } from "./login-session";
+import type { LoginWithMobileInput, MobileLoginUser } from "./login-with-mobile.type";
 
 export interface LoginWithMobileDeps {
   auditLogWriter: AuditLogWriter;
   humanVerification: Pick<HumanVerification, "beginLoginAttempt">;
   loginRestriction: AuthenticationLoginRestriction;
-  principalSessions: LoginPrincipalSessions;
   users: {
     getActiveUserByMobile: (phoneNumber: string) => Promise<MobileLoginUser | null>;
     getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
@@ -24,8 +22,10 @@ export interface LoginWithMobileDeps {
 }
 
 export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
-  async function execute(input: LoginWithMobileInput, options: LoginWithMobileOptions = {}): Promise<LoginResult> {
-    const { requestContext, ...sessionOptions } = options;
+  async function execute(
+    input: LoginWithMobileInput,
+    { requestContext, createPrincipalSession }: LoginOptions,
+  ): Promise<LoginResult> {
     const phone = input.phoneNumber.trim();
     const humanAttempt = await deps.humanVerification.beginLoginAttempt(
       HumanVerificationAction.MobileLogin,
@@ -89,11 +89,7 @@ export function createLoginWithMobileUseCase(deps: LoginWithMobileDeps) {
       throw new InvalidVerificationCodeError();
     }
     await runLoginProtection(activeUser, () => deps.loginRestriction.clearLoginState(activeUser.id));
-    const session = await deps.principalSessions.createPrincipalSession(activeUser.subjectIdentifier, {
-      ...sessionOptions,
-      amr: ["sms"],
-      origin: toSessionOrigin(requestContext),
-    });
+    const session = await createPrincipalSession(activeUser.subjectIdentifier, authentication("sms", requestContext));
     await deps.auditLogWriter.recordAuditLog({
       ...requestContext,
       ...buildMobileLoginSuccessAudit({ ...loginProfile, id: activeUser.id }),

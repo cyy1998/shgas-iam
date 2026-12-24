@@ -22,7 +22,7 @@ function fixture(initialCache: string | null = null) {
     auditLogWriter: { recordAuditLog },
     cache: { del, get: async () => cached, set },
     delay: { wait },
-    principalSessions: { createPrincipalSession },
+    createPrincipalSession,
     users: {
       getActiveUserByWxId,
       getLoginProfileById: async () => ({ username: "138550", name: "测试用户", mobile: null }),

@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { createUserSessionAuthenticationAdapter } from "@backend/identity/authentication/login";
+import { createLoginSessions } from "@backend/identity/authentication/login";
 import {
   createSessionKernel,
   SessionObservationRequiredError,
@@ -114,7 +114,7 @@ test("a read-only root does not select a subject and only this operation's verif
 
 test.each(["disabled", "stale"])("session issuance rechecks a %s login after the QR claim", async (change) => {
   const { db, kernel, checkLogin, user, root } = await fixture();
-  const adapter = createUserSessionAuthenticationAdapter(kernel, checkLogin);
+  const adapter = createLoginSessions({ db, kernel, checkLogin })();
   const beforeDelivery = mock(async () => {});
   const claim = mock(async () => {
     await db

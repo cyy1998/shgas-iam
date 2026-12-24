@@ -4,9 +4,8 @@ import type { AuditLogWriter } from "@backend/platform/runtime/audit";
 import { z } from "zod";
 import { buildWechatLoginSuccessAudit } from "../auth.audit";
 import { LoginFailedError } from "./login.error";
-import type { LoginPrincipalSessions, LoginResult } from "./login-principal-sessions.type";
+import { authentication, type CreatePrincipalSession, type LoginResult } from "./login-session";
 import type { LoginWithWechatInput, LoginWithWechatOptions, WechatLoginUser } from "./login-with-wechat.type";
-import { toSessionOrigin } from "./session-origin";
 
 export interface LoginWithWechatDeps {
   auditLogWriter: AuditLogWriter;
@@ -18,7 +17,7 @@ export interface LoginWithWechatDeps {
   delay: {
     wait: (milliseconds: number) => Promise<void>;
   };
-  principalSessions: LoginPrincipalSessions;
+  createPrincipalSession: CreatePrincipalSession;
   users: {
     getActiveUserByWxId: (wxId: string) => Promise<WechatLoginUser | null>;
     getLoginProfileById: (userId: number) => Promise<PublishedUserLoginProfile>;
@@ -68,10 +67,10 @@ export function createLoginWithWechatUseCase(deps: LoginWithWechatDeps) {
       throw new LoginFailedError("用户不存在");
     }
     const loginProfile = await deps.users.getLoginProfileById(liveUser.id);
-    const session = await deps.principalSessions.createPrincipalSession(liveUser.subjectIdentifier, {
-      amr: ["wechat"],
-      origin: toSessionOrigin(requestContext),
-    });
+    const session = await deps.createPrincipalSession(
+      liveUser.subjectIdentifier,
+      authentication("wechat", requestContext),
+    );
     return { ...session, isMobileSet: loginProfile.mobile !== null };
   }
 
@@ -88,10 +87,10 @@ export function createLoginWithWechatUseCase(deps: LoginWithWechatDeps) {
       throw new LoginFailedError("用户不存在");
     }
     const loginProfile = await deps.users.getLoginProfileById(liveUser.id);
-    const session = await deps.principalSessions.createPrincipalSession(liveUser.subjectIdentifier, {
-      amr: ["wechat"],
-      origin: toSessionOrigin(options.requestContext),
-    });
+    const session = await deps.createPrincipalSession(
+      liveUser.subjectIdentifier,
+      authentication("wechat", options.requestContext),
+    );
     await deps.auditLogWriter.recordAuditLog({
       ...options.requestContext,
       ...buildWechatLoginSuccessAudit({ ...loginProfile, id: liveUser.id }),

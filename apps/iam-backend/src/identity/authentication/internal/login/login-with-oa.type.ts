@@ -1,6 +1,6 @@
 import type { UserType } from "@iam/contracts-core";
 import type { AuditRequestContext } from "@iam/contracts-directory/audit";
-import type { LoginResult, LoginSession } from "./login-principal-sessions.type";
+import type { LoginResult, LoginSession } from "./login-session";
 
 export interface LoginWithOaInput {
   clientCode: string;

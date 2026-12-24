@@ -50,7 +50,7 @@ function fixture({
     createInvalidClientError: () => invalidClientError,
     clock: { now: () => now },
     config: { nodeEnv },
-    principalSessions: { createPrincipalSession },
+    createPrincipalSession,
     currentSessions: { resolve: async () => null, logout: async () => undefined },
     users: { getActiveUserByUsername, getLoginProfileById },
   });
