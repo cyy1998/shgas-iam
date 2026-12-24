@@ -695,8 +695,8 @@ function stateKey() {
 test("one-shot state checks browser, logout CSRF and expiry before a single atomic consume", async () => {
   const { db } = harness();
   const logout = { kind: "oidc_logout" as const, ...stateKey(), csrfDigest: digest("csrf") };
-  const custom = { kind: "custom_sso_cont" as const, ...stateKey() };
-  for (const key of [logout, custom]) {
+  const trusted = { kind: "sso_trusted_resume" as const, ...stateKey() };
+  for (const key of [logout, trusted]) {
     await saveTransientState(db, { ...key, payload: { clientCode: oidc.clientCode }, ttlSeconds: 60 });
     expect(await consumeTransientState(db, { ...key, browserDigest: digest("wrong") })).toBeNull();
     if (key.kind === "oidc_logout") {

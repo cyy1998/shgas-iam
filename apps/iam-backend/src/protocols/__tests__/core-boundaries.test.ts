@@ -5,6 +5,7 @@ const source = resolve(import.meta.dir, "../..");
 const cores = [
   ...new Bun.Glob("identity/**/internal/**/*-core.ts").scanSync({ cwd: source }),
   ...new Bun.Glob("identity/authentication/internal/login/login-with-*.use-case.ts").scanSync({ cwd: source }),
+  "protocols/authentication-continuation.ts",
   "protocols/custom-sso/protocol/authorization.ts",
   "protocols/custom-sso/protocol/operations.ts",
   "protocols/oidc/authorization.ts",

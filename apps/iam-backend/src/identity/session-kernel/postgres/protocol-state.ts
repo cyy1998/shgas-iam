@@ -10,16 +10,15 @@ export type CodeKey = { protocol: Protocol; clientCode: string; codeDigest: Buff
 export type CodeRow = typeof codes.$inferSelect;
 type StoredPayload = { payload: Record<string, unknown>; ttlSeconds: number };
 
-export async function saveAuthorizationCode(
-  db: SessionDb,
-  input: ClientBinding &
-    GrantLifetime & {
-      payload: Record<string, unknown>;
-      codeDigest: Buffer;
-      protocol: Protocol;
-      issuer?: string;
-    },
-) {
+export type AuthorizationCodeInput = ClientBinding &
+  GrantLifetime & {
+    payload: Record<string, unknown>;
+    codeDigest: Buffer;
+    protocol: Protocol;
+    issuer?: string;
+  };
+
+export async function saveAuthorizationCode(db: SessionDb, input: AuthorizationCodeInput) {
   const { ttlSeconds, lifetime, ...code } = input;
   await db.insert(codes).values({ ...code, ...grantTimes(input) });
 }
@@ -108,9 +107,11 @@ export function revokeCodeCredentials(
   });
 }
 
+type LoginContinuationKind = "oidc_cont" | "custom_sso_cont";
+
 type StateKey = { handleDigest: Buffer; browserDigest: Buffer } & (
   | { kind: "oidc_logout"; csrfDigest: Buffer }
-  | { kind: "oidc_cont" | "custom_sso_cont" | "sso_trusted_resume"; csrfDigest?: never }
+  | { kind: LoginContinuationKind | "sso_trusted_resume"; csrfDigest?: never }
 );
 
 export async function saveTransientState(db: SessionDb, input: StateKey & StoredPayload) {
@@ -124,7 +125,10 @@ function boundState(input: StateKey) {
     eq(states.handleDigest, input.handleDigest),
     eq(states.browserDigest, input.browserDigest),
     input.kind === "oidc_logout" ? eq(states.csrfDigest, input.csrfDigest) : undefined,
-    gt(states.expiresAt, input.kind === "oidc_cont" ? sql`clock_timestamp()` : sql`now()`),
+    gt(
+      states.expiresAt,
+      input.kind === "oidc_cont" || input.kind === "custom_sso_cont" ? sql`clock_timestamp()` : sql`now()`,
+    ),
   );
 }
 
@@ -135,24 +139,37 @@ export async function readTransientState(db: SessionDb, input: StateKey) {
 
 export async function consumeTransientState(
   db: SessionDb,
-  input: StateKey & { kind: Exclude<StateKey["kind"], "oidc_cont"> },
+  input: StateKey & { kind: "oidc_logout" | "sso_trusted_resume" },
 ) {
   const [row] = await db.delete(states).where(boundState(input)).returning();
   return row ?? null;
 }
 
-export function commitOidcContinuation(
+export function commitLoginContinuation(
   db: SessionDb,
-  key: StateKey & { kind: "oidc_cont" },
+  key: StateKey & { kind: LoginContinuationKind },
   expected: StoredPayload["payload"],
-  change: { kind: "consume" } | { kind: "bind"; payload: StoredPayload["payload"] },
+  change:
+    | { kind: "consume" }
+    | { kind: "issue"; code: AuthorizationCodeInput; authenticatedUntil?: number }
+    | { kind: "bind"; payload: StoredPayload["payload"] },
 ) {
   return inTransaction(db, async (tx) => {
     const where = and(boundState(key), eq(states.payload, expected));
     const [locked] = await tx.select({ kind: states.kind }).from(states).where(where).for("update");
-    if (!locked) return false;
-    const mutation = change.kind === "consume" ? tx.delete(states) : tx.update(states).set({ payload: change.payload });
-    const result = await mutation.where(boundState(key));
-    return result.count === 1;
+    if (!locked) return "invalid" as const;
+    const mutation = change.kind === "bind" ? tx.update(states).set({ payload: change.payload }) : tx.delete(states);
+    const authenticatedUntil = change.kind === "issue" ? change.authenticatedUntil : undefined;
+    const fresh =
+      authenticatedUntil === undefined
+        ? undefined
+        : sql`floor(extract(epoch from clock_timestamp()) * 1000) <= ${authenticatedUntil}`;
+    const result = await mutation.where(and(boundState(key), fresh));
+    if (result.count !== 1) {
+      if (fresh && (await readTransientState(tx, key))) return "login_required" as const;
+      return "invalid" as const;
+    }
+    if (change.kind === "issue") await saveAuthorizationCode(tx, change.code);
+    return "committed" as const;
   });
 }

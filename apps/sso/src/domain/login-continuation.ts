@@ -20,10 +20,16 @@ export function parseLoginContinuation(search: string): LoginEntry {
   const [protocol, other] = protocols.filter((key) => params.has(routes[key].parameter));
   if (!protocol || other) return { kind: "unsafe" };
 
-  const handle = params.get(routes[protocol].parameter);
-  if (!handle) return { kind: "unsafe" };
+  const [handle, duplicate] = params.getAll(routes[protocol].parameter);
+  if (!handle || duplicate !== undefined) return { kind: "unsafe" };
   if (!CONTINUATION_HANDLE_REGEX.test(handle)) return { kind: "invalid" };
   return { kind: "ready", continuation: { protocol, handle } };
+}
+
+export type LoginHandles = { oidcReturn?: string; ssoReturn?: never } | { ssoReturn?: string; oidcReturn?: never };
+
+export function loginHandles({ protocol, handle }: LoginContinuation): LoginHandles {
+  return protocol === "oidc" ? { oidcReturn: handle } : { ssoReturn: handle };
 }
 
 export function loginContinuationQuery({ protocol, handle }: LoginContinuation): string {

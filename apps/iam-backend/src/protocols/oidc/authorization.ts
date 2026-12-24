@@ -1,7 +1,6 @@
-import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
-import type { AuthenticatedRoot, SessionKernel, SessionScope } from "@backend/identity/session-kernel/core";
+import type { ClientSnapshotValue } from "@backend/identity/client-snapshot";
+import type { AuthenticatedRoot, SessionScope } from "@backend/identity/session-kernel/core";
 import { isValidPkceS256Challenge } from "@backend/platform/runtime/pkce";
-import { isAuthenticationTooOld } from "@backend/platform/runtime/reauth";
 import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
 import type { ApplicationAdmissionInput, ApplicationAdmissionResult } from "@iam/contracts-core";
 import {
@@ -13,6 +12,13 @@ import {
   OIDC_SUPPORTED_SCOPES,
 } from "@iam/contracts-core";
 import { z } from "zod";
+import {
+  authenticationDeadline,
+  type ContinuationOptions,
+  initialAuthentication,
+  isAuthenticationTooOld,
+  type LoginResume,
+} from "../authentication-continuation";
 import { opaqueAuthorizationCode } from "../authorization-code";
 import { authenticationDecision, createOidcAuthorizationContext, type OidcBrowserInput } from "./continuation";
 import { OidcProtocolError } from "./errors";
@@ -23,9 +29,7 @@ import { type AcceptedAuthorization, type OidcContinuation, OidcResponseModeSche
 
 export type { OidcBrowserInput } from "./continuation";
 
-export interface OidcAuthorizationCoreOptions {
-  kernel: SessionKernel;
-  clients: ClientSnapshotReader;
+export interface OidcAuthorizationCoreOptions extends ContinuationOptions {
   codeTtlSeconds: number;
   continuationTtlSeconds: number;
   hintVerification?: OidcHintVerificationPort;
@@ -53,15 +57,16 @@ function callbackParameters(issuer: string, state: string | undefined) {
   return { iss: issuer, ...(state === undefined ? {} : { state }) };
 }
 
-type Resume = { handle: string; browserBinding: string; saved: OidcContinuation };
-
 export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOptions, state: OidcProtocolStores["codes"]) {
   const codeTtl = z.number().int().positive().parse(options.codeTtlSeconds);
   const continuationTtl = z.number().int().positive().parse(options.continuationTtlSeconds);
-  const context = createOidcAuthorizationContext(options, state);
   return {
     forIssuer(issuer: string) {
-      const { client, root, continuation, inspectLoginContinuation } = context.forIssuer(issuer);
+      const { client, root, continuation, inspectLoginContinuation } = createOidcAuthorizationContext(
+        options,
+        state,
+        issuer,
+      );
       async function accept(parameters: URLSearchParams) {
         // Only known parameters participate. Disabled claims/resource and arbitrary extensions stay ignored.
         const known = [
@@ -232,20 +237,17 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           parameters: { ...context, error, error_description: description },
         });
       }
-      async function consume(resume?: Resume) {
-        if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding, resume.saved)))
-          invalid("Login request has already been used");
-      }
       async function completeAuthorization(
         sessions: SessionScope,
         accepted: AcceptedAuthorization,
         parent: AuthenticatedRoot,
         policy: AdmissionPolicy,
-        resume?: Resume,
+        resume?: LoginResume<OidcContinuation>,
       ): Promise<OidcAuthorizationResult> {
         const denied = await checkAdmission(accepted, parent, policy);
         if (denied) {
-          await consume(resume);
+          if (resume && !(await state.consumeContinuation(resume.handle, resume.browserBinding, resume.saved)))
+            invalid("Login request has already been used");
           return denied;
         }
 
@@ -254,22 +256,26 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           protocol: "oidc",
         });
         if (opened.status === "missing") return loginRequired(accepted);
-        if (accepted.maxAge && isAuthenticationTooOld(accepted.maxAge, opened.value)) return loginRequired(accepted);
+        if (isAuthenticationTooOld(accepted.maxAge, opened.value)) return loginRequired(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
-        await consume(resume);
         const { userSession, clientSession } = opened.value;
         const codeId = randomHandle();
-        await state.saveCode({
-          ...accepted,
-          version: 1,
-          protocol: "oidc",
-          codeId,
-          userSessionId: userSession.userSessionId,
-          clientSessionId: clientSession.clientSessionId,
-          issuedAt: lifetime.issuedAt,
-          expiresAt: lifetime.expiresAt,
-        });
+        const issue = await state.saveCode(
+          {
+            ...accepted,
+            version: 1,
+            protocol: "oidc",
+            codeId,
+            userSessionId: userSession.userSessionId,
+            clientSessionId: clientSession.clientSessionId,
+            issuedAt: lifetime.issuedAt,
+            expiresAt: lifetime.expiresAt,
+          },
+          resume,
+        );
+        if (issue === "login_required") return loginRequired(accepted);
+        if (issue === "invalid") invalid("Login request has already been used");
         return {
           kind: "response",
           response: {
@@ -290,10 +296,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
             const pending: Omit<OidcContinuation, "version"> = {
               authorization: accepted,
               hintedSubject,
-              authentication:
-                accepted.prompt.split(" ").includes("login") || accepted.maxAge === 0
-                  ? { kind: "required" }
-                  : { kind: "reusable" },
+              authentication: initialAuthentication(accepted),
             };
             if (parent && authenticationDecision(pending, parent) === "continue") {
               return await completeAuthorization(sessions, accepted, parent, observedClient);
@@ -320,23 +323,16 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           });
         },
         async checkLoginContinuation(handle: string, browser: OidcBrowserInput) {
-          const { clientCode, clientName, decision, existingSessionToken, clearGlobalSessionCookie } =
-            await inspectLoginContinuation(handle, browser);
-          if (decision === "restart") invalid("Please restart authorization");
-          return {
-            decision,
-            clientCode,
-            clientName,
-            clearGlobalSessionCookie,
-            ...(existingSessionToken ? { reauth: true } : {}),
-          };
+          const { guard } = await inspectLoginContinuation(handle, browser);
+          if (!guard) invalid("Please restart authorization");
+          return guard;
         },
         async resume(
           handle: string,
           browser: OidcBrowserInput,
           restoreUiLocales?: (value: string) => void,
         ): Promise<OidcAuthorizationResult> {
-          const { saved, observedClient } = await continuation(handle, browser);
+          const { saved, client: observedClient } = await continuation(handle, browser);
           if (saved.uiLocales) restoreUiLocales?.(saved.uiLocales);
           return options.kernel.run(async (sessions): Promise<OidcAuthorizationResult> => {
             const parent = await root(sessions, browser.globalSessionToken);
@@ -354,6 +350,7 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
               handle,
               saved,
               browserBinding: browser.browserBinding ?? "",
+              authenticatedUntil: authenticationDeadline(saved.authorization.maxAge, parent),
             });
           });
         },

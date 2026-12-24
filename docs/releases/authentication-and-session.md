@@ -9,13 +9,13 @@
 1. **登录响应**。先让所有 Auth API 副本同时返回 `nextStep`、`token` 和 `isMobileSet`。再发布只读取 `nextStep` 的 Portal，更新直连客户端和响应校验器，验证登录响应无需返回根会话凭据。确认已打开或缓存的旧登录页已刷新或退出，且没有调用方依赖旧字段后，再发布只返回 `data.nextStep` 的 Auth API。需要回退旧页面时，先恢复兼容的 Auth API。
 2. **授权码**。确认所有 SSO API 入口和回退版本只签发 `ac_` 格式的 Code。以最后一个旧签发实例退出时间作为最后签发时间的上界。等待时间须超过各入口旧实例实际配置的 `IAM_SSO_API_AUTH_CODE_TTL_SECONDS` 和 `IAM_SSO_API_OIDC_AUTHORIZATION_CODE_TTL_SECONDS` 中的最大值，再发布拒绝三段式 Code 的 SSO API。若恢复旧签发实例，须重新计时。
 
-## OIDC 登录续接切换
+## 登录续接切换
 
-旧记录没有保存 `id_token_hint` 指定的主体，无法在发码时重新核对。新版只接受版本 2 的续接记录，忽略遗留的 `oidc_login_completion` Cookie。旧登录页和未完成的旧扫码请求需要从应用重新发起授权，已有根会话仍可使用。
+OIDC 和 Custom SSO 只接受带认证状态的版本 2 续接记录。旧 Custom SSO 记录无法确认哪次授权实际完成了认证，旧 OIDC 记录也可能缺少 `id_token_hint` 指定的主体。新版拒绝这些记录，忽略遗留的 `oidc_login_completion` Cookie。已有根会话仍可使用。OA 和微信可信登录的 `resumeHandle` 不受影响。
 
-1. 逐个入口核对 Auth API 与 SSO API 的 issuer。暂停创建新 OIDC 授权请求。若要让在途请求自然结束，从最后一次签发旧句柄起等待各入口 `IAM_SSO_API_OIDC_CONTINUATION_TTL_SECONDS` 的最大值。
-2. 排空旧 Auth API 和 SSO API，再一起切换共用数据库的内外网 API 和 Portal 副本。旧版无法解析新版续接记录，切换期间不要混跑。刷新前端缓存，确认密码和短信登录都提交原页面的 `oidcReturn`。
-3. 同一浏览器打开两个强制登录页，确认每页都要独立认证且只能续接一次，再恢复流量。
+1. 核对各入口 Auth API 与 SSO API 的 OIDC issuer。暂停创建新的交互授权请求。若要自然排空，从最后一次签发旧句柄起，等待各入口 `IAM_SSO_API_CUSTOM_SSO_CONTINUATION_TTL_SECONDS` 和 `IAM_SSO_API_OIDC_CONTINUATION_TTL_SECONDS` 的最大值。若直接切换，通知仍在登录、补绑或扫码的用户从应用重新发起授权。
+2. 排空旧 Auth API 和 SSO API，再一起切换共用数据库的内外网 API 和 Portal 副本。切换期间不要混跑。刷新前端缓存，确认密码和短信登录只提交当前页面的 `oidcReturn` 或 `ssoReturn`。
+3. 对每种协议，在同一浏览器打开两个强制登录页。确认每页都要独立认证且只能续接一次，再恢复流量。
 
 本次保留可空的 `protocol_transient_state.completion_digest` 列，旧实例读取 Custom SSO 和退出记录时仍会查询该列。新版不使用列值。过期记录由原清理任务删除。确认所有旧实例已退出、旧句柄均已过期且回退窗口结束后，再单独迁移删除该列。
 

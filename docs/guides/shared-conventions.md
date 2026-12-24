@@ -15,7 +15,8 @@
 
 ## 单点登录的共同处理
 
-- 统一登录页调用 `POST /auth/login/password` 或 `POST /auth/login/mobile`。OIDC 登录在 JSON 请求体中附带当前页面的 `oidcReturn`，浏览器同时发送 `oidc_interaction_binding` Cookie。Custom SSO 和无续接的调用省略该字段。根会话 ID 由服务端确定。
+- 统一登录页调用 `POST /auth/login/password` 或 `POST /auth/login/mobile`。OIDC 在 JSON 请求体中附带当前页面的 `oidcReturn`，浏览器发送 `oidc_interaction_binding` Cookie。Custom SSO 使用 `ssoReturn` 和 `custom_sso_continuation` Cookie。一次请求只能携带一种句柄。若同时传入 `protocol`，其值须与句柄对应。无续接时省略协议和句柄字段。根会话 ID 由服务端确定。
+- 企微扫码由原桌面浏览器领取结果，`protocol=oidc` 搭配 `oidcReturn`，`protocol=custom_sso` 搭配 `ssoReturn`。OA 和微信可信登录专用的 `resumeHandle` 不能用作登录页续接句柄。
 - 浏览器通过 HttpOnly 的 `global_session` Cookie 续接根会话。成功响应的 `data` 只有 `nextStep`。`continue` 表示继续原授权，`suggest_mobile_binding` 仅出现在未绑定手机号的密码登录中，用户绑定或跳过后继续原授权。
 - Code 仅可兑换一次。失败或结果未知时弃用旧 Code，修正原因后从应用重新发起授权。若响应含 `Retry-After`，先等待指定时间。
 - 披露任职与组织责任时，组织结构含 `code`/`name`/`type`/`path`（路径含自身与祖先，`level` 从根 `1` 起算，`distanceToTarget` 从自身 `0` 起算），岗位含 `code`/`name`；无可见角色的有效任职返回 `roles: []`。

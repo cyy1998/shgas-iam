@@ -3,6 +3,8 @@ import { PKCE_VALUE_PATTERN } from "@backend/platform/runtime/pkce";
 import { ContinuationHandleSchema } from "@iam/contracts-auth";
 import { ClientCodeSchema } from "@iam/contracts-core";
 import { z } from "zod";
+import { authenticationSchema } from "../authentication-continuation";
+import { codeFields } from "../authorization-code";
 
 export const OidcResponseModeSchema = z.enum(["query", "fragment", "form_post"]);
 export type OidcResponseMode = z.infer<typeof OidcResponseModeSchema>;
@@ -81,13 +83,8 @@ export const acceptedAuthorizationSchema = z
   );
 export type AcceptedAuthorization = z.infer<typeof acceptedAuthorizationSchema>;
 export const codeRecordSchema = acceptedAuthorizationSchema.safeExtend({
-  version: z.literal(1),
+  ...codeFields.shape,
   protocol: z.literal("oidc"),
-  codeId: OidcReturnHandleSchema,
-  userSessionId: z.uuid(),
-  clientSessionId: z.uuid(),
-  issuedAt: z.number().int().nonnegative(),
-  expiresAt: z.number().int().positive(),
 });
 export type OidcCodeRecord = z.infer<typeof codeRecordSchema>;
 
@@ -96,11 +93,7 @@ export const continuationSchema = z.strictObject({
   authorization: acceptedAuthorizationSchema,
   uiLocales: z.string().optional(),
   hintedSubject: z.string().min(1).optional(),
-  authentication: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("reusable") }),
-    z.strictObject({ kind: z.literal("required") }),
-    z.strictObject({ kind: z.literal("authenticated"), userSessionId: z.uuid() }),
-  ]),
+  authentication: authenticationSchema,
 });
 export type OidcContinuation = z.infer<typeof continuationSchema>;
 

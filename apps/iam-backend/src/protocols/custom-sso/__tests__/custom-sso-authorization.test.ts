@@ -70,7 +70,12 @@ test("freezes the configured callback and original redirect in the login continu
   const f = fixture();
   const result = await f.authorize(redirectUrl);
   expect(result).toMatchObject({ kind: "login", continuationTtlSeconds: 60 });
-  expect(f.writes).toEqual([{ clientCode: "rp", redirectUrl, callbackEndpoint, state: "original" }]);
+  expect(f.writes).toEqual([
+    {
+      authorization: { clientCode: "rp", redirectUrl, callbackEndpoint, state: "original" },
+      authentication: { kind: "reusable" },
+    },
+  ]);
 });
 
 test("rejects an invalid explicit callback before issuing a continuation", async () => {

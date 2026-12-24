@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { ClientSsoProtocol, SubjectClaim } from "@iam/contracts-core";
+import { waitForCondition } from "@iam/test-support/external-test-resources";
 import { businessFixture, oidcFixture, useSsoRedis } from "../support/sso-testkit";
 
 const redisHarness = useSsoRedis();
@@ -89,4 +90,94 @@ test("expired browser continuations and Custom SSO Codes cannot deliver credenti
   expect(new URL(agedSilent.headers.get("Location")!).searchParams.get("error")).toBe("login_required");
   const ordinary = await oidc.authorize();
   expect(new URL(ordinary.headers.get("Location") ?? "").searchParams.get("code")).toMatch(/^ac_[A-Za-z0-9_-]{43}$/u);
+});
+
+async function pendingLogins(extra: { max_age?: string } = {}) {
+  const custom = await businessFixture(redisHarness());
+  const oidc = await oidcFixture(redisHarness());
+  const query = new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback", ...extra });
+  const first = await custom.request(`/sso/authorize?${query}`);
+  const second = await oidc.authorize(extra);
+  const customQuery = new URL(first.headers.get("location") ?? "", oidc.issuer).searchParams.toString();
+  const oidcQuery = new URL(second.headers.get("location") ?? "", oidc.issuer).searchParams.toString();
+  const binding = first.headers.getSetCookie()[0]?.split(";")[0];
+  const headers = { Cookie: `global_session=${custom.root}; ${binding}` };
+  await oidc.login();
+  return [
+    {
+      own: customQuery,
+      other: oidcQuery,
+      state: custom.codes,
+      success: 302,
+      invalid: 422,
+      request: (path: string) => custom.request(`/sso/${path}`, { headers }),
+    },
+    {
+      own: oidcQuery,
+      other: customQuery,
+      state: oidc.oidcState,
+      success: 303,
+      invalid: 400,
+      request: (path: string) => oidc.request(`/oidc/${path}`),
+    },
+  ];
+}
+
+test("both protocols reject mixed and repeated handles without consuming either login", async () => {
+  for (const { own, other, request, success, invalid } of await pendingLogins()) {
+    for (const action of ["login-guard", "resume"]) {
+      for (const extra of [other, own]) {
+        const rejected = await request(`${action}?${own}&${extra}`);
+        expect(rejected.status).toBe(invalid);
+        expect(rejected.headers.has("location")).toBe(false);
+      }
+    }
+    const granted = await request(`resume?${own}`);
+    expect(granted.status).toBe(success);
+    expect(new URL(granted.headers.get("location") ?? "").searchParams.get("code")).toMatch(/^ac_[\w-]{43}$/u);
+  }
+});
+
+test("a failed code insert leaves both protocols' login requests available for one retry", async () => {
+  for (const { state, request, own, success } of await pendingLogins()) {
+    const resume = () => request(`resume?${own}`);
+    const pending = await state.snapshot();
+    state.failQuery("authorization_code");
+    const failure = await resume();
+    expect(failure.status).toBe(503);
+    expect(failure.headers.has("location")).toBe(false);
+    expect(await state.snapshot()).toEqual(pending);
+    expect((await resume()).status).toBe(success);
+    expect((await resume()).status).toBe(400);
+  }
+});
+
+test("both protocols require fresh login when max_age passes while resume waits for the continuation lock", async () => {
+  const logins = await pendingLogins({ max_age: "1" });
+  const { attempts } = await redisHarness().db.$client.begin(async (tx) => {
+    await tx`select handle_digest from protocol_transient_state where kind in ('custom_sso_cont', 'oidc_cont') for update`;
+    const attempts = Promise.all(logins.map(({ request, own }) => request(`resume?${own}`)));
+    await waitForCondition(
+      async () => {
+        const [row] =
+          await tx`select count(*)::int as waiting from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid))`;
+        return row?.waiting === logins.length;
+      },
+      { timeoutMs: 2000, intervalMs: 5, description: "both resume requests blocked on continuation locks" },
+    );
+    await tx`select pg_sleep(1.05)`;
+    return { attempts };
+  });
+  const results = (await attempts).map(({ status, headers }) => {
+    const location = headers.get("location");
+    if (!location) return { status };
+    const params = new URL(location).searchParams;
+    return { status, error: params.get("error"), hasCode: params.has("code") };
+  });
+  expect(results).toEqual([{ status: 400 }, { status: 303, error: "login_required", hasCode: false }]);
+
+  const guards = await Promise.all(
+    logins.map(async ({ request, own }) => (await request(`login-guard?${own}`)).json()),
+  );
+  expect(guards).toMatchObject([{ data: { decision: "login", reauth: true } }, { decision: "login", reauth: true }]);
 });

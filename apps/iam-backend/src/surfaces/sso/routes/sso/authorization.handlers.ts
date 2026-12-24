@@ -7,7 +7,7 @@ import {
 import { createSubjectAccessHttpAdapter } from "@backend/platform/http/http/subject-access";
 import { BadRequestError } from "@backend/platform/runtime/errors";
 import type { CustomSsoAuthorization } from "@backend/protocols/custom-sso/sso";
-import { buildApplicationAccessDeniedPath } from "@iam/contracts-auth";
+import { buildApplicationAccessDeniedPath, LoginPageGuardDecision } from "@iam/contracts-auth";
 import { appendNavigationParameters } from "@iam/contracts-core";
 import * as resp from "@iam/contracts-core/http";
 import { HttpStatusCodes } from "@iam/contracts-core/http";
@@ -134,7 +134,12 @@ export function createAuthorizationHandlers(deps: {
     if (clearGlobalSessionCookie && cookie !== undefined)
       expireSessionCookies(c, [GLOBAL_SESSION_COOKIE_NAME], cookieOptions);
     return c.json(
-      resp.ok({ decision, clientCode, clientName, ...(reauth ? { reauth: true } : {}) }),
+      resp.ok({
+        decision: decision === "continue" ? LoginPageGuardDecision.Continue : LoginPageGuardDecision.Login,
+        clientCode,
+        clientName,
+        ...(reauth ? { reauth: true } : {}),
+      }),
       HttpStatusCodes.OK,
     );
   };

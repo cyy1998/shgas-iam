@@ -1,10 +1,13 @@
 import { expect, mock, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import type { ClientSnapshotReader, ClientSnapshotValue } from "@backend/identity/client-snapshot";
+import { digest } from "@backend/identity/session-kernel/postgres";
 import { createSubjectAccessSessionStack } from "@backend/identity/subject-access";
+import { protocolTransientStates } from "@backend/platform/db/schema/public";
 import { seedUser, useDrizzlePostgresTestHarness } from "@backend/platform/db/testing";
 import { hashFixedWindowKeyParts } from "@backend/platform/runtime/redis/fixed-window-counter";
 import type { AcceptedAuthorization } from "@backend/protocols/custom-sso/protocol/state";
-import { createCustomSsoState } from "@backend/protocols/custom-sso/protocol/state";
+import { createCustomSsoState, randomHandle } from "@backend/protocols/custom-sso/protocol/state";
 import {
   CustomSsoClientAuthError,
   CustomSsoClientAuthRateLimitedError,
@@ -30,6 +33,7 @@ import {
 } from "@iam/contracts-core";
 import { captureRejection, releaseTogether } from "@iam/test-support/assertions";
 import { useExclusiveRedisTestHarness } from "@iam/test-support/bun-redis";
+import { waitForCondition } from "@iam/test-support/external-test-resources";
 
 const harness = useExclusiveRedisTestHarness();
 const authorization: AcceptedAuthorization = {
@@ -45,16 +49,84 @@ function fixture() {
 }
 test("continuation preserves original parameters, binds the browser, and is consumed once", async () => {
   const { writer, reader } = await fixture();
-  const handle = await writer.saveContinuation(authorization, "original-browser", 60);
+  const pending = { authorization, authentication: { kind: "reusable" as const } };
+  const handle = await writer.saveContinuation(pending, "original-browser", 60);
+  const record = await reader.readContinuation(handle, "original-browser");
+  if (!record) throw new Error("Missing continuation");
+  expect(record.saved).toMatchObject(pending);
   expect(await reader.readContinuation(handle, "other-browser")).toBeNull();
-  expect(await reader.consumeContinuation(handle, "other-browser")).toBe(false);
-  expect(await reader.readContinuation(handle, "original-browser")).toMatchObject(authorization);
+  expect(await reader.consumeContinuation(handle, "other-browser", record.saved)).toBe(false);
   const resumed = await releaseTogether([
-    () => writer.consumeContinuation(handle, "original-browser"),
-    () => reader.consumeContinuation(handle, "original-browser"),
+    () => writer.consumeContinuation(handle, "original-browser", record.saved),
+    () => reader.consumeContinuation(handle, "original-browser", record.saved),
   ]);
   expect(resumed.sort()).toEqual([false, true]);
   expect(await reader.readContinuation(handle, "original-browser")).toBeNull();
+});
+
+test("legacy Custom SSO records cannot be reused without an authentication decision", async () => {
+  const handle = randomHandle();
+  const binding = randomHandle();
+  await pg()
+    .db.insert(protocolTransientStates)
+    .values({
+      kind: "custom_sso_cont",
+      handleDigest: digest(handle),
+      browserDigest: digest(binding),
+      expiresAt: new Date(Date.now() + 60_000),
+      payload: authorization,
+    });
+  expect(await fixture().reader.readContinuation(handle, binding)).toBeNull();
+});
+
+test("only the first Custom SSO binding survives and an earlier snapshot cannot consume it", async () => {
+  const { writer, reader } = fixture();
+  const binding = randomHandle();
+  const handle = await writer.saveContinuation({ authorization, authentication: { kind: "reusable" } }, binding, 60);
+  const pending = await reader.readContinuation(handle, binding);
+  if (!pending) throw new Error("Missing pending continuation");
+  const ids = [randomUUID(), randomUUID()];
+  const attempts = await releaseTogether(ids.map((id) => () => writer.bindSession(handle, binding, pending.saved, id)));
+  expect(attempts.filter(Boolean)).toHaveLength(1);
+  expect(await reader.consumeContinuation(handle, binding, pending.saved)).toBe(false);
+  const bound = await reader.readContinuation(handle, binding);
+  if (!bound) throw new Error("Missing bound continuation");
+  expect(bound.expiresAt).toBe(pending.expiresAt);
+  const userSessionId = ids[attempts.indexOf(true)];
+  if (!userSessionId) throw new Error("Missing winning root");
+  expect(bound.saved.authentication).toEqual({ kind: "authenticated", userSessionId });
+  expect(await writer.bindSession(handle, binding, bound.saved, randomUUID())).toBe(false);
+  expect(await reader.consumeContinuation(handle, binding, bound.saved)).toBe(true);
+  expect(await writer.bindSession(handle, binding, pending.saved, randomUUID())).toBe(false);
+});
+
+test("Custom SSO rechecks expiry after both binding and consumption wait on row locks", async () => {
+  const { sql } = pg();
+  const { writer } = fixture();
+  const binding = randomHandle();
+  const pending = { authorization, authentication: { kind: "reusable" as const } };
+  const first = await writer.saveContinuation(pending, binding, 1);
+  const second = await writer.saveContinuation(pending, binding, 1);
+  const original = await writer.readContinuation(first, binding);
+  if (!original) throw new Error("Missing pending continuation");
+  const { attempts } = await sql.begin(async (tx) => {
+    await tx`select handle_digest from protocol_transient_state where kind='custom_sso_cont' for update`;
+    const attempts = Promise.all([
+      writer.bindSession(first, binding, original.saved, randomUUID()),
+      writer.consumeContinuation(second, binding, original.saved),
+    ]);
+    await waitForCondition(
+      async () => {
+        const [row] =
+          await tx`select count(*)::int as waiting from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid))`;
+        return row?.waiting === 2;
+      },
+      { timeoutMs: 2000, intervalMs: 5, description: "both requests reached PostgreSQL" },
+    );
+    await tx`select pg_sleep(1.05)`;
+    return { attempts };
+  });
+  expect(await attempts).toEqual([false, false]);
 });
 
 const clientCode = authorization.clientCode;

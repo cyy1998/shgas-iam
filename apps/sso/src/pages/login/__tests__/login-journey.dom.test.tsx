@@ -189,9 +189,16 @@ it.each(["sso", "oidc"])("checks the %s guard again on reload at the binding pro
   expect(screen.queryByRole("button", { name: "跳过" })).not.toBeInTheDocument();
 });
 
-it.each(["password", "mobile"])("posts the current OIDC handle with %s credentials", async (method) => {
+it.each([
+  ["oidc", "password"],
+  ["oidc", "mobile"],
+  ["sso", "password"],
+  ["sso", "mobile"],
+])("posts only the current %s handle with %s credentials", async (protocol, method) => {
   const replace = observeContinuation();
-  const oidcReturn = "b".repeat(43);
+  const parameter = `${protocol}Return`;
+  const handle = "b".repeat(43);
+  const query = `${parameter}=${handle}`;
   const submitted = vi.fn();
   server.use(
     http.post(`*/api/iam/auth/login/${method}`, async ({ request }) => {
@@ -199,15 +206,16 @@ it.each(["password", "mobile"])("posts the current OIDC handle with %s credentia
       return ok({ nextStep: "continue" });
     }),
   );
-  renderSsoApp(`/portal/login?oidcReturn=${oidcReturn}&loginType=${method === "mobile" ? "SMS" : "PWD"}`);
+  renderSsoApp(`/portal/login?${query}&loginType=${method === "mobile" ? "SMS" : "PWD"}`);
   if (method === "password") await submitPassword();
   else {
     fill(await screen.findByPlaceholderText("请输入手机号"), "17721462865");
     fill(screen.getByPlaceholderText("验证码"), "001234");
     fireEvent.click(screen.getByRole("button", { name: /安全登录/ }));
   }
-  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/oidc/resume?oidcReturn=${oidcReturn}`));
-  expect(submitted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ oidcReturn }));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`/${protocol}/resume?${query}`));
+  expect(submitted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ [parameter]: handle }));
+  expect(submitted.mock.calls[0]?.[0]).not.toHaveProperty(protocol === "oidc" ? "ssoReturn" : "oidcReturn");
 });
 
 it("resumes directly after password login with a bound mobile", async () => {
@@ -241,7 +249,7 @@ it("rejects a short SMS code and submits a six-digit code with its leading zeros
   fill(code, "001234");
   fireEvent.click(submit);
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(customResume));
-  expect(submitted).toHaveBeenCalledExactlyOnceWith({ phoneNumber: "17721462865", code: "001234" });
+  expect(submitted).toHaveBeenCalledExactlyOnceWith({ phoneNumber: "17721462865", code: "001234", ssoReturn });
 });
 
 it("uses the Custom SSO guard label and resumes after submitting a whitespace-sensitive password", async () => {

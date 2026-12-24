@@ -270,14 +270,20 @@ test("Custom SSO rejects malformed PKCE and reauthentication parameters before r
   }
 });
 
-const reauthenticationParameters: Record<string, string>[] = [{ prompt: "login" }, { max_age: "0" }, { max_age: "1" }];
-test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed root for %p", async (parameters) => {
+const reauthenticationParameters: { parameters: Record<string, string>; signedIn: boolean }[] = [
+  { parameters: { prompt: "login" }, signedIn: false },
+  { parameters: { max_age: "0" }, signedIn: false },
+  { parameters: { prompt: "login" }, signedIn: true },
+  { parameters: { max_age: "0" }, signedIn: true },
+  { parameters: { max_age: "1" }, signedIn: true },
+];
+test.each(reauthenticationParameters)("Custom SSO checks authentication for %p", async ({ parameters, signedIn }) => {
   const f = await businessFixture(redisHarness());
   try {
     const query = new URLSearchParams({ client: "app", redirectUrl: "https://app.example/callback", ...parameters });
     if (parameters.max_age === "1") await Bun.sleep(1050);
     const started = await f.request(`/sso/authorize?${query}`, {
-      headers: { Cookie: `global_session=${f.root}` },
+      headers: signedIn ? { Cookie: `global_session=${f.root}` } : {},
     });
     expect(started.status).toBe(302);
     const login = new URL(started.headers.get("Location") ?? "", "https://iam.example");
@@ -293,12 +299,11 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
     expect((await guard.json()).data).toMatchObject({ decision: "login", reauth: true });
     expect(guard.headers.getSetCookie()).toEqual([]);
 
-    const inspected = await f.customSso.inspectLoginContinuation({
-      continuation,
+    const inspected = await f.customLogin.inspectLoginContinuation(continuation, {
       browserBinding,
       globalSessionToken: f.root,
     });
-    expect(inspected).toMatchObject({ hasRoot: false, existingSessionToken: f.root });
+    expect(inspected).toMatchObject({ decision: "login", existingSessionToken: f.root });
 
     const resume = () => f.request(`/sso/resume${login.search}`, { headers });
     const refused = await resume();
@@ -311,6 +316,14 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
       return await sessions.reauthenticateObservedUserSession(root.value, ["sms"]);
     });
     expect(refreshed.status).toBe("reauthenticated");
+    if (refreshed.status !== "reauthenticated") throw new Error("Expected reauthenticated root");
+    if (parameters.max_age !== "1") {
+      const otherTab = await f.request(`/sso/login-guard${login.search}`, { headers });
+      expect((await otherTab.json()).data).toMatchObject({ decision: "login", reauth: true });
+      expect((await resume()).status).toBe(400);
+      const complete = await f.customLogin.prepareLogin(continuation, browserBinding, f.root);
+      await complete(refreshed.value.userSession.userSessionId);
+    }
     const refreshedGuard = await f.request(`/sso/login-guard${login.search}`, { headers });
     expect((await refreshedGuard.json()).data).toEqual({ decision: "continue", clientCode: "app", clientName: "IAM" });
     const resumed = await resume();
@@ -318,6 +331,39 @@ test.each(reauthenticationParameters)("Custom SSO reauthenticates the observed r
     const callback = new URL(resumed.headers.get("Location") ?? "");
     expect(callback.origin + callback.pathname).toBe("https://app.example/callback");
     expect((await f.exchange(callback.searchParams.get("code") ?? "")).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a stale Custom SSO resume cannot issue a code after a concurrent login binds another root", async () => {
+  const f = await fixture(redisHarness());
+  try {
+    const initial = await f.customSso.authorize({
+      clientCode: "iam",
+      redirectUrl: "https://app.example/callback",
+      state: "original",
+    });
+    if (initial.kind !== "login") throw new Error("Missing login");
+    const { continuation, browserBinding } = initial;
+    const resume = (token: string) =>
+      f.app.request(`/sso/resume?ssoReturn=${continuation}`, {
+        headers: { Cookie: `custom_sso_continuation=${browserBinding}; global_session=${token}` },
+      });
+    const staleRoot = await f.login();
+    const current = await f.login();
+    const root = await f.kernel.run((sessions) => sessions.resolveUserSession(current));
+    if (root.status !== "resolved") throw new Error("Missing root");
+    const complete = await f.customLogin.prepareLogin(continuation, browserBinding);
+    f.scope.afterNext("open", async () => complete(root.value.userSession.userSessionId));
+    const stale = await resume(staleRoot);
+    expect(stale.status).toBe(400);
+    expect(stale.headers.has("Location")).toBe(false);
+    const result = await resume(current);
+    const callback = new URL(result.headers.get("location") ?? "");
+    expect(callback.searchParams.get("state")).toBe("original");
+    const record = await f.codes.inspectCode("iam", callback.searchParams.get("code") ?? "");
+    expect(record?.userSessionId).toBe(root.value.userSession.userSessionId);
   } finally {
     await f.close();
   }

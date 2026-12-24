@@ -3,7 +3,7 @@ import { ClientSnapshotUnavailableError } from "@backend/identity/client-snapsho
 import { SessionStorageError } from "@backend/identity/session-kernel";
 import { GLOBAL_SESSION_COOKIE_NAME, mapRetryableUnavailableError } from "@backend/platform/http/http";
 import { BadRequestError, CustomError } from "@backend/platform/runtime/errors";
-import type { createCustomSsoWechatQrContinuation } from "@backend/protocols/custom-sso/auth";
+import type { createCustomSsoLoginContinuation } from "@backend/protocols/custom-sso/auth";
 import {
   type createOidcLoginContinuation,
   OidcProtocolError,
@@ -15,6 +15,7 @@ import { CommonErrorCode } from "@iam/contracts-core";
 import { SERVICE_UNAVAILABLE } from "@iam/contracts-core/http";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
+import type { LoginHandles } from "../auth/auth.routes";
 
 const forbiddenHandle = z.never().openapi({ type: "string", not: {} }).optional();
 export const WechatQrContinuationQuery = z.discriminatedUnion("protocol", [
@@ -39,7 +40,7 @@ function requireBinding(c: Context, name: string) {
 }
 
 export function createLoginContinuationHttp(deps: {
-  customSso: ReturnType<typeof createCustomSsoWechatQrContinuation>;
+  customSso: ReturnType<typeof createCustomSsoLoginContinuation>;
   oidc: ReturnType<typeof createOidcLoginContinuation>;
   loginSessions: ReturnType<typeof createLoginSessions>;
   oidcIssuer: string;
@@ -61,44 +62,50 @@ export function createLoginContinuationHttp(deps: {
   }
 
   const oidc = deps.oidc.forIssuer(deps.oidcIssuer);
+  function resolve(c: Context, input: LoginHandles) {
+    if (input.oidcReturn)
+      return {
+        login: oidc,
+        continuation: input.oidcReturn,
+        browserBinding: requireBinding(c, "oidc_interaction_binding"),
+      };
+    if (input.ssoReturn)
+      return {
+        login: deps.customSso,
+        continuation: input.ssoReturn,
+        browserBinding: requireBinding(c, "custom_sso_continuation"),
+      };
+    throw new BadRequestError("登录请求无效");
+  }
   return {
     onError(error: Error, c: Context): never {
       if (error instanceof OidcProtocolError && error.status !== SERVICE_UNAVAILABLE)
         throw new BadRequestError("登录请求无效或已失效");
       if (error instanceof OidcProtocolError || error instanceof OidcStateUnavailableError) unavailable(c);
-      throw error;
+      throw mapRetryableUnavailableError(error, deps);
     },
-    async prepareLogin(c: Context, handle?: string) {
+    async prepareLogin(c: Context, input: LoginHandles) {
       const token = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
-      const complete = handle
-        ? await read(c, oidc.prepareLogin(handle, requireBinding(c, "oidc_interaction_binding"), token))
-        : undefined;
+      if (!input.oidcReturn && !input.ssoReturn) return deps.loginSessions(token).createPrincipalSession;
+      const { login, continuation, browserBinding } = resolve(c, input);
+      const complete = await read(c, login.prepareLogin(continuation, browserBinding, token));
       return deps.loginSessions(token, complete).createPrincipalSession;
     },
     async inspect(c: Context) {
       const query = readContinuation(c);
-      const globalSessionToken = getCookie(c, GLOBAL_SESSION_COOKIE_NAME);
-      if (query.protocol === "oidc") {
-        const browserBinding = requireBinding(c, "oidc_interaction_binding");
-        const browser = { protocol: query.protocol, continuation: query.oidcReturn, browserBinding };
-        const result = await read(
-          c,
-          oidc.inspectLoginContinuation(query.oidcReturn, { browserBinding, globalSessionToken }),
-        );
-        if (result.decision !== "login") return { browser, decision: result.decision };
-        const { existingSessionToken, complete, ...continuation } = result;
-        const { createClaimedPrincipalSession } = deps.loginSessions(existingSessionToken, complete);
-        return { ...continuation, browser, createClaimedPrincipalSession };
-      }
-      const browserBinding = requireBinding(c, "custom_sso_continuation");
-      const browser = { protocol: query.protocol, continuation: query.ssoReturn, browserBinding };
-      const { hasRoot, existingSessionToken, ...continuation } = await read(
+      const { login, continuation, browserBinding } = resolve(c, query);
+      const browser = { protocol: query.protocol, continuation, browserBinding };
+      const result = await read(
         c,
-        deps.customSso.inspectLoginContinuation({ ...browser, globalSessionToken }),
+        login.inspectLoginContinuation(continuation, {
+          browserBinding,
+          globalSessionToken: getCookie(c, GLOBAL_SESSION_COOKIE_NAME),
+        }),
       );
-      if (hasRoot) return { browser, decision: "continue" as const };
-      const { createClaimedPrincipalSession } = deps.loginSessions(existingSessionToken);
-      return { ...continuation, browser, decision: "login" as const, createClaimedPrincipalSession };
+      if (result.decision !== "login") return { browser, decision: result.decision };
+      const { existingSessionToken, complete, ...details } = result;
+      const { createClaimedPrincipalSession } = deps.loginSessions(existingSessionToken, complete);
+      return { ...details, browser, createClaimedPrincipalSession };
     },
   };
 }

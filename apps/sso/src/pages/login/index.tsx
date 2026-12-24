@@ -11,7 +11,7 @@ import type { LoginResult } from "@iam/contracts-auth";
 import logo from "@sso/assets/logo.png";
 import { BrandHeader } from "@sso/components/BrandHeader";
 import { APP_TITLE, BRAND_NAME } from "@sso/constants/config";
-import type { LoginContinuation } from "@sso/domain/login-continuation";
+import { type LoginContinuation, loginHandles } from "@sso/domain/login-continuation";
 import type { SubmissionCoordinator } from "@sso/domain/login-entry-controller";
 import { forgotPasswordTarget, initialLoginState, loginFailure, switchLoginMode } from "@sso/domain/login-workflow";
 import { useHumanVerification } from "@sso/features/human-verification/useHumanVerification";
@@ -92,7 +92,7 @@ function AuthenticationStep({
   const navigate = useNavigate();
   const { search } = useLocation();
   const [loginState, setLoginState] = useState(() => initialLoginState(search));
-  const oidc = continuation.protocol === "oidc" ? { oidcReturn: continuation.handle } : {};
+  const handles = loginHandles(continuation);
   const { mode, showWechatQr } = loginState;
   const [pwdForm] = Form.useForm<PasswordLoginValues>();
   const wechatQrActive = canWechatQr && showWechatQr;
@@ -131,7 +131,7 @@ function AuthenticationStep({
     return authenticate("password", () =>
       verify("passwordLogin", (capToken, imageCaptchaProof) =>
         login(
-          { username: values.username.trim(), password: values.password, capToken, ...oidc },
+          { username: values.username.trim(), password: values.password, capToken, ...handles },
           { imageCaptchaProof },
         ),
       ),
@@ -141,7 +141,7 @@ function AuthenticationStep({
   function handleSmsLogin(values: SmsLoginValues) {
     return authenticate("sms", () =>
       verify("mobileLogin", (capToken, imageCaptchaProof) =>
-        mobileLogin({ ...values, capToken, ...oidc }, { imageCaptchaProof }),
+        mobileLogin({ ...values, capToken, ...handles }, { imageCaptchaProof }),
       ),
     );
   }

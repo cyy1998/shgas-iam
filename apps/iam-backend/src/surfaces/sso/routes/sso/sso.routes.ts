@@ -160,13 +160,18 @@ export const authorize = createRoute({
   },
 });
 
+const continuationQuery = z.object({
+  ssoReturn: ContinuationHandleSchema,
+  oidcReturn: z.never().openapi({ type: "string", not: {} }).optional(),
+});
+
 export const loginGuard = createRoute({
   middleware: [sensitiveNoStore],
   method: "get",
   path: `${routePrefix}/login-guard`,
   tags,
   request: {
-    query: z.object({ ssoReturn: ContinuationHandleSchema }),
+    query: continuationQuery,
   },
   responses: {
     ...commonErrorResponses,
@@ -186,7 +191,7 @@ export const resume = createRoute({
   path: `${routePrefix}/resume`,
   tags,
   request: {
-    query: z.object({ ssoReturn: ContinuationHandleSchema }),
+    query: continuationQuery,
   },
   responses: {
     ...commonErrorResponses,
