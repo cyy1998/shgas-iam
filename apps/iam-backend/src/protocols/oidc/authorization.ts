@@ -284,7 +284,13 @@ export function createOidcAuthorizationCore(options: OidcAuthorizationCoreOption
           clientId: accepted.clientId,
           protocol: "oidc",
         });
-        if (opened.status === "missing") return loginRequired(accepted);
+        if (
+          opened.status === "missing" ||
+          (accepted.maxAge !== undefined &&
+            accepted.maxAge > 0 &&
+            isAuthenticationTooOld(accepted.maxAge, opened.value))
+        )
+          return loginRequired(accepted);
         const lifetime = await sessions.getIssuanceLifetime(opened.value, codeTtl);
         if (lifetime.remainingSeconds <= 0) return loginRequired(accepted);
         await consume(resume);
