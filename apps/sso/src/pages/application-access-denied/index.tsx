@@ -3,7 +3,7 @@ import { clientStatus } from "@sso/services/open";
 import { Card, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import "./index.less";
+import "./index.css";
 
 export default function ApplicationAccessDeniedPage() {
   const [params] = useSearchParams();

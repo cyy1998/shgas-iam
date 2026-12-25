@@ -1,7 +1,7 @@
 import { Alert, Button, Drawer, Skeleton, Tabs, theme } from "antd";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import styles from "./DetailDrawer.module.less";
+import styles from "./DetailDrawer.module.css";
 
 type LoadError = {
   title: string;

@@ -1,4 +1,3 @@
-/* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules uses :global for scoped Ant Design overrides. */
 .surface {
   min-width: 0;
 
@@ -30,10 +29,11 @@
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
+}
 
-  > :global(.ant-form-item) {
-    width: 176px;
-  }
+.primary-filters > :global(.ant-form-item),
+.more-filters > :global(.ant-form-item) {
+  width: 176px;
 }
 
 .primary-filters {
@@ -69,12 +69,10 @@
     flex-basis: 100%;
   }
 
-  .primary-filters,
-  .more-filters {
-    > :global(.ant-form-item) {
-      flex: 1 1 140px;
-      width: auto;
-    }
+  .primary-filters > :global(.ant-form-item),
+  .more-filters > :global(.ant-form-item) {
+    flex: 1 1 140px;
+    width: auto;
   }
 
   .actions {

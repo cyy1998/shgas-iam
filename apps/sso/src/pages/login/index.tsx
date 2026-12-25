@@ -28,7 +28,7 @@ import { UnsafeEntryNotice } from "./components/UnsafeEntryNotice";
 import { WechatQrLogin } from "./components/WechatQrLogin";
 import { useLoginEntry } from "./hooks/useLoginEntry";
 import { useLoginSms } from "./hooks/useLoginSms";
-import "./index.less";
+import "./index.css";
 
 function reportLoginError(error: unknown, method: "password" | "sms") {
   const failure = loginFailure(error, method);

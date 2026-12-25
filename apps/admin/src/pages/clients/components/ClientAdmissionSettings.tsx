@@ -12,7 +12,7 @@ import { Alert, Button, Card, Select, Space, Typography } from "antd";
 import { useId } from "react";
 import { type UserOption, useClientAdmissionController } from "../hooks/useClientAdmissionController";
 import { ClientAdmissionConditionEditor } from "./ClientAdmissionConditionEditor";
-import styles from "./ClientAdmissionSettings.module.less";
+import styles from "./ClientAdmissionSettings.module.css";
 
 const previewPresentation = {
   match: { label: "匹配", icon: CheckCircleOutlined },

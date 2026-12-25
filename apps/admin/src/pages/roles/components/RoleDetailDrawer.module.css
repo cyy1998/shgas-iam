@@ -1,20 +1,16 @@
-/* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules scopes Ant Design description cells. */
 .basic-descriptions :global(.ant-descriptions-item) {
   width: 50%;
 }
 
-/* stylelint-enable selector-pseudo-class-no-unknown */
 .basic-metadata {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 @media (max-width: 575px) {
-  /* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules scopes Ant Design description cells. */
   .basic-descriptions :global(.ant-descriptions-item) {
     width: 100%;
   }
-  /* stylelint-enable selector-pseudo-class-no-unknown */
 
   .basic-metadata {
     grid-template-columns: minmax(0, 1fr);
@@ -44,11 +40,9 @@
   }
 }
 
-/* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules scopes the role edit form. */
 .profile :global(.ant-form-item-label) {
   padding-bottom: 6px;
 }
-/* stylelint-enable selector-pseudo-class-no-unknown */
 
 .profile-actions {
   display: flex;
@@ -69,7 +63,6 @@
   border: 1px solid;
   border-radius: 8px;
 
-  /* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules scopes the generated ProTable query form. */
   > :global(.ant-pro-table-search) {
     margin: 0;
     background: none;
@@ -108,14 +101,12 @@
     font-weight: 400;
     box-shadow: none;
   }
-  /* stylelint-enable selector-pseudo-class-no-unknown */
 }
 
 @media (max-width: 767px) {
   .filters {
     padding: 12px;
 
-    /* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules scopes the generated filter grid. */
     :global(.ant-pro-query-filter) > :global(.ant-row) {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       grid-template-areas:
@@ -144,6 +135,5 @@
         }
       }
     }
-    /* stylelint-enable selector-pseudo-class-no-unknown */
   }
 }

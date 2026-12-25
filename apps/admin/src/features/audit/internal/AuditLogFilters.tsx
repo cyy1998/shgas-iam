@@ -3,7 +3,7 @@ import { FilterOutlined } from "@ant-design/icons";
 import { Button, Checkbox, DatePicker, Input, Select } from "antd";
 import dayjs from "dayjs";
 import { useState } from "react";
-import styles from "./AuditLogFilters.module.less";
+import styles from "./AuditLogFilters.module.css";
 
 export type AuditLogFilterValues = {
   eventTimeRange?: [string, string];

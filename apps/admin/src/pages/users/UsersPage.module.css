@@ -1,4 +1,3 @@
-/* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules uses :global for scoped Ant Design overrides. */
 .page {
   :global(.ant-page-header-no-children) {
     display: none;
@@ -76,7 +75,6 @@
 }
 
 .surface {
-  // One fluid content column; the toolbar and table share 16px inner gutters.
   min-width: 0;
   background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border-secondary);

@@ -23,7 +23,7 @@ import { getQuery } from "@sso/utils/url";
 import { Button, Form, Input, Modal, Spin } from "antd";
 import { useEffect, useReducer } from "react";
 import { useNavigate } from "react-router";
-import "./index.less";
+import "./index.css";
 
 function StepBar({ current }: { current: 0 | 1 }) {
   const steps = [

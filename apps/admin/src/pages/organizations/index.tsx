@@ -17,7 +17,7 @@ import { PlusOutlined } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import { Button, Card, Col, message, Row, Space } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
-import styles from "./OrganizationsPage.module.less";
+import styles from "./OrganizationsPage.module.css";
 
 type FormState =
   | { open: false }

@@ -1,4 +1,3 @@
-/* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules :global scopes Ant Design overrides. */
 .drawer {
   :global(.ant-drawer-title),
   :global(.ant-typography),

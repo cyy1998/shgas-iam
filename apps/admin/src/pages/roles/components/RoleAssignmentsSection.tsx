@@ -1,4 +1,4 @@
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import { roleAssignmentTargetTypeOptions } from "@admin/domain/role-assignment";
 import { useKeyedLock } from "@admin/hooks/useKeyedLock";
@@ -15,7 +15,7 @@ import { RoleAssignmentTargetType } from "@iam/contracts-core";
 import { Button, ConfigProvider, Modal, message, Space, Tag, Typography, theme } from "antd";
 import { useRef, useState } from "react";
 import RoleAssignmentFormModal from "./RoleAssignmentFormModal";
-import roleStyles from "./RoleDetailDrawer.module.less";
+import roleStyles from "./RoleDetailDrawer.module.css";
 
 type AssignmentFilters = {
   targetText?: string;

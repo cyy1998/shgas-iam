@@ -17,7 +17,7 @@ import { getOrganizationStatusOptions, OrganizationStatus } from "@iam/contracts
 import { Alert, Button, Empty, Modal, message, Space, Spin, Table, Tabs } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRef, useState } from "react";
-import styles from "../OrganizationsPage.module.less";
+import styles from "../OrganizationsPage.module.css";
 import OrganizationResponsibilityAssignmentsPanel from "./OrganizationResponsibilityAssignmentsPanel";
 
 type Props = {
