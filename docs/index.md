@@ -1,6 +1,6 @@
 # IAM 文档索引
 
-本地运行见 [README.md](../README.md)，领域术语见 [GLOSSARY.md](../GLOSSARY.md)，AFK 接入契约见 [.sandcastle/repo.yaml](../.sandcastle/repo.yaml)。
+本地运行见 [README.md](../README.md)，领域术语见 [GLOSSARY.md](../GLOSSARY.md)。
 
 ## 维护方式
 
@@ -29,8 +29,7 @@
 - [ADR-0051](adr/0051-enforce-admission-before-issuing-application-login-grants.md) — 新应用授权前准入检查与协议拒绝行为
 - [ADR-0052](adr/0052-complete-wecom-qr-login-at-the-originating-browser.md) — 企微跨设备扫码登录、多身份绑定与旧接口兼容
 - [ADR-0057](adr/0057-split-public-api-by-trust-and-traffic-boundaries.md) — 公共 API 进程隔离与后端共享镜像
-- [ADR-0060](adr/0060-unify-test-architecture-sandbox-and-ci-gate.md) — 纯 Linux 基线、测试分层、单容器沙箱与 `ci-gate`
-- [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) — AFK 编排迁出至独立 `shgas-afk` 服务与薄接入契约
+- [ADR-0060](adr/0060-unify-test-architecture-and-ci-gate.md) — 纯 Linux 基线、测试分层、生产容器 E2E 与 `ci-gate`
 - [ADR-0062](adr/0062-decompose-directory-documents-and-optimize-filter-dsl.md) — 目录文档列级垂直拆块、信任写入按需投影与 Filter DSL 三级索引下推
 - [ADR-0063](adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) — 账号访问版本与短 TTL 读取缓存
 - [ADR-0064](adr/0064-unify-custom-sso-callbacks-with-gateway-plugin.md) — Custom SSO 显式回调地址、统一兑换与 APISIX 回调插件
@@ -89,4 +88,3 @@
 
 - [ADR-0021](adr/0021-bind-protocol-runtime-cache-consistency-to-snapshot-acquisition.md) — Client Snapshot 缓存代际控制与显式修复，已由 [ADR-0063](adr/0063-simplify-pg-redis-consistency-to-versioned-ttl-caches.md) 取代
 - [ADR-0038](adr/0038-derive-managed-sso-callback-from-redirect-origin.md) — Custom SSO 显式回调类型与托管 origin 推导，已由 [ADR-0064](adr/0064-unify-custom-sso-callbacks-with-gateway-plugin.md) 取代
-- [ADR-0059](adr/0059-adopt-native-sandcastle-afk-orchestration.md) — 原生 Sandcastle SDK 单目录无特权 AFK 编排，已由 [ADR-0061](adr/0061-delegate-afk-orchestration-to-shgas-afk-thin-contract.md) 取代
