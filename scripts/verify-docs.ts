@@ -70,7 +70,8 @@ function verifyDocs(baseRef: string) {
   console.log(`[verify-docs] ${base}..${candidate}`);
   execFileSync("git", ["diff", "--check", base, candidate, "--"], { stdio: "inherit" });
   const checks = [["check:docs"]];
-  if (filesToFormat.length > 0) checks.unshift(["exec", "prettier", "--check", "--", ...filesToFormat]);
+  if (filesToFormat.length > 0)
+    checks.unshift(["exec", "biome", "format", "--no-errors-on-unmatched", "--", ...filesToFormat]);
   for (const command of checks) {
     const result = spawnSync("pnpm", command, { cwd: process.cwd(), env: process.env, stdio: "inherit" });
     if (result.error) throw result.error;

@@ -8,7 +8,7 @@
   "files": {
     "ignoreUnknown": true,
     "includes": [
-      "**/*.{cjs,css,cts,js,json,jsonc,jsx,mjs,mts,ts,tsx}",
+      "**/*.{cjs,css,cts,js,json,jsonc,jsx,md,mjs,mts,ts,tsx,yaml,yml}",
       "!!apps/sso/public/cap",
       "!!apps/iam-backend/src/platform/db/migrations",
       "!!**/.cache",
@@ -20,7 +20,8 @@
       "!!**/out",
       "!!**/playwright-report",
       "!!**/test-results",
-      "!**/package-lock.json"
+      "!**/package-lock.json",
+      "!!**/pnpm-lock.yaml"
     ]
   },
   "formatter": {
@@ -28,6 +29,11 @@
     "indentStyle": "space",
     "indentWidth": 2,
     "lineWidth": 120
+  },
+  "markdown": {
+    "parser": {
+      "frontmatter": true
+    }
   },
   "javascript": {
     "formatter": {

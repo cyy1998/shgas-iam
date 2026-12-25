@@ -14,13 +14,13 @@
     "./custom-sso-wire": "./src/custom-sso/wire.ts"
   },
   "scripts": {
-    "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",
-    "lint:fix": "biome check --formatter-enabled=false --write . && stylelint \"**/*.less\" --allow-empty-input",
+    "lint": "biome check --formatter-enabled=false .",
+    "lint:fix": "biome check --formatter-enabled=false --write .",
     "test": "pnpm test:unit",
     "test:unit": "bun test --max-concurrency=2 src",
     "typecheck": "pnpm exec tsc --noEmit",
-    "format": "biome format --write . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --write",
-    "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
+    "format": "biome format --write .",
+    "format:check": "biome format ."
   },
   "dependencies": {
     "zod": "^4.6.7"
