@@ -19,6 +19,8 @@ function fixture() {
       getOrganizationDetailByCodeForAdmin: unexpectedTestCall,
       updateOrganization: unexpectedTestCall,
       deleteOrganization: unexpectedTestCall,
+      previewDelete: unexpectedTestCall,
+      confirmDelete: unexpectedTestCall,
       updateOrganizationStatus,
       setOrganization,
     },
@@ -59,4 +61,15 @@ test("Organization status preserves an unchanged result", async () => {
     expect.objectContaining({ actorUserId: 1 }),
     expect.objectContaining({ kind: "full" }),
   );
+});
+
+test.each([
+  { targetId: 7 },
+  { version: "b".repeat(64) },
+  { targetId: 7, version: "old" },
+  { targetId: 7, version: "b".repeat(64), employmentIds: [1, 2] },
+])("rejects incomplete confirmations and client-selected relationships (%j)", async (input) => {
+  const { request } = fixture();
+  const response = await request("confirmDelete", { orgCode: "ORG", ...input });
+  expect(response.status).toBe(400);
 });

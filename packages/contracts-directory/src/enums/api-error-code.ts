@@ -19,6 +19,7 @@ export const DirectoryErrorCode = {
   OrganizationAlreadyExists: "ORG.ALREADY_EXISTS",
   OrganizationCodeExists: "ORG.CODE_EXISTS",
   OrganizationHasChildren: "ORG.HAS_CHILDREN",
+  DeletionPreviewExpired: "DIRECTORY.DELETION_PREVIEW_EXPIRED",
   OrganizationHasOpenDelegation: "ORG.HAS_OPEN_DELEGATION",
   OrganizationHasEmployment: "ORG.HAS_EMPLOYMENT",
   OrganizationHasOpenResponsibilityAssignment: "ORG.HAS_OPEN_RESPONSIBILITY_ASSIGNMENT",

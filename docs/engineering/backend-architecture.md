@@ -20,6 +20,10 @@
 
 锁定已有对象后，重新判断权限、状态与关联范围。只读预检不能排除并发创建。典型案例是[委托人尚无任何委托时的竞争](../adr/0020-provide-fail-closed-privilege-delegation-resolution.md)。涉及任职级联时见[任职生命周期](../../apps/iam-backend/src/directory/assignment-resolution/README.md#任职生命周期)。
 
+删除组织或岗位时，事务先用 `FOR UPDATE` 锁定目标，再按 ID 顺序锁定受影响的任职、责任任命和应用委托。遇到其他事务已锁定的关联行，删除会立即退出并要求重新预览，避免与先锁任职再校验目标的转岗事务互相等待。新增引用在写入前用 `FOR KEY SHARE` 复核组织或岗位。新增任命还要用 `FOR SHARE` 复核持有任职。这样先完成的新增会进入删除复核，先完成的删除会使新增失败。普通资料修改使用 `FOR NO KEY UPDATE`，允许其他事务同时引用该对象。
+
+预览在只读事务中使用可重复读快照，不锁定关联行。确认删除时，服务端按本次授权重新计算[删除影响](../../apps/iam-backend/src/directory/admin/deletion-impact.ts)。目标 ID 或清单版本不符时，管理员须重新预览。确认通过后，关系结束、逐项审计、目录变更和软删除在同一事务内提交。用删除审计中的 `batchId` 可以关联各项审计中的 `cause.batchId`。见[确认删除集成测试](../../apps/iam-backend/test-integration/admin/organization/confirmed-deletion.integration.test.ts)。
+
 ### Admin 写入结果与失败恢复
 
 响应丢失会让调用者无法判断提交结果。先重读业务状态，再决定能否重试。会话撤销与解除临时登录限制在同一 PostgreSQL 事务内写入审计。审计失败时事务回滚。交付 SSO Secret 原文则要先确认审计提交，避免无人能追溯的披露。见 [ADR-0025](../adr/0025-align-admin-mutation-results-with-committed-facts.md)。

@@ -1,6 +1,7 @@
 import { createOrganizationResponsibilityAssignmentLifecycleStore } from "@backend/directory/assignment-resolution/organization-responsibility/assignment-lifecycle-store";
 import { createOrganizationResponsibilityParentLifecycleReader } from "@backend/directory/assignment-resolution/organization-responsibility/parent-lifecycle";
 import type { OrganizationResponsibilityReadScope } from "@backend/directory/authorization/admin";
+import { isEndpointPairWithinReadScope } from "@backend/directory/authorization/responsibility-scope";
 import type { OrganizationResponsibilityAssignmentRecordCreate } from "@backend/directory/domain/organization-responsibility";
 import {
   getOrganizationResponsibilityParentLifecycleViolation,
@@ -8,10 +9,14 @@ import {
   OrganizationResponsibilityAssignmentCardinalityConflictError,
   OrganizationResponsibilityAssignmentDuplicateOpenError,
   OrganizationResponsibilityAssignmentUnmanageableConflictError,
+  OrganizationResponsibilityHolderEmploymentUnavailableError,
   OrganizationResponsibilityTypeCardinalityConflictError,
   OrganizationResponsibilityTypeCodeDuplicateError,
 } from "@backend/directory/domain/organization-responsibility";
-import { loadOrganizationAncestorPaths } from "@backend/directory/organization/internal-queries";
+import {
+  loadOrganizationAncestorPaths,
+  lockEnabledOrganization,
+} from "@backend/directory/organization/internal-queries";
 import type {
   OrganizationResponsibilityAssignmentData,
   OrganizationResponsibilityAssignmentLifecycle,
@@ -29,11 +34,12 @@ import {
   positions,
   users,
 } from "@backend/platform/db/schema/public";
-import type { EmploymentStatus, OrganizationStatus } from "@iam/contracts-core";
 import {
+  EmploymentStatus,
   OrganizationResponsibilityAssignmentCardinality,
   OrganizationResponsibilityAssignmentStatus,
   type OrganizationResponsibilityTypeCode,
+  type OrganizationStatus,
 } from "@iam/contracts-core";
 import { and, desc, eq, exists, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -135,18 +141,6 @@ export function createTypeStore(db: ResponsibilitySql) {
 export function createAssignmentStore(db: ResponsibilitySql) {
   const typeStore = createTypeStore(db);
   const assignmentLifecycle = createOrganizationResponsibilityAssignmentLifecycleStore(db);
-
-  function isEndpointPairWithinReadScope(input: {
-    readScope: OrganizationResponsibilityReadScope;
-    holderOrganizationId: number;
-    targetOrganizationId: number;
-  }) {
-    return (
-      input.readScope.kind === "full" ||
-      (input.readScope.organizationIds.includes(input.holderOrganizationId) &&
-        input.readScope.organizationIds.includes(input.targetOrganizationId))
-    );
-  }
 
   const holderColumns = {
     id: employments.id,
@@ -542,6 +536,19 @@ export function createAssignmentStore(db: ResponsibilitySql) {
       data: OrganizationResponsibilityAssignmentRecordCreate,
       readScope: OrganizationResponsibilityReadScope,
     ) {
+      await lockEnabledOrganization(db, data.targetOrganizationId);
+      const [holder] = await db
+        .select({ id: employments.id })
+        .from(employments)
+        .where(
+          and(
+            eq(employments.id, data.employmentId),
+            eq(employments.status, EmploymentStatus.Enable),
+            eq(employments.isDelete, false),
+          ),
+        )
+        .for("share");
+      if (!holder) throw new OrganizationResponsibilityHolderEmploymentUnavailableError();
       try {
         const created = firstRow(
           await db

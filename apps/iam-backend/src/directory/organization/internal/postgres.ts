@@ -36,13 +36,13 @@ export function createOrganizationRepository(db: Database | SqlSession) {
   }
   return {
     ...records,
-    async lockOrganizationByCode(orgCode: string) {
+    async lockOrganizationByCode(orgCode: string, purpose: "edit" | "delete" = "delete") {
       return firstRow(
         await db
           .select()
           .from(organizations)
           .where(and(eq(organizations.orgCode, orgCode), eq(organizations.isDelete, false)))
-          .for("update"),
+          .for(purpose === "edit" ? "no key update" : "update"),
       );
     },
     async listOrgChildrenByParentCode(

@@ -1,5 +1,8 @@
 import { ClientDelegationStatus, type DelegationBusinessState } from "@iam/contracts-core/delegation";
 
+export const delegationManualLabels = { enabled: "启用", paused: "暂停", ended: "已结束" };
+export const delegationPeriodLabels = { scheduled: "未开始", current: "期间内", expired: "已到期" };
+
 export const delegationBusinessStates: { value: DelegationBusinessState; label: string }[] = [
   { value: "scheduled", label: "未开始" },
   { value: "active", label: "生效中" },

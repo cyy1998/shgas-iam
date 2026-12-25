@@ -1,10 +1,12 @@
+import { type DeletionConfirmation, endConfirmedRelationships } from "@backend/directory/admin/confirmed-deletion";
+import { DeletionPreviewExpiredError, previewDeletionImpact } from "@backend/directory/admin/deletion-impact";
 import { adminAuditTransactionOptions, createAdminMutation } from "@backend/directory/admin/mutation";
 import type { AdminSourceCommandDeps } from "@backend/directory/admin/source-command";
 import {
   createOrganizationResponsibilityParentLifecycleGuard,
   createOrganizationResponsibilityParentLifecycleReader,
 } from "@backend/directory/assignment-resolution/organization-responsibility/parent-lifecycle";
-import type { AdminOrganizationAuthorization } from "@backend/directory/authorization/admin";
+import type { AdminAuthorizedOperation, AdminOrganizationAuthorization } from "@backend/directory/authorization/admin";
 import { createCustomAttributeRepository } from "@backend/directory/custom-attribute/admin-queries";
 import { prepareCustomAttributeWrite } from "@backend/directory/custom-attribute/values";
 import {
@@ -21,7 +23,7 @@ import type {
   OrganizationDocumentSourceChange,
   UserDocumentSourceChange,
 } from "@backend/directory/source-changes";
-import type { DbTransaction, SourceTx, SourceUnitOfWork } from "@backend/platform/db";
+import type { DbTransaction, SourceTx } from "@backend/platform/db";
 import { createAuditRepository } from "@backend/platform/db/audit";
 import { type AdminAuditContext, createAdminAuditWriter } from "@backend/platform/runtime/audit";
 import { BadRequestError } from "@backend/platform/runtime/errors";
@@ -30,10 +32,8 @@ import type { OrganizationCreateDto, OrganizationUpdateDto, OrganizationUpdateVa
 import { buildOrganizationAudit } from "./internal/audit";
 import { createOrganizationRepository, type OrganizationRepository } from "./internal/postgres";
 
-export interface OrganizationCommandDeps {
+export interface OrganizationCommandDeps extends AdminSourceCommandDeps {
   organizationRepository: OrganizationRepository;
-  uow: SourceUnitOfWork;
-  recordUserDocumentChanges: AdminSourceCommandDeps["recordUserDocumentChanges"];
   recordOrganizationDocumentChanges: (
     tx: SourceTx,
     changes: readonly OrganizationDocumentSourceChange[],
@@ -190,7 +190,7 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
       throw new BadRequestError("至少提交一个组织更新字段");
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
-      const existing = await tx.organizationRepository.lockOrganizationByCode(orgCode);
+      const existing = await tx.organizationRepository.lockOrganizationByCode(orgCode, "edit");
       if (existing === null) throw new OrganizationNotFoundError();
       if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(existing.id)) {
         authorization.denyMutation({
@@ -310,10 +310,54 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
     );
   }
 
-  async function deleteOrganization(
+  function target(existing: Organization) {
+    return {
+      kind: "organization",
+      id: existing.id,
+      code: existing.orgCode,
+      name: existing.orgName,
+      status: existing.status,
+      updateTime: existing.updateTime,
+    } as const;
+  }
+
+  async function previewDelete(input: { orgCode: string; targetId: number }, authorization: AdminAuthorizedOperation) {
+    return previewDeletionImpact(deps.uow, authorization, async (sourceTx) => {
+      const tx = bind(sourceTx, deps);
+      const existing = await tx.organizationRepository.findOrganizationByCodeIncludingDisabled(input.orgCode);
+      const scope = authorization.organization();
+      if (!existing || (scope.kind === "scoped" && !scope.organizationIds.includes(existing.id)))
+        throw new OrganizationNotFoundError();
+      if (existing.id !== input.targetId) throw new DeletionPreviewExpiredError();
+      return target(existing);
+    });
+  }
+
+  function confirmDelete(
+    input: { orgCode: string; targetId: number; version: string },
+    auditContext: AdminAuditContext,
+    authorization: AdminAuthorizedOperation,
+  ) {
+    return runDelete(input.orgCode, auditContext, authorization.organization(), {
+      ...input,
+      auditContext,
+      authorization,
+    });
+  }
+
+  function deleteOrganization(
     orgCode: string,
     auditContext?: AdminAuditContext,
     authorization?: AdminOrganizationAuthorization,
+  ) {
+    return runDelete(orgCode, auditContext, authorization);
+  }
+
+  async function runDelete(
+    orgCode: string,
+    auditContext?: AdminAuditContext,
+    authorization?: AdminOrganizationAuthorization,
+    confirmation?: DeletionConfirmation,
   ) {
     return await mutation.transaction(async (sourceTx) => {
       const tx = bind(sourceTx, deps);
@@ -321,12 +365,15 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
       if (existing === null) throw new OrganizationNotFoundError();
       if (authorization?.kind === "scoped" && !authorization.organizationIds.includes(existing.id)) {
         authorization.denyMutation({
-          operationId: "admin.organization.delete",
+          operationId: confirmation ? "admin.organization.confirmDelete" : "admin.organization.delete",
           resourceIdentifier: orgCode,
           reason: "RESOURCE_OUT_OF_SCOPE",
           concealExistence: true,
         });
       }
+      const batch = confirmation
+        ? await endConfirmedRelationships(sourceTx, deps, target(existing), confirmation)
+        : undefined;
       if (await tx.organizationRepository.hasOpenDelegationsByOrganizationId(existing.id))
         throw new OrganizationHasOpenDelegationError();
       await tx.responsibilityParentLifecycle.assertNoOpenAssignmentsTargetingOrganizationSubtree({
@@ -349,10 +396,12 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
           "admin.organization.delete",
           existing,
           {
+            ...batch?.summary,
             deleted: true,
             changed: true,
           },
           auditContext,
+          batch?.transactionTime,
         ),
       );
       await tx.userDocumentInvalidation.recordChanges([{ kind: "organization", organizationId: existing.id }]);
@@ -364,6 +413,8 @@ export function createOrganizationCommands(deps: OrganizationCommandDeps, bind =
   }
 
   return {
+    previewDelete,
+    confirmDelete,
     deleteOrganization,
     setOrganization,
     updateOrganization,

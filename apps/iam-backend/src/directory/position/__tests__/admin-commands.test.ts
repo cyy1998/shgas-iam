@@ -25,6 +25,7 @@ test.each(["create", "update", "delete"] as const)(
     const recordChanges = mock(async (_changes: unknown) => {});
     const service = createPositionCommands(
       {
+        clock: { nowDate: () => new Date() },
         uow: createSourceCommandTestUnitOfWork(),
         recordUserDocumentChanges: async (_tx, changes) => recordChanges(changes),
       },

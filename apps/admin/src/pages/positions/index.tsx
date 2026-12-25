@@ -1,4 +1,5 @@
 import CustomAttributeDefinitionsDrawer from "@admin/features/custom-attributes/CustomAttributeDefinitionsDrawer";
+import DeletionModal from "@admin/features/directory-deletion/DeletionModal";
 import { useAccess } from "@admin/hooks/useAccess";
 import type { PositionVo } from "@admin/services/position";
 import { PlusOutlined } from "@ant-design/icons";
@@ -23,6 +24,8 @@ export default function PositionsPage() {
     closeDetail,
     openCreate,
     form,
+    deleting,
+    closeDeletion,
     rowActions,
   } = usePositionsController();
   const [attributeDefinitionsOpen, setAttributeDefinitionsOpen] = useState(false);
@@ -94,6 +97,16 @@ export default function PositionsPage() {
           entityType="position"
           open={attributeDefinitionsOpen}
           onClose={() => setAttributeDefinitionsOpen(false)}
+        />
+      )}
+      {deleting && (
+        <DeletionModal
+          target={deleting}
+          onClose={closeDeletion}
+          onInvalidated={() => {
+            if (detail?.id === deleting.id) closeDetail();
+            return reload();
+          }}
         />
       )}
       <PositionDetailDrawer detail={detail} onClose={closeDetail} />

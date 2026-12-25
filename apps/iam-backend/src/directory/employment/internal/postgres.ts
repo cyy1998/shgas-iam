@@ -1,4 +1,5 @@
-import { EmploymentAlreadyExistsError } from "@backend/directory/domain/employment/errors";
+import { EmploymentAlreadyExistsError, PositionNotFoundError } from "@backend/directory/domain/employment/errors";
+import { OrganizationNotFoundError } from "@backend/directory/domain/organization";
 import {
   findEnabledOrganizationByCode,
   loadOrganizationAncestorPaths,
@@ -9,12 +10,12 @@ import { extractPostgresError } from "@backend/platform/db/postgres-error";
 import { compactUpdate, firstRow, ilikeContainsIf, inArrayIf } from "@backend/platform/db/query-utils";
 import type { Employment, Organization, User } from "@backend/platform/db/schema/public";
 import { employments, organizationClosures, organizations, positions, users } from "@backend/platform/db/schema/public";
-import { type EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationType } from "@iam/contracts-core";
+import { EmploymentStatus, OPEN_EMPLOYMENT_STATUSES, OrganizationType } from "@iam/contracts-core";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, asc, count, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { EmploymentAdminPaginationQueryDto } from "../admin-schema";
-import { openEmploymentRelationship } from "./relationship";
+import { lockEmploymentPlacement, openEmploymentRelationship } from "./relationship";
 
 interface AdminEmploymentRecordCreate {
   userId: number;
@@ -208,14 +209,14 @@ export function createEmploymentRepository(db: EmploymentSql) {
       if (!row) throw new Error("Employment parent lookup returned no row");
       return row;
     },
-    async getAllEmploymentsByUserIdForAdmin(userId: number, user?: User) {
+    async getAllEmploymentsByUserIdForAdmin(userId: number, user: User, fullAdmin: boolean) {
       const rows = await db.query.employments.findMany({
         where: {
           userId,
           isDelete: false,
         },
       });
-      return await attachEmploymentRelations(rows, db, user);
+      return await attachEmploymentRelations(rows, db, { user, includeDeletedParents: fullAdmin });
     },
     async getOpenEmploymentByUserOrgPosId(userId: number, orgId: number, posId: number, exceptEmploymentId?: number) {
       return firstRow(
@@ -239,7 +240,10 @@ export function createEmploymentRepository(db: EmploymentSql) {
           ...(scope === undefined ? {} : { orgId: { in: [...scope.organizationIds] } }),
         },
       });
-      return (await attachEmploymentRelations(row === undefined ? [] : [row], db))[0] ?? null;
+      return (
+        (await attachEmploymentRelations(row === undefined ? [] : [row], db, { includeDeletedParents: !scope }))[0] ??
+        null
+      );
     },
     async searchEmploymentsFuzzyForAdminPaged(
       dto: EmploymentAdminPaginationQueryDto,
@@ -257,9 +261,15 @@ export function createEmploymentRepository(db: EmploymentSql) {
           .offset((pageNum - 1) * pageSize),
         db.select({ value: count() }).from(employments).where(where),
       ]);
-      return { rows: await attachEmploymentRelations(rows, db), total: firstRow(totalRows)?.value ?? 0 };
+      return {
+        rows: await attachEmploymentRelations(rows, db, { includeDeletedParents: !scope }),
+        total: firstRow(totalRows)?.value ?? 0,
+      };
     },
     async createEmploymentRecord(data: AdminEmploymentRecordCreate) {
+      const placement = await lockEmploymentPlacement(db, data);
+      if (placement.organizationId === null) throw new OrganizationNotFoundError();
+      if (placement.positionId === null) throw new PositionNotFoundError();
       try {
         const created = firstRow(
           await db
@@ -312,7 +322,7 @@ type EmploymentOrgNode = Pick<
 async function attachEmploymentRelations(
   rows: Employment[],
   tx: EmploymentSql,
-  user?: User,
+  { user, includeDeletedParents }: { user?: User; includeDeletedParents: boolean },
 ): Promise<EmploymentWithRelations[]> {
   if (rows.length === 0) {
     return [];
@@ -323,8 +333,13 @@ async function attachEmploymentRelations(
   const posIds = [...new Set(rows.map((row) => row.posId))];
   const [userRows, ancestorPaths, posRows] = await Promise.all([
     user === undefined ? tx.select().from(users).where(inArray(users.id, userIds)) : [user],
-    loadOrganizationAncestorPaths(tx, orgIds),
-    tx.select().from(positions).where(inArray(positions.id, posIds)),
+    loadOrganizationAncestorPaths(tx, orgIds, {
+      includeDeletedAncestors: includeDeletedParents && rows.some((row) => row.status === EmploymentStatus.Disable),
+    }),
+    tx
+      .select()
+      .from(positions)
+      .where(and(inArray(positions.id, posIds), includeDeletedParents ? undefined : eq(positions.isDelete, false))),
   ]);
 
   const userMap = new Map(userRows.map((user) => [user.id, user]));
@@ -341,6 +356,9 @@ async function attachEmploymentRelations(
   );
 
   return rows
+    .filter(
+      (row) => row.status === EmploymentStatus.Disable || !ancestorPaths.get(row.orgId)?.some((node) => node.isDelete),
+    )
     .map((row) => {
       const fullOrgPath = orgPathMap.get(row.orgId) ?? [];
       const assignedOrg = fullOrgPath.find((node) => node.id === row.orgId);
@@ -458,6 +476,7 @@ function buildEmploymentAdminWhere(
   tx: EmploymentSql,
   scope?: AdminEmploymentReadScope,
 ) {
+  const endedHistory = scope ? undefined : eq(employments.status, EmploymentStatus.Disable);
   const text = dto.conditions.fuzzyConditions.text;
   const userText = dto.conditions.fuzzyConditions.userText?.replace(/[\\%_]/g, "\\$&");
   const organizationCondition =
@@ -493,16 +512,23 @@ function buildEmploymentAdminWhere(
         .where(
           and(
             eq(positions.id, employments.posId),
-            eq(positions.isDelete, false),
+            or(
+              eq(positions.isDelete, false),
+              dto.conditions.exactConditions.posCodes?.length ? undefined : endedHistory,
+            ),
             inArrayIf(positions.posCode, dto.conditions.exactConditions.posCodes),
           ),
         ),
     ),
-    buildEmploymentFuzzyTextCondition(text, tx),
+    buildEmploymentFuzzyTextCondition(text, tx, endedHistory),
   );
 }
 
-function buildEmploymentFuzzyTextCondition(text: string | undefined, tx: EmploymentSql): SQLWrapper | undefined {
+function buildEmploymentFuzzyTextCondition(
+  text: string | undefined,
+  tx: EmploymentSql,
+  endedHistory: SQLWrapper | undefined,
+): SQLWrapper | undefined {
   if (text === undefined) {
     return undefined;
   }
@@ -528,7 +554,7 @@ function buildEmploymentFuzzyTextCondition(text: string | undefined, tx: Employm
         .where(
           and(
             eq(organizations.id, employments.orgId),
-            eq(organizations.isDelete, false),
+            or(eq(organizations.isDelete, false), endedHistory),
             or(ilikeContainsIf(organizations.orgCode, text), ilikeContainsIf(organizations.orgName, text)),
           ),
         ),
@@ -540,7 +566,7 @@ function buildEmploymentFuzzyTextCondition(text: string | undefined, tx: Employm
         .where(
           and(
             eq(positions.id, employments.posId),
-            eq(positions.isDelete, false),
+            or(eq(positions.isDelete, false), endedHistory),
             or(ilikeContainsIf(positions.posCode, text), ilikeContainsIf(positions.posName, text)),
           ),
         ),

@@ -1,3 +1,4 @@
+import { lockEnabledOrganization } from "@backend/directory/organization/internal-queries";
 import type { DbClient, DbTransaction } from "@backend/platform/db";
 import { firstRow } from "@backend/platform/db/query-utils";
 import {
@@ -196,6 +197,7 @@ function bindTransaction(
         .limit(1);
     },
     async insert(candidate) {
+      await lockEnabledOrganization(tx, candidate.organizationScopeId);
       const [row] = await tx.insert(delegations).values(candidate).returning();
       if (!row) throw new Error("Delegation insert returned no row");
       return row;

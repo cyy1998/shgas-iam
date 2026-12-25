@@ -18,6 +18,8 @@ test("Position status preserves the no-op result", async () => {
       updatePosition: unexpectedTestCall,
       updatePositionStatus,
       deletePosition: unexpectedTestCall,
+      previewDelete: unexpectedTestCall,
+      confirmDelete: unexpectedTestCall,
     },
   });
   const app = new Hono<AdminBindings>();

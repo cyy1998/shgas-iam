@@ -1,10 +1,7 @@
-import { formatDelegationIdentity } from "@admin/domain/delegation";
+import { delegationManualLabels, delegationPeriodLabels, formatDelegationIdentity } from "@admin/domain/delegation";
 import type { DelegationVo } from "@admin/services/delegation";
 import { ClientDelegationStatus, type ObservedDelegation } from "@iam/contracts-core/delegation";
 import { Button, Modal, Space, Table, Tag } from "antd";
-
-const manualLabels = { enabled: "启用", paused: "暂停", ended: "已结束" };
-const periodLabels = { scheduled: "未开始", current: "期间内", expired: "已到期" };
 
 export function DelegationsTable({
   rows,
@@ -60,8 +57,8 @@ export function DelegationsTable({
           title: "状态",
           render: (_, row) => (
             <Space>
-              <Tag>{manualLabels[row.state.manual]}</Tag>
-              <Tag>{row.state.active ? "生效中" : periodLabels[row.state.period]}</Tag>
+              <Tag>{delegationManualLabels[row.state.manual]}</Tag>
+              <Tag>{row.state.active ? "生效中" : delegationPeriodLabels[row.state.period]}</Tag>
             </Space>
           ),
         },

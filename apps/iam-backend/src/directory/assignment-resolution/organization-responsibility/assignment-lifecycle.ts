@@ -29,7 +29,8 @@ export interface OrganizationResponsibilityAssignmentLifecycleChange {
 
 export type ResponsibilityAssignmentCascadeCause =
   | { kind: "employment"; action: "pause" | "end" | "transfer" | "resume" | "editPeriod"; employmentId: number }
-  | { kind: "user"; action: "resignation"; userId: number };
+  | { kind: "user"; action: "resignation"; userId: number }
+  | { kind: "organization" | "position"; action: "delete"; id: number; batchId: string };
 
 export function buildResponsibilityAssignmentCascadeAuditDetails(
   change: OrganizationResponsibilityAssignmentLifecycleChange,

@@ -53,6 +53,8 @@ test("returns a paginated Position VO with an active member count", async () => 
       updatePosition: unexpectedTestCall,
       updatePositionStatus: unexpectedTestCall,
       deletePosition: unexpectedTestCall,
+      previewDelete: unexpectedTestCall,
+      confirmDelete: unexpectedTestCall,
     },
   });
   const query = {

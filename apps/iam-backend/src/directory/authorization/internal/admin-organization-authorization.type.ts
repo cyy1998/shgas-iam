@@ -17,6 +17,7 @@ export interface AdminOrganizationMutationDenial {
     | "admin.organization.create"
     | "admin.organization.update"
     | "admin.organization.updateStatus"
+    | "admin.organization.confirmDelete"
     | "admin.organization.delete"
   >;
   resourceIdentifier: string | null;
