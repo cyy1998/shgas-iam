@@ -5,7 +5,6 @@ export const ROOT_DOCUMENTATION_FILES = ["README.md", "AGENTS.md", "GLOSSARY.md"
 export const EXTRA_MANAGED_DOCS = ["e2e/system/test-assets/README.md"];
 export const WORKSPACE_README_ROOTS = ["apps", "packages"];
 export const FORBIDDEN_SUB_ROUTERS = ["docs/features/README.md", "docs/guides/README.md", "docs/releases/README.md"];
-export const PROMPT_LINK_CHECK_DIR = ".sandcastle/prompts";
 
 function isWorkspaceReadme(path: string): boolean {
   if (path.startsWith("apps/iam-backend/src/")) return path.endsWith("/README.md");

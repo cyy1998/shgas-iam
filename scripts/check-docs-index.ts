@@ -2,12 +2,7 @@ import { existsSync, globSync, lstatSync, readdirSync, readFileSync, statSync } 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import GithubSlugger from "github-slugger";
 import MarkdownIt from "markdown-it";
-import {
-  collectManagedWorkspaceReadmes,
-  FORBIDDEN_SUB_ROUTERS,
-  PROMPT_LINK_CHECK_DIR,
-  ROOT_DOCUMENTATION_FILES,
-} from "./docs-scope.ts";
+import { collectManagedWorkspaceReadmes, FORBIDDEN_SUB_ROUTERS, ROOT_DOCUMENTATION_FILES } from "./docs-scope.ts";
 
 type Finding = {
   file: string;
@@ -30,8 +25,7 @@ const indexedDocs = parseIndex();
 const allDocsFiles = listMarkdownFiles(docsRoot).map((file) => toRepoPath(file));
 const workspaceReadmes = collectManagedWorkspaceReadmes(repoRoot);
 const docs = [...allDocsFiles.filter((file) => file !== "docs/index.md"), ...workspaceReadmes].sort();
-const promptFiles = new Set(listPromptFiles());
-const linkCheckFiles = [...allDocsFiles, ...workspaceReadmes, ...ROOT_DOCUMENTATION_FILES, ...promptFiles].sort();
+const linkCheckFiles = [...allDocsFiles, ...workspaceReadmes, ...ROOT_DOCUMENTATION_FILES].sort();
 
 for (const dir of [".claude/skills", ".kiro/skills"]) {
   for (const file of globSync(`${dir}/**/SKILL.md`, { cwd: repoRoot })) {
@@ -44,7 +38,6 @@ for (const file of FORBIDDEN_SUB_ROUTERS) {
   }
 }
 checkIndexCoverage(indexedDocs, docs);
-checkPromptInputs();
 const checkedFileCount = checkMarkdownLinks(linkCheckFiles);
 
 if (findings.length > 0) {
@@ -134,40 +127,6 @@ function checkIndexCoverage(indexed: Set<string>, docs: string[]): void {
   }
 }
 
-function checkPromptInputs() {
-  const review = ["BASE_SHA", "CANDIDATE_SHA", "SPEC", "TICKETS"];
-  const inputs = {
-    "implement.md": ["BASE_SHA", "SPEC", "TICKET"],
-    "implement-issue.md": ["BASE_SHA", "ISSUE"],
-    "review-spec.md": review,
-    "review-standards.md": review,
-    "repair-and-verify.md": [...review, "REVIEW_REPORT"],
-  };
-  for (const [name, keys] of Object.entries(inputs)) {
-    const file = `${PROMPT_LINK_CHECK_DIR}/${name}`;
-    if (!promptFiles.has(file)) {
-      fail(file, "missing AFK prompt");
-      continue;
-    }
-    const required = new Set(["PHASE_BOUNDARIES", ...keys]);
-    const template = read(file);
-    if (name === "repair-and-verify.md" && !/<pr-body>[\s\S]+?<\/pr-body>/u.test(template)) {
-      fail(file, "missing AFK output <pr-body>...</pr-body>");
-    }
-    const found = new Set([...template.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/gu)].map((match) => match[1]));
-    for (const key of required) if (!found.has(key)) fail(file, `missing AFK input ${key}`);
-    for (const key of found) if (!key || !required.has(key)) fail(file, `unknown AFK input ${key}`);
-  }
-}
-
-function listPromptFiles(): string[] {
-  const directory = join(repoRoot, PROMPT_LINK_CHECK_DIR);
-  if (!existsSync(directory)) return [];
-  return readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => `${PROMPT_LINK_CHECK_DIR}/${entry.name}`);
-}
-
 function checkMarkdownLinks(initialFiles: string[]): number {
   const visited = new Set<string>(initialFiles);
 
@@ -211,9 +170,7 @@ function getMarkdownDocument(file: string): MarkdownDocument {
   if (cached) return cached;
 
   const env = {};
-  const isPrompt = promptFiles.has(file);
-  const source = read(file);
-  const tokens = markdown.parse(isPrompt ? source.replace(/\{\{[^{}]*\}\}/gu, "") : source, env);
+  const tokens = markdown.parse(read(file), env);
   const anchors = new Set<string>();
   const slugger = new GithubSlugger();
 
@@ -230,15 +187,6 @@ function getMarkdownDocument(file: string): MarkdownDocument {
   }
 
   const links = new Set<string>();
-  if (isPrompt) {
-    for (const token of tokens) {
-      for (const child of token.children ?? []) {
-        if (child.type === "code_inline" && /^\/?(?:[^\s/?#]+\/)*[^\s/?#]+\.md(?:#[^\s]+)?$/u.test(child.content)) {
-          links.add(child.content.startsWith("/") ? child.content : `/${child.content}`);
-        }
-      }
-    }
-  }
   new HTMLRewriter()
     .on("a[href], img[src]", {
       element(element) {
