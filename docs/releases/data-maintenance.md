@@ -8,6 +8,7 @@
 
 | 问题                                  | 操作入口                                          |
 | ------------------------------------- | ------------------------------------------------- |
+| 同时检查用户和组织文档，按需回填      | [文档同步](#文档同步)                             |
 | 用户文档积压、死信或登记后任务丢失    | [User Document 日常修复](#user-document-日常修复) |
 | 组织变更未展开、重建失败或任务丢失    | [组织搜索日常修复](#组织搜索日常修复)             |
 | 文档缺失、损坏、首次构建或全量恢复    | [Document 全量重建](#document-全量重建)           |
@@ -16,8 +17,16 @@
 **维护红线**：
 
 1. 全量维护与版本切换期间**严禁混跑**不兼容的 reader、writer 或 Worker。
-2. `status=enqueued`、`publication=not-verified`、队列为空或 `/healthz` 通过均不代表发布完成；完整性一律以对应 `verify*` 命令返回 `status=passed`（退出码 `0`）为准。
+2. `status=enqueued`、`publication=not-verified`、队列为空或 `/healthz` 通过均不代表发布完成；以对应 `verify*` 命令或 `document sync` 的最终核验结果为准。确认 `status=passed` 且退出码为 `0`。
 3. 通过正式管理入口修正源业务异常。禁止手改派生文档（含 JSONB）、删除失败任务或 migration journal，以及重放业务写入。
+
+## 文档同步
+
+运行 `pnpm --filter @iam/backend iam-ops document sync`，并发只读核验两类文档。两类都通过时退出码为 0。发现差异时退出码为 1，日志列出各类计数和失败码。在线核验时先排除仍在传播的变更。
+
+1. 如需回填，按[全量重建](#document-全量重建)要求停止两类读写和其他生产者，排空在途事务与旧任务，处理死信。保留匹配版本的 `user-document` 和 `organization-document` Worker。
+2. 运行 `pnpm --filter @iam/backend iam-ops document sync --writers-stopped --drained`。两个参数仅确认你已完成准备工作。同一数据库只允许一个维护模式的 `document sync` 运行。命令会检查积压、未发布目标和死信。两类都通过时跳过回填。只有缺行或内容与源数据不符时，才对有差异的类型各全量回填一次。源数据异常、约束缺失、孤儿文档、未发布版本或未知失败码都会阻止两类回填。
+3. 等待 Worker 发布和两类复核通过，再按全量重建流程验收、放流。全程共用 `--deadline-ms`，范围为 1 至 300000 毫秒，默认 300000。超时、任务失败或复核仍有差异时保持停流。已提交的批次会保留，先检查[积压与死信](#周期任务与监控)，排除故障后重新核验。
 
 ## User Document 日常修复
 

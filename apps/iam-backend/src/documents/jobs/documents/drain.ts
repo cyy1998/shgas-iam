@@ -7,6 +7,8 @@ type DocumentFailures = {
   organizationDocumentFailed: number;
 };
 
+export class DocumentSyncBlockedError extends Error {}
+
 export class DocumentBackfillDrainFailedError extends Error {
   constructor(readonly report: DocumentFailures) {
     super("Document backfill jobs failed");
@@ -27,8 +29,9 @@ export function createDocumentBackfillDrainProbe({
   }
   const postgres = createMaintenancePostgresResources({ databaseUrl, deadlineMs });
 
-  async function snapshot() {
+  async function snapshot(includeDeadLetters = false) {
     const {
+      documentDeadLetter,
       documentQueues: { user, organization },
     } = await import("..");
     const [row] = await postgres.db.execute<DocumentFailures & { pending: boolean }>(sql`
@@ -37,7 +40,10 @@ export function createDocumentBackfillDrainProbe({
         count(*) FILTER (WHERE state='failed' AND name IN (${organization.expand},${organization.rebuild}))::int AS "organizationDocumentFailed",
         count(*) FILTER (WHERE state IN ('created','retry','active')) > 0
           OR EXISTS (SELECT FROM user_document WHERE dirty_at IS NOT NULL)
-          OR EXISTS (SELECT FROM organization_document WHERE dirty_at IS NOT NULL) AS pending
+          OR EXISTS (SELECT FROM organization_document WHERE dirty_at IS NOT NULL)
+          OR (${includeDeadLetters} AND EXISTS (
+            SELECT FROM pgboss.job WHERE name = ${documentDeadLetter} AND state IN ('created','retry','active')
+          )) AS pending
       FROM pgboss.job
       WHERE name IN (${user.expand},${user.rebuild},${organization.expand},${organization.rebuild})
         AND state IN ('created','retry','active','failed')
@@ -46,8 +52,15 @@ export function createDocumentBackfillDrainProbe({
     return row;
   }
 
-  async function baseline(): Promise<DocumentFailures> {
-    const { userDocumentFailed, organizationDocumentFailed } = await snapshot();
+  async function baseline({ requireDrained = false } = {}): Promise<DocumentFailures> {
+    if (requireDrained) {
+      const [lock] = await postgres.db.execute<{ acquired: boolean }>(
+        sql`SELECT pg_try_advisory_lock(hashtextextended('iam:document-sync', 0)) AS acquired`,
+      );
+      if (!lock?.acquired) throw new DocumentSyncBlockedError("Document sync is already running");
+    }
+    const { userDocumentFailed, organizationDocumentFailed, pending } = await snapshot(requireDrained);
+    if (requireDrained && pending) throw new DocumentSyncBlockedError("Document work or dead letters remain");
     return { userDocumentFailed, organizationDocumentFailed };
   }
 
