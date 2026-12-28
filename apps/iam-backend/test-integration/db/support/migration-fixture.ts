@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,12 +15,21 @@ export async function migrateThrough(sql: PostgresTestHarness["sql"], lastMigrat
     return;
   }
 
+  await withMigrationPrefix(lastMigration, (folder) => migrate(db, { migrationsFolder: folder }));
+}
+
+export async function withMigrationPrefix(lastMigration: string, run: (folder: string) => Promise<unknown>) {
   const directories = await readdir(migrationsFolder, { withFileTypes: true });
   const prefix = directories.filter((entry) => entry.isDirectory() && entry.name <= lastMigration);
   const stagedFolder = await mkdtemp(join(tmpdir(), "iam-db-migration-prefix-"));
   try {
-    await Promise.all(prefix.map(({ name }) => symlink(join(migrationsFolder, name), join(stagedFolder, name))));
-    await migrate(db, { migrationsFolder: stagedFolder });
+    await Promise.all(
+      prefix.map(async ({ name }) => {
+        await mkdir(join(stagedFolder, name));
+        await symlink(join(migrationsFolder, name, "migration.sql"), join(stagedFolder, name, "migration.sql"));
+      }),
+    );
+    await run(stagedFolder);
   } finally {
     await rm(stagedFolder, { recursive: true });
   }

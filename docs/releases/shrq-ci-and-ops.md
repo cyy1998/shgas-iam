@@ -108,7 +108,7 @@ pnpm install --offline --frozen-lockfile && pnpm check && pnpm test:unit && pnpm
 
 使用与目标服务同一提交的后端镜像。按[一次性 Ops 维护环境](deployment.md#一次性-ops-维护环境)准备参数，用 `/opt/shgas-iam/ops --help` 检查入口。
 
-1. 启动应用前运行 `ops db migrate`。它从镜像自带的 `migrations/` 执行前向迁移，只需 PostgreSQL。若迁移失败，停止发布。
+1. 启动应用前运行 `ops db migrate`。若需[迁移存量 SSO Secret](authentication-and-session.md#sso-客户端密钥切换)，给执行迁移的容器也挂载与 SSO API、Admin API 相同的 `IAM_CLIENT_SSO_SECRET_PEPPER_FILE`。使用非默认版本时同步设置 `IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION`。迁移无需 Redis。若迁移失败，停止发布。
 2. 空库初始化前准备 PostgreSQL、Redis、只读挂载的种子 JSON、七项 `IAM_INITIAL_*_FILE` 机密和两类文档 Worker。运行 `ops seed init --input <file>`。命令等待队列回填完成，再执行 `user-document verify-postgres` 与 `organization-document verify`。
 3. 按需用 `ops client add-callback --client <code> --callback <url> --redirect <pattern>` 登记网关。下线用 `remove-callback` 传入同样的参数。回调和重定向规则各至少保留一条。命令即使未修改数据库也会驱逐 Redis 缓存，驱逐失败时修复 Redis 后用原参数重试。示例见 [Ops 手册](../../apps/iam-backend/src/surfaces/ops/README.md#custom-sso-回调)。
 

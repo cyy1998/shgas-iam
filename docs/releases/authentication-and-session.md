@@ -23,7 +23,7 @@ OIDC 和 Custom SSO 只接受带认证状态的版本 2 续接记录。旧 Custo
 
 ## SSO 客户端密钥切换
 
-**升级前先安排凭据重新签发和交付。** `client_sso_secret_dual_slot` 迁移会删除明文列 `client.sso_secret` 及其元数据，不会回填摘要。原来的密钥无法继续认证。Internal API 密钥不受影响。
+`client_sso_secret_dual_slot` 迁移将现有 SSO Secret 转为 `current` 槽摘要，保留凭据 ID 和更新时间。确认全部写入后才删除旧列。应用和网关继续使用原密钥。Internal API 密钥不受影响。
 
 三个进程使用相同的 pepper 密钥集和当前版本。密钥集为非空 JSON 对象，键为版本号，值为 32 字节随机密钥的 64 位十六进制编码。用 `openssl rand -hex 32` 生成，独立于短信和 OIDC 签名密钥。当前版本默认 `v1`，必须存在于密钥集中。
 
@@ -33,9 +33,16 @@ OIDC 和 Custom SSO 只接受带认证状态的版本 2 续接记录。旧 Custo
 | SSO API   | `IAM_SSO_API_CLIENT_SSO_SECRET_PEPPERS_JSON`   | `IAM_SSO_API_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION`   |
 | Ops       | `IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON`       | `IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION`       |
 
-1. 先向所有副本分发新版本，再切换当前版本。保留仍有有效密钥引用的旧版本。
-2. 在停流前确认有可用的管理入口和凭据恢复方案。若管理后台登录本身依赖待切换的 SSO 密钥，先确认能在切换后恢复该入口。
-3. 停流并排空旧副本后执行迁移，更新服务。为各个 Confidential OIDC 和 Custom SSO 应用[重新签发密钥](../guides/admin.md#凭据获取与轮换)，更新应用服务端及相关网关路由。逐个验证登录、兑换与刷新后再放流。
+1. 确认管理入口可用并备份数据库。为执行 `ops db migrate` 的容器提供上表的 Ops 配置。若使用 `pnpm --filter @iam/backend db:migrate`，将同一组 Ops 变量注入进程或写入私有的 `apps/iam-backend/env/db/.env`。
+2. 停流并排空旧副本后，用新版命令执行迁移。若提供了 pepper，命令会先校验格式和当前版本。存量凭据缺少 pepper 或凭据不完整会使迁移回滚，修正后可重试。空库和已完成双槽迁移的库可省略 pepper。
+3. 更新服务，用原密钥逐个验证登录、兑换与刷新后再放流。
+
+后续轮换 pepper 时，先向所有副本分发新版本，再切换当前版本。保留仍有有效密钥引用的旧版本。
+
+以下两类客户端仍需[重新签发密钥](../guides/admin.md#凭据获取与轮换)，并更新对应的应用或网关。
+
+- 已执行旧版双槽迁移，明文已删除且没有摘要的客户端。重跑无法恢复凭据。
+- 跨过 `20261207012136_unify_custom_sso_callbacks` 升级时，原先没有密钥的 Custom SSO 客户端。中间迁移生成的密钥会直接转为摘要，调用方无法获取明文。
 
 新建或重建空库时，按[部署步骤](deployment.md)执行 `iam-ops initialize source`，为三个内置应用写入摘要。已初始化的库仅在配置和凭据一致时允许重跑。缺失当前密钥时会报冲突，重跑无法恢复已删除的凭据。
 

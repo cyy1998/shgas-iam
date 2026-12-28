@@ -5,6 +5,8 @@ export const CLIENT_SSO_SECRET_DEFAULT_OVERLAP_HOURS = 24;
 export const CLIENT_SSO_SECRET_MIN_OVERLAP_HOURS = 1;
 export const CLIENT_SSO_SECRET_MAX_OVERLAP_HOURS = 168;
 
+export class ClientSsoSecretMigrationError extends Error {}
+
 export type ClientSsoSecretSlot = "current" | "previous";
 export type ClientSsoSecretPepperConfig = Readonly<{
   peppers: ReadonlyMap<string, Buffer>;

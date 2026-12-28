@@ -91,7 +91,7 @@ function pipelineCompositions(spy: PipelineSpy): SeedPipelineCompositions {
 }
 
 describe("ops db migrate", () => {
-  test("透传连接、迁移目录与取消信号，并把命令 deadline 对齐为 SQL 超时", async () => {
+  test("透传连接、迁移目录、pepper 与取消信号，并把命令 deadline 对齐为 SQL 超时", async () => {
     const calls: Array<Record<string, unknown>> = [];
     const context = createRecordingContext(baseEnv);
     await runDbMigrate(
@@ -107,6 +107,7 @@ describe("ops db migrate", () => {
     expect(calls[0]).toMatchObject({
       databaseUrl: "postgresql://iam:iam@127.0.0.1:5432/iam",
       migrationsFolder: "/opt/shgas-iam/migrations",
+      clientSsoSecretPeppers: { activeKeyVersion: "v1", peppers: new Map([["v1", Buffer.alloc(32, 0xab)]]) },
       statementTimeoutMs: 120_000,
     });
     expect(calls[0]?.signal).toBeInstanceOf(AbortSignal);

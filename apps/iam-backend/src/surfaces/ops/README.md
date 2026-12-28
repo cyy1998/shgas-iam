@@ -6,6 +6,8 @@
 
 `ops db migrate` 使用 `IAM_OPS_DATABASE_URL` 连接 PostgreSQL，无需 Redis。容器入口默认将 `IAM_OPS_MIGRATIONS_FOLDER` 指向同级的 `migrations/`。从源码运行时，将它设为 `apps/iam-backend/src/platform/db/migrations` 的绝对路径。每个迁移目录都必须包含 `migration.sql`。Drizzle 完成应用迁移后，pg-boss 安装或升级队列。重复执行保留已应用的迁移和业务数据。
 
+首次[迁移存量 SSO Secret](../../../../../docs/releases/authentication-and-session.md#sso-客户端密钥切换) 时，给迁移进程提供与 SSO API、Admin API 一致的 pepper 和当前版本。配置缺失或无效会使迁移回滚，修正后可重试。
+
 ## 初始化与重置
 
 `ops seed init --input <file>` 复用 `initialize source` 的 JSON 文件、七项 `IAM_INITIAL_*` 凭据和 `IAM_OPS_PASSWORD_HASH_ROUNDS`。Ops 只需连接 PostgreSQL。确保 Worker 已配置 Redis 并启用 `user-document` 和 `organization-document`。命令等待两类文档的展开和重建任务排空，且所有文档都已发布到目标版本。本轮新增失败任务时命令会停止。排空后依次执行 `user-document verify-postgres` 和 `organization-document verify`。

@@ -4,10 +4,72 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { hashClientSsoSecret } from "@backend/platform/runtime/client-sso-secret";
+import { runOwnedCommand } from "@iam/test-support/owned-command";
 import { createEmptyPostgresTestHarness } from "@iam/test-support/postgres-test-harness";
+import { migrateThrough, migrationJournal, migrationsFolder } from "../db/support/migration-fixture";
 import { runOpsCommand } from "./support/run-ops-command";
 
-const migrationsFolder = fileURLToPath(new URL("../../src/platform/db/migrations/", import.meta.url));
+const backendRoot = fileURLToPath(new URL("../../", import.meta.url));
+
+for (const command of [["src/entry/ops.ts", "db", "migrate"], ["scripts/migrate.ts"]]) {
+  test(`${command.join(" ")} 校验存量 SSO 密钥的 pepper，失败可重试且不输出密钥`, async () => {
+    const { sql, databaseUrl, close } = await createEmptyPostgresTestHarness();
+    try {
+      await migrateThrough(sql, "20261216074222_oidc_backchannel_logout_foundations");
+      const secret = "legacy-tender-fixture";
+      const pepper = Buffer.alloc(32, 0xcd);
+      const [legacy] =
+        await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_secret, sso_credential_id, sso_secret_updated_at)
+        VALUES ('tender', 'Tender', 'internal', '{}', ${secret}, gen_random_uuid(), '2026-12-01 00:00:00.123456Z')
+        RETURNING sso_credential_id AS id, sso_secret_updated_at::text AS created`;
+      const before = await migrationJournal(sql);
+      const expected = hashClientSsoSecret(
+        { peppers: new Map([["v2", pepper]]), activeKeyVersion: "v2" },
+        "tender",
+        secret,
+      );
+      async function migrate(json: string, version: string) {
+        const result = await runOwnedCommand({
+          executable: "bun",
+          args: ["--no-env-file", ...command],
+          cwd: backendRoot,
+          env: {
+            PATH: process.env.PATH,
+            ...(command[0] === "scripts/migrate.ts"
+              ? { DATABASE_URL: databaseUrl }
+              : { IAM_OPS_DATABASE_URL: databaseUrl, IAM_OPS_MIGRATIONS_FOLDER: migrationsFolder }),
+            IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: json,
+            IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: version,
+          },
+        });
+        for (const value of [secret, pepper.toString("hex"), expected.digest.toString("hex")]) {
+          expect(result.output).not.toContain(value);
+        }
+        return result;
+      }
+      const json = JSON.stringify({ v2: pepper.toString("hex") });
+      const missing = await migrate("", "v1");
+      expect(missing.exitCode).toBe(1);
+      expect(missing.output).toContain("IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON");
+      const invalid = await migrate(json, "v1");
+      expect(invalid.exitCode).toBe(1);
+      expect(invalid.output).toContain("IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION");
+      expect(await migrationJournal(sql)).toEqual(before);
+
+      expect((await migrate(json, "v2")).exitCode).toBe(0);
+      const [slot] =
+        await sql`SELECT credential_id AS id, created_at::text AS created, digest, pepper_version AS "pepperVersion"
+        FROM client_sso_secret WHERE client_code='tender' AND slot='current'`;
+      expect(slot).toEqual({ ...legacy, ...expected });
+      await sql`DELETE FROM client_sso_secret`;
+      expect((await migrate("", "v1")).exitCode).toBe(0);
+      expect(await sql`SELECT * FROM client_sso_secret`).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  }, 30_000);
+}
 
 test("ops db migrate 对真实空库前向迁移并幂等重跑", async () => {
   const { databaseUrl, sql, close } = await createEmptyPostgresTestHarness({
