@@ -8,6 +8,7 @@ const operations = [
   ["seed", "reset"],
   ["client", "add-callback"],
   ["client", "remove-callback"],
+  ["document", "sync"],
   ["user-document", "backfill"],
   ["user-document", "repair"],
   ["user-document", "verify-postgres"],

@@ -16,6 +16,10 @@
 
 ## 文档维护
 
+`ops document sync` 默认并发只读核验用户和组织文档。日志只列统计和失败码，不列样本。两类均通过时返回 0，发现差异或执行失败时返回 1。
+
+按[文档同步流程](../../../../../docs/releases/data-maintenance.md#文档同步)停流、停写并排空旧任务后，保留匹配的 Worker，运行 `ops document sync --writers-stopped --drained`。仅当全部差异都是缺行或可重建的内容偏差时，命令才对受影响的类型各全量回填一次，等待发布后再并发核验两类文档。全程共用一次 `--deadline-ms`，默认 300000 毫秒。Ops 仅连接 PostgreSQL。
+
 在目标 PostgreSQL 库检查积压和死信。按 `source_name` 区分死信的来源队列。
 
 ```sql

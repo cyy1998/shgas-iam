@@ -8,6 +8,7 @@ import {
 import { createOrganizationDocumentVerifier } from "@backend/documents/core/organization/maintenance";
 import { createCurrentUserDocumentPostgresReadiness } from "@backend/documents/core/user/maintenance";
 import { clearDocumentJobs, migrateDocumentQueues } from "@backend/documents/jobs";
+import { createDocumentCommandComposition } from "@backend/documents/jobs/documents/command";
 import { createDocumentBackfillDrainProbe } from "@backend/documents/jobs/documents/drain";
 import { createStrictClientCacheInvalidation } from "@backend/identity/client-snapshot";
 import { createOwnedDatabase } from "@backend/platform/db";
@@ -87,6 +88,17 @@ const commands = {
     "add-callback": { load: loadClientCallback, prefix: ["add-callback"] },
     "remove-callback": { load: loadClientCallback, prefix: ["remove-callback"] },
   },
+  document: {
+    sync: {
+      load: loadWithDependency(() => import("./commands/document/document-sync"), {
+        user: createUserDocumentReadinessCommandComposition,
+        organization: createOrganizationDocumentVerifyCommandComposition,
+        drain: createDocumentBackfillDrainProbe,
+        backfill: createDocumentCommandComposition,
+      }),
+      prefix: [],
+    },
+  },
   "user-document": {
     backfill: { load: () => import("./commands/user-document/user-document-backfill"), prefix: [] },
     repair: { load: () => import("./commands/user-document/user-document-repair"), prefix: [] },
@@ -148,6 +160,8 @@ function help(group?: keyof typeof commands, operation?: string) {
     db: "migrate [--deadline-ms <ms>] uses IAM_OPS_MIGRATIONS_FOLDER",
     seed: "init --input <file> | reset --confirm --input <file> [--deadline-ms <ms>]",
     client: "--client <code> --callback <url> --redirect <pattern> [--deadline-ms <ms>]",
+    document:
+      "sync [--writers-stopped --drained] [--deadline-ms <ms>] verifies both document types in parallel. Both flags enable backfill after you stop traffic and drain work.",
     "user-document":
       "backfill / verify: --batch-size <n> --deadline-ms <ms>; repair: --limit <n> --stale-before <date> --deadline-ms <ms>",
     "organization-document":
