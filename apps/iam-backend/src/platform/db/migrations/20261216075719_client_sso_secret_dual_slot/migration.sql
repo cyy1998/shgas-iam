@@ -15,6 +15,32 @@ CREATE TABLE "client_sso_secret" (
       OR ("slot" = 'previous' AND "expires_at" IS NOT NULL AND "expires_at" > "created_at"))
 );
 --> statement-breakpoint
+LOCK TABLE "client" IN ACCESS EXCLUSIVE MODE;
+--> statement-breakpoint
+DO $$
+DECLARE
+  expected bigint;
+  migrated bigint;
+BEGIN
+  SELECT count(*) INTO expected FROM client
+  WHERE sso_secret IS NOT NULL OR sso_credential_id IS NOT NULL OR sso_secret_updated_at IS NOT NULL;
+  IF expected = 0 THEN
+    RETURN;
+  END IF;
+  IF to_regclass('pg_temp.client_sso_digests') IS NULL THEN
+    RAISE EXCEPTION 'Legacy client SSO credentials require the IAM migration command';
+  END IF;
+
+  INSERT INTO client_sso_secret (credential_id, client_code, slot, digest, pepper_version, created_at)
+  SELECT c.sso_credential_id, c.client_code, 'current', d.digest, d.pepper_version, c.sso_secret_updated_at
+  FROM client c JOIN pg_temp.client_sso_digests d USING (client_code)
+  WHERE c.sso_secret IS NOT NULL;
+  GET DIAGNOSTICS migrated = ROW_COUNT;
+  IF migrated <> expected THEN
+    RAISE EXCEPTION 'Incomplete client SSO credential migration';
+  END IF;
+END $$;
+--> statement-breakpoint
 ALTER TABLE "client" DROP CONSTRAINT "client_sso_credential_check";--> statement-breakpoint
 ALTER TABLE "client" DROP COLUMN "sso_secret";--> statement-breakpoint
 ALTER TABLE "client" DROP COLUMN "sso_credential_id";--> statement-breakpoint

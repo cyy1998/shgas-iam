@@ -1,4 +1,8 @@
 import { parseArgs } from "node:util";
+import {
+  ClientSsoSecretMigrationError,
+  type ClientSsoSecretPepperConfig,
+} from "@backend/platform/runtime/client-sso-secret";
 import { runMaintenanceCommandWithLifecycle } from "@backend/platform/runtime/maintenance";
 import { type CommandContext, createCommandLogger } from "../command-context";
 import { parseMigrationCommandEnv } from "../env";
@@ -10,6 +14,7 @@ type RunDatabaseMigrations = (options: {
   migrationsFolder: string;
   statementTimeoutMs?: number;
   signal?: AbortSignal;
+  clientSsoSecretPeppers?: ClientSsoSecretPepperConfig;
 }) => Promise<{ total: number }>;
 
 async function main(args: string[], runMigrations: RunDatabaseMigrations, context: CommandContext) {
@@ -26,6 +31,7 @@ async function main(args: string[], runMigrations: RunDatabaseMigrations, contex
         databaseUrl: env.databaseUrl,
         migrationsFolder: env.migrationsFolder,
         statementTimeoutMs: deadlineMs,
+        clientSsoSecretPeppers: env.clientSsoSecretPeppers,
         signal,
       }),
   });
@@ -36,6 +42,7 @@ export async function run(args: string[], runMigrations: RunDatabaseMigrations, 
   try {
     await main(args, runMigrations, context);
   } catch (error) {
-    reportCommandFailure(context, error, "Database migration failed. Check the entrypoint environment.");
+    const reason = error instanceof ClientSsoSecretMigrationError ? error.message : "Check the entrypoint environment.";
+    reportCommandFailure(context, error, `Database migration failed. ${reason}`);
   }
 }

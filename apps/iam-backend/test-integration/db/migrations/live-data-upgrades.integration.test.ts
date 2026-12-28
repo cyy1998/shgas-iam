@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { runDatabaseMigrations } from "@backend/platform/db/migrate";
 import { extractPostgresError } from "@backend/platform/db/postgres-error";
+import {
+  type StoredClientSsoSecretSlot,
+  verifyClientSsoSecretSlots,
+} from "@backend/platform/runtime/client-sso-secret";
 import { ClientSsoConfigSchema, EmploymentStatus, UserStatus } from "@iam/contracts-core";
 import { captureRejection } from "@iam/test-support/assertions";
 import { createEmptyPostgresTestHarness, type PostgresTestHarness } from "@iam/test-support/postgres-test-harness";
-import { migrateThrough, migrationJournal } from "../support/migration-fixture";
+import { migrateThrough, migrationJournal, withMigrationPrefix } from "../support/migration-fixture";
 
 const beforeEmploymentDates = "20261110135337_role_inclusion";
 const beforeRegisteredIdentifiers = "20261113091724_client_admission";
@@ -570,18 +575,93 @@ test("the fixed 95dc4871 inventory preserves sources and receipts and blocks cut
 });
 
 const beforeDualSlot = "20261216074222_oidc_backchannel_logout_foundations";
+const peppers = { peppers: new Map([["v2", Buffer.alloc(32, 0xab)]]), activeKeyVersion: "v2" };
+
+function migrateDualSlot(config?: typeof peppers) {
+  return withMigrationPrefix(dualSlot, (migrationsFolder) =>
+    runDatabaseMigrations(
+      { databaseUrl: harness.databaseUrl, migrationsFolder, clientSsoSecretPeppers: config },
+      async () => {},
+    ),
+  );
+}
+
 async function assertDualSlotUpgrade() {
-  await migrateThrough(harness.sql, dualSlot);
+  const legacy =
+    await harness.sql`SELECT client_code, sso_secret, sso_credential_id, sso_secret_updated_at::text AS created
+    FROM client WHERE sso_secret IS NOT NULL ORDER BY client_code`;
+  expect(legacy.length).toBeGreaterThan(0);
+  await migrateDualSlot(peppers);
   const columns =
     await harness.sql`select column_name from information_schema.columns where table_schema=current_schema() and table_name='client'
     and column_name in ('sso_secret','sso_credential_id','sso_secret_updated_at')`;
   expect([...columns]).toEqual([]);
-  expect(await harness.sql`select * from client_sso_secret`).toHaveLength(0);
-  const [created] =
-    await harness.sql`insert into client_sso_secret(credential_id,client_code,slot,digest,pepper_version,created_at)
-    select gen_random_uuid(),client_code,'current',decode(repeat('ab',32),'hex'),'v1',now() from client limit 1 returning octet_length(digest) as size`;
-  expect(created?.size).toBe(32);
+  const slots = await harness.sql<(StoredClientSsoSecretSlot & { code: string })[]>`
+    SELECT client_code AS code, credential_id AS "credentialId", slot, digest, pepper_version AS "pepperVersion",
+      created_at::text AS "createdAt", expires_at AS "expiresAt", revoked_at AS "revokedAt", last_used_at AS "lastUsedAt"
+    FROM client_sso_secret ORDER BY client_code`;
+  expect(slots).toHaveLength(legacy.length);
+  for (const [index, row] of legacy.entries()) {
+    const slot = slots[index];
+    if (!slot) throw new Error("Missing current credential");
+    expect(slot).toMatchObject({
+      code: row.client_code,
+      credentialId: row.sso_credential_id,
+      slot: "current",
+      pepperVersion: "v2",
+      createdAt: row.created,
+      expiresAt: null,
+      revokedAt: null,
+      lastUsedAt: null,
+    });
+    expect(verifyClientSsoSecretSlots(peppers, row.client_code, row.sso_secret, [slot])).toBe(slot);
+    expect(verifyClientSsoSecretSlots(peppers, row.client_code, "wrong", [slot])).toBeNull();
+  }
 }
+
+test("dual-slot upgrade refuses to drop unconverted secrets and never restores removed credentials", async () => {
+  const { sql } = harness;
+  await sql`SET TIME ZONE 'Asia/Shanghai'`;
+  await migrateThrough(sql, beforeDualSlot);
+  await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_secret, sso_credential_id, sso_secret_updated_at)
+    VALUES ('tender', 'Tender', 'internal', '{}', 'fixture-private', gen_random_uuid(), '2026-12-10 01:02:03.456789Z'),
+      ('portal', 'Portal', 'internal', '{}', ' other-secret ', gen_random_uuid(), now()),
+      ('empty', 'Empty', 'internal', '{}', NULL, NULL, NULL)`;
+  await sql`UPDATE client SET sso_enabled = true, sso_config =
+    '{"protocol":"custom-sso","callbackEndpoints":["https://example.test/tender/sso/callback"],
+      "validRedirectUrls":["https://example.test/tender/*"],"subjectClaims":["subjectIdentifier"]}'
+    WHERE client_code = 'tender'`;
+  const journal = await migrationJournal(sql);
+  const directFailure = await captureRejection(migrateThrough(sql, dualSlot));
+  expect(extractPostgresError(directFailure)?.code).toBe("P0001");
+  expect(await migrationJournal(sql)).toEqual(journal);
+  for (const run of [() => migrateDualSlot(), () => migrateDualSlot({ ...peppers, activeKeyVersion: "missing" })]) {
+    const error = await captureRejection(run());
+    expect(String(error)).not.toContain("fixture-private");
+    expect(await migrationJournal(sql)).toEqual(journal);
+    const [unchanged] =
+      await sql`SELECT sso_secret, to_regclass('client_sso_secret') AS target FROM client WHERE client_code='tender'`;
+    expect(unchanged).toEqual({ sso_secret: "fixture-private", target: null });
+  }
+  await assertDualSlotUpgrade();
+  expect((await sql`SELECT client_secret FROM client WHERE client_code='tender'`)[0]?.client_secret).toBe("internal");
+  await sql`DELETE FROM client_sso_secret WHERE client_code='portal'`;
+  await sql`UPDATE client_sso_secret SET revoked_at=now() WHERE client_code='tender'`;
+  const revoked = await sql`SELECT * FROM client_sso_secret`;
+  await migrateDualSlot();
+  expect([...(await sql`SELECT * FROM client_sso_secret`)]).toEqual([...revoked]);
+});
+
+test("dual-slot upgrade rolls back invalid legacy credentials", async () => {
+  const { sql } = harness;
+  await migrateThrough(sql, beforeDualSlot);
+  await sql`INSERT INTO client (client_code, client_name, client_secret, ext_attributes, sso_secret, sso_credential_id, sso_secret_updated_at)
+    VALUES ('invalid', 'Invalid', 'internal', '{}', ' ', gen_random_uuid(), now())`;
+  const journal = await migrationJournal(sql);
+  expect(await captureRejection(migrateDualSlot(peppers))).toBeInstanceOf(Error);
+  expect(await migrationJournal(sql)).toEqual(journal);
+  expect((await sql`SELECT sso_secret FROM client`)[0]?.sso_secret).toBe(" ");
+});
 
 const beforeUnifiedCallbacks = "20261205022923_simplify_subject_access_and_post_publication";
 
@@ -598,6 +678,18 @@ function legacyCustomSsoClient(clientCode: string, redirectUrls: string[], callb
     VALUES (${clientCode}, ${clientCode}, 'internal-secret', '{}', true, ${JSON.stringify(config)}::text::jsonb)
   `;
 }
+
+test("one migration run includes credentials generated by the earlier callback migration", async () => {
+  await migrateThrough(harness.sql, beforeUnifiedCallbacks);
+  await legacyCustomSsoClient("portal", ["https://portal.example/work/*"]);
+  const journal = await migrationJournal(harness.sql);
+  expect(await captureRejection(migrateDualSlot())).toBeInstanceOf(Error);
+  expect(await migrationJournal(harness.sql)).toEqual(journal);
+  await migrateDualSlot(peppers);
+  expect([...(await harness.sql`SELECT client_code, slot, pepper_version FROM client_sso_secret`)]).toEqual([
+    { client_code: "portal", slot: "current", pepper_version: "v2" },
+  ]);
+});
 
 test("existing Custom SSO clients migrate to concrete, ordered callbacks and retain configured credentials", async () => {
   await migrateThrough(harness.sql, beforeUnifiedCallbacks);

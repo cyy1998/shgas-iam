@@ -105,6 +105,8 @@ docker compose --env-file docker/.env.ops -f docker/compose.prod.ops.yaml run --
 
 普通兼容更新不附带会话全清或全量重建；不兼容 schema、密钥轮换或读模型升级走各自专题手册。
 
+首次将存量 SSO Secret 转为摘要前，按 [SSO 客户端密钥切换](authentication-and-session.md#sso-客户端密钥切换) 向迁移进程提供与 Admin API、SSO API 一致的 pepper 配置。
+
 1. **备份与切流**：备好目标镜像与兼容回退镜像/配置（涉及持久数据先做可恢复备份）；经网关与调度切走受影响流量并排空在途请求。
 2. **拉取、停旧与迁移**：更新 `docker/.env` 中镜像标签，停旧副本后执行兼容迁移（以 `auth-api` 和 `admin-api` 为例。两者共用 `IAM_BACKEND_IMAGE`，拉取一份即可。源码构建用 `build` 替换 `pull`）：
 

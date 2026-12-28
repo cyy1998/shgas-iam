@@ -204,11 +204,26 @@ test("Redis test resources remain separate from the normalized runtime database"
   ).toThrow("IAM_OPS_REDIS_URL must contain a valid Redis database number");
 });
 
-test("only initialization requires an active client SSO pepper", () => {
+test("migration accepts omitted or empty peppers and validates supplied peppers before connecting", () => {
+  const source = { IAM_OPS_DATABASE_URL: "postgresql://localhost/iam", IAM_OPS_MIGRATIONS_FOLDER: "migrations" };
+  expect(parseMigrationCommandEnv(source).clientSsoSecretPeppers).toBeUndefined();
+  const withPeppers = (value: string) => ({ ...source, IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: value });
+  expect(parseMigrationCommandEnv(withPeppers("")).clientSsoSecretPeppers).toBeUndefined();
+  const key = "ab".repeat(32);
+  const json = JSON.stringify({ v2: key });
+  for (const invalid of ["not-json", "{}", json]) {
+    const output: string[] = [];
+    expect(() => parseMigrationCommandEnv(withPeppers(invalid), { write: (line) => output.push(line) })).toThrow(
+      "Invalid Ops configuration",
+    );
+    expect(output.join("")).not.toContain(key);
+  }
+  const env = parseMigrationCommandEnv({ ...withPeppers(json), IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: "v2" });
+  expect(env.clientSsoSecretPeppers?.peppers.get("v2")).toEqual(Buffer.alloc(32, 0xab));
+});
+
+test("initialization requires an active client SSO pepper", () => {
   const source = { IAM_OPS_DATABASE_URL: "postgresql://iam:password@localhost/iam" };
-  expect(parseMigrationCommandEnv({ ...source, IAM_OPS_MIGRATIONS_FOLDER: "migrations" }).databaseUrl).toBe(
-    source.IAM_OPS_DATABASE_URL,
-  );
   const configured = { ...source, IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: JSON.stringify({ v2: "ab".repeat(32) }) };
   for (const env of [source, configured, { ...source, IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: "{}" }]) {
     expect(() => parseInitializationCommandEnv(env, { write() {} })).toThrow("Invalid Ops configuration");

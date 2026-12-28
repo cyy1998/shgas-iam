@@ -85,35 +85,55 @@ export function parsePostgresMaintenanceEnv(
 }
 export function parseMigrationCommandEnv(source: NodeJS.ProcessEnv, stderr: CommandContext["stderr"] = process.stderr) {
   const raw = parse(RawOpsEnvSchema.extend({ IAM_OPS_MIGRATIONS_FOLDER: z.string().trim().min(1) }), source, stderr);
-  return { ...toPostgresCommandEnv(raw), migrationsFolder: raw.IAM_OPS_MIGRATIONS_FOLDER };
+  return {
+    ...toPostgresCommandEnv(raw),
+    migrationsFolder: raw.IAM_OPS_MIGRATIONS_FOLDER,
+    clientSsoSecretPeppers: parseMigrationClientSsoSecretPeppers(source, stderr),
+  };
+}
+export function parseMigrationClientSsoSecretPeppers(
+  source: NodeJS.ProcessEnv,
+  stderr: CommandContext["stderr"] = process.stderr,
+) {
+  if (!source.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON) return undefined;
+  return parseOpsClientSsoSecretPeppers(source, stderr);
+}
+function parseOpsClientSsoSecretPeppers(source: NodeJS.ProcessEnv, stderr: CommandContext["stderr"]) {
+  const raw = parse(
+    z
+      .object({
+        IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: backendEnvFields.clientSsoSecretPeppers,
+        IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: backendEnvFields.clientSsoSecretActiveKeyVersion,
+      })
+      .superRefine((raw, ctx) => {
+        validateActivePepperVersion(
+          raw.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON,
+          raw.IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
+          ctx,
+          "IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION",
+        );
+      }),
+    source,
+    stderr,
+  );
+  return {
+    peppers: raw.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON,
+    activeKeyVersion: raw.IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
+  };
 }
 export function parseInitializationCommandEnv(
   source: NodeJS.ProcessEnv,
   stderr: CommandContext["stderr"] = process.stderr,
 ) {
   const raw = parse(
-    RawOpsEnvSchema.extend({
-      IAM_OPS_PASSWORD_HASH_ROUNDS: intString({ default: 12, min: 4, max: 31 }),
-      IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON: backendEnvFields.clientSsoSecretPeppers,
-      IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION: backendEnvFields.clientSsoSecretActiveKeyVersion,
-    }).superRefine((raw, ctx) => {
-      validateActivePepperVersion(
-        raw.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON,
-        raw.IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
-        ctx,
-        "IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION",
-      );
-    }),
+    RawOpsEnvSchema.extend({ IAM_OPS_PASSWORD_HASH_ROUNDS: intString({ default: 12, min: 4, max: 31 }) }),
     source,
     stderr,
   );
   return {
     ...toPostgresCommandEnv(raw),
     passwordHashRounds: raw.IAM_OPS_PASSWORD_HASH_ROUNDS,
-    clientSsoSecretPeppers: {
-      peppers: raw.IAM_OPS_CLIENT_SSO_SECRET_PEPPERS_JSON,
-      activeKeyVersion: raw.IAM_OPS_CLIENT_SSO_SECRET_ACTIVE_KEY_VERSION,
-    },
+    clientSsoSecretPeppers: parseOpsClientSsoSecretPeppers(source, stderr),
   };
 }
 export function parseUserDocumentPostgresReadinessCommandEnv(
