@@ -1,4 +1,3 @@
-/* stylelint-disable selector-pseudo-class-no-unknown -- CSS Modules scopes Ant Design component styles. */
 .workspace {
   overflow: hidden;
   container-type: inline-size;
@@ -207,10 +206,11 @@
   align-items: end;
   gap: 6px;
   min-width: 0;
+}
 
-  > :global(.ant-btn) {
-    flex: none;
-  }
+.node-header > :global(.ant-btn),
+.value-row > :global(.ant-btn) {
+  flex: none;
 }
 
 .comparison {
@@ -226,18 +226,24 @@
   align-content: start;
   gap: 5px;
   min-width: 0;
+}
 
-  > label {
-    color: var(--ant-color-text-secondary);
-    font-size: 12px;
-    font-weight: 600;
-  }
+.field > label,
+.values > label,
+.value-item > label {
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
 
-  > :global(.ant-select),
-  > :global(.ant-input-number) {
-    width: 100%;
-    min-width: 0;
-  }
+.field > :global(.ant-select),
+.values > :global(.ant-select),
+.value-item > :global(.ant-select),
+.field > :global(.ant-input-number),
+.values > :global(.ant-input-number),
+.value-item > :global(.ant-input-number) {
+  width: 100%;
+  min-width: 0;
 }
 
 .node-header {

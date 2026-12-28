@@ -2,7 +2,7 @@ import StatusTag from "@admin/components/StatusTag";
 import { type OrganizationVo, searchOrganizations } from "@admin/services/organization";
 import { Alert, Button, Empty, Input, List, Spin } from "antd";
 import { useEffect, useState } from "react";
-import styles from "../OrganizationsPage.module.less";
+import styles from "../OrganizationsPage.module.css";
 
 type Props = {
   onSelect: (orgCode: string) => void;

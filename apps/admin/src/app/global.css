@@ -464,7 +464,6 @@ textarea,
   }
 }
 
-// Complex query forms share one surface with their results, while retaining expansion.
 .iam-admin-list:has(.ant-pro-table-search) {
   background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border-secondary);

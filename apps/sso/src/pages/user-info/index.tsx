@@ -22,7 +22,7 @@ import { useNavigate } from "react-router";
 import DelegationSettings from "./components/DelegationSettings";
 import TopBar from "./components/TopBar";
 import { useUserInfoSession } from "./hooks/useUserInfoSession";
-import "./index.less";
+import "./index.css";
 import {
   formatProjectionCompany,
   formatProjectionOrganizationPath,

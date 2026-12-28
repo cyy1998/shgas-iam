@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useUserAccountActions } from "../hooks/useUserAccountActions";
 import { confirmResetPassword } from "./ResetPasswordModal";
 import UserBasicInformation from "./UserBasicInformation";
-import userStyles from "./UserDetail.module.less";
+import userStyles from "./UserDetail.module.css";
 import UserEmploymentsSection from "./UserEmploymentsSection";
 
 type Props = {

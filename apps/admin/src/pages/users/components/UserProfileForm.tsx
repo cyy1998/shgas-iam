@@ -1,4 +1,4 @@
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import { getCustomAttributeFormPatch } from "@admin/domain/custom-attribute-form";
 import CustomAttributeFields from "@admin/features/custom-attributes/CustomAttributeFields";
 import type { UserDetailVo, updateUser } from "@admin/services/user";

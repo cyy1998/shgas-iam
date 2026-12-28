@@ -1,7 +1,7 @@
 import type { ClientSsoDetail } from "@admin/services/client-sso";
 import { Alert, Button, Card, Flex, InputNumber, Space, Typography } from "antd";
 import { type ReactNode, useState } from "react";
-import styles from "../ClientSettings.module.less";
+import styles from "../ClientSettings.module.css";
 import { disabledBy, usesSsoSecret } from "./settingsHelpers";
 
 type Props = {

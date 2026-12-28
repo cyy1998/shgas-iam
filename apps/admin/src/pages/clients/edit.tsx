@@ -6,7 +6,7 @@ import { PageContainer } from "@ant-design/pro-components";
 import { Alert, Button, Card, Result, Space, Tabs, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import styles from "./ClientSettings.module.less";
+import styles from "./ClientSettings.module.css";
 import BasicSettings, { type ClientRefreshState } from "./components/BasicSettings";
 import { ClientAdmissionSettings } from "./components/ClientAdmissionSettings";
 import { ClientSsoSettings } from "./components/ClientSsoSettings";

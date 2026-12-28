@@ -10,7 +10,7 @@
     position: absolute;
     inset: 0;
     content: "";
-    // Paint the decorative ring inside the overlay to avoid creating extra scroll space.
+    /* Paint the decorative ring inside the overlay to avoid creating extra scroll space. */
     background:
       radial-gradient(
         circle at right calc(8vw + 171px) bottom 81px,

@@ -1,4 +1,4 @@
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import {
   formatOrganizationPath,

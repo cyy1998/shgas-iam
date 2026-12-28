@@ -14,7 +14,7 @@ import { OrganizationStatus } from "@iam/contracts-core";
 import { Button, Input, Select, Tag } from "antd";
 import { useEffect, useState } from "react";
 import type { useOrganizationResponsibilityTypes } from "../useOrganizationResponsibilityTypes";
-import toolbarStyles from "./OrganizationResponsibilityAssignmentToolbar.module.less";
+import toolbarStyles from "./OrganizationResponsibilityAssignmentToolbar.module.css";
 import type { useOrganizationResponsibilityAssignments } from "./useOrganizationResponsibilityAssignments";
 
 type Props = ReturnType<typeof useOrganizationResponsibilityAssignments>["table"] & {

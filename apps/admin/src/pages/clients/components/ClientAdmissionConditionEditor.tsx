@@ -16,7 +16,7 @@ import { type AdmissionReferenceStatus, checkAdmissionReference } from "@admin/s
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { Button, Input, InputNumber, Select, Typography } from "antd";
 import { useEffect, useId, useState } from "react";
-import styles from "./ClientAdmissionSettings.module.less";
+import styles from "./ClientAdmissionSettings.module.css";
 
 const groupKinds: { label: string; value: ConditionKind }[] = [
   { label: "字段比较", value: "field" },

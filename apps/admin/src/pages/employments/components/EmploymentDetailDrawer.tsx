@@ -1,5 +1,5 @@
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import DetailHeaderActions from "@admin/components/detail/DetailHeaderActions";
 import EntityDetailDrawer from "@admin/components/detail/EntityDetailDrawer";
 import StatusTag from "@admin/components/StatusTag";

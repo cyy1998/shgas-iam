@@ -1,6 +1,6 @@
 import { ConfigProvider } from "antd";
 import type { ReactNode } from "react";
-import styles from "./DetailDrawer.module.less";
+import styles from "./DetailDrawer.module.css";
 
 export default function DetailHeaderActions({ children }: { children: ReactNode }) {
   return (

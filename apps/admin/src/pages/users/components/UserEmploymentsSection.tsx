@@ -1,5 +1,5 @@
 import AuthorizationActionButton from "@admin/components/AuthorizationActionButton";
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import StatusTag from "@admin/components/StatusTag";
 import { formatEmploymentOrgPath } from "@admin/domain/employment-options";
 import EmploymentFormModal from "@admin/features/employment/EmploymentFormModal";
@@ -14,7 +14,7 @@ import { Button, Checkbox, ConfigProvider, Space, Table, Tag, Tooltip, Typograph
 import type { ColumnsType } from "antd/es/table";
 import { type CSSProperties, useState } from "react";
 import { Link } from "react-router";
-import userStyles from "./UserDetail.module.less";
+import userStyles from "./UserDetail.module.css";
 
 type EmploymentRow = UserDetailVo["employments"][number];
 

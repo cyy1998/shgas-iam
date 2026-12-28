@@ -10,7 +10,7 @@ import { type ActionType, PageContainer, type ProColumns, ProTable } from "@ant-
 import { getUserStatusOptions, getUserTypeOptions, type UserStatus, type UserType } from "@iam/contracts-core";
 import { Alert, Button, Empty, Grid, Input, Select } from "antd";
 import { useRef, useState } from "react";
-import styles from "./UsersPage.module.less";
+import styles from "./UsersPage.module.css";
 
 type UserFilters = { user?: string; status?: UserStatus; userType?: UserType };
 

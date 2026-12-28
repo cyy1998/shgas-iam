@@ -37,7 +37,7 @@ import {
   Typography,
 } from "antd";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import styles from "../ClientSettings.module.less";
+import styles from "../ClientSettings.module.css";
 import { ClientSsoSecretPanel } from "./ClientSsoSecretPanel";
 import { disabledBy, usesSsoSecret } from "./settingsHelpers";
 

@@ -7,7 +7,7 @@ import { assignBrowserLocation } from "@sso/utils/navigation";
 import { getQuery, getReturnTarget } from "@sso/utils/url";
 import { Button, message, Spin } from "antd";
 import { useState } from "react";
-import "./index.less";
+import "./index.css";
 
 export default function SystemMaintenancePage() {
   const [loading, setLoading] = useState(false);

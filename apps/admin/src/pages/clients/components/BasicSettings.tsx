@@ -2,7 +2,7 @@ import { type ClientDetailVo, deleteClient, updateClient, updateClientStatus } f
 import { ClientStatus, getClientStatusOptions } from "@iam/contracts-core";
 import { Button, Card, Form, Input, message, Select, Space, Typography } from "antd";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import styles from "../ClientSettings.module.less";
+import styles from "../ClientSettings.module.css";
 import { confirmClientSettingAction } from "./settingsHelpers";
 
 export type ClientRefreshState = "idle" | "refreshing" | "error" | "retrying";

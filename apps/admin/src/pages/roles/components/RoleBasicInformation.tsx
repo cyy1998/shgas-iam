@@ -1,8 +1,8 @@
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import type { RoleDetailVo, RoleUpdateInput } from "@admin/services/role";
 import { RoleKind, roleKindToString, roleTypeToString } from "@iam/contracts-core";
 import { Button, Descriptions, Space, Typography, theme } from "antd";
-import roleStyles from "./RoleDetailDrawer.module.less";
+import roleStyles from "./RoleDetailDrawer.module.css";
 import { RoleInclusionList } from "./RoleInclusions";
 import RoleProfileForm from "./RoleProfileForm";
 

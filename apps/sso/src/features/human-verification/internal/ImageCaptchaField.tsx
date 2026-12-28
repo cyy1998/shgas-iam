@@ -4,7 +4,7 @@ import { ServiceError } from "@sso/domain/service-error";
 import { fetchImageCaptcha, verifyImageCaptcha } from "@sso/services/image-captcha";
 import { Button, Input, type InputRef, Space, Spin } from "antd";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import "./ImageCaptchaField.less";
+import "./ImageCaptchaField.css";
 
 type Props = {
   ticket: string;

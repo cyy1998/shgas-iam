@@ -1,8 +1,8 @@
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import CustomAttributeDetails from "@admin/features/custom-attributes/CustomAttributeDetails";
 import type { UserDetailVo, UserWecomExternalBinding, updateUser } from "@admin/services/user";
 import { Button, Descriptions, Space, Tag, Typography, theme } from "antd";
-import userStyles from "./UserDetail.module.less";
+import userStyles from "./UserDetail.module.css";
 import UserProfileForm from "./UserProfileForm";
 
 type Props = {

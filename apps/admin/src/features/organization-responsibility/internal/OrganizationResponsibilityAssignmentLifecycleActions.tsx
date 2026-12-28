@@ -1,4 +1,4 @@
-import styles from "@admin/components/detail/DetailDrawer.module.less";
+import styles from "@admin/components/detail/DetailDrawer.module.css";
 import { formatOrganizationResponsibilityType } from "@admin/domain/organization-responsibility";
 import type { OrganizationResponsibilityAssignmentView } from "@admin/services/organization-responsibility";
 import { StopOutlined } from "@ant-design/icons";

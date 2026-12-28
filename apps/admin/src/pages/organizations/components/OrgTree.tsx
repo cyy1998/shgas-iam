@@ -5,7 +5,7 @@ import { getOrganizationStatusOptions } from "@iam/contracts-core";
 import { Alert, Badge, Button, Empty, message, Spin, Tree } from "antd";
 import type { DataNode } from "antd/es/tree";
 import { useCallback, useEffect, useRef, useState } from "react";
-import styles from "../OrganizationsPage.module.less";
+import styles from "../OrganizationsPage.module.css";
 
 type Props = {
   loadChildrenPage: (parentOrgCode: string | null, pageNum: number) => Promise<OrganizationChildrenPage>;

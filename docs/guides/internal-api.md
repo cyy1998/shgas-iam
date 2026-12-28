@@ -86,10 +86,7 @@ apikey: <Internal API Secret>
 {
   "code": 200,
   "message": "success",
-  "data": [
-    { "username": "alice", "delegateeUsername": "carol" },
-    { "username": "bob", "delegateeUsername": null }
-  ]
+  "data": [{ "username": "alice", "delegateeUsername": "carol" }, { "username": "bob", "delegateeUsername": null }]
 }
 ```
 

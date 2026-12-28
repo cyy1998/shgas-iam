@@ -3,7 +3,7 @@ import { ArrowLeftOutlined, ArrowRightOutlined } from "@ant-design/icons";
 import { Image } from "antd";
 import { useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
-import styles from "./HrManualPage.module.less";
+import styles from "./HrManualPage.module.css";
 import { hrManualSections, type ManualStep } from "./hr-manual-content";
 import { hrManualImages } from "./hr-manual-images";
 

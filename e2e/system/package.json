@@ -20,13 +20,13 @@
     "runtime:cleanup": "bun src/runtime/cli.ts cleanup",
     "test:e2e": "bun src/runtime/cli.ts e2e",
     "test:e2e:managed": "bun src/runtime/cli.ts managed",
-    "lint": "biome check --formatter-enabled=false . && stylelint \"**/*.less\" --allow-empty-input",
-    "lint:fix": "biome check --formatter-enabled=false --write . && stylelint \"**/*.less\" --allow-empty-input",
+    "lint": "biome check --formatter-enabled=false .",
+    "lint:fix": "biome check --formatter-enabled=false --write .",
     "test": "pnpm test:unit",
     "test:unit": "bun test --max-concurrency=2 src",
     "typecheck": "pnpm exec tsc --noEmit",
-    "format": "biome format --write . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --write",
-    "format:check": "biome format . && prettier \"**/*.{less,md,yaml,yml}\" --ignore-path ../../.gitignore --ignore-path ../../.prettierignore --no-error-on-unmatched-pattern --check"
+    "format": "biome format --write .",
+    "format:check": "biome format ."
   },
   "devDependencies": {
     "@iam/backend": "workspace:*",

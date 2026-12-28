@@ -7,7 +7,7 @@ import { useState } from "react";
 import { DelegationFormModal } from "./components/DelegationFormModal";
 import DelegationObjectSelect from "./components/DelegationObjectSelect";
 import { DelegationsTable } from "./components/DelegationsTable";
-import styles from "./DelegationsPage.module.less";
+import styles from "./DelegationsPage.module.css";
 import { type DelegationFilters, useDelegationsController } from "./hooks/useDelegationsController";
 
 export default function DelegationsPage() {
